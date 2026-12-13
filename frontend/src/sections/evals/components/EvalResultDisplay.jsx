@@ -17,6 +17,7 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { InlineAudio } from "src/components/inline-audio/inline-row-audio";
 import SkippedLocalizationBanner from "src/sections/common/SkippedLocalizationBanner";
+import JevResultDisplay from "./JevResultDisplay";
 import CompositeResultView from "./CompositeResultView";
 import { canonicalEntries } from "src/utils/utils";
 import { normalizeEvalCellValue } from "src/sections/develop-detail/DataTab/common";
@@ -41,15 +42,51 @@ const EvalResultDisplay = ({ result }) => {
     return <CompositeResultView compositeResult={result.compositeResult} />;
   }
 
+  let metadata = result.metadata;
+  if (typeof metadata === "string") {
+    try {
+      metadata = JSON.parse(metadata);
+    } catch {
+      metadata = null;
+    }
+  }
+  const decision = metadata?.decision || result.decision;
+  const jev = decision || metadata?.jev || result.jev;
+
   const hasLegacyOutput = result.output != null;
   const hasCodeScore =
     typeof result.score === "number" || typeof result.score === "boolean";
-  if (!hasLegacyOutput && !hasCodeScore && !result.reason) return null;
+  if (!jev && !hasLegacyOutput && !hasCodeScore && !result.reason) return null;
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
       {/* View toggle */}
-      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: result.ran_working_copy
+            ? "space-between"
+            : "flex-end",
+          gap: 1,
+        }}
+      >
+        {result.ran_working_copy && (
+          <Box
+            data-testid="working-copy-badge"
+            sx={{
+              px: 1,
+              py: 0.25,
+              borderRadius: "4px",
+              fontSize: "12px",
+              fontWeight: 600,
+              backgroundColor: "status.warning.bg",
+              color: "status.warning.fg",
+            }}
+          >
+            Working copy
+          </Box>
+        )}
         <Box
           sx={{
             display: "inline-flex",
@@ -85,6 +122,12 @@ const EvalResultDisplay = ({ result }) => {
 
       {viewMode === "json" ? (
         <JsonView data={result} />
+      ) : jev ? (
+        <JevResultDisplay
+          result={result}
+          jev={jev}
+          modelLabel={decision ? "This decision model" : "Jev"}
+        />
       ) : (
         <FormattedResult result={result} />
       )}

@@ -103,6 +103,15 @@ const MCPPlaygroundTab = ({ mcpTools, gatewayId }) => {
     }
   }, [selectedToolObj]);
 
+  if (Array.isArray(mcpTools) && mcpTools.length === 0) {
+    return (
+      <Alert severity="info">
+        No tools available to test. Saving a server does not connect it to the
+        Playground.
+      </Alert>
+    );
+  }
+
   return (
     <Box>
       <Stack spacing={3}>
@@ -189,7 +198,7 @@ const MCPPlaygroundTab = ({ mcpTools, gatewayId }) => {
                 error={Boolean(jsonError)}
                 helperText={jsonError}
                 InputProps={{
-                  sx: { fontFamily: "monospace", fontSize: 13 },
+                  sx: { fontFamily: "monospace", fontSize: 12 },
                 }}
               />
               <Box sx={{ mt: 2, display: "flex", justifyContent: "flex-end" }}>

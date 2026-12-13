@@ -1,4 +1,4 @@
-"""SELECT-only pre/post contracts for the two packaged OSS CDC migrations.
+"""SELECT-only pre/post contracts for the packaged OSS CDC migrations.
 
 No client creation, CLI, bootstrap wiring or DDL execution. The future caller
 owns target/topology authorization and uses apply_schema's existing apply/version
@@ -55,6 +55,23 @@ MIGRATIONS = {
             "String",
             "MATERIALIZED",
             "JSONExtractString(JSONExtractString(config), 'dataset_id')",
+        ),
+    },
+    "cdc_003_agent_definition_fields.sql": {
+        ("simulate_agent_definition", "found_checked_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
+        ),
+        ("simulate_agent_definition", "production_project_id"): (
+            "Nullable(UUID)",
+            "",
+            "",
+        ),
+        ("simulate_agent_definition", "source_checked_at"): (
+            "Nullable(DateTime64(6))",
+            "",
+            "",
         ),
     },
 }

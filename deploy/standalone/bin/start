@@ -7,14 +7,103 @@
 # (a second Temporal server on the same SQLite file would corrupt it).
 set -euo pipefail
 
-if [ "$#" -gt 0 ]; then
-  exec "$@"
-fi
-
 fail() {
   echo "[start] $*" >&2
   exit 1
 }
+
+# Resolve Standalone API concurrency and whether Temporal runs in-process
+# (default: 1 worker, embedded) or in a dedicated [program:worker] process
+# (GRANIAN_WORKERS > 1 or FI_EMBEDDED_TEMPORAL_WORKER=false).
+resolve_standalone_worker_mode() {
+  export GRANIAN_WORKERS="${GRANIAN_WORKERS:-1}"
+  case "$GRANIAN_WORKERS" in
+    ''|*[!0-9]*|0) fail "GRANIAN_WORKERS must be a positive integer" ;;
+  esac
+  export GRANIAN_THREADS="${GRANIAN_THREADS:-2}"
+  local embedded_norm
+  embedded_norm=$(printf '%s' "${FI_EMBEDDED_TEMPORAL_WORKER:-true}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+  SPLIT_WORKER="false"
+  case "$embedded_norm" in
+    1|true|yes|on)
+      if [ "${GRANIAN_WORKERS}" -gt 1 ]; then
+        export FI_EMBEDDED_TEMPORAL_WORKER="false"
+        SPLIT_WORKER="true"
+      else
+        export FI_EMBEDDED_TEMPORAL_WORKER="true"
+      fi
+      ;;
+    0|false|no|off)
+      export FI_EMBEDDED_TEMPORAL_WORKER="false"
+      SPLIT_WORKER="true"
+      ;;
+    *)
+      fail "FI_EMBEDDED_TEMPORAL_WORKER must be a boolean (true/false/1/0/yes/no/on/off), got '${FI_EMBEDDED_TEMPORAL_WORKER}'"
+      ;;
+  esac
+}
+
+# Build a split-worker supervisord config from the stock template when opted in.
+# Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
+# every other section intact) and [program:worker] is appended with autostart=true
+# so default Standalone installs never carry a STOPPED worker program.
+write_split_worker_supervisor_conf() {
+  local src="$1" dst="$2" workers="$3"
+  case "$workers" in
+    ''|*[!0-9]*|0) fail "GRANIAN_WORKERS must be a positive integer" ;;
+  esac
+  install -d -m 0755 "$(dirname "$dst")"
+  awk -v workers="$workers" '
+    /^\[/ { in_api = ($0 == "[program:api]") }
+    in_api && /^command=/ {
+      if (sub(/--workers 1 /, "--workers " workers " ")) {
+        replaced_workers = 1
+      } else if (sub(/--workers 1$/, "--workers " workers)) {
+        replaced_workers = 1
+      }
+    }
+    in_api && /^environment=FI_EMBEDDED_TEMPORAL_WORKER="true"$/ {
+      $0 = "environment=FI_EMBEDDED_TEMPORAL_WORKER=\"false\""
+      replaced_env = 1
+    }
+    { print }
+    END {
+      if (!replaced_workers || !replaced_env) {
+        print "[start] failed to rewrite [program:api] for split-worker mode" > "/dev/stderr"
+        exit 1
+      }
+    }
+  ' "$src" > "$dst"
+  cat >> "$dst" <<'EOF'
+
+[program:worker]
+command=/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker
+directory=/app/backend
+priority=35
+autostart=true
+autorestart=true
+stopwaitsecs=50
+stopasgroup=true
+killasgroup=true
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+redirect_stderr=true
+EOF
+  chmod 0644 "$dst"
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
+# Identify the Standalone container even when the Temporal worker runs in its
+# own [program:worker] process (FI_EMBEDDED_TEMPORAL_WORKER=false) or for
+# one-off `docker compose run --rm app ...` commands.
+export FI_STANDALONE_INSTALL="true"
+
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
 
 # Eval code runs as the unprivileged `sandbox` user; keep stored state private.
 mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
@@ -41,7 +130,7 @@ install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
-export GRANIAN_THREADS="${GRANIAN_THREADS:-2}"
+resolve_standalone_worker_mode
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
@@ -188,8 +277,19 @@ esac
 # The SPA reads its runtime settings (VITE_*) from config.js, written by the
 # frontend image's own generator. Unset, the SPA would call port 8000 whatever
 # BACKEND_PORT says; the default is given to the generator only, so the setup
-# checks still see what .env says.
+# checks still see what .env says. FRONTEND_CONFIG_ONLY skips the frontend
+# image's listener checks: nginx.conf here sets the listener.
 VITE_HOST_API="${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}" \
-  CONFIG_PATH=/srv/frontend/config.js /opt/futureagi/bin/frontend-config true
+  CONFIG_PATH=/srv/frontend/config.js FRONTEND_CONFIG_ONLY=true \
+  /opt/futureagi/bin/frontend-config true
 
-exec supervisord -c /etc/futureagi/supervisord.conf
+supervisor_conf=/etc/futureagi/supervisord.conf
+if [ "$SPLIT_WORKER" = "true" ]; then
+  supervisor_conf=/run/futureagi/supervisord.conf
+  write_split_worker_supervisor_conf \
+    /etc/futureagi/supervisord.conf \
+    "$supervisor_conf" \
+    "$GRANIAN_WORKERS"
+fi
+
+exec supervisord -c "$supervisor_conf"

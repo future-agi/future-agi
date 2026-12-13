@@ -5,7 +5,6 @@ import userEvent from "@testing-library/user-event";
 import { nudgeFromApi } from "src/api/simulate-environments/versions";
 import { Turn } from "../ConsoleTurn";
 import BuilderConsole from "../BuilderConsole";
-import { CONSOLE_COPY } from "../../build.constants";
 import NudgeCard from "../NudgeCard";
 
 const FACTS = {
@@ -292,6 +291,22 @@ describe("NudgeCard", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says a card closed because a value changed", () => {
+    render(
+      <NudgeCard
+        turn={turnFor({
+          state: "replaced",
+          error: { code: "values_changed" },
+          replaced_by: { id: "n2", trigger_label: "v9" },
+        })}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Closed because a value was changed after this version was made.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("offers a version that isn't this environment's default", () => {
     render(
       <NudgeCard
@@ -344,7 +359,7 @@ describe("Turn with a system turn", () => {
 });
 
 describe("BuilderConsole with a nudge turn", () => {
-  it("renders the card as the last turn and keeps the working indicator", () => {
+  it("renders the card as the last turn", () => {
     Element.prototype.scrollIntoView = vi.fn();
     render(
       <BuilderConsole
@@ -354,7 +369,6 @@ describe("BuilderConsole with a nudge turn", () => {
       />,
     );
     expect(card()).toBeInTheDocument();
-    expect(screen.getByText(CONSOLE_COPY.workingDot)).toBeInTheDocument();
   });
 
   it("follows the transcript as it grows, not when a card changes", () => {

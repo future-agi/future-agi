@@ -23,6 +23,7 @@ class MalformedModelOutput(RuntimeError):
     A model failure (not the caller's fault), so the view maps it to a 5xx.
     """
 
+
 SYSTEM_PROMPT = """You are an expert AI evaluation engineer. Given a user's brief description of what they want to evaluate, generate a comprehensive evaluation instruction prompt.
 
 Rules:
@@ -169,6 +170,8 @@ def generate_eval_prompt(*, description: str, output_format: str = "prompt") -> 
 
     # strip_code_fence tolerates None and unwraps any ```...``` the model adds.
     text = strip_code_fence(content)
+    if not text:
+        raise MalformedModelOutput("Model returned no prompt content")
 
     # Parse + validate backend-side so the response is a typed object per
     # format, not an unvalidated string the client has to re-parse.

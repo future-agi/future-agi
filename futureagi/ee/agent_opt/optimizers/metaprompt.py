@@ -9,8 +9,10 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult
+from ..types import IterationHistory, OptimizationResult, average_score
+from .stepper import _score_text
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
+from tfc.utils.evaluation_denials import EvaluationDenied
 from .stepper import MetaPromptStepper
 import logging
 
@@ -84,7 +86,10 @@ class MetaPromptOptimizer(BaseOptimizer):
                 used to analyze performance and generate new prompts.
         """
         self.teacher = teacher_generator
-        self.api_key = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # generator maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
 
     def optimize(
         self,
@@ -107,6 +112,8 @@ class MetaPromptOptimizer(BaseOptimizer):
 
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
 
@@ -123,6 +130,7 @@ class MetaPromptOptimizer(BaseOptimizer):
             "num_rounds": num_rounds or 0,
             "meta_prompt_template": META_PROMPT_TEMPLATE,
             "api_key": self.api_key,
+            "api_key_provider": self.api_key_provider,
         }
 
         if resume_state:
@@ -142,6 +150,7 @@ class MetaPromptOptimizer(BaseOptimizer):
                 dataset_size=len(dataset),
                 meta_prompt_template=META_PROMPT_TEMPLATE,
                 api_key=self.api_key,
+                api_key_provider=self.api_key_provider,
             )
 
         while True:
@@ -250,9 +259,9 @@ class MetaPromptOptimizer(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = (
-                sum(res.score for res in results) / len(results) if results else 0.0
-            )
+            # A row whose every eval was refused unsent is not measured: it
+            # is kept in the results but left out of the average.
+            avg_score = average_score(results)
             return IterationHistory(
                 prompt=stored_prompt,
                 average_score=avg_score,
@@ -261,6 +270,10 @@ class MetaPromptOptimizer(BaseOptimizer):
                     for idx, res in enumerate(results)
                 },
             )
+        except EvaluationDenied:
+            # A policy refusal is not a failed score: skipping the round would
+            # re-run simulations and non-denied judges for every later round.
+            raise
         except Exception as e:
             logger.error(f"Failed to score prompt: {e}")
             return None
@@ -284,7 +297,7 @@ class MetaPromptOptimizer(BaseOptimizer):
             formatted_lines.append(
                 f"  Input: {json.dumps(example_input, ensure_ascii=False)}"
             )
-            formatted_lines.append(f"  Score: {result.score:.2f}")
+            formatted_lines.append(f"  Score: {_score_text(result)}")
             formatted_lines.append(f"  Reason: {result.reason}")
             formatted_lines.append("---")
         return "\n".join(formatted_lines)

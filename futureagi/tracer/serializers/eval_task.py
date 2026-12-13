@@ -1,6 +1,7 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 from tfc.utils.serializer_fields import JsonValueField
@@ -13,12 +14,23 @@ from tracer.models.eval_task import (
     RunType,
 )
 from tracer.models.project import Project
+from tracer.serializers.eval_sampling import SamplingPolicySerializer
 from tracer.serializers.filters import (
     SortParamListQueryParamField,
     StrictInputSerializer,
     eval_task_filters_field,
     filter_list_query_param_field,
 )
+from tracer.services.eval_tasks.configuration import update_task_configuration
+from tracer.services.eval_tasks.sampling.policy import (
+    ATTRIBUTE_SEMANTICS,
+    OVERFLOW_V1,
+    InvalidSamplingPolicy,
+    policy_task_filters,
+    validate_live_filter_sources,
+    validate_policy,
+)
+from tracer.services.eval_tasks.sampling.semantics import resolve_policy_update
 from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
@@ -31,6 +43,21 @@ EVAL_TASK_LIST_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_LIST_DEFAULT_PAGE_SIZE
 EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE = (
     settings.EVAL_TASK_LIST_WITH_PROJECT_DEFAULT_PAGE_SIZE
 )
+EVAL_TASK_USAGE_MAX_RANGE = timedelta(days=366)
+# A DST rollback can add two elapsed hours between the picker's local midnights.
+EVAL_TASK_USAGE_DST_ALLOWANCE = timedelta(hours=2)
+
+
+def _in_sent_offset(raw, value):
+    """Return ``value`` in the UTC offset its client wrote, if it wrote one.
+
+    ``DateTimeField`` converts aware input to the server timezone, so the
+    offset is read back from the raw input.
+    """
+    sent = parse_datetime(raw) if isinstance(raw, str) else raw
+    if not isinstance(sent, datetime) or sent.utcoffset() is None:
+        return value
+    return value.astimezone(sent.tzinfo)
 
 
 class PageSizeQuerySerializer(serializers.Serializer):
@@ -99,7 +126,7 @@ class EvalTaskUsageQuerySerializer(StrictInputSerializer):
         if (
             start_date is not None
             and end_date is not None
-            and end_date - start_date > timedelta(days=366)
+            and not self._within_max_range(start_date, end_date)
         ):
             raise serializers.ValidationError(
                 "Evaluation usage date range cannot exceed 366 days."
@@ -112,6 +139,27 @@ class EvalTaskUsageQuerySerializer(StrictInputSerializer):
                 )
             attrs["page_size"] = legacy_limit
         return attrs
+
+    def _within_max_range(self, start_date, end_date):
+        """Whether ``[start_date, end_date)`` covers at most 366 calendar dates.
+
+        Each bound's date is read in the UTC offset it was sent with, so a pick
+        of 366 local dates passes whatever the offsets of its endpoints. Bounds
+        sent in one offset (the web app sends both in UTC) cannot show a clock
+        change between the picker's local midnights, so those also pass when
+        the elapsed time fits 366 days plus the clock-change allowance.
+        """
+        local_start = _in_sent_offset(self.initial_data.get("start_date"), start_date)
+        local_end = _in_sent_offset(self.initial_data.get("end_date"), end_date)
+        last_date = (local_end - timedelta(microseconds=1)).date()
+        calendar_dates = (last_date - local_start.date()).days + 1
+        if calendar_dates <= EVAL_TASK_USAGE_MAX_RANGE.days:
+            return True
+        return (
+            local_start.utcoffset() == local_end.utcoffset()
+            and end_date - start_date
+            <= EVAL_TASK_USAGE_MAX_RANGE + EVAL_TASK_USAGE_DST_ALLOWANCE
+        )
 
 
 class EvalTaskUsageStatsSerializer(serializers.Serializer):
@@ -247,6 +295,58 @@ class EvalTaskUsageResponseSerializer(serializers.Serializer):
     result = EvalTaskUsageResultSerializer()
 
 
+class EvalTaskDetailsQuerySerializer(serializers.Serializer):
+    # Not strict: clients (and browsers) add cache-busting query parameters
+    # to this GET; unknown keys are ignored, eval_id must still be a UUID.
+    eval_id = serializers.UUIDField(required=True)
+
+
+class EvalTaskDetailsEvalSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    template_id = serializers.UUIDField(allow_null=True)
+    templateId = serializers.UUIDField(allow_null=True)
+    mapping = serializers.DictField(child=JsonValueField())
+    model = serializers.CharField(allow_null=True, allow_blank=True)
+    config = serializers.DictField(child=JsonValueField())
+    error_localizer = serializers.BooleanField()
+    evalType = serializers.CharField(allow_null=True, allow_blank=True)
+    templateType = serializers.CharField(allow_null=True, allow_blank=True)
+    outputType = serializers.CharField(allow_null=True, allow_blank=True)
+
+
+class EvalTaskDetailsSamplingPolicySerializer(SamplingPolicySerializer):
+    class Meta:
+        # A separate response definition keeps request policy schemas strict.
+        swagger_schema_fields = {"x-nullable": True}
+
+
+class EvalTaskDetailsResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, allow_blank=True)
+    project_id = serializers.UUIDField()
+    project_name = serializers.CharField(allow_null=True, allow_blank=True)
+    status = serializers.ChoiceField(
+        choices=[*EvalTaskStatus.choices, ("", "")], allow_null=True, allow_blank=True
+    )
+    filters_applied = eval_task_filters_field(allow_null=True)
+    created_at = serializers.DateTimeField()
+    evals_applied = EvalTaskDetailsEvalSerializer(many=True)
+    spans_limit = serializers.IntegerField(allow_null=True)
+    sampling_rate = serializers.FloatField(allow_null=True)
+    sampling_policy = EvalTaskDetailsSamplingPolicySerializer(allow_null=True)
+    last_run = serializers.DateTimeField(allow_null=True)
+    run_type = serializers.ChoiceField(
+        choices=[*RunType.choices, ("", "")], allow_null=True, allow_blank=True
+    )
+    row_type = serializers.ChoiceField(choices=RowType.choices)
+
+
+class EvalTaskDetailsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = EvalTaskDetailsResultSerializer()
+
+
 class PaginationQuerySerializer(PageSizeQuerySerializer):
     """Shared query-params validator for eval-log endpoints."""
 
@@ -322,11 +422,14 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.all(), many=False
     )
+    # Primary: a task is usually created right after its eval configs, and
+    # a replica that has not applied them yet would reject their ids.
     evals = serializers.PrimaryKeyRelatedField(
-        queryset=CustomEvalConfig.objects.all(), many=True
+        queryset=CustomEvalConfig.objects.using("default"), many=True
     )
     name = serializers.CharField(min_length=1, max_length=255)
     sampling_rate = serializers.FloatField(min_value=1.0, max_value=100.0)
+    sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
     spans_limit = serializers.IntegerField(
         min_value=1, max_value=1000000, required=False, allow_null=True
     )
@@ -360,6 +463,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "name",
             "filters",
             "sampling_rate",
+            "sampling_policy",
             "last_run",
             "spans_limit",
             "run_type",
@@ -374,6 +478,19 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "failed_spans",
             "progress",
         ]
+        read_only_fields = ["start_time", "end_time"]
+
+    def create(self, validated_data):
+        # Lifecycle timestamps are server-owned. A new continuous task's
+        # coverage floor is its creation time; a client start_time would
+        # backfill history from before the task existed, or skip arrivals
+        # until a future time.
+        validated_data.pop("start_time", None)
+        validated_data.pop("end_time", None)
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        return update_task_configuration(instance, validated_data)
 
     def get_progress(self, obj):
         if obj.run_type != RunType.HISTORICAL:
@@ -394,9 +511,94 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        try:
+            if self.context.get("sampling_edit_preflight"):
+                # The contract decorator validates without the stored instance.
+                # Check the union of valid wire policies here; the scoped
+                # instance serializer below is authoritative before any save.
+                policy = attrs.get("sampling_policy")
+                if policy is not None:
+                    row_type = attrs.get("row_type", RowType.SPANS)
+                    contact = getattr(
+                        attrs.get("project"), "sampling_contact_attribute", ""
+                    )
+                    try:
+                        attrs["sampling_policy"] = validate_policy(
+                            policy,
+                            row_type=row_type,
+                            contact_attribute=contact,
+                        )
+                    except InvalidSamplingPolicy:
+                        if ATTRIBUTE_SEMANTICS in policy or not policy.get(
+                            "cell_quotas"
+                        ):
+                            raise
+                        # A quota copied from a marked task may contain [1,null].
+                        attrs["sampling_policy"] = validate_policy(
+                            {**policy, ATTRIBUTE_SEMANTICS: OVERFLOW_V1},
+                            row_type=row_type,
+                            contact_attribute=contact,
+                        )
+            else:
+                resolve_policy_update(self.instance, attrs)
+        except InvalidSamplingPolicy as exc:
+            raise serializers.ValidationError({"sampling_policy": str(exc)}) from exc
         run_type = attrs.get("run_type")
         spans_limit = attrs.get("spans_limit")
-        if run_type == RunType.HISTORICAL and not spans_limit:
+        has_policy = attrs.get(
+            "sampling_policy", getattr(self.instance, "sampling_policy", None)
+        )
+        if (
+            "sampling_policy" in attrs
+            and not has_policy
+            and getattr(self.instance, "run_type", None) == RunType.HISTORICAL
+            and not attrs.get(
+                "spans_limit", getattr(self.instance, "spans_limit", None)
+            )
+        ):
+            raise serializers.ValidationError(
+                {"spans_limit": "Set a row limit before disabling the sampling policy."}
+            )
+        if has_policy:
+            # The policy window is the only event-time range of a policy task:
+            # drop the task form's hidden date window instead of intersecting.
+            stored_filters = getattr(self.instance, "filters", None) or {}
+            current_filters = attrs.get("filters", stored_filters)
+            try:
+                clean_filters = policy_task_filters(current_filters)
+            except InvalidSamplingPolicy as exc:
+                raise serializers.ValidationError({"filters": str(exc)}) from exc
+            if "filters" in attrs or clean_filters != stored_filters:
+                attrs["filters"] = clean_filters
+        if (
+            has_policy
+            and has_policy.get("mode", "closed") == "live"
+            and attrs.get("run_type", getattr(self.instance, "run_type", None))
+            != RunType.CONTINUOUS
+        ):
+            raise serializers.ValidationError(
+                {
+                    "sampling_policy": "Live percentage policies require a continuous task."
+                }
+            )
+        try:
+            validate_live_filter_sources(
+                has_policy, attrs.get("filters", getattr(self.instance, "filters", {}))
+            )
+        except InvalidSamplingPolicy as exc:
+            raise serializers.ValidationError({"sampling_policy": str(exc)}) from exc
+        if has_policy:
+            project = attrs.get("project") or getattr(self.instance, "project", None)
+            evals = attrs.get("evals")
+            if evals is None and self.instance is not None:
+                evals = self.instance.evals.all()
+            if project is not None and any(
+                config.project_id != project.id for config in (evals or [])
+            ):
+                raise serializers.ValidationError(
+                    {"evals": "Evaluators must belong to the sampling task project."}
+                )
+        if run_type == RunType.HISTORICAL and not spans_limit and not has_policy:
             raise serializers.ValidationError(
                 {"spans_limit": "spans_limit is required for historical runs."}
             )
@@ -416,6 +618,7 @@ class EvalTaskLoggerSerializer(serializers.ModelSerializer):
 
 
 class EditEvalTaskSerializer(serializers.Serializer):
+    sampling_policy = SamplingPolicySerializer(required=False, allow_null=True)
     name = serializers.CharField(
         required=False, allow_blank=False, min_length=1, max_length=255
     )
@@ -448,7 +651,9 @@ class EditEvalTaskSerializer(serializers.Serializer):
             raise serializers.ValidationError("At least one eval config is required.")
         try:
             eval_objects = list(
-                CustomEvalConfig.objects.filter(id__in=value, deleted=False)
+                CustomEvalConfig.objects.using("default").filter(
+                    id__in=value, deleted=False
+                )
             )
 
             if len(eval_objects) != len(value):

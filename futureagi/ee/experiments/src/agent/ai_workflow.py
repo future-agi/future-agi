@@ -1,7 +1,8 @@
 import json
-import os
 
 from openai import OpenAI
+
+from agentic_eval.core.llm.provider_keys import required_provider_key
 
 from ...core.utils.functions import format_conversation
 
@@ -14,7 +15,7 @@ class AgentTask:
         self.metric = metric
         self.client = OpenAI(
             base_url="https://openrouter.ai/api/v1",
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            api_key=required_provider_key("openrouter", None, "OPENROUTER_API_KEY"),
         )
         self.parsed_metric = self.parse_metric(metric)
 
@@ -60,8 +61,8 @@ class AgentTask:
     def check_condition(self, conversation):
         prompt = f"""
         Analyze the following conversation based on this metric:
-        Property: {self.parsed_metric['property']}
-        Filter: {self.parsed_metric['filter']}
+        Property: {self.parsed_metric["property"]}
+        Filter: {self.parsed_metric["filter"]}
         Conversation:
         {format_conversation(conversation)}
 

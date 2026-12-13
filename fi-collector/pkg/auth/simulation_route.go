@@ -17,6 +17,12 @@ const (
 	keyTypeIngest = "ingest"
 	// KeyTypeIngest is the type of a sandbox key.
 	KeyTypeIngest = keyTypeIngest
+	// keyTypeCodingAgent is a coding agent's key: it makes only its fix loop's
+	// API calls and never sends traces.
+	keyTypeCodingAgent = "coding_agent"
+	// keyTypeRLTrainer is an RL trainer's key: it calls only the RL front door
+	// and never sends traces.
+	keyTypeRLTrainer = "rl_trainer"
 
 	// resourceMarkKey is written on every routed resource so that downstream
 	// conversion treats the spans as simulated; its value is resourceMarkValue.
@@ -218,16 +224,24 @@ func (a *Authenticator) RouteSimulation(
 		}
 		name, projectID = project.Name, project.ID
 		resolved := map[string]string{name: projectID}
+		// Reserved names cannot be looked up by name later. Publish the type
+		// from the agent's own row before publishing its name.
+		result.SetProjectTypesInWorkspace(result.WorkspaceID, map[string]string{projectID: project.TraceType})
 		result.SetProjectsInWorkspace(result.WorkspaceID, resolved)
 		// A false answer means the cache entry expired or was replaced
 		// meanwhile; the stamp then refuses the request as retryable, and the
 		// retry authenticates again.
 		a.cache.addProjectsScoped(cacheKey, result, resolved)
 	}
+	// The hidden project, newly mapped or already known, is marked in use, so
+	// the PII settings refresh keeps reading its setting.
+	a.pii.touch(projectID, true, a.now())
 
+	projectType := result.ProjectTypeInWorkspace(result.WorkspaceID, projectID)
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()
 		attrs.PutStr("project_name", name)
+		attrs.PutStr(resourceProjectTypeKey, projectType)
 		if _, marked := attrs.Get(resourceMarkKey); !marked {
 			attrs.PutStr(resourceMarkKey, resourceMarkValue)
 		}

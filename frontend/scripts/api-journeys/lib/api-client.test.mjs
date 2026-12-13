@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadTokensForApiJourney } from "./api-client.mjs";
+import { createApiClient, loadTokensForApiJourney } from "./api-client.mjs";
 
 const API_BASE = "http://localhost:8003";
 
@@ -115,6 +115,77 @@ describe("loadTokensForApiJourney", () => {
     await fs.writeFile(tokenFile, `${JSON.stringify(payload)}\n`);
     return tokenFile;
   }
+});
+
+describe("createApiClient request headers", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // Every value sent for a header name, in any letter case: fetch joins
+  // repeated names into one comma-separated value.
+  function sentValues(init, name) {
+    return Object.entries(init.headers)
+      .filter(([key]) => key.toLowerCase() === name.toLowerCase())
+      .map(([, value]) => value);
+  }
+
+  function contextClient() {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ status: true, result: { ok: true } }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createApiClient({
+      apiBase: API_BASE,
+      accessToken: "synthetic-access",
+      organizationId: "org-context",
+      workspaceId: "ws-context",
+    });
+    return { client, fetchMock };
+  }
+
+  it("lets a request's own workspace header win over the context workspace", async () => {
+    const { client, fetchMock } = contextClient();
+
+    await client.get("/usage/workspace-eval-summary/", {
+      query: { workspace_id: "ws-request" },
+      headers: { "X-Workspace-Id": "ws-request" },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(new URL(url).searchParams.get("workspace_id")).toBe("ws-request");
+    expect(sentValues(init, "X-Workspace-Id")).toEqual(["ws-request"]);
+    // Only the workspace is the request's own; the rest is the context's.
+    expect(sentValues(init, "X-Organization-Id")).toEqual(["org-context"]);
+    expect(sentValues(init, "Authorization")).toEqual([
+      "Bearer synthetic-access",
+    ]);
+  });
+
+  it("lets the workspace header of a request with a body win too", async () => {
+    const { client, fetchMock } = contextClient();
+
+    await client.post(
+      "/example/",
+      { name: "example" },
+      { headers: { "X-Workspace-Id": "ws-request" } },
+    );
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(sentValues(init, "X-Workspace-Id")).toEqual(["ws-request"]);
+    expect(sentValues(init, "Content-Type")).toEqual(["application/json"]);
+  });
+
+  it("sends the context workspace when a request names none of its own", async () => {
+    const { client, fetchMock } = contextClient();
+
+    await client.get("/usage/workspace-usage-summary/");
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(sentValues(init, "X-Workspace-Id")).toEqual(["ws-context"]);
+    expect(sentValues(init, "X-Organization-Id")).toEqual(["org-context"]);
+  });
 });
 
 function jsonResponse(body, status = 200) {

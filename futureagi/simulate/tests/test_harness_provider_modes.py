@@ -5,6 +5,7 @@ import pytest
 from simulate.serializers.harness_job import (
     HarnessAgentSerializer,
     HarnessJobCreateSerializer,
+    HarnessPreflightSerializer,
 )
 from simulate.services.harness_provider import _validate_phone_connectivity
 from simulate.services.hosted_harness import _target_agent_prompt
@@ -130,6 +131,29 @@ def test_phone_connect_only_rejects_invalid_number_or_missing_prompt():
         }
     )
     assert not serializer.is_valid()
+
+
+@pytest.mark.parametrize(
+    "overrides,code",
+    [
+        ({"phone_number": "+01234567"}, "phone_number_invalid"),
+        ({"SiP_trunk": ""}, "phone_dialer_config_invalid"),
+        ({"LIVEKIT_url": ""}, "phone_dialer_config_invalid"),
+        ({"target_system_prompt": " "}, "agent_prompt_missing"),
+        ({"target_system_prompt": "p" * 65_537}, "agent_prompt_too_long"),
+    ],
+)
+def test_phone_version_contract_refuses_invalid_settings(overrides, code):
+    from simulate.services.connected_agent_config import (
+        ConnectionFieldError,
+        validate_connection,
+    )
+
+    config = {"phone_number": "+14155551234", "target_system_prompt": "p" * 65_536}
+    validate_connection("phone", config)
+    with pytest.raises(ConnectionFieldError) as error:
+        validate_connection("phone", {**config, **overrides})
+    assert error.value.code == code
 
 
 def test_phone_connect_only_rejects_customer_caller_id_override():
@@ -374,6 +398,78 @@ def test_livekit_without_a_mode_still_needs_source_code():
     assert "hosted agent ID or phone number" in str(serializer.errors)
 
 
+def _livekit_phone_job(config=None, mode="connect_only", refs=None):
+    return HarnessJobCreateSerializer(
+        data={
+            "schema_version": "futureagi.harness-job.v1",
+            "agent": {
+                "connector": "livekit",
+                "mode": mode,
+                "config": {
+                    "phone_number": "+14155551234",
+                    "target_system_prompt": "You handle returns.",
+                    **(config or {}),
+                },
+                "secret_refs": refs or {},
+            },
+            "scenario_count": 1,
+            "artifacts": {"level": "full"},
+        }
+    )
+
+
+def test_livekit_agent_with_a_phone_number_runs_as_a_phone_target():
+    serializer = _livekit_phone_job(config={"target_speaks_first": True})
+
+    assert serializer.is_valid(), serializer.errors
+    agent = serializer.validated_data["agent"]
+    assert agent["connector"] == "phone"
+    assert agent["mode"] == "connect_only"
+    assert agent["config"] == {
+        "phone_number": "+14155551234",
+        "target_system_prompt": "You handle returns.",
+        "target_speaks_first": True,
+    }
+    assert agent["secret_refs"] == {}
+    assert serializer.validated_data["source"]["kind"] == "provider"
+
+
+@pytest.mark.parametrize(
+    "config,mode,refs,message",
+    [
+        (
+            {"agent_name": "returns-agent"},
+            "connect_only",
+            None,
+            "needs only phone_number and target_system_prompt",
+        ),
+        (
+            {},
+            "connect_only",
+            LIVEKIT_TARGET_REFS,
+            "needs only phone_number and target_system_prompt",
+        ),
+        (
+            {"livekit_url": "wss://demo.livekit.cloud"},
+            "connect_only",
+            None,
+            "platform-owned",
+        ),
+        ({"phone_number": "5551234"}, "connect_only", None, "E.164"),
+        ({"target_system_prompt": ""}, "connect_only", None, "is required"),
+        ({}, "provider_import", None, "LiveKit targets support connect_only only"),
+        ({}, None, None, "LiveKit targets support connect_only only"),
+    ],
+)
+def test_livekit_agent_with_a_phone_number_rejects_webrtc_inputs(
+    config, mode, refs, message
+):
+    serializer = _livekit_phone_job(config=config, mode=mode, refs=refs)
+
+    assert not serializer.is_valid()
+    assert message in str(serializer.errors)
+
+
 def _authored_job(connector, config):
     return SimpleNamespace(
         payload={"agent": {"connector": connector, "config": config}},
@@ -396,3 +492,314 @@ def test_livekit_built_from_source_keeps_the_authored_prompt():
     job = _authored_job("livekit", {})
 
     assert _target_agent_prompt(job, {}) == "Excerpt."
+
+
+ROUTING_CREDENTIALS = {
+    "LIVEKIT_URL": "wss://demo.livekit.cloud",
+    "LIVEKIT_API_KEY": "APIdemo",
+    "LIVEKIT_API_SECRET": "s" * 32,
+    "LIVEKIT_AGENT_NAME": "returns-agent",
+}
+
+
+def _livekit_phone_request(serializer_class):
+    return serializer_class(
+        data={
+            "schema_version": "futureagi.harness-job.v1",
+            "agent": {
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {
+                    "phone_number": "+14155551234",
+                    "target_system_prompt": "You handle returns.",
+                },
+            },
+            "credential_values": ROUTING_CREDENTIALS,
+            "scenario_count": 1,
+            "artifacts": {"level": "full"},
+        }
+    )
+
+
+def test_preflight_takes_livekit_routing_values_for_a_phone_target_without_keeping_them():
+    serializer = _livekit_phone_request(HarnessPreflightSerializer)
+
+    assert serializer.is_valid(), serializer.errors
+    agent = serializer.validated_data["agent"]
+    assert agent["connector"] == "phone"
+    assert agent["secret_refs"] == {}
+    assert serializer.validated_data["credential_values"] == ROUTING_CREDENTIALS
+
+
+def test_build_refuses_livekit_routing_values_for_a_phone_target():
+    serializer = _livekit_phone_request(HarnessJobCreateSerializer)
+
+    assert not serializer.is_valid()
+    assert list(serializer.errors["agent"]) == ["secret_refs"]
+    assert "needs only phone_number and target_system_prompt" in str(
+        serializer.errors["agent"]["secret_refs"]
+    )
+
+
+@pytest.mark.parametrize("connector", ["phone", "vapi", "retell"])
+@pytest.mark.parametrize(
+    "phone_number",
+    ["+447911123456", "+19005551234", "+18765551234"],
+    ids=["unsupported_country", "blocked_premium_1900", "blocked_nanp_1876"],
+)
+def test_validate_phone_connectivity_refuses_disallowed_destinations(
+    settings, monkeypatch, connector, phone_number
+):
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.phone_telephony import PHONE_DESTINATION_NOT_ALLOWED
+
+    monkeypatch.setenv("LIVEKIT_URL", "wss://livekit.example.com")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "test-key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "test-secret")
+    monkeypatch.setenv("LIVEKIT_OUTBOUND_TRUNK_ID", "ST_existing-outbound")
+    monkeypatch.setenv("PSTN_CALLER_NUMBER", "+14155550123")
+    settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+    settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1900", "+1876"]
+
+    with pytest.raises(HostedHarnessError) as excinfo:
+        _validate_phone_connectivity(
+            {
+                "agent": {
+                    "connector": connector,
+                    "mode": "connect_only",
+                    "config": {"phone_number": phone_number},
+                },
+                "scenario_count": 1,
+            }
+        )
+    assert excinfo.value.code == PHONE_DESTINATION_NOT_ALLOWED
+    assert excinfo.value.status_code == 422
+    assert excinfo.value.retryable is False
+
+
+@pytest.mark.parametrize("connector", ["phone", "vapi", "retell"])
+def test_validate_phone_connectivity_allows_in_policy_number_and_enforces_call_cap(
+    settings, monkeypatch, connector
+):
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.phone_telephony import PHONE_CALL_CAP_EXCEEDED
+
+    monkeypatch.setenv("LIVEKIT_URL", "wss://livekit.example.com")
+    monkeypatch.setenv("LIVEKIT_API_KEY", "test-key")
+    monkeypatch.setenv("LIVEKIT_API_SECRET", "test-secret")
+    monkeypatch.setenv("LIVEKIT_OUTBOUND_TRUNK_ID", "ST_existing-outbound")
+    monkeypatch.setenv("PSTN_CALLER_NUMBER", "+14155550123")
+    settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+    settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1900", "+1876"]
+    settings.PLATFORM_DIAL_MAX_CALLS_PER_RUN = 10
+
+    _validate_phone_connectivity(
+        {
+            "agent": {
+                "connector": connector,
+                "mode": "connect_only",
+                "config": {"phone_number": "+14155551234"},
+            },
+            "scenario_count": 5,
+            "metadata": {"trials": 2},
+        }
+    )
+
+    with pytest.raises(HostedHarnessError) as excinfo:
+        _validate_phone_connectivity(
+            {
+                "agent": {
+                    "connector": connector,
+                    "mode": "connect_only",
+                    "config": {"phone_number": "+14155551234"},
+                },
+                "scenario_count": 5,
+                "metadata": {"trials": 3},
+            }
+        )
+    assert excinfo.value.code == PHONE_CALL_CAP_EXCEEDED
+    assert excinfo.value.status_code == 422
+
+
+@pytest.mark.django_db
+class TestCreateAndPreflightDialPolicyRealConnectivity:
+    """Exercise creation and preflight with the REAL _validate_phone_connectivity()."""
+
+    @pytest.fixture
+    def real_phone_gates(self, settings, monkeypatch):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+
+        monkeypatch.setenv("LIVEKIT_URL", "wss://livekit.example.com")
+        monkeypatch.setenv("LIVEKIT_API_KEY", "test-key")
+        monkeypatch.setenv("LIVEKIT_API_SECRET", "test-secret")
+        monkeypatch.setenv("LIVEKIT_OUTBOUND_TRUNK_ID", "ST_existing-outbound")
+        monkeypatch.setenv("PSTN_CALLER_NUMBER", "+14155550123")
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1900", "+1876"]
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(
+                    "simulate.services.harness_provider._validate_known_hosted_egress"
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "simulate.services.harness_agent_changes.validate_github_source",
+                    return_value=None,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "simulate.services.hosted_harness_gateway.platform_dialer_status",
+                    return_value={"available": True, "missing": []},
+                )
+            )
+            stack.enter_context(
+                patch("simulate.services.harness_usage.require_harness_run_usage")
+            )
+            stack.enter_context(
+                patch(
+                    "simulate.services.harness_usage.require_harness_source_call_usage"
+                )
+            )
+            stack.enter_context(
+                patch("simulate.temporal.client.start_hosted_harness_gateway_workflow")
+            )
+            stack.enter_context(
+                patch(
+                    "simulate.services.harness_provider._preflight_source_connectors",
+                    return_value=([], [], 3),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "simulate.services.harness_provider._preflight_credential_probe",
+                    return_value=[],
+                )
+            )
+            yield
+
+    @staticmethod
+    def _phone_body(phone_number, *, connector="phone", scenario_count=1):
+        if connector == "phone":
+            return {
+                "schema_version": "futureagi.harness-job.v1",
+                "agent": {
+                    "connector": "phone",
+                    "mode": "connect_only",
+                    "config": {
+                        "phone_number": phone_number,
+                        "target_system_prompt": "You help callers.",
+                    },
+                    "secret_refs": {},
+                },
+                "scenario_count": scenario_count,
+                "artifacts": {"level": "full"},
+            }
+        return {
+            "schema_version": "futureagi.harness-job.v1",
+            "agent": {
+                "connector": "vapi",
+                "mode": "connect_only",
+                "config": {
+                    "assistant_id": "asst-1",
+                    "phone_number": phone_number,
+                },
+            },
+            "credential_values": {"VAPI_API_KEY": "val-vapi-1"},
+            "scenario_count": scenario_count,
+            "artifacts": {"level": "full"},
+        }
+
+    @pytest.mark.parametrize(
+        "endpoint",
+        ["/simulate/api/harness-jobs/", "/simulate/api/harness-jobs/preflight/"],
+    )
+    @pytest.mark.parametrize("connector", ["phone", "vapi"])
+    @pytest.mark.parametrize(
+        "phone_number",
+        ["+447911123456", "+18765551234", "+19005551234"],
+        ids=["unsupported_country", "blocked_1876", "blocked_1900"],
+    )
+    def test_create_and_preflight_refuse_disallowed_number_with_distinct_code(
+        self,
+        auth_client,
+        workspace,
+        real_phone_gates,
+        endpoint,
+        connector,
+        phone_number,
+    ):
+        from simulate.services.phone_telephony import PHONE_DESTINATION_NOT_ALLOWED
+
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        if endpoint.endswith("/harness-jobs/"):
+            headers["HTTP_IDEMPOTENCY_KEY"] = f"dial-{connector}-{phone_number}"
+        response = auth_client.post(
+            endpoint,
+            self._phone_body(phone_number, connector=connector),
+            format="json",
+            **headers,
+        )
+        assert response.status_code == 422, response.content
+        body = response.json()
+        assert body["error"] == PHONE_DESTINATION_NOT_ALLOWED
+        assert body["retryable"] is False
+
+    @pytest.mark.parametrize(
+        "endpoint",
+        ["/simulate/api/harness-jobs/", "/simulate/api/harness-jobs/preflight/"],
+    )
+    def test_create_and_preflight_allow_in_policy_phone_and_non_dialing_jobs(
+        self, auth_client, workspace, real_phone_gates, endpoint
+    ):
+        headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        if endpoint.endswith("/harness-jobs/"):
+            headers["HTTP_IDEMPOTENCY_KEY"] = f"dial-ok-{endpoint}"
+        response = auth_client.post(
+            endpoint,
+            self._phone_body("+14155551234", connector="phone"),
+            format="json",
+            **headers,
+        )
+        assert response.status_code in (200, 201, 202), response.content
+
+        # Non-dialing retell_chat job is unaffected by restrictive dial policy.
+        chat_headers = {"HTTP_X_WORKSPACE_ID": str(workspace.id)}
+        if endpoint.endswith("/harness-jobs/"):
+            chat_headers["HTTP_IDEMPOTENCY_KEY"] = f"chat-ok-{endpoint}"
+        chat_response = auth_client.post(
+            endpoint,
+            {
+                "schema_version": "futureagi.harness-job.v1",
+                "agent": {
+                    "connector": "retell_chat",
+                    "mode": "connect_only",
+                    "config": {"agent_id": "agent-1"},
+                },
+                "credential_values": {"RETELL_API_KEY": "val-retell-1"},
+                "scenario_count": 1,
+                "artifacts": {"level": "full"},
+            },
+            format="json",
+            **chat_headers,
+        )
+        assert chat_response.status_code in (200, 201, 202), chat_response.content
+
+    def test_create_refuses_phone_job_exceeding_max_calls_per_run(
+        self, auth_client, workspace, real_phone_gates, settings
+    ):
+        from simulate.services.phone_telephony import PHONE_CALL_CAP_EXCEEDED
+
+        settings.PLATFORM_DIAL_MAX_CALLS_PER_RUN = 5
+        response = auth_client.post(
+            "/simulate/api/harness-jobs/",
+            self._phone_body("+14155551234", connector="phone", scenario_count=6),
+            format="json",
+            HTTP_X_WORKSPACE_ID=str(workspace.id),
+            HTTP_IDEMPOTENCY_KEY="dial-cap-exceeded",
+        )
+        assert response.status_code == 422, response.content
+        assert response.json()["error"] == PHONE_CALL_CAP_EXCEEDED

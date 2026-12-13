@@ -9,6 +9,7 @@ identity join or immutable admission is claimed by this module.
 from __future__ import annotations
 
 import json
+from fnmatch import fnmatchcase
 from importlib.resources import files
 from typing import Any
 
@@ -19,6 +20,17 @@ KIND_KEYS = (
     "llm.request.type",
     "openinference.span.kind",
 )
+# Profiles whose spans use presence-based native GenAI content (an explicit
+# empty or redacted value is kept, never replaced by other content).
+CONTENT_PRESENCE_PROFILES = frozenset(
+    p["id"] for p in CONTRACT["profiles"] if p.get("content_presence")
+)
+
+
+def uses_content_presence(attributes: dict[str, Any]) -> bool:
+    """True when the span's normalization profile opts in to content presence."""
+    profile = attributes.get("fi.normalization.profile")
+    return isinstance(profile, str) and profile in CONTENT_PRESENCE_PROFILES
 
 
 def requires_immutable_admission(attributes: dict[str, Any]) -> bool:
@@ -29,7 +41,7 @@ def requires_immutable_admission(attributes: dict[str, Any]) -> bool:
 
 
 def normalize_attributes(
-    attributes: dict[str, Any], scope: dict[str, Any] | None = None
+    attributes: dict[str, Any], scope: dict[str, Any] | None = None, *, name: str = ""
 ) -> dict[str, Any]:
     """Return normalized attributes without modifying the caller's source dict.
 
@@ -45,7 +57,7 @@ def normalize_attributes(
             p
             for p in CONTRACT["profiles"]
             if scope.get("name") == p["scope_name"]
-            and scope.get("version") in p["scope_versions"]
+            and (scope.get("version") or "") in p["scope_versions"]
         ),
         None,
     )
@@ -59,9 +71,37 @@ def normalize_attributes(
             if kind:
                 result["fi.span.kind"] = kind.upper()
                 result["fi.source.operation"] = operation
-        session = result.get(profile["session_fallback"])
+        # Only qualified, timing-only telemetry is collapsible. Never hide a
+        # model/tool operation, an explicit producer kind, or usage-bearing work.
         if (
-            not result.get("session.id")
+            not operation
+            and not any(result.get(key) for key in KIND_KEYS)
+            and not any(
+                key.startswith(tuple(CONTRACT["usage_prefixes"]))
+                or key in CONTRACT["usage_keys"]
+                for key in result
+            )
+            and (
+                name in profile.get("timing_names", [])
+                or name.startswith(tuple(profile.get("timing_prefixes", [])))
+                or any(
+                    fnmatchcase(name, p)
+                    for p in profile.get("timing_name_patterns", [])
+                )
+            )
+        ):
+            result["fi.span.kind"] = "INTERNAL"
+            result["fi.observation.category"] = "timing"
+        # By default a falsy session.id ("", 0, False) still takes the fallback.
+        # With session_presence, any explicit session.id blocks it; None counts
+        # as absent, matching OTLP ingestion, which drops empty values.
+        session = result.get(profile["session_fallback"])
+        if profile.get("session_presence"):
+            needs_session = result.get("session.id") is None
+        else:
+            needs_session = not result.get("session.id")
+        if (
+            needs_session
             and isinstance(session, str)
             and 0 < len(session.encode("utf-8")) <= 4096
         ):
@@ -86,7 +126,9 @@ def normalize_attributes(
 
 def normalize_span(span: dict[str, Any]) -> dict[str, Any]:
     attributes = span.setdefault("attributes", {})
-    normalized = normalize_attributes(attributes, span.get("scope"))
+    normalized = normalize_attributes(
+        attributes, span.get("scope"), name=span.get("name", "")
+    )
     attributes.clear()
     attributes.update(normalized)
     return attributes

@@ -66,6 +66,9 @@ class _VoiceTraceReplayBuilder(_TraceRootReplayV2, TraceListQueryBuilder):
             ("mapFilter((k, v) -> k != 'call_logs', attrs_string)", "attrs_string"),
             ("attrs_number", "attrs_number"),
             ("attrs_bool", "attrs_bool"),
+            # The span metadata, read as JSON text (``toJSONString``) for the
+            # simulation call link the voice-call detail also reads there.
+            ("metadata", "metadata"),
         ]
 
     def _root_replay_content_extra_select(self) -> list[str]:

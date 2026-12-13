@@ -1,23 +1,26 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, Typography } from "@mui/material";
 
-import Iconify from "src/components/iconify";
-
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 import SideDrawer from "../../components/SideDrawer";
 
+import CheckLine from "./CheckLine";
 import FixStatusChip from "./FixStatusChip";
 import {
+  candidateNumber,
   checksLine,
+  displayState,
   fixName,
   headline,
   pct,
   pts,
+  describeChecks,
+  oldVerdictLine,
+  rejectionChecks,
   winnerOf,
 } from "./fixRunView";
 
 const num = { fontVariantNumeric: "tabular-nums" };
-const sectionTitle = { typography: "s2", fontWeight: 600, mb: 1 };
+const sectionTitle = { typography: "s1", fontWeight: 500, mb: 1 };
 const table = {
   border: "1px solid",
   borderColor: "divider",
@@ -38,13 +41,41 @@ const gain = (r) => {
   return d ? `${d > 0 ? "↑" : "↓"} ${Math.abs(d)} pts` : "";
 };
 
+// One check and, for a tier that holds several (such as each ceiling), what each
+// one verified.
+function CheckRows({ check, sx }) {
+  return (
+    <>
+      <CheckLine check={check} nameWidth={120} sx={sx} />
+      {(check.parts || []).map((part) => (
+        <CheckLine
+          key={part.name}
+          check={part}
+          nameWidth={120}
+          sx={{ pl: 3, mt: 0.5 }}
+        />
+      ))}
+    </>
+  );
+}
+CheckRows.propTypes = {
+  check: PropTypes.object.isRequired,
+  sx: PropTypes.object,
+};
+
 // "How it was decided", laid out as the design's decision drawer: the evidence
 // for the kept trial, every finalist side by side, and the checks it passed.
+// When no trial was kept, each rejected trial shows the check that rejected it.
 export default function FixDecisionDrawer({ fix, open, onClose }) {
   const winner = winnerOf(fix);
   const finalists = (fix.candidates || [])
     .filter((c) => c.outcome === "winner" || c.outcome === "finalist")
     .sort((a, b) => a.attempt - b.attempt);
+  const rejected = winner
+    ? []
+    : (fix.candidates || [])
+        .filter((c) => c.outcome === "rejected" && c.verdict)
+        .sort((a, b) => a.attempt - b.attempt);
   const v = winner?.verdict;
   const evidence = v
     ? [
@@ -52,21 +83,26 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
           label: "Held-back scenarios",
           value: rate(v.held_back_pass_rate),
           change: gain(v.held_back_pass_rate),
+          delta: pts(v.held_back_pass_rate),
         },
         {
           label: "Target scenarios",
           value: rate(v.target_pass_rate),
           change: gain(v.target_pass_rate),
+          delta: pts(v.target_pass_rate),
         },
         v.held_back_pass_rate && {
           label: "Overfit gap",
           value: `${pct(v.target_pass_rate[1]) - pct(v.held_back_pass_rate[1])} pts`,
           change: "",
+          delta: 0,
         },
         {
+          // The server counts each scenario once, however many of its checks broke.
           label: "Must-pass scenarios broken",
-          value: String(v.must_pass_regressions.length),
+          value: String(winner.wording?.must_pass_broken ?? 0),
           change: "",
+          delta: 0,
         },
       ].filter(Boolean)
     : [];
@@ -78,15 +114,15 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
         </Typography>
         <Typography sx={{ typography: "s3", color: "text.subtitle", mb: 2 }}>
           {winner
-            ? `${fixName(fix)} · Trial ${winner.attempt} kept`
+            ? `${fixName(fix)} · Candidate ${candidateNumber(winner, fix.candidates)} kept`
             : fixName(fix)}
         </Typography>
         <Box sx={{ ...table, p: 1.5, mb: 2 }}>
           <Box sx={{ display: "inline-flex" }}>
-            <FixStatusChip state={fix.state} />
+            <FixStatusChip state={displayState(fix)} />
           </Box>
           {headline(fix) && (
-            <Typography sx={{ typography: "s2", fontWeight: 600, mt: 1 }}>
+            <Typography sx={{ typography: "s1", fontWeight: 600, mt: 1 }}>
               {headline(fix)}
             </Typography>
           )}
@@ -101,18 +137,23 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                   sx={{ ...rowSx(i), gridTemplateColumns: "1fr 160px 90px" }}
                 >
                   <Typography
-                    sx={{ typography: "s3", color: "text.secondary" }}
+                    sx={{ typography: "s1", color: "text.secondary" }}
                   >
                     {e.label}
                   </Typography>
-                  <Typography sx={{ typography: "s3", ...num }}>
+                  <Typography sx={{ typography: "s1", ...num }}>
                     {e.value}
                   </Typography>
                   <Typography
                     sx={{
-                      typography: "s3",
+                      typography: "s1",
                       ...num,
-                      color: BUILD_TONES.green,
+                      color:
+                        e.delta > 0
+                          ? "status.success.fg"
+                          : e.delta < 0
+                            ? "status.danger.fg"
+                            : "text.tertiary",
                       textAlign: "right",
                     }}
                   >
@@ -130,12 +171,12 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
               <Box
                 sx={{ ...rowSx(0), gridTemplateColumns: "1fr 90px 90px 80px" }}
               >
-                {["Run", "Target", "Held back", "Result"].map((h) => (
+                {["Candidate", "Target", "Held back", "Result"].map((h) => (
                   <Typography
                     key={h}
                     sx={{
                       typography: "s3",
-                      fontWeight: 600,
+                      fontWeight: 500,
                       color: "text.subtitle",
                     }}
                   >
@@ -154,22 +195,20 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                 >
                   <Typography
                     sx={{ typography: "s3", fontWeight: 600 }}
-                  >{`Trial ${c.attempt}`}</Typography>
-                  <Typography
-                    sx={{ typography: "s3", ...num }}
-                  >
+                  >{`Candidate ${candidateNumber(c, fix.candidates)}`}</Typography>
+                  <Typography sx={{ typography: "s3", ...num }}>
                     {c.verdict.target_pass_rate
                       ? `${pct(c.verdict.target_pass_rate[1])}%`
                       : "Pending"}
                   </Typography>
-                  <Typography sx={{ typography: "s3", ...num }}>
+                  <Typography sx={{ typography: "s1", ...num }}>
                     {c.verdict.held_back_pass_rate
                       ? `${pct(c.verdict.held_back_pass_rate[1])}%`
                       : "—"}
                   </Typography>
                   <Typography
                     sx={{
-                      typography: "s3",
+                      typography: "s1",
                       fontWeight: c.outcome === "winner" ? 600 : 400,
                     }}
                   >
@@ -189,39 +228,47 @@ export default function FixDecisionDrawer({ fix, open, onClose }) {
                   {checksLine(v.tiers)}
                 </Typography>
               </Box>
-              {v.tiers.map((t, i) => (
-                <Stack
-                  key={t.name}
-                  direction="row"
-                  spacing={1}
-                  alignItems="center"
-                  sx={{ ...rowSx(i + 1), display: "flex" }}
+              {describeChecks(v.tiers, fix.request, v, winner.wording).map(
+                (t, i) => (
+                  <Box key={t.name} sx={rowSx(i + 1)}>
+                    <CheckRows check={t} />
+                  </Box>
+                ),
+              )}
+            </Box>
+          </Box>
+        )}
+        {rejected.length > 0 && (
+          <Box>
+            <Typography sx={sectionTitle}>Rejected candidates</Typography>
+            <Box sx={table}>
+              {rejected.map((c, i) => (
+                <Box
+                  key={c.id}
+                  data-testid={`rejected-${c.attempt}`}
+                  sx={{ ...rowSx(i), gridTemplateColumns: "1fr" }}
                 >
-                  <Iconify
-                    icon={
-                      t.status === "failed"
-                        ? "solar:close-circle-bold"
-                        : "solar:check-circle-linear"
-                    }
-                    width={14}
-                    sx={{
-                      color:
-                        t.status === "failed"
-                          ? BUILD_TONES.red
-                          : "text.secondary",
-                    }}
-                  />
                   <Typography
-                    sx={{ typography: "s3", fontWeight: 600, width: 90 }}
-                  >
-                    {t.name}
-                  </Typography>
-                  <Typography
-                    sx={{ typography: "s3", color: "text.secondary" }}
-                  >
-                    {t.detail}
-                  </Typography>
-                </Stack>
+                    sx={{ typography: "s3", fontWeight: 600, mb: 0.5 }}
+                  >{`Candidate ${candidateNumber(c, fix.candidates)}`}</Typography>
+                  {c.verdict.tiers?.length > 0 ? (
+                    rejectionChecks(
+                      c.verdict.tiers,
+                      fix.request,
+                      c.verdict,
+                      c.wording,
+                    ).map((t) => (
+                      <CheckRows key={t.name} check={t} sx={{ mt: 0.25 }} />
+                    ))
+                  ) : (
+                    // A verdict from before checks were recorded: its numbers in words.
+                    <Typography
+                      sx={{ typography: "s1", color: "text.secondary" }}
+                    >
+                      {oldVerdictLine(c.verdict)}
+                    </Typography>
+                  )}
+                </Box>
               ))}
             </Box>
           </Box>

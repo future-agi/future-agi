@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -48,6 +50,11 @@ type APIKey struct {
 	UpdatedAt        time.Time         `json:"updated_at"`
 	ExpiresAt        *time.Time        `json:"expires_at,omitempty"`
 
+	// Requests using different configuration snapshots still account to the same key.
+	*keyUsage `json:"-"`
+}
+
+type keyUsage struct {
 	// lastUsedAt is updated atomically on every Authenticate call.
 	lastUsedAt atomic.Pointer[time.Time] `json:"-"`
 
@@ -57,7 +64,7 @@ type APIKey struct {
 
 // BalanceUSD returns the current credit balance in USD.
 func (k *APIKey) BalanceUSD() float64 {
-	return MicrosToUSD(k.creditBalance.Load())
+	return MicrosToUSD(k.BalanceMicros())
 }
 
 // DeductMicros atomically deducts microdollars and returns the new balance in USD.
@@ -79,7 +86,11 @@ func (k *APIKey) SetBalanceMicros(micros int64) {
 }
 
 // BalanceMicros returns the current credit balance in microdollars.
+// A key built outside the store's constructors has no usage record and reads as zero.
 func (k *APIKey) BalanceMicros() int64 {
+	if k.keyUsage == nil {
+		return 0
+	}
 	return k.creditBalance.Load()
 }
 
@@ -129,8 +140,20 @@ func (k *APIKey) IsActive() bool {
 
 // GetLastUsedAt returns the last-used timestamp (may be nil if never used).
 func (k *APIKey) GetLastUsedAt() *time.Time {
+	if k.keyUsage == nil {
+		return nil
+	}
 	return k.lastUsedAt.Load()
 }
+
+// configKeyIDPrefix starts the counted ids of config-file keys. Control-plane
+// keys have key_ ids, counted on older gateways and random since, so the two
+// namespaces never meet.
+const configKeyIDPrefix = "cfg_"
+
+// legacyConfigKeyIDPrefix is the prefix config-file keys had before they got
+// their own namespace. A credit balance stored then is still keyed key_N.
+const legacyConfigKeyIDPrefix = "key_"
 
 // KeyStore manages API keys.
 type KeyStore struct {
@@ -138,6 +161,13 @@ type KeyStore struct {
 	byHash  map[string]*APIKey // SHA-256 hash → key
 	byID    map[string]*APIKey // key ID → key
 	counter int
+
+	// legacyConfigIDs holds the key_N id each managed config key had before
+	// config keys moved to cfg_N. It is fixed once NewKeyStore returns.
+	legacyConfigIDs map[string]bool
+	// legacyBalanceHeld reports whether a credit balance is still stored under
+	// one of those ids. Nil when there is no shared credit store.
+	legacyBalanceHeld func(id string) bool
 }
 
 // NewKeyStore creates a KeyStore from config.
@@ -156,14 +186,21 @@ func NewKeyStore(cfg config.AuthConfig) *KeyStore {
 		prefix := keyPrefix(keyCfg.Key)
 
 		ks.counter++
-		id := fmt.Sprintf("key_%d", ks.counter)
+		id := fmt.Sprintf("%s%d", configKeyIDPrefix, ks.counter)
 
 		keyType := keyCfg.KeyType
 		if keyType == "" {
 			keyType = "byok"
 		}
+		if keyType == "managed" {
+			if ks.legacyConfigIDs == nil {
+				ks.legacyConfigIDs = make(map[string]bool)
+			}
+			ks.legacyConfigIDs[fmt.Sprintf("%s%d", legacyConfigKeyIDPrefix, ks.counter)] = true
+		}
 
 		key := &APIKey{
+			keyUsage:         &keyUsage{},
 			ID:               id,
 			KeyHash:          hash,
 			KeyPrefix:        prefix,
@@ -268,6 +305,7 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 	}
 
 	key := &APIKey{
+		keyUsage:         &keyUsage{},
 		ID:               id,
 		KeyHash:          hash,
 		KeyPrefix:        prefix,
@@ -288,6 +326,31 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 	return key, rawKey
 }
 
+// clone copies the configuration but shares the live usage counters.
+func (k *APIKey) clone() *APIKey {
+	next := *k
+	next.Metadata = maps.Clone(k.Metadata)
+	next.AllowedModels = slices.Clone(k.AllowedModels)
+	next.AllowedProviders = slices.Clone(k.AllowedProviders)
+	next.AllowedIPs = slices.Clone(k.AllowedIPs)
+	next.AllowedTools = slices.Clone(k.AllowedTools)
+	next.DeniedTools = slices.Clone(k.DeniedTools)
+	if k.ExpiresAt != nil {
+		expires := *k.ExpiresAt
+		next.ExpiresAt = &expires
+	}
+	return &next
+}
+
+// replaceLocked updates both indexes without displacing a different entry
+// if two configured IDs were assigned the same hash.
+func (ks *KeyStore) replaceLocked(old, next *APIKey) {
+	ks.byID[next.ID] = next
+	if ks.byHash[next.KeyHash] == old {
+		ks.byHash[next.KeyHash] = next
+	}
+}
+
 // Revoke marks a key as revoked.
 func (ks *KeyStore) Revoke(id string) bool {
 	ks.mu.Lock()
@@ -298,8 +361,10 @@ func (ks *KeyStore) Revoke(id string) bool {
 		return false
 	}
 
-	key.Status = "revoked"
-	key.UpdatedAt = time.Now()
+	next := key.clone()
+	next.Status = "revoked"
+	next.UpdatedAt = time.Now()
+	ks.replaceLocked(key, next)
 	return true
 }
 
@@ -313,29 +378,28 @@ func (ks *KeyStore) Update(id string, name, owner *string, models, providers []s
 		return nil, false
 	}
 
+	next := key.clone()
 	if name != nil {
-		key.Name = *name
+		next.Name = *name
 	}
 	if owner != nil {
-		key.Owner = *owner
+		next.Owner = *owner
 	}
 	if models != nil {
-		key.AllowedModels = models
+		next.AllowedModels = slices.Clone(models)
 	}
 	if providers != nil {
-		key.AllowedProviders = providers
+		next.AllowedProviders = slices.Clone(providers)
 	}
 	if metadata != nil {
-		if key.Metadata == nil {
-			key.Metadata = make(map[string]string)
+		if next.Metadata == nil {
+			next.Metadata = make(map[string]string)
 		}
-		for k, v := range metadata {
-			key.Metadata[k] = v
-		}
+		maps.Copy(next.Metadata, metadata)
 	}
-	key.UpdatedAt = time.Now()
-
-	return key, true
+	next.UpdatedAt = time.Now()
+	ks.replaceLocked(key, next)
+	return next, true
 }
 
 // AddCredits adds USD credits to a managed key. Returns the new balance and true, or 0 and false if not found.
@@ -420,6 +484,7 @@ func isSHA256Hex(s string) bool {
 // field can't be wired into one and missed in the other.
 func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 	return &APIKey{
+		keyUsage:         &keyUsage{},
 		ID:               id,
 		KeyHash:          sk.KeyHash,
 		KeyPrefix:        sk.KeyPrefix,
@@ -441,6 +506,8 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 // into the store. Keys whose hash already exists are skipped (config.yaml wins).
 // Returns the number of new keys added.
 func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
+	refused := ks.legacyBalanceRefusals(keys)
+
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
@@ -458,7 +525,7 @@ func (ks *KeyStore) LoadFromHashes(keys []SyncedKey) int {
 		if id == "" {
 			id = newKeyID()
 		}
-		if idTaken(ks.byID, id, sk) {
+		if refused[id] || idTaken(ks.byID, id, sk) {
 			continue
 		}
 
@@ -497,6 +564,8 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 		}
 	}
 
+	refused := ks.legacyBalanceRefusals(keys)
+
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
 
@@ -523,7 +592,7 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 		if id == "" {
 			id = newKeyID()
 		}
-		if idTaken(ks.byID, id, sk) {
+		if refused[id] || idTaken(ks.byID, id, sk) {
 			continue
 		}
 
@@ -549,6 +618,52 @@ func idTaken(byID map[string]*APIKey, id string, sk SyncedKey) bool {
 	slog.Warn("key sync: skipping key whose id belongs to another key",
 		"id", id, "name", sk.Name, "existing_name", existing.Name, "existing_source", existing.Source)
 	return true
+}
+
+// SetLegacyConfigBalanceCheck sets how the store learns whether a credit
+// balance is still stored under a managed config key's legacy key_N id. Set it
+// before the first sync.
+func (ks *KeyStore) SetLegacyConfigBalanceCheck(held func(id string) bool) {
+	ks.mu.Lock()
+	defer ks.mu.Unlock()
+	ks.legacyBalanceHeld = held
+}
+
+// legacyBalanceRefusals returns the ids in keys that must not load because a
+// managed config key's legacy balance is still stored under them: a synced key
+// with that id would spend it. Postgres stays the authority for balances, so
+// nothing is moved or deleted; the key is refused until the balance is gone.
+// It runs before the store is locked because the check can call Redis, and it
+// logs each refused id once, with the id only.
+func (ks *KeyStore) legacyBalanceRefusals(keys []SyncedKey) map[string]bool {
+	if len(ks.legacyConfigIDs) == 0 {
+		return nil
+	}
+	ks.mu.RLock()
+	held := ks.legacyBalanceHeld
+	ks.mu.RUnlock()
+	if held == nil {
+		return nil
+	}
+
+	var refused map[string]bool
+	checked := make(map[string]bool)
+	for _, sk := range keys {
+		if !ks.legacyConfigIDs[sk.ID] || checked[sk.ID] {
+			continue
+		}
+		checked[sk.ID] = true
+		if !held(sk.ID) {
+			continue
+		}
+		if refused == nil {
+			refused = make(map[string]bool)
+		}
+		refused[sk.ID] = true
+		slog.Warn("key sync: refusing key whose id holds a config key's legacy credit balance",
+			"code", "legacy_config_balance", "id", sk.ID)
+	}
+	return refused
 }
 
 // --- Helpers ---

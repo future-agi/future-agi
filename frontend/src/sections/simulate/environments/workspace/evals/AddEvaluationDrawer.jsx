@@ -25,6 +25,8 @@ import { useErrorLocalizationAvailable } from "src/hooks/useErrorLocalization";
 import { useFeatureLocked, CAPABILITY } from "src/hooks/useCapabilities";
 import SideDrawer from "../../components/SideDrawer";
 import EmptyState from "../../components/EmptyState";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace.constants";
 import { EVALS_COPY } from "./evals.constants";
 import { gradingCountsSentence } from "./gradingCounts";
 import { refusalText } from "./refusalText";
@@ -44,6 +46,8 @@ const NO_CONFIGS = [];
 // The harness can't grade a composite eval on an environment run yet, so the
 // picker neither lists nor creates one here.
 const SINGLE_EVALS_ONLY = { template_type: ["single"] };
+// Every call here is hosted, so a new eval starts with the call's context ticked (the server defaults the same).
+const HOSTED_CALL_CONTEXT = ["call_context"];
 
 // Where error localization isn't available, or agentic evals are locked, the
 // picker's toggle is inert and always reports it off, so a save would switch
@@ -127,6 +131,7 @@ export default function AddEvaluationDrawer({
   const editEval = useEditAppliedEvaluation();
   const errorLocalizationAvailable = useErrorLocalizationAvailable();
   const { locked: agentEvalLocked } = useFeatureLocked(CAPABILITY.AGENTIC_EVAL);
+  const { canEdit } = useSimulationAccess();
 
   const refreshFailed =
     open && runTestQuery.isError && runTestQuery.data !== undefined;
@@ -165,13 +170,14 @@ export default function AddEvaluationDrawer({
     [configs],
   );
 
-  // Grading is asynchronous; the counts are all there is to show right now.
+  // Grading is asynchronous: the add refreshes the run, which polls until it finishes.
   const grade = async (name) => {
     const counts = await gradeRun.mutateAsync({ id: envId, executionId, name });
-    enqueueSnackbar(
-      `${gradingCountsSentence(counts || {})} Reload this run to see the new verdicts.`,
-      { variant: "success" },
-    );
+    const updates =
+      counts?.queued > 0 ? " This run updates when grading finishes." : "";
+    enqueueSnackbar(`${gradingCountsSentence(counts || {})}${updates}`, {
+      variant: "success",
+    });
   };
 
   // The picker keeps its config step open when this rejects, so a refused add
@@ -283,8 +289,9 @@ export default function AddEvaluationDrawer({
   const loaded = open && runTestId && runTestQuery.data !== undefined;
   // While editing, the picker never falls back to its add list: a missing or
   // harness-set eval gets its own message instead.
-  const editRefusal =
-    loaded && editMode
+  const editRefusal = !canEdit
+    ? WORKSPACE_COPY.viewer.evals
+    : loaded && editMode
       ? !editTarget
         ? "This evaluation no longer exists."
         : editTarget.editable !== true
@@ -306,6 +313,7 @@ export default function AddEvaluationDrawer({
         lockedFilters={SINGLE_EVALS_ONLY}
         hideCompositeCreate
         requireInputs
+        defaultContextOptions={editMode ? null : HOSTED_CALL_CONTEXT}
         addedEvalAction={
           runMode && !editMode
             ? {
@@ -330,7 +338,9 @@ export default function AddEvaluationDrawer({
         {editRefusal ? (
           <EmptyState
             icon="solar:danger-triangle-linear"
-            title="Can’t edit this evaluation"
+            title={
+              editMode ? "Can’t edit this evaluation" : "Can’t add evaluations"
+            }
             body={editRefusal}
             action={
               <Button variant="outlined" size="small" onClick={handleClose}>

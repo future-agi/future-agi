@@ -35,7 +35,36 @@ export const SCENARIO_SHAPE = PropTypes.shape({
   turns: PropTypes.number,
   critical: PropTypes.bool,
   persona: PERSONA_SHAPE,
+  surfaceTask: PropTypes.object,
   subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE),
+  callActors: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string,
+      name: PropTypes.string,
+      role: PropTypes.string,
+      channel: PropTypes.string,
+      side: PropTypes.oneOf(["caller", "world"]),
+      effective_trigger: PropTypes.object,
+      when_label: PropTypes.string,
+      timeout_label: PropTypes.string,
+      instruction: PropTypes.string,
+      actions: PropTypes.arrayOf(PropTypes.object),
+    }),
+  ),
+  doorProblem: PropTypes.shape({
+    code: PropTypes.oneOf(["fault_unreachable", "actor_no_door"]),
+    message: PropTypes.string,
+  }),
+  faults: PropTypes.arrayOf(
+    PropTypes.shape({
+      action: PropTypes.string,
+      mode: PropTypes.string,
+      on_call: PropTypes.number,
+      delay_seconds: PropTypes.number,
+      status: PropTypes.number,
+      message: PropTypes.string,
+    }),
+  ),
   conversationBranch: PropTypes.oneOfType([
     PropTypes.string,
     PropTypes.arrayOf(PropTypes.string),
@@ -56,6 +85,18 @@ export const GROUP_SHAPE = PropTypes.shape({
   rows: PropTypes.arrayOf(SCENARIO_SHAPE),
 });
 
+export const BATCH_SHAPE = PropTypes.shape({
+  version: PropTypes.shape({
+    id: PropTypes.string,
+    label: PropTypes.string,
+    origin: PropTypes.string,
+    createdAt: PropTypes.string,
+    createdBy: PropTypes.string,
+  }).isRequired,
+  latest: PropTypes.bool,
+  only: PropTypes.bool,
+});
+
 export const ENV_SHAPE = PropTypes.shape({
   id: PropTypes.string,
   name: PropTypes.string,
@@ -63,6 +104,7 @@ export const ENV_SHAPE = PropTypes.shape({
     PropTypes.shape({ name: PropTypes.string, desc: PropTypes.string }),
   ),
   rules: PropTypes.arrayOf(PropTypes.string),
+  worldSurface: PropTypes.object,
 });
 
 // Only the slice this tab reads. The full workspace env-state shape lands with

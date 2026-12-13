@@ -1,0 +1,24 @@
+# Overlay on docker-compose.test.yml for a second test stack on the same host.
+# bin/test adds it when FI_TEST_COMPOSE_PROJECT is set (it exports every variable below).
+# The base file stays free of interpolation (.ci/test_db_dump.py; the CI DB cache key hashes it).
+# Loopback only (IPv4 and no IPv6 wildcard), whatever the daemon default.
+
+services:
+  test-db:
+    ports: !override
+      - "127.0.0.1:${FI_TEST_PG_PORT:?}:5432"
+  test-redis:
+    ports: !override
+      - "127.0.0.1:${FI_TEST_REDIS_PORT:?}:6379"
+  test-clickhouse:
+    ports: !override
+      - "127.0.0.1:${FI_TEST_CH_HTTP_PORT:?}:8123"
+      - "127.0.0.1:${FI_TEST_CH_NATIVE_PORT:?}:9000"
+  test-minio:
+    ports: !override
+      - "127.0.0.1:${FI_TEST_MINIO_PORT:?}:9000"
+      - "127.0.0.1:${FI_TEST_MINIO_CONSOLE_PORT:?}:9001"
+
+networks:
+  default:
+    name: ${FI_TEST_COMPOSE_PROJECT:?}-network

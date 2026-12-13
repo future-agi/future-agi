@@ -30,6 +30,19 @@ def _ensure_test_score_tenant_column():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The trace lists ask whether the request's organization has a simulation
+    call, which decides whether a page's traces are read for the recording
+    gate. The organization here has no database behind it, so the lookup
+    answers as for one with no call (and, as the lookup does, for an unknown
+    one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def make_builder(cls=TraceListQueryBuilderV2, *, days=7, **kwargs):
     scope = {} if "project_ids" in kwargs else {"project_id": PROJECT}
     return cls(
@@ -271,7 +284,10 @@ def execute(engine, builder, rows, sql_and_params, *, tag_rows=None, join_use_nu
             CAST(NULL, 'Nullable(UUID)') AS trace_session_id,
             map('company_id', 'company') AS attrs_string,
             map('duration', 2.0) AS attrs_number, map('flag', toUInt8(1)) AS attrs_bool,
-            '{{}}' AS attributes_extra, map('source', 'fixture') AS metadata
+            '{{}}' AS attributes_extra, map('source', 'fixture') AS metadata,
+            CAST(if(trace_id = 'resource-marked',
+                '{{"fi.simulation.origin": "run"}}', '{{}}'),
+                'JSON(max_dynamic_paths=0)') AS resource_attrs
         FROM values({params["columns"]}, {params["rows"][1:-1]})
     ), traces AS ({traces_relation})
     {sql} SETTINGS max_threads=1, max_memory_usage=536870912,
@@ -348,6 +364,31 @@ def test_actual_content_tags_preserve_latest_null_join_and_tenant_semantics(
         other_project: '["other-tenant"]',
     }
     assert all(row["output"] is None for row in content)
+
+
+def test_actual_content_flags_only_roots_whose_resource_paths_name_a_mark(engine):
+    builder = make_builder()
+    roots = [
+        root_row(trace_id="resource-marked", root_span_id="marked-root"),
+        root_row(trace_id="trace"),
+    ]
+    rows = [
+        physical_row(trace_id="resource-marked", id="marked-root"),
+        physical_row(trace_id="trace"),
+    ]
+    content = execute(
+        engine,
+        builder,
+        rows,
+        builder.build_content_query(
+            ["resource-marked", "trace"],
+            root_identities=builder.content_root_identities_for_rows(roots),
+        ),
+    )
+    assert {row["trace_id"]: int(row["has_resource_mark"]) for row in content} == {
+        "resource-marked": 1,
+        "trace": 0,
+    }
 
 
 @pytest.mark.parametrize("join_use_nulls", [0, 1])
@@ -800,7 +841,7 @@ def test_public_project_version_content_identity_check(engine, drift):
         SimpleNamespace(data=content if params.get("content_physical_keys") else [])
     )
     with (
-        mock.patch("tracer.views.trace.ProjectVersion") as versions,
+        mock.patch("tracer.views.trace._project_version_queryset_for_request") as scope,
         mock.patch("tracer.views.trace.CustomEvalConfig") as configs,
         mock.patch(
             "tracer.views.trace.get_annotation_labels_for_project", return_value=[]
@@ -813,7 +854,7 @@ def test_public_project_version_content_identity_check(engine, drift):
             return_value=harness._bounded_page(light, total=1),
         ),
     ):
-        versions.objects.get.return_value = SimpleNamespace(project_id=PROJECT)
+        scope.return_value.get.return_value = SimpleNamespace(project_id=PROJECT)
         configs.objects.filter.return_value.select_related.return_value = []
         result = view._list_traces_clickhouse(
             request,

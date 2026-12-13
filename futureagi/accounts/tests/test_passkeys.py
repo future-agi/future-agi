@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.cache import cache
 from rest_framework.test import APIClient
+from webauthn.helpers.structs import UserVerificationRequirement
 
 from accounts.models import User
 from accounts.models.organization_membership import OrganizationMembership
@@ -150,10 +151,10 @@ class TestPasskeyRegisterOptions:
         return_value=_fake_registration_options(),
     )
     def test_register_options_returns_webauthn_data(
-        self, mock_gen, mock_json, auth_client, user
+        self, mock_gen, mock_json, signed_in_client, user
     ):
         """POST /accounts/passkey/register/options/ returns WebAuthn options."""
-        response = auth_client.post("/accounts/passkey/register/options/")
+        response = signed_in_client.post("/accounts/passkey/register/options/")
         assert response.status_code == 200
         data = response.json()
         assert "challenge" in data
@@ -200,9 +201,9 @@ class TestPasskeyRegisterOptions:
         response = client.post("/accounts/passkey/register/options/")
         assert response.status_code in (401, 403)
 
-    def test_register_options_rejects_unknown_request_fields(self, auth_client):
+    def test_register_options_rejects_unknown_request_fields(self, signed_in_client):
         """Empty request contracts should not accept stray body fields."""
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/passkey/register/options/",
             {"unexpected": True},
             format="json",
@@ -231,12 +232,12 @@ class TestPasskeyRegisterVerify:
         return_value=FAKE_CHALLENGE,
     )
     def test_register_verify_creates_passkey(
-        self, mock_b64, mock_verify, auth_client, user
+        self, mock_b64, mock_verify, signed_in_client, user
     ):
         """Successful registration creates a WebAuthnCredential."""
         self._setup_challenge(user)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {
                 "credential": {"id": "test", "type": "public-key"},
@@ -263,13 +264,13 @@ class TestPasskeyRegisterVerify:
         return_value=FAKE_CHALLENGE,
     )
     def test_register_verify_returns_recovery_codes_on_first_2fa(
-        self, mock_b64, mock_verify, auth_client, user
+        self, mock_b64, mock_verify, signed_in_client, user
     ):
         """First passkey registration returns recovery codes."""
         self._setup_challenge(user)
         assert RecoveryCode.objects.filter(user=user).count() == 0
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {"credential": {"id": "test", "type": "public-key"}, "name": "Key 1"},
             format="json",
@@ -279,10 +280,10 @@ class TestPasskeyRegisterVerify:
         assert "recovery_codes" in data
         assert len(data["recovery_codes"]) == 10
 
-    def test_register_verify_expired_challenge(self, auth_client, user):
+    def test_register_verify_expired_challenge(self, signed_in_client, user):
         """Registration with expired challenge returns error."""
         # Don't set up a challenge — simulate expiry
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {"credential": {"id": "test", "type": "public-key"}},
             format="json",
@@ -298,32 +299,34 @@ class TestPasskeyRegisterVerify:
         return_value=FAKE_CHALLENGE,
     )
     def test_register_verify_invalid_credential(
-        self, mock_b64, mock_verify, auth_client, user
+        self, mock_b64, mock_verify, signed_in_client, user
     ):
         """Invalid credential data returns 400."""
         self._setup_challenge(user)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {"credential": {"id": "bad", "type": "public-key"}},
             format="json",
         )
         assert response.status_code == 400
 
-    def test_register_verify_missing_credential_field(self, auth_client, user):
+    def test_register_verify_missing_credential_field(self, signed_in_client, user):
         """Missing credential field returns 400."""
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {"name": "key without credential"},
             format="json",
         )
         assert response.status_code == 400
 
-    def test_register_verify_rejects_unknown_request_fields(self, auth_client, user):
+    def test_register_verify_rejects_unknown_request_fields(
+        self, signed_in_client, user
+    ):
         """Registration verify accepts the documented credential/name shape only."""
         self._setup_challenge(user)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/passkey/register/verify/",
             {
                 "credential": {"id": "test", "type": "public-key"},
@@ -352,18 +355,18 @@ class TestPasskeyRegisterVerify:
 
 @pytest.mark.django_db
 class TestPasskeyList:
-    def test_list_passkeys_empty(self, auth_client, user):
+    def test_list_passkeys_empty(self, signed_in_client, user):
         """Empty list when user has no passkeys."""
-        response = auth_client.get("/accounts/passkeys/")
+        response = signed_in_client.get("/accounts/passkeys/")
         assert response.status_code == 200
         assert response.json() == []
 
-    def test_list_passkeys_with_data(self, auth_client, user):
+    def test_list_passkeys_with_data(self, signed_in_client, user):
         """Returns all passkeys for the authenticated user."""
         _create_passkey_for_user(user, name="Key A", credential_id="cred-a")
         _create_passkey_for_user(user, name="Key B", credential_id="cred-b")
 
-        response = auth_client.get("/accounts/passkeys/")
+        response = signed_in_client.get("/accounts/passkeys/")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 2
@@ -384,18 +387,18 @@ class TestPasskeyList:
 
 @pytest.mark.django_db
 class TestPasskeyDelete:
-    def test_delete_passkey(self, auth_client, user):
+    def test_delete_passkey(self, signed_in_client, user):
         """Successfully delete an existing passkey."""
         passkey = _create_passkey_for_user(user)
 
-        response = auth_client.delete(f"/accounts/passkeys/{passkey.id}/")
+        response = signed_in_client.delete(f"/accounts/passkeys/{passkey.id}/")
         assert response.status_code == 204
         assert not WebAuthnCredential.objects.filter(id=passkey.id).exists()
 
-    def test_delete_nonexistent_passkey(self, auth_client, user):
+    def test_delete_nonexistent_passkey(self, signed_in_client, user):
         """Deleting a nonexistent passkey returns 404."""
         fake_id = uuid.uuid4()
-        response = auth_client.delete(f"/accounts/passkeys/{fake_id}/")
+        response = signed_in_client.delete(f"/accounts/passkeys/{fake_id}/")
         assert response.status_code == 404
         data = response.json()
         assert data["status"] is False
@@ -407,7 +410,7 @@ class TestPasskeyDelete:
         assert data["result"] == data["detail"]
 
     def test_delete_passkey_cleans_up_recovery_codes_when_last_2fa(
-        self, auth_client, user
+        self, signed_in_client, user
     ):
         """Deleting the last 2FA method removes recovery codes."""
         passkey = _create_passkey_for_user(user)
@@ -419,7 +422,7 @@ class TestPasskeyDelete:
         assert RecoveryCode.objects.filter(user=user).count() == 10
 
         # Delete the only passkey (last 2FA method)
-        response = auth_client.delete(f"/accounts/passkeys/{passkey.id}/")
+        response = signed_in_client.delete(f"/accounts/passkeys/{passkey.id}/")
         assert response.status_code == 204
 
         # Recovery codes should be cleaned up
@@ -440,11 +443,11 @@ class TestPasskeyDelete:
 
 @pytest.mark.django_db
 class TestPasskeyRename:
-    def test_rename_passkey(self, auth_client, user):
+    def test_rename_passkey(self, signed_in_client, user):
         """Successfully rename a passkey."""
         passkey = _create_passkey_for_user(user, name="Old Name")
 
-        response = auth_client.patch(
+        response = signed_in_client.patch(
             f"/accounts/passkeys/{passkey.id}/",
             {"name": "New Name"},
             format="json",
@@ -455,10 +458,10 @@ class TestPasskeyRename:
         passkey.refresh_from_db()
         assert passkey.name == "New Name"
 
-    def test_rename_nonexistent_passkey(self, auth_client, user):
+    def test_rename_nonexistent_passkey(self, signed_in_client, user):
         """Renaming a nonexistent passkey returns 404."""
         fake_id = uuid.uuid4()
-        response = auth_client.patch(
+        response = signed_in_client.patch(
             f"/accounts/passkeys/{fake_id}/",
             {"name": "Whatever"},
             format="json",
@@ -473,11 +476,11 @@ class TestPasskeyRename:
         assert data["error"] == data["detail"]
         assert data["result"] == data["detail"]
 
-    def test_rename_rejects_unknown_request_fields(self, auth_client, user):
+    def test_rename_rejects_unknown_request_fields(self, signed_in_client, user):
         """Passkey rename should reject fields outside the request serializer."""
         passkey = _create_passkey_for_user(user, name="Old Name")
 
-        response = auth_client.patch(
+        response = signed_in_client.patch(
             f"/accounts/passkeys/{passkey.id}/",
             {"name": "New Name", "displayName": "legacy camel alias"},
             format="json",
@@ -508,6 +511,31 @@ class TestPasskeyAuthenticateOptions:
         data = response.json()
         assert "challenge" in data
         assert "session_id" in data
+
+    @patch(
+        "accounts.services.webauthn_service.options_to_json",
+        side_effect=_fake_options_to_json,
+    )
+    @patch(
+        "accounts.services.webauthn_service.generate_authentication_options",
+        return_value=_fake_authentication_options(),
+    )
+    def test_passwordless_options_require_user_verification(self, mock_gen, mock_json):
+        """Passwordless sign-in asks the authenticator to verify the person."""
+        client = APIClient()
+        response = client.post("/accounts/passkey/authenticate/options/")
+        assert response.status_code == 200
+        assert (
+            mock_gen.call_args.kwargs["user_verification"]
+            == UserVerificationRequirement.REQUIRED
+        )
+
+    def test_passwordless_options_json_says_required(self):
+        """The options the browser receives carry userVerification=required."""
+        from accounts.services.webauthn_service import get_authentication_options
+
+        options_json, _ = get_authentication_options(user=None)
+        assert options_json["userVerification"] == "required"
 
     def test_authenticate_options_rejects_unknown_request_fields(self):
         """Passwordless auth options are an empty-body API."""
@@ -572,6 +600,44 @@ class TestPasskeyAuthenticateVerify:
         data = response.json()
         assert "access" in data
         assert "refresh" in data
+
+    @patch(
+        "accounts.services.webauthn_service.verify_authentication_response",
+        autospec=True,
+        return_value=FakeAuthenticationVerification(),
+    )
+    @patch(
+        "accounts.services.webauthn_service.base64url_to_bytes",
+        return_value=FAKE_CHALLENGE,
+    )
+    def test_authenticate_verify_requires_user_verification(
+        self, mock_b64, mock_verify, user
+    ):
+        """Passwordless sign-in accepts only an assertion with the verified flag."""
+        passkey = _create_passkey_for_user(user)
+        session_id = self._setup_auth_challenge()
+
+        client = APIClient()
+        response = client.post(
+            "/accounts/passkey/authenticate/verify/",
+            {
+                "session_id": session_id,
+                "credential": {
+                    "id": passkey.credential_id,
+                    "rawId": passkey.credential_id,
+                    "type": "public-key",
+                    "response": {
+                        "authenticatorData": "dGVzdA",
+                        "clientDataJSON": "dGVzdA",
+                        "signature": "dGVzdA",
+                    },
+                },
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.json()
+        mock_verify.assert_called_once()
+        assert mock_verify.call_args.kwargs["require_user_verification"] is True
 
     def test_authenticate_verify_expired_challenge(self, user):
         """Authentication with expired challenge returns 400."""
@@ -663,20 +729,22 @@ class TestPasskeyAuthenticateVerify:
 
 @pytest.mark.django_db
 class TestMultiplePasskeys:
-    def test_multiple_passkeys_per_user(self, auth_client, user):
+    def test_multiple_passkeys_per_user(self, signed_in_client, user):
         """A user can register and list multiple passkeys."""
         _create_passkey_for_user(user, name="Laptop", credential_id="cred-laptop")
         _create_passkey_for_user(user, name="Phone", credential_id="cred-phone")
         _create_passkey_for_user(user, name="YubiKey", credential_id="cred-yubikey")
 
-        response = auth_client.get("/accounts/passkeys/")
+        response = signed_in_client.get("/accounts/passkeys/")
         assert response.status_code == 200
         assert len(response.json()) == 3
 
 
 @pytest.mark.django_db
 class TestPasskeyCrossOrgIsolation:
-    def test_cannot_delete_other_users_passkey(self, auth_client, user, organization):
+    def test_cannot_delete_other_users_passkey(
+        self, signed_in_client, user, organization
+    ):
         """User A cannot delete User B's passkey."""
         from accounts.models.user import User
 
@@ -690,14 +758,16 @@ class TestPasskeyCrossOrgIsolation:
             user_b, name="B's Key", credential_id="cred-user-b"
         )
 
-        # User A (auth_client) tries to delete User B's passkey
-        response = auth_client.delete(f"/accounts/passkeys/{passkey_b.id}/")
+        # User A (signed_in_client) tries to delete User B's passkey
+        response = signed_in_client.delete(f"/accounts/passkeys/{passkey_b.id}/")
         assert response.status_code == 404
 
         # Passkey should still exist
         assert WebAuthnCredential.objects.filter(id=passkey_b.id).exists()
 
-    def test_cannot_see_other_users_passkeys(self, auth_client, user, organization):
+    def test_cannot_see_other_users_passkeys(
+        self, signed_in_client, user, organization
+    ):
         """User A cannot see User B's passkeys in list."""
         from accounts.models.user import User
 
@@ -710,7 +780,7 @@ class TestPasskeyCrossOrgIsolation:
         _create_passkey_for_user(user, name="A's Key", credential_id="cred-a-own")
         _create_passkey_for_user(user_b, name="B's Key", credential_id="cred-b-own")
 
-        response = auth_client.get("/accounts/passkeys/")
+        response = signed_in_client.get("/accounts/passkeys/")
         assert response.status_code == 200
         data = response.json()
         assert len(data) == 1
@@ -724,10 +794,10 @@ class TestPasskeyCrossOrgIsolation:
 
 @pytest.mark.django_db
 class TestPasskey2FAStatus:
-    def test_passkey_counts_toward_2fa_status(self, auth_client, user):
+    def test_passkey_counts_toward_2fa_status(self, signed_in_client, user):
         """Having a passkey sets 2FA status to enabled."""
         # Before: no 2FA
-        response = auth_client.get("/accounts/2fa/status/")
+        response = signed_in_client.get("/accounts/2fa/status/")
         assert response.status_code == 200
         data = response.json()
         assert data["two_factor_enabled"] is False
@@ -738,25 +808,25 @@ class TestPasskey2FAStatus:
         _create_passkey_for_user(user)
 
         # After: 2FA enabled via passkey
-        response = auth_client.get("/accounts/2fa/status/")
+        response = signed_in_client.get("/accounts/2fa/status/")
         data = response.json()
         assert data["two_factor_enabled"] is True
         assert data["methods"]["passkey"]["enabled"] is True
         assert data["methods"]["passkey"]["count"] == 1
 
-    def test_2fa_disabled_after_all_passkeys_deleted(self, auth_client, user):
+    def test_2fa_disabled_after_all_passkeys_deleted(self, signed_in_client, user):
         """Deleting all passkeys (no TOTP) disables 2FA."""
         passkey = _create_passkey_for_user(user)
 
         # Verify 2FA is enabled
-        response = auth_client.get("/accounts/2fa/status/")
+        response = signed_in_client.get("/accounts/2fa/status/")
         assert response.json()["two_factor_enabled"] is True
 
         # Delete the passkey
-        auth_client.delete(f"/accounts/passkeys/{passkey.id}/")
+        signed_in_client.delete(f"/accounts/passkeys/{passkey.id}/")
 
         # 2FA should now be disabled
-        response = auth_client.get("/accounts/2fa/status/")
+        response = signed_in_client.get("/accounts/2fa/status/")
         assert response.json()["two_factor_enabled"] is False
 
 
@@ -860,6 +930,46 @@ class TestPasskey2FAVerify:
 
         assert response.status_code == 200, response.json()
 
+    @patch(
+        "accounts.services.webauthn_service.verify_authentication_response",
+        autospec=True,
+        return_value=FakeAuthenticationVerification(),
+    )
+    @patch(
+        "accounts.services.webauthn_service.base64url_to_bytes",
+        return_value=FAKE_CHALLENGE,
+    )
+    def test_verify_as_second_factor_allows_touch_only_key(
+        self, mock_b64, mock_verify, user
+    ):
+        """After the password, a key without user verification is still enough."""
+        passkey = _create_passkey_for_user(user)
+        challenge_id, session_id = self._setup_2fa_passkey_state(user)
+
+        client = APIClient()
+        response = client.post(
+            "/accounts/2fa/verify/passkey/",
+            {
+                "challenge_token": challenge_id,
+                "session_id": session_id,
+                "credential": {
+                    "id": passkey.credential_id,
+                    "rawId": passkey.credential_id,
+                    "type": "public-key",
+                    "response": {
+                        "authenticatorData": "dGVzdA",
+                        "clientDataJSON": "dGVzdA",
+                        "signature": "dGVzdA",
+                    },
+                },
+            },
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        mock_verify.assert_called_once()
+        assert mock_verify.call_args.kwargs["require_user_verification"] is False
+
     def test_verify_rejects_malformed_credential_string(self, user):
         """Non-JSON string credential returns 400, not 500."""
         _create_passkey_for_user(user)
@@ -926,6 +1036,34 @@ class TestPasskey2FAOptions:
         assert len(data["session_id"]) > 0
         mock_gen.assert_called_once()
         mock_json.assert_called_once()
+
+    @patch(
+        "accounts.services.webauthn_service.options_to_json",
+        side_effect=_fake_options_to_json,
+    )
+    @patch(
+        "accounts.services.webauthn_service.generate_authentication_options",
+        return_value=_fake_authentication_options(),
+    )
+    def test_second_factor_options_prefer_user_verification(
+        self, mock_gen, mock_json, user
+    ):
+        """As a second factor, user verification stays preferred, not required."""
+        _create_passkey_for_user(user, name="2FA Key")
+        challenge_id = self._create_challenge(user)
+
+        client = APIClient()
+        response = client.post(
+            "/accounts/2fa/verify/passkey/options/",
+            {"challenge_token": challenge_id},
+            format="json",
+        )
+
+        assert response.status_code == 200, response.json()
+        assert (
+            mock_gen.call_args.kwargs["user_verification"]
+            == UserVerificationRequirement.PREFERRED
+        )
 
     @patch("accounts.views.two_factor_views.get_authentication_options")
     def test_options_challenge_calls_with_correct_user(self, mock_get_options, user):

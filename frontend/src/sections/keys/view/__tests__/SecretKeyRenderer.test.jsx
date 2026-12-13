@@ -1,13 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 import SecretKeyRenderer from "../SecretKeyRenderer";
 
 describe("SecretKeyRenderer", () => {
-  it("does not expose copy controls for masked list keys", () => {
+  it("explains why masked list keys cannot be copied", async () => {
+    const user = userEvent.setup();
     render(<SecretKeyRenderer value="abcd**********1234" />);
 
-    expect(screen.getByText("abcd**********1234")).toBeInTheDocument();
+    const masked = screen.getByText("abcd**********1234");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    await user.tab();
+    expect(masked).toHaveFocus();
+    const tooltip = await screen.findByRole("tooltip");
+    expect(tooltip).toHaveTextContent(/create a new key/i);
+    expect(masked).toHaveAccessibleDescription(/only be copied when created/i);
+  });
+
+  it("gives a row of two masked keys one tab stop", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <SecretKeyRenderer value="abcd**********1234" />
+        <SecretKeyRenderer value="wxyz**********9876" focusable={false} />
+      </>,
+    );
+
+    const first = screen.getByText("abcd**********1234");
+    const second = screen.getByText("wxyz**********9876");
+    expect(first).toHaveAttribute("tabindex", "0");
+    expect(second).not.toHaveAttribute("tabindex");
+    await user.tab();
+    expect(first).toHaveFocus();
+    await user.tab();
+    expect(second).not.toHaveFocus();
+    // The second key still explains itself on hover.
+    await user.hover(second);
+    await waitFor(() => expect(second).toHaveAttribute("aria-describedby"));
+    expect(second).toHaveAccessibleDescription(/only be copied/i);
   });
 
   it("masks raw fallback values defensively", () => {

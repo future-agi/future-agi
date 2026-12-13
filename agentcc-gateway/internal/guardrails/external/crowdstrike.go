@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 type crowdstrikeAdapter struct {
@@ -17,6 +18,9 @@ type crowdstrikeAdapter struct {
 	clientSecret      string
 	baseURL           string
 	severityThreshold int
+
+	// transport carries the token request; nil means the default transport.
+	transport http.RoundTripper
 
 	mu          sync.Mutex
 	cachedToken string
@@ -80,7 +84,8 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	// The client secret reaches only the token URL: a redirect is refused.
+	client := &http.Client{Timeout: 10 * time.Second, Transport: a.transport, CheckRedirect: netguard.RefuseRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -125,9 +130,12 @@ func (a *crowdstrikeAdapter) buildRequest(ctx context.Context, text string) (*ht
 }
 
 func (a *crowdstrikeAdapter) parseResponse(body []byte) *guardrails.CheckResult {
+	if err := validateEnvelope(a, body); err != nil {
+		return guardrails.ExecutionFailure(err.Error())
+	}
 	var resp crowdstrikeResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return &guardrails.CheckResult{Pass: false, Score: 1.0, Message: fmt.Sprintf("failed to parse crowdstrike response: %v", err)}
+		return guardrails.ExecutionFailure(fmt.Sprintf("failed to parse crowdstrike response: %v", err))
 	}
 
 	if !resp.Result.Blocked {

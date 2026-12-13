@@ -1,11 +1,11 @@
-import { Box, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import React from "react";
 import PropTypes from "prop-types";
 import { ShowComponent } from "../../../components/show";
 import FixableRecommendations from "./FixableRecommendations";
 import NonFixableRecommendations from "./NonFixableRecommendations";
 
-const FixMyAgentSections = ({ refetch, optimizerAnalysis }) => {
+const FixMyAgentSections = ({ refetch, optimizerAnalysis, refusal }) => {
   const agentLevelFixableRecommendations =
     optimizerAnalysis?.response?.agent_level?.actionable_recommendations ?? [];
   const domainLevelFixableRecommendations =
@@ -21,19 +21,34 @@ const FixMyAgentSections = ({ refetch, optimizerAnalysis }) => {
     optimizerAnalysis?.last_updated ?? optimizerAnalysis?.lastUpdated;
   return (
     <>
+      <ShowComponent condition={!!refusal && !!optimizerAnalysis?.response}>
+        <Typography variant="s2_1" sx={{ color: "text.secondary" }}>
+          {refusal}
+        </Typography>
+      </ShowComponent>
       <ShowComponent condition={!optimizerAnalysis?.response}>
         <Box
           sx={{
             display: "flex",
+            flexDirection: "column",
             justifyContent: "center",
             alignItems: "center",
+            gap: 2,
             height: "100%",
           }}
         >
           <Typography variant="s2_1" fontWeight="fontWeightMedium">
-            There are no suggestions yet, click the refresh button to get
-            suggestions
+            {refusal ||
+              "There are no suggestions yet, click the refresh button to get suggestions"}
           </Typography>
+          {/* A run nobody has analysed has no other way to start one; a run
+              the rule refuses gets no refetch, so no Refresh that would be
+              refused again. */}
+          {refetch && (
+            <Button variant="contained" size="small" onClick={() => refetch()}>
+              Refresh
+            </Button>
+          )}
         </Box>
       </ShowComponent>
       <ShowComponent condition={optimizerAnalysis?.response}>
@@ -102,6 +117,7 @@ const FixMyAgentSections = ({ refetch, optimizerAnalysis }) => {
 FixMyAgentSections.propTypes = {
   refetch: PropTypes.func,
   optimizerAnalysis: PropTypes.object,
+  refusal: PropTypes.string,
 };
 
 export default FixMyAgentSections;

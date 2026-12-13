@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Controller } from "react-hook-form";
 import { TextField } from "@mui/material";
 import { SpinnerControls } from "src/components/SpinnerControls/SpinnerControls";
-import { handleNumericInput } from "../ComplexFilter/common";
+import { handleNumericInput } from "../ComplexFilter/numeric-input";
 
 /**
  * A wrapper component for displaying MUI TextField with react-hook-form

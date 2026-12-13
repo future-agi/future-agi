@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -15,9 +16,16 @@ from rest_framework import status
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.evals_metric import EvalTemplate
-from simulate.models import CallExecution, Scenarios, SimulateEvalConfig, TestExecution
+from simulate.models import (
+    AgentFixRun,
+    CallExecution,
+    Scenarios,
+    SimulateEvalConfig,
+    TestExecution,
+)
 from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
 from simulate.models.run_test import RunTest
+from simulate.tests.test_harness_versioning_backfill import _agent_version, _definition
 
 URL = "/simulate/v3/test-executions/{}/calls/"
 
@@ -94,7 +102,9 @@ class TestRunCallsV3Contract:
         [
             ({"filters": "{not json"}, "filters"),
             ({"filters": "[]"}, "filters"),
-            ({"filters": json.dumps({"persona": ["x"]})}, "filters"),
+            ({"filters": json.dumps({"accent": ["x"]})}, "filters"),
+            # Text filters only contain; the panel cannot send their negation.
+            ({"filters": json.dumps({"situation_not": ["x"]})}, "filters"),
             ({"filters": json.dumps({"status": ["green"]})}, "filters"),
             ({"filters": json.dumps({"status_not": ["green"]})}, "filters"),
             ({"filters": json.dumps({"outcome_not": ["passed"]})}, "filters"),
@@ -296,6 +306,12 @@ class TestRunCallsV3Contract:
                 "error",
                 "passed",
             ]
+
+            assert body["level_labels"] == {
+                "Shared goal": "Shared goal",
+                "Authored goal": "Authored goal",
+                "Receipt goal": "Receipt goal",
+            }
 
         whole = _get(auth_client, execution).json()["facets"]["sub_goal"]
         assert {"value": "Shared goal", "count": 3} in whole
@@ -510,6 +526,43 @@ class TestRunCallsV3NotFilters:
         assert matching == {str(calls[0].id), str(calls[1].id)}
         assert others == every - matching
 
+    def test_scenario_filters_read_the_authored_scenario(
+        self, auth_client, execution, calls, organization, workspace
+    ):
+        job = HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            run_id=uuid.uuid4(),
+            idempotency_key=uuid.uuid4().hex,
+            request_digest="digest",
+            schema_version="1.6",
+            seed=1,
+            artifact_level="standard",
+            max_artifact_bytes=1024,
+            deadline_at=timezone.now() + timedelta(hours=1),
+            scenario_count=1,
+            payload={},
+            run_test=execution.run_test,
+            test_execution=execution,
+        )
+        for call, name in zip(calls[:2], ["Ana", "Bo"], strict=True):
+            HostedHarnessScenario.no_workspace_objects.create(
+                job=job,
+                scenario_key=f"key-{call.id}",
+                call_execution=call,
+                instruction=f"Ask {name} about a REFUND",
+                persona={"name": name},
+            )
+        every = {str(call.id) for call in calls}
+
+        assert _ids(auth_client, execution, {"situation": ["refund"]}) == {
+            str(calls[0].id),
+            str(calls[1].id),
+        }
+        assert _ids(auth_client, execution, {"persona_not": ["Ana"]}) == every - {
+            str(calls[0].id)
+        }
+
     def test_is_not_combines_with_other_filters(
         self, auth_client, execution, sub_goal_calls
     ):
@@ -598,3 +651,79 @@ class TestRunCallsV3StatusCounts:
 
         assert body["status_counts"] == body["execution"]["summary"]["outcomes"]
         assert sum(body["status_counts"].values()) == len(calls)
+
+
+def test_the_contract_takes_any_eval_value_and_blank_end_texts():
+    """The run page validates every call against this contract: an eval's value is a
+    string, a number or an object, and a call that ended cleanly has blank end texts."""
+    path = Path(__file__).resolve().parents[3] / "api_contracts/openapi/swagger.json"
+    definitions = json.loads(path.read_text())["definitions"]
+
+    value = definitions["SimulateRunV3EvaluationResult"]["properties"]["value"]
+    assert value["x-json-value"] is True
+    call = definitions["RunCall"]["properties"]
+    assert "minLength" not in call["ended_reason"]
+    assert "minLength" not in call["error_message"]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+def test_a_check_run_names_its_fix_and_a_user_run_does_not(
+    auth_client, execution, user, organization, workspace
+):
+    job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest="digest",
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        payload={},
+        run_test=execution.run_test,
+        test_execution=execution,
+    )
+    # The check run's own job stands in for the fix's environment.
+    fix = AgentFixRun.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        environment=job,
+        base_agent_version=_agent_version(_definition(user, workspace)),
+        request={},
+    )
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        fix_run=fix, fix_label="c2-target"
+    )
+
+    check_run = _get(auth_client, execution).json()["execution"]
+    user_run = _get(auth_client, _run(organization, workspace)).json()["execution"]
+
+    assert check_run["fix_run"] == {
+        "id": str(fix.id),
+        "label": "c2-target",
+        "source_execution_id": None,
+    }
+    assert check_run["ordinal"] is None
+    assert user_run["fix_run"] is None
+
+
+def test_level_labels_name_coverage_and_sub_goal_facets() -> None:
+    from simulate.services.run_results_v3_queries import facet_level_labels
+
+    facets = {
+        "goal": [{"value": "refund_flow", "count": 1}],
+        "attack": [{"value": "none", "count": 2}],
+        "task": [{"value": "account_lookup", "count": 1}],
+        "sub_goal": [{"value": "privacy_pii", "count": 1}],
+    }
+
+    assert facet_level_labels(facets) == {
+        "none": "No attack",
+        "account_lookup": "Account lookup",
+        "privacy_pii": "Personal data",
+    }

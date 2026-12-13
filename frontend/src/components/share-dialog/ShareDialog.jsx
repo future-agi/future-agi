@@ -13,6 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import { enqueueSnackbar } from "notistack";
 import {
   useAddSharedLinkAccess,
@@ -85,7 +86,7 @@ const AccessOption = ({
       />
     </Box>
     <Box sx={{ flex: 1 }}>
-      <Typography sx={{ fontSize: 13, fontWeight: 500, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}>
         {label}
       </Typography>
       <Typography
@@ -266,7 +267,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               />
             </Box>
             <Typography
-              sx={{ fontSize: 13, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
             >
               Share
             </Typography>
@@ -311,9 +312,11 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     : "Share link not available"}
               </Typography>
             ) : (
+              // The link names its share token, so replay leaves it out.
               <Typography
                 noWrap
                 title={shareUrl}
+                className={REPLAY_BLOCK_CLASS}
                 sx={{
                   flex: 1,
                   fontSize: 12,
@@ -437,7 +440,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               onKeyDown={handleKeyDown}
               InputProps={{
                 sx: {
-                  fontSize: 13,
+                  fontSize: 12,
                   borderRadius: "8px",
                   bgcolor: "background.paper",
                 },

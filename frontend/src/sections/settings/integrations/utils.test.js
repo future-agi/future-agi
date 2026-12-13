@@ -1,6 +1,38 @@
 import { describe, expect, it } from "vitest";
 
-import { getErrorMessage } from "./utils";
+import {
+  CONNECTION_SYNC_POLL_MS,
+  connectionSyncPollInterval,
+  getErrorMessage,
+} from "./utils";
+
+const detailQuery = (status) => ({
+  state: { data: { data: { status: true, result: { id: "c1", status } } } },
+});
+
+describe("connectionSyncPollInterval", () => {
+  it.each(["syncing", "backfilling"])(
+    "keeps refetching the detail while the connection is %s",
+    (status) => {
+      expect(connectionSyncPollInterval(detailQuery(status))).toBe(
+        CONNECTION_SYNC_POLL_MS,
+      );
+    },
+  );
+
+  it.each(["active", "error", "paused"])(
+    "stops refetching once the connection is %s",
+    (status) => {
+      expect(connectionSyncPollInterval(detailQuery(status))).toBe(false);
+    },
+  );
+
+  it("does not poll before the detail has loaded", () => {
+    expect(connectionSyncPollInterval({ state: { data: undefined } })).toBe(
+      false,
+    );
+  });
+});
 
 describe("getErrorMessage", () => {
   it("returns a human-readable detail from top-level errors", () => {

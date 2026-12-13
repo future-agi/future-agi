@@ -75,10 +75,21 @@ func NewEngine(plugins ...Plugin) *Engine {
 
 // Process executes the plugin pipeline: pre-plugins → provider call → post-plugins.
 func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, providerCall ProviderFunc) error {
+	attachInspection(ctx, rc)
+	// Make the authoritative request context available to plugins without
+	// copying correlation fields into client-visible metadata or changing the
+	// context passed to the provider.
+	pluginCtx := models.WithRequestContext(ctx, rc)
+	// The fallback model rc.Provider was resolved for, if any, and that
+	// provider. Once another candidate takes its place, the handler resolves
+	// the provider again.
+	boundFallback := rc.FallbackModel
+	boundProvider := rc.Provider
+
 	// Pre-plugins (always sequential — order matters for security gates).
-	for _, p := range e.plugins {
+	for i, p := range e.plugins {
 		start := time.Now()
-		result := p.ProcessRequest(ctx, rc)
+		result := p.ProcessRequest(pluginCtx, rc)
 		elapsed := time.Since(start)
 		rc.RecordTiming("pre_"+p.Name(), elapsed)
 
@@ -93,6 +104,69 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 			rc.AddError(result.Error)
 			e.RunPostPlugins(ctx, rc)
 			return result.Error
+		}
+		// A fallback model chosen before the pre-plugins ran passes each
+		// plugin's model check at that plugin's place in the order, as the
+		// requested model does, and so does the provider resolved for it. A
+		// refused one is replaced by the next candidate the checks run so far
+		// admit, if the handler offered any.
+		if rc.FallbackModel != "" {
+			var err *models.APIError
+			providerRefused := false
+			if admission, ok := p.(ModelAdmission); ok {
+				err = admission.AdmitModel(pluginCtx, rc, rc.FallbackModel)
+			}
+			if err == nil && !rc.FallbackUnbound {
+				if admission, ok := p.(ProviderAdmission); ok {
+					err = admission.AdmitProvider(pluginCtx, rc, boundProvider)
+					providerRefused = err != nil
+				}
+			}
+			if err != nil {
+				slog.Warn("fallback model refused",
+					"plugin", p.Name(),
+					"error", rc.RedactForLog(err.Message),
+					"request_id", rc.RequestID,
+				)
+				// The provider resolved for the bound fallback is not called
+				// once that fallback was refused, and not for any fallback
+				// once the provider itself was refused.
+				rc.FallbackUnbound = true
+				if providerRefused && boundProvider != "" {
+					rc.RefusedFallbackProvider = boundProvider
+				}
+				if next := e.nextAdmittedFallback(pluginCtx, rc, i, boundFallback, boundProvider); next != "" {
+					rc.FallbackModel = next
+					// The request still carries the refused fallback's model
+					// name. Later plugins, the cache among them, see the
+					// requested model's name instead, as they do for a fallback
+					// taken after a failed provider call.
+					if rc.Request != nil {
+						rc.Request.Model = rc.Model
+					}
+					// What was recorded for the refused fallback, its provider
+					// among it, no longer describes the request. A response
+					// served without a provider call, such as a cache hit,
+					// reports none of it; the handler records the provider and
+					// fallback it calls when it calls one.
+					rc.Provider = ""
+					rc.Flags.FallbackUsed = false
+					delete(rc.Metadata, "original_model")
+					delete(rc.Metadata, "fallback_model")
+				} else {
+					// The caller asked for the requested model; it is told
+					// why that one could not be served, not about a
+					// fallback it did not ask for.
+					var refusal error = err
+					if rc.FallbackRefusal != nil {
+						refusal = rc.FallbackRefusal
+					}
+					rc.Flags.ShortCircuited = true
+					rc.AddError(refusal)
+					e.RunPostPlugins(ctx, rc)
+					return refusal
+				}
+			}
 		}
 		if result.Action == ShortCircuit {
 			slog.Debug("pre-plugin short-circuited",
@@ -123,11 +197,14 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 		providerElapsed := time.Since(start)
 		rc.RecordTiming("provider", providerElapsed)
 		rc.AddError(err)
+		// A decision vendor's error text can quote the content being judged,
+		// and any upstream's can quote the request's provider key;
+		// rc.LoggedError leaves both out.
 		slog.Warn("provider call failed",
 			"request_id", rc.RequestID,
 			"provider", rc.Provider,
 			"model", rc.Model,
-			"error", err,
+			"error", rc.LoggedError(err),
 			"elapsed", providerElapsed,
 		)
 		e.RunPostPlugins(ctx, rc)
@@ -145,6 +222,109 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 	return nil
 }
 
+// CheckAccess runs the request-side checks of the AccessGate plugins, in
+// priority order, and returns the first refusal. A handler that calls the
+// provider without Process, such as a lifecycle read, calls it first so the
+// caller is admitted or refused as Process would.
+func (e *Engine) CheckAccess(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	attachInspection(ctx, rc)
+	ctx = models.WithRequestContext(ctx, rc)
+	for _, p := range e.plugins {
+		if g, ok := p.(AccessGate); !ok || !g.IsAccessGate() {
+			continue
+		}
+		if result := p.ProcessRequest(ctx, rc); result.Error != nil {
+			return result.Error
+		}
+	}
+	for _, p := range e.plugins {
+		if admission, ok := p.(selectedRequestAdmission); ok {
+			if err := admission.AdmitSelectedRequest(ctx, rc); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AdmitModel runs the ModelAdmission checks for model, in priority order, and
+// returns the first refusal. It runs after the pre-plugins, whose results
+// (the key's team, owner and role) these checks read.
+func (e *Engine) AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError {
+	if e == nil || model == "" {
+		return nil
+	}
+	ctx = models.WithRequestContext(ctx, rc)
+	for _, p := range e.plugins {
+		if admission, ok := p.(ModelAdmission); ok {
+			if err := admission.AdmitModel(ctx, rc, model); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// AdmitProvider runs the ProviderAdmission checks for provider, in priority
+// order, and returns the first refusal. Like AdmitModel it runs after the
+// pre-plugins, whose results these checks read.
+func (e *Engine) AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError {
+	if e == nil || provider == "" {
+		return nil
+	}
+	ctx = models.WithRequestContext(ctx, rc)
+	for _, p := range e.plugins {
+		if admission, ok := p.(ProviderAdmission); ok {
+			if err := admission.AdmitProvider(ctx, rc, provider); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// nextAdmittedFallback takes candidates from rc.FallbackCandidates, in order,
+// until one passes the model checks of plugins[0..through], the plugins that
+// have run, and returns it; the rest stay for a later refusal. It returns ""
+// when none does.
+//
+// A candidate naming the bound fallback model again, the only candidate whose
+// provider is known here, must also pass those plugins' provider checks for
+// the bound provider. Every other candidate's provider is resolved, and held
+// to the key's provider list and the provider checks, by the handler before
+// it is called.
+func (e *Engine) nextAdmittedFallback(ctx context.Context, rc *models.RequestContext, through int, boundFallback, boundProvider string) string {
+	for len(rc.FallbackCandidates) > 0 {
+		model := rc.FallbackCandidates[0]
+		rc.FallbackCandidates = rc.FallbackCandidates[1:]
+		if model == "" || model == rc.FallbackModel {
+			continue
+		}
+		admitted := true
+		for _, p := range e.plugins[:through+1] {
+			if admission, ok := p.(ModelAdmission); ok {
+				if admission.AdmitModel(ctx, rc, model) != nil {
+					admitted = false
+					break
+				}
+			}
+			if model == boundFallback && boundProvider != "" {
+				if admission, ok := p.(ProviderAdmission); ok {
+					if admission.AdmitProvider(ctx, rc, boundProvider) != nil {
+						rc.RefusedFallbackProvider = boundProvider
+						admitted = false
+						break
+					}
+				}
+			}
+		}
+		if admitted {
+			return model
+		}
+	}
+	return ""
+}
+
 // RunPostPlugins runs post-processing plugins with optimized execution:
 //  1. Sequential plugins run first (in priority order).
 //  2. Parallel-safe plugins run concurrently after sequential ones complete.
@@ -159,6 +339,11 @@ func (e *Engine) Process(ctx context.Context, rc *models.RequestContext, provide
 // the plugins after it, logging among them, see the request as refused. A
 // streamed response is already sent, so its caller has nothing to refuse.
 func (e *Engine) RunPostPlugins(ctx context.Context, rc *models.RequestContext) *models.APIError {
+	attachInspection(ctx, rc)
+	// Streaming handlers can invoke RunPostPlugins directly after Process returns,
+	// so reattach RequestContext here as well.
+	ctx = models.WithRequestContext(ctx, rc)
+
 	isCacheHit := rc.Flags.ShortCircuited && rc.Metadata["cache_status"] == "hit_exact"
 	var blocked *models.APIError
 
@@ -252,4 +437,14 @@ func postPriority(p Plugin) int {
 // PluginCount returns the number of registered plugins.
 func (e *Engine) PluginCount() int {
 	return len(e.plugins)
+}
+
+// Plugin returns a registered plugin for protocol adapters that must bind its policy.
+func (e *Engine) Plugin(name string) Plugin {
+	for _, p := range e.plugins {
+		if p.Name() == name {
+			return p
+		}
+	}
+	return nil
 }

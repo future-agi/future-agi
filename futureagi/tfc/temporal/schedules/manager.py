@@ -16,6 +16,7 @@ from temporalio.client import (
     ScheduleActionStartWorkflow,
     ScheduleAlreadyRunningError,
     ScheduleIntervalSpec,
+    ScheduleListSchedule,
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
@@ -23,7 +24,7 @@ from temporalio.client import (
     ScheduleUpdate,
     ScheduleUpdateInput,
 )
-from temporalio.service import RPCError
+from temporalio.service import RPCError, RPCStatusCode
 
 from tfc.logging.temporal import get_logger
 from tfc.temporal.drop_in.workflow import TaskRunnerInput, TaskRunnerWorkflow
@@ -352,6 +353,99 @@ async def cleanup_orphaned_schedules(
     return await a_cleanup_orphaned_schedules(client, valid_schedule_ids)
 
 
+async def _listed_schedule(
+    client: Client, schedule_id: str
+) -> ScheduleListSchedule | None:
+    # Iterating the SDK cursor fetches all pages, not just the first response.
+    async for entry in await client.list_schedules():
+        if entry.id == schedule_id:
+            listed = entry.schedule
+            if (
+                listed is not None
+                and listed.state is not None
+                and listed.state.paused is not None
+            ):
+                return listed
+            break
+    return None
+
+
+async def _recreate_failed_schedule(client: Client, config: ScheduleConfig) -> None:
+    schedule_id = config.schedule_id
+    schedule = _build_schedule_for_config(config)
+    try:
+        live = (await a_describe_schedule(client, schedule_id)).schedule
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            source = "config"
+        else:
+            # Describe queries the failed workflow; visibility reads its memo instead.
+            try:
+                listed = await _listed_schedule(client, schedule_id)
+            except Exception as listing_error:  # noqa: BLE001 - listing RPC boundary; fail closed on any cursor error
+                logger.warning(
+                    "schedule_visibility_lookup_failed",
+                    schedule_id=schedule_id,
+                    error=str(listing_error),
+                )
+                listed = None
+            if listed is None:
+                # A missing/incomplete visibility entry isn't proof that deletion is safe.
+                raise
+            schedule.state.paused = listed.state.paused
+            schedule.state.note = listed.state.note
+            if listed.spec and listed.spec.time_zone_name:
+                schedule.spec.time_zone_name = listed.spec.time_zone_name
+            source = "visibility"
+    else:
+        source = "describe"
+        schedule.state = live.state
+        if live.spec:
+            schedule.spec.time_zone_name = live.spec.time_zone_name
+
+    state = schedule.state
+    normalized_exhausted_limit = state.limited_actions and state.remaining_actions == 0
+    if normalized_exhausted_limit:
+        # The SDK cannot create a spent limit. Keep it non-firing after recreation.
+        state.limited_actions = False
+        state.paused = True
+        reason = "paused by schedule registration: its action limit was used up"
+        state.note = f"{state.note} ({reason})" if state.note else reason
+
+    logger.warning(
+        "schedule_failed_workflow_task",
+        schedule_id=schedule_id,
+        action="recreating",
+        source=source,
+        preserved_paused=state.paused if source != "config" else None,
+        note=state.note,
+        time_zone_name=schedule.spec.time_zone_name,
+        normalized_exhausted_limit=normalized_exhausted_limit,
+    )
+    if source != "config":
+        await a_delete_schedule(client, schedule_id)
+    await a_create_schedule(client, schedule_id, schedule)
+
+
+async def _register_schedule(client: Client, config: ScheduleConfig) -> None:
+    try:
+        await a_create_or_update_schedule(client, config)
+    except ScheduleAlreadyRunningError:
+        logger.info("schedule_already_running", schedule_id=config.schedule_id)
+        try:
+            await a_update_schedule(
+                client, config.schedule_id, _build_schedule_for_config(config)
+            )
+        except RPCError as e:
+            if "Workflow Task in failed state" not in str(e):
+                raise
+            await _recreate_failed_schedule(client, config)
+    except RPCError as e:
+        if "Workflow Task in failed state" not in str(e):
+            raise
+        await _recreate_failed_schedule(client, config)
+
+
 async def a_register_schedules(
     client: Client,
     schedules: list[ScheduleConfig],
@@ -377,50 +471,28 @@ async def a_register_schedules(
         valid_schedule_ids = {config.schedule_id for config in schedules}
         await a_cleanup_orphaned_schedules(client, valid_schedule_ids)
 
+    errors = []
+    outage = None
     for config in schedules:
         try:
-            await a_create_or_update_schedule(client, config)
-        except ScheduleAlreadyRunningError:
-            logger.info("schedule_already_running", schedule_id=config.schedule_id)
-            try:
-                await a_update_schedule(
-                    client, config.schedule_id, _build_schedule_for_config(config)
-                )
-            except RPCError as e:
-                # Handle case where workflow task is in failed state
-                if "Workflow Task in failed state" in str(e):
-                    logger.warning(
-                        "schedule_failed_workflow_task",
-                        schedule_id=config.schedule_id,
-                        action="recreating",
-                    )
-                    # Delete the problematic schedule
-                    await a_delete_schedule(client, config.schedule_id)
-                    # Recreate it
-                    await a_create_schedule(
-                        client, config.schedule_id, _build_schedule_for_config(config)
-                    )
-                else:
-                    # Re-raise if it's a different RPCError
-                    raise
-        except RPCError as e:
-            # Handle RPCError during create_or_update
-            if "Workflow Task in failed state" in str(e):
-                logger.warning(
-                    "schedule_failed_workflow_task",
-                    schedule_id=config.schedule_id,
-                    action="recreating",
-                )
-                # Try to delete if it exists
-                if await a_schedule_exists(client, config.schedule_id):
-                    await a_delete_schedule(client, config.schedule_id)
-                # Recreate it
-                await a_create_schedule(
-                    client, config.schedule_id, _build_schedule_for_config(config)
-                )
-            else:
-                # Re-raise if it's a different RPCError
-                raise
+            await _register_schedule(client, config)
+        except Exception as exc:  # noqa: BLE001 - report per-schedule failures together
+            errors.append((config.schedule_id, exc))
+            if isinstance(exc, RPCError) and exc.status in (
+                RPCStatusCode.UNAVAILABLE,
+                RPCStatusCode.DEADLINE_EXCEEDED,
+            ):
+                outage = exc
+                break
+
+    if errors:
+        for schedule_id, error in errors:
+            logger.error(
+                "schedule_registration_failed",
+                schedule_id=schedule_id,
+                error=str(error),
+            )
+        raise outage or errors[0][1]
 
     logger.info("all_schedules_registered")
 

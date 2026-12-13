@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -192,32 +193,19 @@ func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) 
 	return key, config, true
 }
 
-// UnsupportedToolError names a tool entry this provider cannot serve.
+// UnsupportedToolError refuses a tool entry this provider cannot serve.
 //
 // The alternative is to drop it, which is what used to happen: the request
 // went upstream without the tool, the model answered as best it could, and the
 // caller was billed for a reply that could not use the capability it asked
 // for. A tool is a capability, not a hint.
-func UnsupportedToolError(tool models.Tool) *models.APIError {
-	return models.ErrBadRequest("unsupported_tool", fmt.Sprintf(
-		"gemini does not support %s. Supported: a function tool, google_search, "+
-			"google_search_retrieval, url_context, code_execution.", toolName(tool)))
-}
-
-// toolName is what to call a tools entry in a message to its caller.
-func toolName(tool models.Tool) string {
-	if tool.Type != "" {
-		return tool.Type
-	}
-	if len(tool.Raw) > 0 {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(tool.Raw, &fields) == nil {
-			for k := range fields {
-				return k
-			}
-		}
-	}
-	return "the tool entry"
+//
+// The message is fixed: it never names the entry's type or key, which the
+// caller chose and the gateway logs although no upstream call was made.
+func UnsupportedToolError() *models.APIError {
+	return models.ErrToolRefusal("unsupported_tool",
+		"gemini does not support an entry in tools. Supported: a function tool, google_search, "+
+			"google_search_retrieval, url_context, code_execution.")
 }
 
 // RejectUnsupportedTools refuses a request that would reach Gemini with no
@@ -239,7 +227,10 @@ func toolName(tool models.Tool) string {
 // has one job and many callers, and a validation error does not belong in its
 // return values.
 func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
-	var unsupported []models.Tool
+	return rejectUnsupportedTools(tools, true)
+}
+
+func rejectUnsupportedTools(tools []models.Tool, warnMixed bool) *models.APIError {
 	served := 0
 	for _, tool := range tools {
 		if tool.IsFunction() {
@@ -248,21 +239,19 @@ func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
 		}
 		if _, _, ok := serverTool(tool); ok {
 			served++
-			continue
 		}
-		unsupported = append(unsupported, tool)
 	}
 
 	switch {
-	case len(unsupported) == 0:
+	case served == len(tools):
 		return nil
 	case served == 0:
-		return UnsupportedToolError(unsupported[0])
-	default:
+		return UnsupportedToolError()
+	case warnMixed:
 		slog.Warn("gemini: tool entries this provider cannot serve were left out of the request",
-			"dropped", len(unsupported), "kept", served, "first", toolName(unsupported[0]))
-		return nil
+			"dropped", len(tools)-served, "kept", served)
 	}
+	return nil
 }
 
 type geminiFuncDecl struct {
@@ -493,17 +482,28 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	gr.GenerationConfig = gc
 
+	// Preflight has already selected and checked the callable declarations.
+	tools := req.Tools
+
 	// Translate tools. A tool Gemini runs itself goes in its own entry of the
 	// tools array, beside the entry holding the caller's functions.
-	if len(req.Tools) > 0 {
-		var decls []geminiFuncDecl
+	var decls []geminiFuncDecl
+	strictDecls := 0
+	if len(tools) > 0 {
 		var serverTools []geminiToolDeclarations
-		for _, t := range req.Tools {
+		for _, t := range tools {
 			if t.IsFunction() {
+				params := t.Function.Parameters
+				if t.Function.Strict != nil && *t.Function.Strict {
+					// Omitted parameters is Gemini's zero-argument declaration.
+					strictDecls++
+				} else {
+					params = normalizeToolSchema(params)
+				}
 				decls = append(decls, geminiFuncDecl{
 					Name:                 t.Function.Name,
 					Description:          t.Function.Description,
-					ParametersJSONSchema: normalizeToolSchema(t.Function.Parameters),
+					ParametersJSONSchema: params,
 				})
 				continue
 			}
@@ -527,6 +527,17 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	if len(req.ToolChoice) > 0 {
 		if tc := translateToolChoice(req.ToolChoice); tc != nil {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: tc}
+		}
+	}
+
+	// Gemini has no per-function strict flag; VALIDATED enforces the schemas
+	// of every function, so it is used only when all of them ask for strict.
+	// A mixed set is forwarded as before, without schema enforcement.
+	if len(decls) > 0 && strictDecls == len(decls) {
+		if len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" {
+			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: "VALIDATED"}}
+		} else if gr.ToolConfig != nil && gr.ToolConfig.FunctionCallingConfig.Mode == "AUTO" {
+			gr.ToolConfig.FunctionCallingConfig.Mode = "VALIDATED"
 		}
 	}
 
@@ -952,18 +963,7 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		}
 	}
 
-	if resp.UsageMetadata != nil {
-		result.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
-		}
-		if cached := resp.UsageMetadata.CachedContentTokenCount; cached != nil {
-			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
-			raw := json.RawMessage(details)
-			result.Usage.PromptTokensDetails = &raw
-		}
-	}
+	result.Usage = usageFromMetadata(resp.UsageMetadata)
 
 	return result
 }
@@ -988,6 +988,14 @@ func mapGeminiFinishReason(reason string) string {
 	case "SAFETY":
 		return "content_filter"
 	case "RECITATION":
+		return "content_filter"
+	case "BLOCKLIST":
+		return "content_filter"
+	case "PROHIBITED_CONTENT":
+		return "content_filter"
+	case "SPII":
+		return "content_filter"
+	case "IMAGE_SAFETY":
 		return "content_filter"
 	case "OTHER":
 		return "stop"
@@ -1065,9 +1073,11 @@ func buildURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta/models/%s:generateContent", baseURL, model)
 }
 
-// isVertexAI detects Vertex AI base URLs.
+// isVertexAI detects Vertex AI base URLs: the global and regional
+// *aiplatform.googleapis.com hosts, and the eu/us multi-region
+// aiplatform.{eu|us}.rep.googleapis.com hosts.
 func isVertexAI(baseURL string) bool {
-	return strings.Contains(baseURL, "aiplatform.googleapis.com")
+	return strings.Contains(baseURL, "aiplatform.googleapis.com") || vertexMultiRegionURL(baseURL)
 }
 
 // buildVertexURL constructs the Vertex AI URL format.
@@ -1086,40 +1096,88 @@ func buildVertexURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta1/models/%s:%s", baseURL, model, action)
 }
 
-// translateToolChoice maps OpenAI tool_choice to Gemini functionCallingConfig.
-// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
-// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
+// errUnsupportedToolChoice is constant on purpose: the 400 built from it must not
+// reflect request content.
+var errUnsupportedToolChoice = errors.New("unsupported tool_choice")
+
+// translateToolChoice maps tool_choice to Gemini functionCallingConfig, or nil
+// when there is none to send. The request has already been checked by
+// parseToolChoice (prepareToolRequest), so an unrecognised value only gives nil here.
 func translateToolChoice(raw json.RawMessage) *geminiFunctionCallingConfig {
+	tc, _ := parseToolChoice(raw)
+	return tc
+}
+
+// parseToolChoice maps tool_choice to Gemini functionCallingConfig.
+// OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
+// (also the Responses-style flat {"type":"function","name":"X"}).
+// Anthropic-native objects sent by older SDKs: {"type":"auto"}, {"type":"none"},
+// {"type":"any"} and {"type":"tool","name":"X"}.
+// Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
+// A missing or null value and an allowed_tools object (handled by the caller)
+// return nil, nil; any other value is an error, never silently dropped, since
+// that would turn a forced tool call into an optional one.
+func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
 	// Try as string first: "auto", "none", "required".
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
 		case "none":
-			return &geminiFunctionCallingConfig{Mode: "NONE"}
+			return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
 		case "auto":
-			return &geminiFunctionCallingConfig{Mode: "AUTO"}
+			return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
 		case "required":
-			return &geminiFunctionCallingConfig{Mode: "ANY"}
+			return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
 		}
-		return nil
+		return nil, errUnsupportedToolChoice
 	}
 
-	// Try as object: {"type":"function","function":{"name":"X"}}.
+	// disable_parallel_tool_use is decoded with the object, so a value that is
+	// not a boolean refuses the choice instead of reading as an absent flag.
 	var obj struct {
-		Type     string `json:"type"`
-		Function struct {
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		// ANY mode with allowedFunctionNames restricts to the named function.
-		return &geminiFunctionCallingConfig{
-			Mode:                 "ANY",
-			AllowedFunctionNames: []string{obj.Function.Name},
-		}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, errUnsupportedToolChoice
 	}
-
-	return nil
+	// A flat and a nested name that disagree select no function.
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
+		return nil, errUnsupportedToolChoice
+	}
+	// ANY mode with allowedFunctionNames restricts to the named function.
+	named := func(name string) (*geminiFunctionCallingConfig, error) {
+		return &geminiFunctionCallingConfig{Mode: "ANY", AllowedFunctionNames: []string{name}}, nil
+	}
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return named(obj.Function.Name)
+		}
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "tool":
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "auto":
+		return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
+	case "none":
+		return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
+	case "any":
+		return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
+	case "allowed_tools":
+		return nil, nil
+	}
+	return nil, errUnsupportedToolChoice
 }
 
 // --- Helpers ---
@@ -1218,4 +1276,25 @@ func audioMimeToFormat(mimeType string) string {
 	default:
 		return "pcm16" // Gemini default
 	}
+}
+
+// usageFromMetadata builds the gateway's usage from Gemini's usage metadata,
+// for the streamed and the non-streamed reply alike. The prompt count stays
+// whole; a cached count Gemini sent, zero included, is kept as
+// prompt_tokens_details.cached_tokens.
+func usageFromMetadata(m *geminiUsageMetadata) *models.Usage {
+	if m == nil {
+		return nil
+	}
+	usage := &models.Usage{
+		PromptTokens:     m.PromptTokenCount,
+		CompletionTokens: m.CandidatesTokenCount + m.ThoughtsTokenCount,
+		TotalTokens:      m.TotalTokenCount,
+	}
+	if cached := m.CachedContentTokenCount; cached != nil {
+		details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+		raw := json.RawMessage(details)
+		usage.PromptTokensDetails = &raw
+	}
+	return usage
 }

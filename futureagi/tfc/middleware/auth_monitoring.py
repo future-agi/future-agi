@@ -1,6 +1,8 @@
 import structlog
 from django.core.cache import cache
 
+from tfc.utils import client_ip
+
 logger = structlog.get_logger(__name__)
 
 # Whether the current cache outage has been logged: once per outage, not per
@@ -44,9 +46,6 @@ class AuthMonitoringMiddleware:
         _cache_outage_logged = False
 
     def get_client_ip(self, request):
-        x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-        return (
-            x_forwarded_for.split(",")[0]
-            if x_forwarded_for
-            else request.META.get("REMOTE_ADDR")
-        )
+        # The connection's address, or the client's behind a proxy listed in
+        # AUTH_TRUSTED_PROXY_CIDRS.
+        return client_ip.get_client_ip(request)[0]

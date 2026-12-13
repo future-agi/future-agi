@@ -29,20 +29,20 @@ class CreateWorkspaceTool(BaseTool):
         from django.db import IntegrityError
 
         from accounts.models.workspace import OrganizationRoles, Workspace
+        from accounts.services.organization_access import is_organization_admin
 
         org = context.organization
         actor = context.user
 
-        # Permission check
-        if actor.organization_role not in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]:
+        if not is_organization_admin(actor, org):
             return ToolResult.error(
                 "You do not have permission to create workspaces. "
                 "Only Owner or Admin roles can create workspaces.",
                 error_code="PERMISSION_DENIED",
             )
+
+        if not params.name.strip():
+            return ToolResult.validation_error("Workspace name cannot be blank.")
 
         try:
             workspace = Workspace(

@@ -18,6 +18,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from simulate.models import AgentVersion, CallExecution, HostedHarnessJob
+from simulate.models.agent_version import merged_snapshot
 
 PROMPT_METADATA_KEYS = ("agent_description", "agent_prompt")
 
@@ -127,8 +128,7 @@ class Command(BaseCommand):
             snapshot = dict(version.configuration_snapshot or {})
             changed = []
             if _is_shortened(str(snapshot.get("description") or ""), full, excerpts):
-                snapshot["description"] = full
-                version.configuration_snapshot = snapshot
+                version.configuration_snapshot = merged_snapshot(description=full)
                 changed.append("configuration_snapshot")
             if _is_shortened(version.description or "", full, excerpts):
                 version.description = full

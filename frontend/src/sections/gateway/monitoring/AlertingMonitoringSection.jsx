@@ -31,6 +31,7 @@ import {
   useProviderHealth,
   useUpdateConfig,
 } from "../providers/hooks/useGatewayConfig";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useGatewayContext } from "../context/useGatewayContext";
 
@@ -276,7 +277,7 @@ const ChannelsTab = ({ channels, onDelete, isDeleting }) => (
                 </Typography>
                 <Typography
                   variant="body2"
-                  sx={{ fontFamily: "monospace", fontSize: "13px" }}
+                  sx={{ fontFamily: "monospace", fontSize: "12px" }}
                 >
                   {maskUrl(ch.url || ch.endpoint || ch.webhook_url)}
                 </Typography>
@@ -415,7 +416,7 @@ const LiveMetricsTab = ({
               return (
                 <Chip
                   key={p.name || idx}
-                  label={p.name || `Provider ${idx + 1}`}
+                  label={providerDisplayName(p, idx)}
                   color={isHealthy ? "success" : "error"}
                   variant="outlined"
                 />

@@ -7,6 +7,7 @@ were removed in the CH25 migration close-out (2026-05-26). The CH25 read
 endpoints assume CH is reachable; if it's down, the request fails loudly.
 """
 
+import json
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -153,6 +154,10 @@ class QueryExecutor(Protocol):
 class AnalyticsQueryService:
     """ClickHouse query dispatcher for the analytics endpoints."""
 
+    # ``execute_ch_query`` accepts ``server_rows_to_read_cap``. Callers check
+    # this before passing it, so executors without the keyword keep working.
+    supports_server_rows_to_read_cap = True
+
     def __init__(
         self,
         *,
@@ -228,6 +233,7 @@ class AnalyticsQueryService:
         settings: dict | None = None,
         *,
         server_execution_cap_ms: int | None = None,
+        server_rows_to_read_cap: int | None = None,
     ) -> QueryResult:
         """Execute analytics without a per-statement time/row/byte abort cap.
 
@@ -239,6 +245,9 @@ class AnalyticsQueryService:
         owns a real deadline for this one statement passes it, and the native
         client sends it as ``max_execution_time`` (every other abort cap stays
         off). The server's timeout then surfaces as ``ReadDeadlineExceeded``.
+        ``server_rows_to_read_cap`` is the matching row exception: the client
+        sends it as ``max_rows_to_read`` and an overflow surfaces as the
+        server's TOO_MANY_ROWS read-budget error, never a partial result.
         A server profile locked at ``readonly=1`` accepts no query settings, so
         on that lane only the profile's own limits apply.
 
@@ -249,7 +258,10 @@ class AnalyticsQueryService:
         """
         start = time.monotonic()
         try:
-            with application_read_context(execution_cap_ms=server_execution_cap_ms):
+            with application_read_context(
+                execution_cap_ms=server_execution_cap_ms,
+                rows_to_read_cap=server_rows_to_read_cap,
+            ):
                 if self.supports_per_query_read_settings:
                     settings = application_read_settings(settings)
                 (
@@ -905,6 +917,7 @@ class AnalyticsQueryService:
         live_projection = _eval_live_projection(eval_table)
         query = f"""
             SELECT
+                toString(id) AS id,
                 output_float,
                 output_bool,
                 output_str_list,
@@ -957,7 +970,19 @@ class AnalyticsQueryService:
                 "result_overflow_mode": "throw",
             },
         )
-        return result.data[0] if result.data else None
+        if not result.data:
+            return None
+        row: dict = result.data[0]
+        # CDC stores JSONFields as strings. Decode at the read boundary so the
+        # detail view can expose localization written by the worker.
+        metadata = row.get("output_metadata")
+        if isinstance(metadata, str):
+            try:
+                metadata = json.loads(metadata)
+            except ValueError:
+                metadata = None
+            row["output_metadata"] = metadata if isinstance(metadata, dict) else {}
+        return row
 
     def get_trace_eval_scores_ch(
         self,

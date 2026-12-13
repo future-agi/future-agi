@@ -41,6 +41,9 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.span_notes import SpanNotes
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -555,36 +558,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                         f"Span notes source not found: {span_notes_source_id}"
                     )
 
-        # Resolve queue context once per request — every score in this bulk
-        # call shares the same source, so they all land in the same
-        # queue_item. See create() for the rationale on requiring queue_item.
-        queue_item = _resolve_queue_item(
-            data.get("queue_item_id"),
-            source_type,
-            source_obj,
-            request.organization,
-            request.user,
-        )
-        if queue_item is None:
-            return self._gm.bad_request(
-                "Cannot resolve a default annotation queue for this source. "
-                "Pass an explicit queue_item_id or score from a queue flow."
-            )
+        label_ids = {score_data["label_id"] for score_data in data["scores"]}
         tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
-        conflict = _score_project_conflict(
-            queue_item,
-            tracer_project_id,
-            source_lookup={f"{fk_field}_id": source_obj.pk},
-            label_ids=[score_data["label_id"] for score_data in data["scores"]],
-            annotator_id=request.user.pk,
-        )
-        if conflict:
-            return self._gm.custom_error_response(
-                status.HTTP_409_CONFLICT,
-                conflict,
-                code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
-            )
-
         created_scores = []
         errors = []
         source_trace_id = _span_source_trace_id(source_type, source_obj)
@@ -597,15 +572,64 @@ class ScoreViewSet(viewsets.ModelViewSet):
             else None
         )
 
-        with transaction.atomic():
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # Match archive/restore lock order: revision writer, then label rows
+            # in PK order. Only lock labels, not their workspaces.
+            locked_labels = (
+                AnnotationsLabels.all_objects.filter(
+                    organization=request.organization, pk__in=label_ids
+                )
+                .order_by("pk")
+                .select_for_update(of=("self",), no_key=True)
+            )
+            labels = {label.pk: label for label in locked_labels}
+            active_label_ids = [
+                label.pk for label in labels.values() if not label.deleted
+            ]
+            # Don't start a review for a stale form with nothing left to save.
+            if (
+                not active_label_ids
+                and label_ids == labels.keys()
+                and span_notes is None
+                and not data.get("queue_item_id")
+            ):
+                return self._gm.success_response({"scores": [], "errors": []})
+
+            queue_item = _resolve_queue_item(
+                data.get("queue_item_id"),
+                source_type,
+                source_obj,
+                request.organization,
+                request.user,
+            )
+            if queue_item is None:
+                return self._gm.bad_request(
+                    "Cannot resolve a default annotation queue for this source. "
+                    "Pass an explicit queue_item_id or score from a queue flow."
+                )
+            conflict = _score_project_conflict(
+                queue_item,
+                tracer_project_id,
+                source_lookup={f"{fk_field}_id": source_obj.pk},
+                label_ids=active_label_ids,
+                annotator_id=request.user.pk,
+            )
+            if conflict:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    conflict,
+                    code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
             for score_data in data["scores"]:
                 label_id = score_data["label_id"]
                 value = score_data["value"]
 
-                try:
-                    label = AnnotationsLabels.objects.get(pk=label_id, deleted=False)
-                except AnnotationsLabels.DoesNotExist:
+                label = labels.get(label_id)
+                if label is None:
                     errors.append(f"Label not found: {label_id}")
+                    continue
+                if label.deleted:
                     continue
 
                 # Per-score notes: only saved if the label has allow_notes=True.
@@ -695,17 +719,17 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # so a failure can't poison the transaction that just wrote the
             # Score rows. Single hooks per side-effect (not N) since both
             # operate on the source object, not per-score.
-            scored_label_ids = [s["label_id"] for s in data["scores"]]
-            transaction.on_commit(
-                lambda: _safe_auto_create_queue_items_for_default_queues(
-                    source_type, source_obj, scored_label_ids, request.organization
+            if active_label_ids:
+                transaction.on_commit(
+                    lambda: _safe_auto_create_queue_items_for_default_queues(
+                        source_type, source_obj, active_label_ids, request.organization
+                    )
                 )
-            )
-            transaction.on_commit(
-                lambda: _safe_auto_complete_queue_items(
-                    source_type, source_obj, request.user
+                transaction.on_commit(
+                    lambda: _safe_auto_complete_queue_items(
+                        source_type, source_obj, request.user
+                    )
                 )
-            )
 
         return self._gm.success_response(
             {

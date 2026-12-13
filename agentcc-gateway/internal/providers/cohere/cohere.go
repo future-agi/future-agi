@@ -87,6 +87,12 @@ func (p *Provider) releaseSemaphore() {
 
 // ChatCompletion sends a non-streaming request to Cohere.
 func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	prepared, policyErr := prepareToolPolicy(req)
+	if policyErr != nil {
+		return nil, policyErr
+	}
+	req = prepared
+
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, models.ErrGatewayTimeout("cohere: concurrency limit reached")
 	}
@@ -143,6 +149,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
+		prepared, policyErr := prepareToolPolicy(req)
+		if policyErr != nil {
+			errs <- policyErr
+			return
+		}
+		req = prepared
 
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- models.ErrGatewayTimeout("cohere: concurrency limit reached")
@@ -212,7 +224,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			chunk, done, err := state.parseStreamData(data)
 			if err != nil {
 				slog.Warn("cohere: error parsing stream event",
-					"error", err,
+					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue
@@ -246,6 +258,14 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 func (p *Provider) ListModels(ctx context.Context) ([]models.ModelObject, error) {
 	return nil, nil
 }
+
+// EmbeddingModelName is the model CreateEmbedding sends upstream for model:
+// translateEmbeddingRequest drops everything up to the first "/".
+func (p *Provider) EmbeddingModelName(model string) string { return resolveModelName(model) }
+
+// EmbeddingPriceTableName qualifies the wire model for provenance, even when
+// the gateway registers this adapter under another name.
+func (p *Provider) EmbeddingPriceTableName() string { return "cohere" }
 
 // CreateEmbedding sends an embedding request to Cohere.
 func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingRequest) (*models.EmbeddingResponse, error) {

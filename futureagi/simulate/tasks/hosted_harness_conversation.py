@@ -19,6 +19,8 @@ def ensure_hosted_harness_conversation_runtime(
 ) -> str:
     """Start or reuse the replaceable managed runtime for one durable conversation."""
     from simulate.models import HostedHarnessConversation
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_conversation import fail_source_mismatch
     from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 
     close_old_connections()
@@ -33,6 +35,11 @@ def ensure_hosted_harness_conversation_runtime(
             endpoint_base_url=endpoint_base_url,
         )
         return str(lease.id) if lease is not None else ""
+    except HostedHarnessError as exc:
+        if exc.code != "conversation_source_snapshot_changed":
+            raise
+        fail_source_mismatch(conversation_id, exc.message)
+        return ""
     finally:
         close_old_connections()
 
@@ -53,7 +60,7 @@ def promote_hosted_harness_conversation_checkpoint(
     conversation_id: str, turn_sequence: int
 ) -> str:
     """Publish a finished chat turn's workspace to its environment."""
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import HostedHarnessError, is_harness_refusal
     from simulate.services.hosted_harness_conversation import (
         promote_turn_checkpoint,
         report_checkpoint_rejection,
@@ -65,7 +72,9 @@ def promote_hosted_harness_conversation_checkpoint(
         if exc.retryable:
             raise
         # A checkpoint that cannot be published stays unpublished; retrying cannot fix it.
-        logger.error(
+        # A 4xx refusal is an outcome of the turn, not a fault: no error event.
+        log = logger.warning if is_harness_refusal(exc) else logger.error
+        log(
             "hosted_conversation_checkpoint_rejected",
             conversation_id=conversation_id,
             code=exc.code,
@@ -76,6 +85,7 @@ def promote_hosted_harness_conversation_checkpoint(
             "scenario_key_taken",
             "draft_changed",
             "conversation_checkpoint_stale",
+            "starting_record_not_as_seeded",
         }:
             # The person has to act (rename, or ask again), so they need to see why.
             report_checkpoint_rejection(conversation_id, exc.message)
@@ -86,6 +96,7 @@ def promote_hosted_harness_conversation_checkpoint(
 @temporal_activity(time_limit=120, max_retries=0, queue="default")
 def recover_hosted_harness_conversations() -> dict[str, int]:
     """Restart chat runtimes that died holding messages; the next tick retries a failure."""
+    from simulate.services.harness_designs import recover_reviewed_designs
     from simulate.services.hosted_harness import HostedHarnessError
     from simulate.services.hosted_harness_conversation import (
         recover_stalled_conversations,
@@ -105,6 +116,8 @@ def recover_hosted_harness_conversations() -> dict[str, int]:
                 conversation_id, base_url
             )
         )
+        if dispatched := recover_reviewed_designs(base_url):
+            counts["reviewed_designs_dispatched"] = dispatched
     finally:
         close_old_connections()
     if counts.get("restarted") or counts.get("settled") or counts.get("abandoned"):

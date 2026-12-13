@@ -2,7 +2,130 @@ import { getExactAggregationReadState } from "src/utils/queryReadState";
 
 export const DEFAULT_DECIMALS = 2;
 
-export const getDashboardMetricSeriesState = (metrics = []) => {
+// Eval score distribution. The query returns equal-width score buckets for one
+// numeric trace eval; these helpers mirror the backend's rules for that query.
+export const DISTRIBUTION_CHART_TYPE = "distribution";
+export const DISTRIBUTION_QUERY_MODE = "distribution";
+
+const DISTRIBUTION_OUTPUT_TYPES = new Set(["SCORE", "NUMERIC"]);
+const DISTRIBUTION_SOURCES = new Set(["traces", "both", "all"]);
+
+export const isDistributionQuery = (queryConfig) =>
+  queryConfig?.query_mode === DISTRIBUTION_QUERY_MODE;
+
+export const isDistributionMetric = (metric) => {
+  const type = metric?.type || metric?.category;
+  // A missing output type is read as a score, as the backend does.
+  const outputType = String(
+    metric?.output_type || metric?.outputType || "SCORE",
+  ).toUpperCase();
+  return (
+    ["eval_metric", "evalMetric"].includes(type) &&
+    DISTRIBUTION_SOURCES.has(metric?.source || "traces") &&
+    DISTRIBUTION_OUTPUT_TYPES.has(outputType)
+  );
+};
+
+// Breakdowns count only once they have an id, as in the query that is sent.
+export const getDistributionConfigError = (metrics = [], breakdowns = []) => {
+  if (metrics.length !== 1) {
+    return "A score distribution needs exactly one eval metric.";
+  }
+  if (!isDistributionMetric(metrics[0])) {
+    return "A score distribution needs a trace eval with a numeric score.";
+  }
+  if (breakdowns.some((breakdown) => breakdown?.id)) {
+    return "A score distribution cannot be broken down. Remove the breakdown.";
+  }
+  return null;
+};
+
+// Buckets hold row counts, so the query always counts. A histogram covers the
+// whole time range in one, so it sends no granularity.
+export const buildDistributionQueryConfig = ({
+  granularity: _granularity,
+  ...queryConfig
+}) => ({
+  ...queryConfig,
+  query_mode: DISTRIBUTION_QUERY_MODE,
+  metrics: (queryConfig.metrics || []).map((metric) => ({
+    ...metric,
+    aggregation: "count",
+  })),
+});
+
+// Bucket edges arrive unrounded. Keep enough decimals to tell neighbouring
+// edges apart and drop the float noise past that.
+const formatBucketEdge = (value, width) => {
+  const decimals =
+    width > 0
+      ? Math.min(6, Math.max(0, Math.ceil(-Math.log10(width)) + 1))
+      : 6;
+  return String(Number(value.toFixed(decimals)));
+};
+
+export const formatDistributionBucketLabel = (point) => {
+  const start = Number(point?.bucket_start);
+  const end = Number(point?.bucket_end);
+  if (
+    point?.bucket_start == null ||
+    point?.bucket_end == null ||
+    !Number.isFinite(start) ||
+    !Number.isFinite(end)
+  ) {
+    return "Unknown range";
+  }
+  const width = end - start;
+  const from = formatBucketEdge(start, width);
+  return width > 0 ? `${from}–${formatBucketEdge(end, width)}` : from;
+};
+
+export const formatDistributionCount = (value) => {
+  const count = Number(value);
+  return Number.isFinite(count)
+    ? count.toLocaleString(undefined, { maximumFractionDigits: 0 })
+    : "-";
+};
+
+export const describeUnscoredEvaluations = (count) => {
+  const total = Number(count) || 0;
+  if (total <= 0) return null;
+  return total === 1
+    ? "1 evaluation without a numeric score is not shown."
+    : `${formatDistributionCount(total)} evaluations without a numeric score are not shown.`;
+};
+
+// When every score is equal the backend returns ten zero-width buckets with
+// all rows in the first. One bar at that score says the same thing without
+// ten identical labels.
+const toDistributionPoints = (data) => {
+  const points = data.map((point) => ({
+    x: formatDistributionBucketLabel(point),
+    y: point.value != null ? Number(point.value) : null,
+    bucketStart: point.bucket_start,
+    bucketEnd: point.bucket_end,
+  }));
+  const [first] = points;
+  const allAtOneScore =
+    points.length > 1 &&
+    points.every(
+      (point) =>
+        point.bucketStart === first.bucketStart &&
+        point.bucketEnd === first.bucketStart,
+    );
+  if (!allAtOneScore) return points;
+  return [
+    {
+      ...first,
+      y: points.reduce((total, point) => total + (point.y || 0), 0),
+    },
+  ];
+};
+
+export const getDashboardMetricSeriesState = (
+  metrics = [],
+  { distribution = false } = {},
+) => {
   const metricReadStates = (Array.isArray(metrics) ? metrics : []).map(
     (metric) => ({
       metric,
@@ -44,10 +167,24 @@ export const getDashboardMetricSeriesState = (metrics = []) => {
         aggregation: metric.aggregation,
         unit: metric.unit ?? "",
         breakdownName: metricSeries.name,
-        data: (metricSeries.data || []).map((point) => ({
-          x: new Date(point.timestamp).getTime(),
-          y: point.value != null ? Number(point.value) : null,
-        })),
+        // Distribution points carry score bucket bounds, not a timestamp.
+        data: distribution
+          ? toDistributionPoints(metricSeries.data || [])
+          : (metricSeries.data || []).map((point) => ({
+              x: new Date(point.timestamp).getTime(),
+              y: point.value != null ? Number(point.value) : null,
+              // Preserve advisory metadata only when present. Ordinary chart
+              // point shapes stay unchanged; persisted metric cards use the
+              // same series.
+              ...(Object.hasOwn(point, "ci_low") ||
+              Object.hasOwn(point, "ci_reason")
+                ? {
+                    ci_low: point.ci_low,
+                    ci_high: point.ci_high,
+                    ci_reason: point.ci_reason,
+                  }
+                : {}),
+            })),
       });
     }
   }
@@ -704,6 +841,73 @@ export const resolveAxisBounds = (
   });
 };
 
+// A series_axis key made only of digits is an index into the unfiltered
+// series list. A stable series key always contains "|" (see makeSeriesKey),
+// so the two never read as each other.
+const INDEX_AXIS_KEY = /^\d+$/;
+
+/**
+ * The key a series' axis side is saved under in `axisConfig.seriesAxis`: the
+ * series' own stable key from `makeSeriesKey` (metric id + aggregation + raw
+ * breakdown name). It names the same series whatever position the response
+ * gives it, so a saved side follows its series when metrics are reordered or
+ * a breakdown value appears or disappears. Null for a series with no key.
+ */
+export const getSeriesAxisKey = (series) =>
+  typeof series?.key === "string" && series.key !== "" ? series.key : null;
+
+/**
+ * Whether a `seriesAxis` map is read by stable series key. A map holding only
+ * numeric keys is read by unfiltered index instead.
+ */
+export const isKeyedSeriesAxis = (seriesAxis) =>
+  Object.keys(seriesAxis || {}).some((key) => !INDEX_AXIS_KEY.test(key));
+
+/**
+ * The side, "left" or "right", saved for one series. `index` is the series'
+ * position in the unfiltered series list.
+ *
+ * A keyed map is read by the series' stable key only: a series it does not
+ * name is on the left, and a numeric entry in it never applies. A map with
+ * only numeric keys is read by `index`.
+ */
+export const getSavedSeriesAxisSide = (seriesAxis, series, index) => {
+  const saved = seriesAxis || {};
+  if (isKeyedSeriesAxis(saved)) {
+    const key = getSeriesAxisKey(series);
+    return key !== null && saved[key] === "right" ? "right" : "left";
+  }
+  return saved[index] === "right" ? "right" : "left";
+};
+
+/**
+ * A new `seriesAxis` map with `side` saved for `series` under its stable key.
+ *
+ * When the map holds only numeric keys, each entry is carried over to the
+ * stable key of the series at that index in `allSeries` (the unfiltered list),
+ * and dropped where no series sits at that index. Numeric entries in a keyed
+ * map are not in effect and are dropped. Stable keys for series missing from
+ * `allSeries` are kept, so a breakdown value that comes back keeps its side.
+ * The result holds stable keys only.
+ */
+export const setSavedSeriesAxisSide = (seriesAxis, allSeries, series, side) => {
+  const saved = seriesAxis || {};
+  const key = getSeriesAxisKey(series);
+  if (key === null) return saved;
+  const byIndex = !isKeyedSeriesAxis(saved);
+  const next = {};
+  for (const [savedKey, savedSide] of Object.entries(saved)) {
+    if (!INDEX_AXIS_KEY.test(savedKey)) {
+      next[savedKey] = savedSide;
+    } else if (byIndex) {
+      const carried = getSeriesAxisKey(allSeries?.[Number(savedKey)]);
+      if (carried !== null) next[carried] = savedSide;
+    }
+  }
+  next[key] = side;
+  return next;
+};
+
 /**
  * The y-axis plan for one widget: whether a right axis is actually drawn, which
  * side each drawn series belongs to, and the bounds for each side.
@@ -713,9 +917,10 @@ export const resolveAxisBounds = (
  * used to derive it separately, and a fix applied to one could silently miss
  * the other.
  *
- * `chartSeries` is the visible series, `chartSeriesIndices` their original
- * indices — `axisConfig.seriesAxis` is keyed by the unfiltered index, so
- * anything reading it from the filtered list must map back through them.
+ * `chartSeries` is the visible series and `chartSeriesIndices` their indices
+ * in the unfiltered list. Each series' side comes from
+ * `getSavedSeriesAxisSide`: by its stable key, or, for a map with only
+ * numeric keys, by its unfiltered index from `chartSeriesIndices`.
  */
 export const resolveWidgetAxisPlan = (
   chartSeries = [],
@@ -726,18 +931,18 @@ export const resolveWidgetAxisPlan = (
   const leftCfg = axisConfig?.leftY || {};
   const rightCfg = axisConfig?.rightY || {};
   const seriesAxis = axisConfig?.seriesAxis || {};
+  const savedSide = (i) =>
+    getSavedSeriesAxisSide(seriesAxis, chartSeries[i], chartSeriesIndices[i]);
 
   // Read off the *visible* series. Hiding the only right-assigned series must
   // drop the chart back to single-axis, or the left axis keeps being scaled by
   // dual-axis rules for an axis that is no longer on screen.
   const hasRightAxis =
     !!rightCfg.visible &&
-    chartSeriesIndices.some((idx) => seriesAxis[idx] === "right");
+    chartSeriesIndices.some((_, i) => savedSide(i) === "right");
 
   const sideOf = (i) =>
-    hasRightAxis && seriesAxis[chartSeriesIndices[i]] === "right"
-      ? "right"
-      : "left";
+    hasRightAxis && savedSide(i) === "right" ? "right" : "left";
 
   // fit on both paths for a line-shaped chart type. Zero-anchoring still wins
   // wherever the data runs to the floor; fitting only adds the case it
@@ -1012,12 +1217,12 @@ export const makeSeriesKey = (metric, bucketName) =>
  * Original indices of the currently visible series, in ascending order — the
  * same order `series.filter((_, i) => visibleSeries.has(i))` produces.
  *
- * `axis_config.series_axis` is keyed by the index in the UNFILTERED series
- * list, so anything reading it from the filtered chart series must map back
- * through this. Reading it with the filtered index silently reassigns axes as
- * soon as a series is hidden, and spreading the Set (`[...visibleSeries][i]`)
- * is wrong too: it iterates in insertion order, which for a top-N selection is
- * rank order, not index order.
+ * An `axis_config.series_axis` map with only numeric keys is keyed by the
+ * index in the UNFILTERED series list, so reading it from the filtered chart
+ * series must map back through this. Reading it with the filtered index
+ * reassigns axes as soon as a series is hidden, and spreading the Set
+ * (`[...visibleSeries][i]`) does the same: it iterates in insertion order,
+ * which for a top-N selection is rank order, not index order.
  */
 export const getVisibleIndices = (series = [], visibleSeries = null) => {
   const all = series.map((_, i) => i);

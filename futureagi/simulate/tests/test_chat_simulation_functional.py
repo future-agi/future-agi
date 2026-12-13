@@ -185,7 +185,9 @@ class TestRunTestChatExecute:
 
         after_count = SimulationTestExecution.objects.filter(run_test=run_test).count()
         assert after_count == before_count + 1
-        assert SimulationTestExecution.objects.filter(id=result["execution_id"]).exists()
+        assert SimulationTestExecution.objects.filter(
+            id=result["execution_id"]
+        ).exists()
 
     def test_chat_execute_unknown_run_test_returns_404(self, auth_client):
         response = auth_client.post(
@@ -223,7 +225,9 @@ class TestRunTestChatExecute:
         # Same product bug as unknown-id: the bare except swallows Http404 and
         # returns 500. Either way, the guarantee we care about is that no
         # TestExecution row is written against the foreign run_test.
-        assert not SimulationTestExecution.objects.filter(run_test=other_run_test).exists()
+        assert not SimulationTestExecution.objects.filter(
+            run_test=other_run_test
+        ).exists()
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_chat_execute_unauthenticated_is_rejected(self, api_client):
@@ -285,10 +289,9 @@ class TestChatCallExecutionsBatch:
     def test_chat_call_executions_batch_other_workspace_returns_404(
         self, auth_client, organization, workspace, user, db
     ):
-        # Cross-workspace within the same org: the batch view does not scope
-        # TestExecution by workspace or organization, so a foreign workspace's
-        # test_execution_id currently leaks and the batch executes. That is a
-        # real product gap; xfail so the suite records it without hiding it.
+        # Cross-workspace within the same org: the batch view scopes the run to
+        # the caller's workspace, so a foreign workspace's run reads exactly
+        # like a missing one and no call rows are written for it.
         other_workspace = Workspace.no_workspace_objects.create(
             name="Other Chat Batch Workspace",
             organization=organization,
@@ -298,16 +301,51 @@ class TestChatCallExecutionsBatch:
         )
         other_te, _ = self._seed_test_execution(organization, other_workspace)
 
+        calls_before = CallExecution.objects.filter(test_execution=other_te).count()
+
         response = auth_client.post(
             self.URL.format(test_execution_id=other_te.id),
             {},
             format="json",
         )
 
-        assert response.status_code in (
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_403_FORBIDDEN,
-            status.HTTP_404_NOT_FOUND,
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "Test execution not found" in str(response.content)
+        assert (
+            CallExecution.objects.filter(test_execution=other_te).count()
+            == calls_before
+        )
+
+    def test_chat_call_executions_batch_other_org_hosted_run_reads_as_missing(
+        self, auth_client, organization, workspace, user, db
+    ):
+        # Another organization's run, even a hosted one, answers exactly as a
+        # missing id does: no hosted-run refusal text, and no rows written.
+        other_org = Organization.objects.create(name="Other Org For ChatBatch")
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Org Batch Workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        other_te, _ = self._seed_test_execution(other_org, other_workspace)
+        other_te.execution_metadata = {"run_connector": "vapi"}
+        other_te.save(update_fields=["execution_metadata"])
+        calls_before = CallExecution.objects.filter(test_execution=other_te).count()
+
+        foreign = auth_client.post(
+            self.URL.format(test_execution_id=other_te.id), {}, format="json"
+        )
+        missing = auth_client.post(
+            self.URL.format(test_execution_id=uuid.uuid4()), {}, format="json"
+        )
+
+        assert foreign.status_code == missing.status_code
+        assert foreign.json() == missing.json()
+        assert (
+            CallExecution.objects.filter(test_execution=other_te).count()
+            == calls_before
         )
 
     def test_chat_call_executions_batch_invalid_body_returns_400(
@@ -346,9 +384,7 @@ class TestChatCallExecutionsBatch:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "No remaining call executions" in str(response.content)
-        assert not CallExecution.objects.filter(
-            test_execution=test_execution
-        ).exists()
+        assert not CallExecution.objects.filter(test_execution=test_execution).exists()
 
     def test_chat_call_executions_batch_unauthenticated_is_rejected(self, api_client):
         response = api_client.post(

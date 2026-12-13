@@ -1,7 +1,9 @@
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from django.db import models, transaction
+from django.db.models.functions import Collate, Lower
 from django.utils import timezone
 
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
@@ -57,6 +59,17 @@ class OrganizationInvite(BaseModel):
 
     message = models.TextField(blank=True, default="")
 
+    # The named recipient on a bound offer; on an Accepted row, the account
+    # that accepted. Address-only offers have no binding until acceptance.
+    # Deleting the recipient cancels bound pending offers before SET_NULL.
+    accepted_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
     class Meta:
         db_table = "accounts_organization_invite"
         ordering = ("-created_at",)
@@ -92,6 +105,36 @@ class OrganizationInvite(BaseModel):
     # Accept flow
     # ------------------------------------------------------------------
 
+    @classmethod
+    def pending_for(cls, user):
+        """An exact offer, or a sole ASCII spelling for a sole account in that org."""
+        from accounts.models.user import User
+
+        pending = cls.objects.using("default").filter(status=InviteStatus.PENDING)
+        recipient = models.Q(accepted_by_id=user.pk) | models.Q(accepted_by=None)
+        if not user.email.isascii():
+            return pending.filter(recipient, target_email=user.email)
+        mailbox = user.email.lower()
+        siblings = (
+            User.objects.alias(mailbox=Lower(Collate("email", "C")))
+            .filter(mailbox=mailbox)
+            .exclude(pk=user.pk)
+        )
+        candidates = pending.alias(mailbox=Lower(Collate("target_email", "C"))).filter(
+            mailbox=mailbox
+        )
+        other_offers = candidates.filter(
+            organization_id=models.OuterRef("organization_id")
+        )
+        return candidates.filter(
+            recipient,
+            models.Q(target_email=user.email)
+            | (
+                ~models.Exists(siblings)
+                & ~models.Exists(other_offers.exclude(pk=models.OuterRef("pk")))
+            ),
+        )
+
     def accept(self, user):
         """
         Atomically:
@@ -103,44 +146,83 @@ class OrganizationInvite(BaseModel):
         """
         if self.status != InviteStatus.PENDING:
             raise ValueError("This invite is no longer pending.")
-        if self.is_expired:
-            raise ValueError("This invite has expired.")
 
         from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
         from accounts.models.workspace import Workspace, WorkspaceMembership
 
         with transaction.atomic():
+            # Lock order, as on every member-changing path: the account row,
+            # then this invite, then the membership rows written below. A role
+            # update that rewrites this invite takes the same order, so the two
+            # wait on each other instead of deadlocking. Re-read the invite
+            # under its lock so a level, access or status changed since it was
+            # loaded is the one applied.
+            user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
+            self.refresh_from_db(
+                fields=[
+                    "status",
+                    "level",
+                    "workspace_access",
+                    "invited_by",
+                    "created_at",
+                ]
+            )
+            if self.status != InviteStatus.PENDING:
+                raise ValueError("This invite is no longer pending.")
+            if (
+                user.is_deactivated
+                or not self.pending_for(user).filter(pk=self.pk).exists()
+            ):
+                raise ValueError("This invite is not available to this account.")
+            if self.is_expired:
+                raise ValueError("This invite has expired.")
+
             # 1. Create or update org membership
             # Use all_objects to include soft-deleted rows — BaseModel.delete()
             # only sets deleted=True, leaving the DB row and unique constraint
             # intact, which would cause IntegrityError with objects manager.
-            org_membership, created = (
-                OrganizationMembership.all_objects.update_or_create(
-                    user=user,
-                    organization=self.organization,
-                    defaults={
-                        "level": self.level,
-                        "role": Level.to_org_string(self.level),
-                        "invited_by": self.invited_by,
-                        "is_active": True,
-                        "deleted": False,
-                        "deleted_at": None,
-                    },
-                )
+            # A tombstone and a live row can coexist (the unique constraint
+            # covers live rows only), so pick the row explicitly: the live
+            # one, else the newest tombstone, else a new row. A tombstone is
+            # never revived while a live row exists. Two first accepts for the
+            # same person cannot both create a row: the account lock above
+            # makes the second wait, and its read then finds the first's row.
+            org_membership = (
+                OrganizationMembership.all_objects.select_for_update()
+                .filter(user=user, organization=self.organization)
+                .order_by("deleted", "-updated_at")
+                .first()
             )
+            if org_membership is None:
+                org_membership = OrganizationMembership(
+                    user=user, organization=self.organization
+                )
+            org_membership.level = self.level
+            org_membership.role = Level.to_org_string(self.level)
+            org_membership.invited_by = self.invited_by
+            org_membership.is_active = True
+            org_membership.deleted = False
+            org_membership.deleted_at = None
+            org_membership.save()
 
             # 2. Create workspace memberships
+            granted_workspaces = []
             for ws_entry in self.workspace_access:
                 ws_id = ws_entry.get("workspace_id")
                 ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
                 try:
-                    workspace = Workspace.objects.get(
+                    workspace = Workspace._base_manager.get(
                         id=ws_id, organization=self.organization
                     )
                 except Workspace.DoesNotExist:
                     continue  # workspace deleted between invite and accept
 
-                WorkspaceMembership.all_objects.update_or_create(
+                # _base_manager skips the request-workspace filter. all_objects
+                # still hides a row in another workspace, then insert hits the
+                # unique constraint and the accept 500s.
+                WorkspaceMembership._base_manager.update_or_create(
                     workspace=workspace,
                     user=user,
                     defaults={
@@ -153,13 +235,84 @@ class OrganizationInvite(BaseModel):
                         "deleted_at": None,
                     },
                 )
+                if workspace.is_active and not workspace.deleted:
+                    granted_workspaces.append(workspace)
 
             # 3. Add to user's invited_organizations M2M
             user.invited_organizations.add(self.organization)
 
-            # 4. Mark invite as accepted
+            # 4. Persist the invited workspace preference when no valid
+            # preference already exists for this organization.
+            self._persist_invited_workspace_preference(user, granted_workspaces)
+
+            # 5. Mark invite as accepted, by this account
             self.status = InviteStatus.ACCEPTED
-            self.save(update_fields=["status"])
+            self.accepted_by = user
+            self.save(update_fields=["status", "accepted_by"])
+
+    def _persist_invited_workspace_preference(self, user, granted_workspaces):
+        """Initialize the user's preferred workspace for this organization from
+        the workspaces granted by this invitation, preserving unrelated org
+        mappings and avoiding overwriting an already-valid preference."""
+        if not granted_workspaces:
+            return
+
+        from accounts.models.workspace import Workspace
+
+        def _is_valid_workspace(ws_id, organization=None):
+            if not ws_id:
+                return False
+            try:
+                qs = Workspace._base_manager.filter(
+                    id=ws_id, is_active=True, deleted=False
+                )
+                if organization is not None:
+                    qs = qs.filter(organization=organization)
+                candidate = qs.first()
+            except (ValueError, TypeError):
+                return False
+            if candidate is None:
+                return False
+            return user.can_access_workspace(candidate)
+
+        config = dict(user.config or {})
+        raw_map = config.get("orgWorkspaceMap")
+        org_ws_map = dict(raw_map) if isinstance(raw_map, dict) else {}
+        org_key = str(self.organization_id)
+
+        # Deterministic selection across multi-workspace invites: prefer an
+        # invited default workspace, else earliest created then lowest id.
+        chosen = sorted(
+            granted_workspaces,
+            key=lambda ws: (not ws.is_default, ws.created_at, str(ws.id)),
+        )[0]
+        chosen_id = str(chosen.id)
+
+        changes: dict[str, Any] = {}
+        existing_org_ws_id = org_ws_map.get(org_key)
+        if not _is_valid_workspace(existing_org_ws_id, organization=self.organization):
+            legacy_id = config.get("currentWorkspaceId") or config.get(
+                "defaultWorkspaceId"
+            )
+            if _is_valid_workspace(legacy_id, organization=self.organization):
+                org_ws_map[org_key] = str(legacy_id)
+                changes["orgWorkspaceMap"] = org_ws_map
+            else:
+                org_ws_map[org_key] = chosen_id
+                changes["orgWorkspaceMap"] = org_ws_map
+                for legacy_key in ("currentWorkspaceId", "defaultWorkspaceId"):
+                    existing_legacy = config.get(legacy_key)
+                    if user.organization_id == self.organization_id:
+                        legacy_valid = _is_valid_workspace(
+                            existing_legacy, organization=self.organization
+                        )
+                    else:
+                        legacy_valid = _is_valid_workspace(existing_legacy)
+                    if not legacy_valid:
+                        changes[legacy_key] = chosen_id
+
+        if changes:
+            user.update_config(**changes)
 
     # ------------------------------------------------------------------
     # Helpers

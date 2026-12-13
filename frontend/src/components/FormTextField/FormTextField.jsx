@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { Controller } from "react-hook-form";
 import { TextField, Typography } from "@mui/material";
 import { SpinnerControls } from "src/components/SpinnerControls/SpinnerControls";
-import { handleNumericInput } from "../ComplexFilter/common";
+import { handleNumericInput } from "../ComplexFilter/numeric-input";
 import { red } from "src/theme/palette";
 
 /**

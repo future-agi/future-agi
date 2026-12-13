@@ -254,7 +254,7 @@ def test_voice_short_text_seed_carries_both_the_value_witness_and_the_root():
     query, params = builder.build_filter_candidate_seed_page(
         slice_start=end - timedelta(hours=4), slice_end=end, limit=200
     )
-    candidates, roots = query.split("SELECT trace_id, id AS root_span_id", 1)
+    candidates, roots = query.split("SELECT trace_id, start_time", 1)
     assert "matching_scalar_trace_identities" in candidates
     # The typed value companion is what makes this seed selective at all.
     assert "mapValues(attrs_string)" in candidates

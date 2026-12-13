@@ -11,6 +11,7 @@ import os
 import threading
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any, TypeVar
 
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowHandle
@@ -83,6 +84,7 @@ def _get_sync_bridge_loop() -> asyncio.AbstractEventLoop:
 
 def _run_async_in_sync_context(
     async_coro_fn: Callable[[], Coroutine[Any, Any, T]],
+    timeout: float | None = None,
 ) -> T:
     """
     Run an async coroutine on the process-wide synchronous bridge loop.
@@ -95,6 +97,10 @@ def _run_async_in_sync_context(
 
     Args:
         async_coro_fn: A zero-argument function that returns a coroutine
+        timeout: Seconds this thread waits for the result. None waits for as
+            long as the coroutine takes. On expiry it raises TimeoutError and
+            cancels the work queued on the bridge, so a wedged bridge loop
+            cannot hold the calling thread.
 
     Returns:
         The result of the coroutine
@@ -119,7 +125,7 @@ def _run_async_in_sync_context(
         raise
 
     try:
-        return future.result()
+        return future.result(timeout=timeout)
     except BaseException:
         # Propagate caller cancellation/interruption to work queued on the
         # bridge rather than leaving an orphaned Temporal operation behind.
@@ -291,6 +297,7 @@ async def start_workflow_async(
     id_conflict_policy: WorkflowIDConflictPolicy = (
         WorkflowIDConflictPolicy.UNSPECIFIED
     ),
+    execution_timeout: timedelta | None = None,
 ) -> WorkflowHandle:
     """
     Start a workflow asynchronously with common options.
@@ -303,6 +310,8 @@ async def start_workflow_async(
         cancel_existing: If True, cancel existing running workflow first
         id_reuse_policy: Policy for reusing workflow IDs
         id_conflict_policy: Policy when the workflow ID is already running
+        execution_timeout: Longest the workflow may run, continue-as-new
+            included, before Temporal closes it; None for no limit
 
     Returns:
         WorkflowHandle for the started workflow
@@ -327,6 +336,7 @@ async def start_workflow_async(
         task_queue=task_queue,
         id_reuse_policy=id_reuse_policy,
         id_conflict_policy=id_conflict_policy,
+        execution_timeout=execution_timeout,
     )
 
 

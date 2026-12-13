@@ -7,9 +7,12 @@
 
 x-production-backend-env: &production-backend-env
   ENV_TYPE: production
+  BASE_URL: &production-base-url "${BASE_URL:?set BASE_URL to the public HTTPS address of the API, e.g. https://api.example.com}"
   NO_STARTUP_DB_MUTATIONS: "true"
   FI_SKIP_CH25_MIGRATION: "1"
   SECRET_KEY: ${SECRET_KEY:?must be set for production}
+  ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+  FI_REQUIRE_ID_TOKEN_SECRET: ${FI_REQUIRE_ID_TOKEN_SECRET:-false}
   AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
@@ -21,6 +24,8 @@ services:
   fi-collector:
     image: futureagi/fi-collector:${FI_COLLECTOR_VERSION:?set the reviewed collector release for production}
     build: !reset null
+    environment:
+      ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
 
   # Hosted schema/mirror changes require an explicit, separately qualified
   # deployment. Never inherit the local fresh-install --apply commands.
@@ -70,6 +75,14 @@ services:
       <<: *production-backend-env
     command: ["--phase", "cdc", "--wait-for-mirrors", "--timeout", "900"]
 
+  # Read-only: with METRICS_ENABLED on, logs what is missing until
+  # deploy/README.md step 6 ran. Advisory, so it never blocks the backend.
+  metrics-schema-bootstrap:
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    environment:
+      <<: *production-backend-env
+    command: ["--check", "--advisory"]
+
   backend:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
     environment:
@@ -92,6 +105,8 @@ services:
     <<: *production-worker
   worker-tasks-xl:
     <<: *production-worker
+  worker-sql-workbench:
+    <<: *production-worker
   worker-exact-aggregation:
     <<: *production-worker
   worker-trace-ingestion:
@@ -106,6 +121,7 @@ services:
   agentcc-gateway:
     image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:?must be set for production}
     environment:
+      BASE_URL: *production-base-url
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:?must be set for production}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:?must be set for production}
     restart: always
@@ -119,6 +135,7 @@ services:
   serving:
     image: futureagi/serving:${SERVING_VERSION:?must be set for production}
     environment:
+      BASE_URL: *production-base-url
       ENV_TYPE: production
       SECRET_KEY: ${SECRET_KEY:?must be set for production}
     restart: always

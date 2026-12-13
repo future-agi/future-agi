@@ -282,6 +282,181 @@ class TestFindStrandedTasks:
         assert [str(t.id) for t in found] == [str(sweepable.id)]
 
 
+def _continuous(task, *, cursor_age):
+    """Make ``task`` continuous with a cursor last advanced ``cursor_age`` ago."""
+    EvalTask.objects.filter(id=task.id).update(
+        run_type=RunType.CONTINUOUS, continuous_cursor=timezone.now() - cursor_age
+    )
+    task.refresh_from_db()
+    return task
+
+
+@pytest.mark.django_db
+class TestStaleContinuousCursor:
+    """A continuous task whose workflow died between polls holds no undrained
+    entries, so the entry read never sees it; only its frozen cursor shows it."""
+
+    def test_a_continuous_task_with_a_frozen_cursor_and_no_entries_is_a_candidate(
+        self, make_task
+    ):
+        task = _continuous(make_task(), cursor_age=timedelta(hours=2))
+
+        assert [str(t.id) for t in sweeper.find_stranded_tasks()] == [str(task.id)]
+
+    def test_a_continuous_task_that_is_still_polling_is_not_a_candidate(
+        self, make_task
+    ):
+        _continuous(make_task(), cursor_age=timedelta(minutes=6))
+
+        assert sweeper.find_stranded_tasks() == []
+
+    @pytest.mark.parametrize(
+        "status", [EvalTaskStatus.PAUSED, EvalTaskStatus.DELETED, EvalTaskStatus.FAILED]
+    )
+    def test_a_frozen_cursor_does_not_override_the_status_rules(
+        self, make_task, status
+    ):
+        _continuous(make_task(status=status), cursor_age=timedelta(hours=2))
+
+        assert sweeper.find_stranded_tasks() == []
+
+    def test_a_task_found_both_ways_is_counted_once(self, make_task, make_entry):
+        task = _continuous(make_task(), cursor_age=timedelta(hours=2))
+        make_entry(task, age_seconds=86_400)
+
+        assert [str(t.id) for t in sweeper.find_stranded_tasks()] == [str(task.id)]
+
+    def test_both_kinds_share_one_cap_stillest_first(self, make_task, make_entry):
+        frozen = _continuous(make_task(), cursor_age=timedelta(days=2))
+        recent = make_task()
+        make_entry(recent, age_seconds=60)
+
+        found = sweeper.find_stranded_tasks(limit=1)
+
+        assert [str(t.id) for t in found] == [str(frozen.id)]
+
+    def test_the_sweep_restarts_a_continuous_task_whose_workflow_died(
+        self, make_task, temporal
+    ):
+        task = _continuous(make_task(), cursor_age=timedelta(hours=2))
+
+        result = sweeper.sweep_stranded_eval_tasks._original_func()
+
+        assert result["candidates"] == 1
+        assert result["restarted"] == 1
+        assert temporal["started"] == [(str(task.id), _SWEEP_RESTART)]
+
+    def test_a_frozen_cursor_with_a_live_workflow_is_left_alone(
+        self, make_task, temporal
+    ):
+        """A cursor also stalls while a live workflow parks on read-budget
+        deferrals or drains a long backlog; the describe keeps the sweep off it."""
+        _continuous(make_task(), cursor_age=timedelta(hours=2))
+        temporal["verdict"] = client_progressing()
+
+        result = sweeper.sweep_stranded_eval_tasks._original_func()
+
+        assert result["progressing"] == 1
+        assert temporal["started"] == []
+
+
+def _never_activated(task):
+    """Make ``task`` a continuous task that never started a run.
+
+    The shape a create leaves behind when its workflow start fails: the create
+    stamps ``last_run`` but never ``start_time``, and only a reconcile writes
+    ``continuous_cursor``, so both stay NULL and no entry exists.
+
+    ``created_at`` and ``last_run`` are both backdated past the stale window, so
+    a cursor read that fell back to either column would select this row.
+    """
+    EvalTask.objects.filter(id=task.id).update(
+        run_type=RunType.CONTINUOUS,
+        start_time=None,
+        continuous_cursor=None,
+        created_at=timezone.now() - timedelta(days=3),
+        last_run=timezone.now() - timedelta(days=3),
+    )
+    task.refresh_from_db()
+    return task
+
+
+def _activated(task, *, cursor_age):
+    """Make ``task`` a continuous task that started and then stopped polling."""
+    _continuous(task, cursor_age=cursor_age)
+    EvalTask.objects.filter(id=task.id).update(
+        start_time=timezone.now() - timedelta(days=3)
+    )
+    task.refresh_from_db()
+    return task
+
+
+@pytest.mark.django_db
+class TestNeverActivatedContinuousTask:
+    """The sweep recovers runs that stopped; it never starts one nobody started.
+
+    A restart begins at the task's start floor, so starting a task that never
+    ran would evaluate, and bill, every in-scope arrival since it was created,
+    with no user action. Neither selection path may reach such a task: the
+    cursor read needs a cursor, and the entry read needs undrained entries.
+    """
+
+    @pytest.mark.parametrize("status", [EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING])
+    def test_a_never_activated_continuous_task_is_not_a_candidate(
+        self, make_task, status
+    ):
+        task = _never_activated(make_task(status=status))
+
+        assert task.start_time is None
+        assert task.continuous_cursor is None
+        assert task.created_at < timezone.now() - timedelta(hours=1)
+        assert sweeper.find_stranded_tasks() == []
+
+    def test_an_opted_in_failed_task_that_never_activated_is_not_a_candidate(
+        self, make_task, settings
+    ):
+        settings.EVAL_TASK_SWEEP_RECOVER_FAILED = True
+        _never_activated(make_task(status=EvalTaskStatus.FAILED))
+
+        assert sweeper.find_stranded_tasks() == []
+
+    def test_drained_entries_do_not_make_a_never_activated_task_a_candidate(
+        self, make_task, make_entry
+    ):
+        task = _never_activated(make_task(status=EvalTaskStatus.PENDING))
+        make_entry(task, status=EvalEntryStatus.COMPLETED, age_seconds=86_400)
+
+        assert sweeper.find_stranded_tasks() == []
+
+    def test_the_sweep_never_starts_a_never_activated_task(self, make_task, temporal):
+        _never_activated(make_task(status=EvalTaskStatus.PENDING))
+        _never_activated(make_task(status=EvalTaskStatus.RUNNING))
+
+        result = sweeper.sweep_stranded_eval_tasks._original_func()
+
+        assert result["candidates"] == 0
+        assert result["restarted"] == 0
+        assert temporal["described"] == []
+        assert temporal["started"] == []
+
+    def test_an_activated_task_with_a_frozen_cursor_is_still_restarted(
+        self, make_task, temporal
+    ):
+        """The other half: a task that did run and stopped polling stays in
+        the sweep, beside a never-activated task that stays out of it."""
+        _never_activated(make_task(status=EvalTaskStatus.PENDING))
+        stopped = _activated(make_task(), cursor_age=timedelta(hours=2))
+
+        found = sweeper.find_stranded_tasks()
+        result = sweeper.sweep_stranded_eval_tasks._original_func()
+
+        assert stopped.start_time is not None
+        assert [str(t.id) for t in found] == [str(stopped.id)]
+        assert result["candidates"] == 1
+        assert result["restarted"] == 1
+        assert temporal["started"] == [(str(stopped.id), _SWEEP_RESTART)]
+
+
 @pytest.mark.django_db
 class TestRecoverTask:
     def test_a_task_with_no_live_workflow_is_restarted(

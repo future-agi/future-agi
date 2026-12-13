@@ -13,6 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import {
   useAutomationRules,
@@ -26,7 +27,7 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import "src/styles/clean-data-table.css";
 import CreateRuleDialog from "./create-rule-dialog";
-import { TRIGGER_FREQUENCY_OPTIONS } from "../constants";
+import { SOURCE_OPTIONS, TRIGGER_FREQUENCY_OPTIONS } from "../constants";
 import EditRuleDialog from "./edit-rule-dialog";
 
 // ---------------------------------------------------------------------------
@@ -42,6 +43,17 @@ const SKELETON_ROWS = Array.from({ length: 3 }, (_, i) => ({
   id: `skeleton-${i}`,
   _skeleton: true,
 }));
+
+// With domLayout="autoHeight" AG Grid keeps the rows area at least 150px tall
+// so an overlay has room, which leaves blank space under a short list. While
+// rows are showing (skeleton or rules) the minimum is one row, so the grid
+// ends at its last row. With no rows the default stays and the empty state
+// keeps its room.
+const FIT_ROWS_GRID_SX = {
+  "& .ag-center-cols-viewport, & .ag-center-cols-container": {
+    minHeight: `${ROW_HEIGHT.default}px !important`,
+  },
+};
 
 // ---------------------------------------------------------------------------
 // Cell renderers
@@ -59,10 +71,16 @@ function NameCellRenderer({ data }) {
 
 function SourceCellRenderer({ data }) {
   if (!data) return null;
+  // Same labels as the Source type options in the Add Rule dialog; a stored
+  // value with no label shows as stored.
+  const sourceOption = SOURCE_OPTIONS.find(
+    (option) => option.value === data.source_type,
+  );
+  const label = sourceOption?.label ?? data.source_type;
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Typography variant="body2" color="text.secondary">
-        {data.source_type}
+        {label}
       </Typography>
     </Box>
   );
@@ -164,6 +182,7 @@ function ActionsCellRenderer({ data, context }) {
         className="row-hover-action"
         size="small"
         color="error"
+        aria-label="Delete rule"
         onClick={(e) => {
           e.stopPropagation();
           context?.onDeleteConfirm(data);
@@ -198,6 +217,7 @@ export default function AutomationRulesTab({ queueId, queue }) {
   const { mutate: deleteRule } = useDeleteAutomationRule();
 
   const rulesList = Array.isArray(rulesPage?.results) ? rulesPage.results : [];
+  const rowData = isLoading ? SKELETON_ROWS : rulesList;
 
   const columnDefs = useMemo(
     () => [
@@ -246,6 +266,10 @@ export default function AutomationRulesTab({ queueId, queue }) {
       },
       {
         field: "actions",
+        // Rows update in place (getRowId), and the grid only redraws a cell
+        // whose value changed. Run Now depends on `enabled`, so this cell's
+        // value is `enabled`, and switching a rule redraws its Run Now.
+        valueGetter: (params) => params.data?.enabled,
         headerName: "",
         flex: 1.2,
         minWidth: 160,
@@ -353,12 +377,12 @@ export default function AutomationRulesTab({ queueId, queue }) {
       )}
 
       {(!isError || rulesList.length > 0) && (
-        <Box>
+        <Box sx={rowData.length > 0 ? FIT_ROWS_GRID_SX : undefined}>
           <AgGridReact
             ref={gridRef}
             theme={agTheme}
             domLayout="autoHeight"
-            rowData={isLoading ? SKELETON_ROWS : rulesList}
+            rowData={rowData}
             columnDefs={columnDefs}
             defaultColDef={defaultColDef}
             context={gridContext}

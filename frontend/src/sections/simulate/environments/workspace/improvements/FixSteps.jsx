@@ -6,7 +6,14 @@ import Iconify from "src/components/iconify";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 
-import { heldToRows, stepRows } from "./fixRunView";
+import {
+  checkRunHref,
+  formatTimeRemaining,
+  heldToRows,
+  measuredNotice,
+  queueBanner,
+  stepRows,
+} from "./fixRunView";
 
 const NUM = { fontVariantNumeric: "tabular-nums" };
 
@@ -62,6 +69,7 @@ const labelCell = {
 export default function FixSteps({ fix, runTestId }) {
   const location = useLocation();
   const rows = stepRows(fix);
+  const variationsHref = checkRunHref(fix, "variations");
   const sourceHref =
     runTestId && fix.source_run_id
       ? paths.dashboard.simulate.environments.execution(
@@ -71,6 +79,9 @@ export default function FixSteps({ fix, runTestId }) {
         )
       : null;
   const heldTo = heldToRows(fix);
+  const notice = measuredNotice(fix);
+  const timeLeft = formatTimeRemaining(fix.estimated_seconds_remaining);
+  const queue = queueBanner(fix);
   return (
     <Box
       data-testid="fix-steps"
@@ -82,6 +93,93 @@ export default function FixSteps({ fix, runTestId }) {
         bgcolor: "background.paper",
       }}
     >
+      {queue && (
+        <Stack
+          data-testid="epoch-queue-banner"
+          direction="row"
+          alignItems="center"
+          spacing={1.5}
+          sx={{
+            px: 2,
+            py: 1.25,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.neutral",
+          }}
+        >
+          <Iconify
+            icon="solar:clock-circle-linear"
+            width={16}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+          <Box flex={1} minWidth={0}>
+            <Typography
+              sx={{
+                typography: "s2",
+                fontWeight: 600,
+                color: "text.primary",
+                ...NUM,
+              }}
+            >
+              {queue.headline}
+            </Typography>
+            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+              {queue.subline}
+            </Typography>
+          </Box>
+          {queue.wait && (
+            <Typography
+              data-testid="epoch-queue-wait"
+              sx={{
+                typography: "s3",
+                fontWeight: 500,
+                color: "text.secondary",
+                px: 1,
+                py: 0.25,
+                borderRadius: "6px",
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.paper",
+                flexShrink: 0,
+                ...NUM,
+              }}
+            >
+              {queue.wait}
+            </Typography>
+          )}
+        </Stack>
+      )}
+      {timeLeft && (
+        <Stack
+          data-testid="epoch-time-remaining"
+          direction="row"
+          alignItems="center"
+          spacing={1}
+          sx={{
+            px: 2,
+            py: 1,
+            borderBottom: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.neutral",
+          }}
+        >
+          <Iconify
+            icon="solar:clock-circle-linear"
+            width={16}
+            sx={{ color: "text.secondary", flexShrink: 0 }}
+          />
+          <Typography
+            sx={{
+              typography: "s2",
+              fontWeight: 500,
+              color: "text.secondary",
+              ...NUM,
+            }}
+          >
+            {timeLeft}
+          </Typography>
+        </Stack>
+      )}
       {rows.map((row, i) => {
         const quiet = row.state === "todo";
         const [text, ...subs] = row.lines;
@@ -126,15 +224,29 @@ export default function FixSteps({ fix, runTestId }) {
                 </Typography>
               )}
               {!quiet &&
-                subs.map((sub) => (
+                subs.map((sub, n) => (
                   <Typography
-                    key={sub}
+                    // A diagnosis can name the same cause twice.
+                    // eslint-disable-next-line react/no-array-index-key
+                    key={n}
                     sx={{ typography: "s3", color: "text.subtitle", mt: 0.25 }}
                   >
                     {sub}
                   </Typography>
                 ))}
             </Box>
+            {row.id === "variations" && !quiet && variationsHref && (
+              <Button
+                size="small"
+                component={RouterLink}
+                href={variationsHref}
+                state={{ backTo: location.pathname }}
+                endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+                sx={{ color: "text.secondary", flexShrink: 0, minWidth: 0 }}
+              >
+                Open variations run
+              </Button>
+            )}
             {row.id === "reproduce" &&
               sourceHref &&
               fix.source_run_number != null && (
@@ -169,32 +281,36 @@ export default function FixSteps({ fix, runTestId }) {
           />
         </Box>
         <Typography sx={{ ...labelCell, fontWeight: 600 }}>Held to</Typography>
-        <Stack
-          direction="row"
-          flexWrap="wrap"
-          columnGap={2}
-          rowGap={0.25}
-          sx={{ flex: 1, minWidth: 0 }}
-        >
-          {heldTo.map((c) => (
-            <Typography
-              key={c.label}
-              sx={{
-                typography: "s2",
-                color: "text.secondary",
-                lineHeight: "20px",
-              }}
-            >
-              {`${c.label} · `}
-              <Box
-                component="span"
-                sx={{ color: "text.primary", fontWeight: 600 }}
+        <Box sx={{ flex: 1, minWidth: 0 }}>
+          <Stack direction="row" flexWrap="wrap" columnGap={2} rowGap={0.25}>
+            {heldTo.map((c) => (
+              <Typography
+                key={c.label}
+                sx={{
+                  typography: "s2",
+                  color: "text.secondary",
+                  lineHeight: "20px",
+                }}
               >
-                {c.value}
-              </Box>
+                {`${c.label} · `}
+                <Box
+                  component="span"
+                  sx={{ color: "text.primary", fontWeight: 600 }}
+                >
+                  {c.value}
+                </Box>
+              </Typography>
+            ))}
+          </Stack>
+          {notice && (
+            <Typography
+              data-testid="measured-notice"
+              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+            >
+              {notice}
             </Typography>
-          ))}
-        </Stack>
+          )}
+        </Box>
       </Stack>
     </Box>
   );

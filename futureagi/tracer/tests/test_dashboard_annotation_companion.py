@@ -184,6 +184,10 @@ def test_supported_subjects_reject_conflicts_and_optional_project_mismatch(mode)
         in text
     )
     assert (
+        "nullIf(tupleElement(score_state, 7), toUUID('00000000-0000-0000-0000-000000000000')) AS tracer_project_id"
+        in text
+    )
+    assert (
         "ann0_live.tracer_project_id IS NULL OR ann0_live.tracer_project_id = ann0_trace.project_id"
         in text
     )

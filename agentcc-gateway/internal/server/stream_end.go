@@ -26,17 +26,7 @@ import (
 //
 // It is nil when the client left: nobody is reading.
 func streamEndError(ctx context.Context, err error) *models.APIError {
-	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
-		return nil
-	case ctx.Err() != nil:
-		return models.ErrGatewayTimeout("request timed out before the stream finished")
-	}
-	var apiErr *models.APIError
-	if errors.As(err, &apiErr) {
-		return apiErr
-	}
-	return common.ReadError(err, 0, "stream read")
+	return streamOutcome{err: err}.apiError(ctx)
 }
 
 // closedStreamError says whether a stream whose chunk channel has closed
@@ -50,8 +40,8 @@ func streamEndError(ctx context.Context, err error) *models.APIError {
 // failed or timed-out stream as a finished one whenever the closed chunk
 // channel won.
 func closedStreamError(ctx context.Context, errCh <-chan error) (apiErr *models.APIError, finished bool) {
-	if apiErr := pendingStreamError(errCh); apiErr != nil {
-		return apiErr, false
+	if err := pendingStreamOutcome(errCh); err != nil {
+		return queuedStreamError(err), false
 	}
 	if ctx.Err() != nil {
 		return streamEndError(ctx, ctx.Err()), false
@@ -59,28 +49,214 @@ func closedStreamError(ctx context.Context, errCh <-chan error) (apiErr *models.
 	return nil, true
 }
 
-// pendingStreamError is the error waiting on a provider's error channel, or
-// nil when there is none. It never blocks.
-func pendingStreamError(errCh <-chan error) *models.APIError {
+// Keep the raw error for retry and accounting. A queued provider error has
+// already happened; a deadline observed by the reader must not replace it.
+type streamOutcome struct {
+	err          error
+	fromProvider bool
+}
+
+func closedStreamOutcome(ctx context.Context, errCh <-chan error) streamOutcome {
+	if ctx.Err() != context.Canceled {
+		if err := pendingStreamOutcome(errCh); err != nil {
+			return streamOutcome{err: err, fromProvider: true}
+		}
+	}
+	return streamOutcome{err: ctx.Err()}
+}
+
+func (o streamOutcome) apiError(ctx context.Context) *models.APIError {
+	cause := ctx.Err()
+	switch {
+	case errors.Is(cause, context.Canceled):
+		return nil
+	case cause != nil:
+		if o.fromProvider {
+			return queuedStreamError(o.err)
+		}
+		return models.ErrGatewayTimeout("request timed out before the stream finished")
+	}
+	var apiErr *models.APIError
+	if errors.As(o.err, &apiErr) {
+		return apiErr
+	}
+	return common.ReadError(o.err, 0, "stream read")
+}
+
+// A nil, open or closed error channel must never delay stream termination.
+func pendingStreamOutcome(errCh <-chan error) error {
 	select {
-	case err, ok := <-errCh:
-		if !ok || err == nil {
-			return nil
-		}
-		var apiErr *models.APIError
-		if errors.As(err, &apiErr) {
-			return apiErr
-		}
-		return models.ErrUpstreamProvider(0, err.Error())
+	case err := <-errCh:
+		return err
 	default:
 		return nil
 	}
 }
 
-// upstreamStreamError is a failure the upstream reported inside its own
-// stream: an Anthropic or Responses error event, or response.failed. The
-// client gets the event as the upstream sent it; this is what records the
-// request as failed rather than as a success.
+func queuedStreamError(err error) *models.APIError {
+	var apiErr *models.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr
+	}
+	return models.ErrUpstreamProvider(0, err.Error())
+}
+
+// nativeStreamError maps a provider failure to gateway-owned client fields.
+func nativeStreamError(name string, data []byte) *models.APIError {
+	return mappedStreamError(name, data, streamEnvelope)
+}
+
+func mappedStreamError(name string, data []byte, root streamScope) *models.APIError {
+	if !streamFailureName(name) && !streamEnvelopeHasError(data, root) {
+		return nil
+	}
+	return &models.APIError{
+		Status:  http.StatusBadGateway,
+		Type:    models.ErrTypeUpstream,
+		Code:    "upstream_error",
+		Message: "upstream reported an error in the stream",
+	}
+}
+
+func streamFailureName(name string) bool {
+	switch strings.ToLower(name) {
+	case "error", "response.failed", "thread.run.failed", "thread.run.step.failed":
+		return true
+	}
+	return false
+}
+
+type streamScope uint8
+
+const (
+	streamEnvelope streamScope = iota
+	streamResponsesEvent
+	streamResponse
+	streamResponsePrompt
+	streamOutputItems
+	streamItem
+	streamOpaque
+)
+
+type streamContainer struct {
+	object bool
+	scope  streamScope
+}
+
+// child distinguishes provider envelopes from values owned by a model or tool.
+// Both item and response.output[] carry the same item envelope.
+func (c streamContainer) child(key string) streamScope {
+	switch c.scope {
+	case streamResponsesEvent:
+		switch key {
+		case "response":
+			return streamResponse
+		case "item":
+			return streamItem
+		}
+	case streamResponse:
+		switch key {
+		case "output":
+			return streamOutputItems
+		case "prompt":
+			return streamResponsePrompt
+		}
+	case streamResponsePrompt:
+		if key == "variables" {
+			return streamOpaque
+		}
+	case streamOutputItems:
+		if !c.object {
+			return streamItem
+		}
+		return streamOpaque
+	case streamItem:
+		if key == "error" || key == "last_error" {
+			return streamEnvelope
+		}
+		return streamOpaque
+	}
+	switch key {
+	case "content", "output", "input", "tools", "tool_calls", "tool_outputs",
+		"arguments", "functioncall", "functionresponse", "metadata", "response_format", "text":
+		return streamOpaque
+	}
+	return streamEnvelope
+}
+
+// streamEnvelopeHasError reads envelope keys rather than searching generated
+// text. Reading tokens also recognizes an error member as soon as its value
+// starts: the upstream need not finish that value before closing the stream.
+func streamEnvelopeHasError(data []byte, root streamScope) bool {
+	// For malformed payloads the byte prefix can be the only readable field.
+	// Let the token scan distinguish null from an error in valid JSON.
+	const prefix = `{"error"`
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) >= len(prefix) && bytes.EqualFold(trimmed[:len(prefix)], []byte(prefix)) && !json.Valid(data) {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	first, err := dec.Token()
+	if err != nil || (first != json.Delim('{') && first != json.Delim('[')) {
+		return false
+	}
+	stack := []streamContainer{{object: first == json.Delim('{'), scope: root}}
+	for len(stack) > 0 {
+		if !dec.More() {
+			if _, err := dec.Token(); err != nil {
+				return false
+			}
+			stack = stack[:len(stack)-1]
+			continue
+		}
+		parent := stack[len(stack)-1]
+		var key string
+		if parent.object {
+			field, err := dec.Token()
+			name, ok := field.(string)
+			if err != nil || !ok {
+				return false
+			}
+			key = strings.ToLower(name)
+		}
+		scope := parent.child(key)
+		if scope == streamOpaque {
+			if dec.Decode(&opaqueStreamValue{}) != nil {
+				return false
+			}
+			continue
+		}
+		value, err := dec.Token()
+		if (key == "error" || key == "last_error") && (err != nil || value != nil) {
+			return true
+		}
+		if err != nil {
+			return false
+		}
+		if len(stack) == 1 && key == "type" {
+			if name, ok := value.(string); ok && streamFailureName(name) {
+				return true
+			}
+		}
+		if value == json.Delim('{') || value == json.Delim('[') {
+			// Match encoding/json's nesting bound for a complete value.
+			if len(stack) >= 10000 {
+				return true
+			}
+			stack = append(stack, streamContainer{object: value == json.Delim('{'), scope: scope})
+		}
+	}
+	return false
+}
+
+// The decoder skips model content, tool data and caller-defined fields without
+// constructing a second copy of their contents.
+type opaqueStreamValue struct{}
+
+func (*opaqueStreamValue) UnmarshalJSON([]byte) error { return nil }
+
+// upstreamStreamError records the detail from a translated GenAI error chunk.
 func upstreamStreamError(data []byte) *models.APIError {
 	var payload struct {
 		Message string `json:"message"`
@@ -189,6 +365,18 @@ func endRelay(ctx context.Context, w io.Writer, flusher http.Flusher, rc *models
 	}
 	drain(upstream)
 	finalize(writeErr != nil || ctx.Err() != nil)
+}
+
+// collectRemainingUsage feeds the usage scanner after the client's final error
+// event. Later upstream events are for accounting only.
+func collectRemainingUsage(ctx context.Context, events *streaming.EventReader, observe func([]byte)) {
+	for ctx.Err() == nil {
+		ev, err := events.Next()
+		observe(ev.Raw)
+		if err != nil {
+			return
+		}
+	}
 }
 
 // drain reads upstream to its end; nil, for a stream that is not a byte relay, is a no-op.

@@ -9,9 +9,9 @@ These functions take explicit parameters instead of reading from `self`.
 
 import structlog
 
-from evaluations.constants import FUTUREAGI_EVAL_TYPES
-
 logger = structlog.get_logger(__name__)
+_DEFAULT_MODEL = object()
+_UNSET_VERSION = object()
 
 
 # Per-evaluator allow-list for per-binding ``run_config`` overrides. Caps
@@ -25,6 +25,27 @@ logger = structlog.get_logger(__name__)
 # dataset runner), not on the evaluator instance — kept out of both
 # allow-lists.
 _RUNTIME_ALLOWED_KEYS = {
+    "JevEvaluator": {
+        "pass_threshold",
+        "reverse_output",
+        "choice_scores",
+        "output_type",
+        "choices",
+        "jev_mapping",
+        # Keep unsupported binding settings visible to typed validation instead
+        # of silently dropping them on SDK/worker entry points.
+        "multi_choice",
+        "agent_mode",
+        "check_internet",
+        "knowledge_base_id",
+        "knowledge_bases",
+        "tools",
+        "data_injection",
+        "messages",
+        "few_shot_examples",
+        "ground_truth_few_shot",
+        "input_data_types",
+    },
     "AgentEvaluator": {
         "model",
         "agent_mode",
@@ -57,55 +78,44 @@ _RUNTIME_ALLOWED_KEYS = {
 
 def resolve_version(eval_template, version_number=None, organization=None):
     """
-    Resolve the eval template version to use.
+    Resolve the eval template version to use without writing to the database.
 
-    Returns the EvalTemplateVersion instance or None.
-    Increments usage_count on the resolved version.
-
-    Extracted from EvaluationRunner._resolve_version (eval_runner.py:1630).
+    Returns the EvalTemplateVersion instance, or None when the template has
+    no live version (or is an unsaved/non-model stub). A soft-deleted pin
+    falls back to the template's default version. Any other error propagates.
     """
-    try:
-        from django.db import models
-        from django.db.utils import DatabaseError, ProgrammingError
+    from django.db import models
 
-        from model_hub.models.evals_metric import EvalTemplateVersion
+    from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
-        if organization is None:
-            organization = getattr(eval_template, "organization", None)
-
-        if version_number is not None:
-            resolved = (
-                EvalTemplateVersion.all_objects.filter(
-                    eval_template=eval_template,
-                    version_number=version_number,
-                    deleted=False,
-                )
-                .filter(
-                    models.Q(organization__isnull=True)
-                    | models.Q(organization=organization)
-                )
-                .first()
-            )
-        else:
-            resolved = EvalTemplateVersion.objects.get_default(eval_template)
-
-        if resolved:
-            try:
-                EvalTemplateVersion.all_objects.filter(id=resolved.id).update(
-                    usage_count=models.F("usage_count") + 1
-                )
-            except (DatabaseError, ProgrammingError):
-                logger.warning(
-                    "usage_count_update_failed",
-                    version_id=str(resolved.id),
-                    exc_info=True,
-                )
-
-        return resolved
-
-    except Exception:
-        logger.debug("version_resolution_skipped")
+    if not isinstance(eval_template, EvalTemplate) or eval_template.pk is None:
         return None
+
+    if organization is None:
+        organization = getattr(eval_template, "organization", None)
+
+    if version_number is not None:
+        candidate = (
+            EvalTemplateVersion.all_objects.filter(
+                eval_template_id=eval_template.pk,
+                version_number=version_number,
+            )
+            .filter(
+                models.Q(organization__isnull=True)
+                | models.Q(organization=organization)
+            )
+            .order_by("deleted")
+            .first()
+        )
+        if candidate is None:
+            raise EvalTemplateVersion.DoesNotExist(
+                f"EvalTemplateVersion {version_number} not found for template {eval_template.pk}"
+            )
+        if candidate.deleted:
+            return EvalTemplateVersion.objects.get_default(eval_template)
+        return candidate
+
+    return EvalTemplateVersion.objects.get_default(eval_template)
 
 
 def apply_version_overrides(config, resolved_version, criteria=None):
@@ -150,7 +160,10 @@ def resolve_pass_threshold(
     """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold > eval_template.pass_threshold > 0.5."""
     if isinstance(runtime_config, dict):
         run_config = runtime_config.get("run_config") or {}
-        if isinstance(run_config, dict) and run_config.get("pass_threshold") is not None:
+        if (
+            isinstance(run_config, dict)
+            and run_config.get("pass_threshold") is not None
+        ):
             return float(run_config["pass_threshold"])
         if runtime_config.get("pass_threshold") is not None:
             return float(runtime_config["pass_threshold"])
@@ -186,13 +199,42 @@ def resolve_binding_model(
     return template_config.get("model")
 
 
-def _get_api_key(model, organization_id, workspace_id=None):
-    """
-    Get API key for the model via LiteLLMModelManager.
+def refuse_decision_model(model):
+    """An ordinary evaluator is never given a decision model.
 
-    Extracted from EvaluationRunner._get_api_key (eval_runner.py:1869).
+    Called wherever the model handed to an ordinary evaluator is picked, and
+    once on the finished config. A decision model there means the
+    configuration names one model in one field and a different one in
+    another, so it is refused instead of being run on either.
     """
-    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+    from evaluations.decision_models import has_decision_prefix, is_decision_model
+
+    if not (is_decision_model(model) or has_decision_prefix(model)):
+        return
+    reject_jev_without_code()
+    from ee.decisions.errors import DecisionMappingError
+
+    raise DecisionMappingError(
+        "DECISION_MODEL_CONFLICT",
+        "model",
+        "This configuration names two different models. Choose one model "
+        "for it and save it again.",
+    )
+
+
+def _get_credentials(model, organization_id, workspace_id=None):
+    """
+    The saved credentials for the model and the provider they belong to.
+
+    Extracted from EvaluationRunner._get_api_key (eval_runner.py:1869). The
+    provider comes from the saved credentials (custom model or provider key),
+    not from the template, so the call goes to the provider they are for.
+    """
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        InvalidCustomModelKeyError,
+        LiteLLMModelManager,
+    )
+    from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
 
     model_manager = LiteLLMModelManager(model, exclude_providers="custom")
     api_key = model_manager.get_api_key(
@@ -201,8 +243,11 @@ def _get_api_key(model, organization_id, workspace_id=None):
 
     if not api_key:
         raise ValueError(f"No API key found for organization {organization_id}")
+    if not model_manager.credential_provider:
+        # Saved credentials with no provider can't be sent to a known provider.
+        raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
 
-    return api_key
+    return api_key, model_manager.credential_provider
 
 
 def _get_futureagi_model_config(model="turing_large"):
@@ -242,6 +287,7 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
 
     if eval_template.owner == OwnerChoices.USER.value:
         model = eval_template.model if eval_template.model else model
+    refuse_decision_model(model)
 
     llm_model, provider = _get_futureagi_model_config(model=model)
     config["model"] = llm_model
@@ -300,10 +346,13 @@ def prepare_eval_config(
 
     # AgentEvaluator — multi-turn reasoning via Falcon AI AgentLoop
     if eval_type_id == "AgentEvaluator":
-        config["rule_prompt"] = config["rule_prompt"] if "rule_prompt" in config else eval_template.config.get(
-            "rule_prompt"
+        config["rule_prompt"] = (
+            config["rule_prompt"]
+            if "rule_prompt" in config
+            else eval_template.config.get("rule_prompt")
         )
         config["model"] = model or eval_template.config.get("model")
+        refuse_decision_model(config["model"])
         raw_output = eval_template.config.get("output")
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
@@ -344,11 +393,16 @@ def prepare_eval_config(
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
         config["provider"] = eval_template.config.get("provider")
-        config["rule_prompt"] = config["rule_prompt"] if "rule_prompt" in config else eval_template.config.get(
-            "rule_prompt"
+        config["fractional_score"] = eval_template.config.get("fractional_score", False)
+        config["rule_prompt"] = (
+            config["rule_prompt"]
+            if "rule_prompt" in config
+            else eval_template.config.get("rule_prompt")
         )
-        config["system_prompt"] = config["system_prompt"] if "system_prompt" in config else eval_template.config.get(
-            "system_prompt"
+        config["system_prompt"] = (
+            config["system_prompt"]
+            if "system_prompt" in config
+            else eval_template.config.get("system_prompt")
         )
         raw_output = eval_template.config.get("output")
         if eval_template.choice_scores and raw_output != "Pass/Fail":
@@ -365,11 +419,17 @@ def prepare_eval_config(
 
             config["few_shot_examples"] = expand_static_few_shot_examples(
                 eval_template.config.get("few_shot_examples"),
-                organization=eval_template.organization,
+                organization=organization_id or eval_template.organization,
+                workspace_id=(
+                    workspace_id
+                    if organization_id is not None or workspace_id is not None
+                    else getattr(eval_template, "workspace_id", None)
+                ),
             )
 
         # Resolve model
         raw_model = model or eval_template.config.get("model")
+        refuse_decision_model(raw_model)
         futureagi_models = {
             ModelChoices.TURING_LARGE.value,
             ModelChoices.TURING_SMALL.value,
@@ -390,11 +450,16 @@ def prepare_eval_config(
                 if getattr(eval_template, "workspace", None)
                 else None
             )
-            config["api_key"] = _get_api_key(raw_model, org_id, ws_id)
-            if not config.get("provider"):
-                from model_hub.utils.llm_providers import get_provider_for_model
-
-                config["provider"] = get_provider_for_model(raw_model, org_id, ws_id)
+            config["api_key"], credential_provider = _get_credentials(
+                raw_model, org_id, ws_id
+            )
+            if config.get("provider") and config["provider"] != credential_provider:
+                logger.warning(
+                    "eval_provider_overridden_by_credentials",
+                    template_provider=config["provider"],
+                    credential_provider=credential_provider,
+                )
+            config["provider"] = credential_provider
 
         config["check_internet"] = eval_template.config.get("check_internet", False)
         config["multi_choice"] = eval_template.config.get("multi_choice")
@@ -417,41 +482,192 @@ def prepare_eval_config(
     return config, criteria_override
 
 
+def _get_typesafe_api_key(organization_id, workspace_id=None):
+    """The org's TypeSafe key from Settings -> AI Providers. Jev is bring your
+    own key only, so a missing key fails like any other provider's."""
+    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+    from model_hub.models.choices import LiteLlmModelProvider
+
+    return LiteLLMModelManager("jev").get_provider_api_key(
+        organization_id, LiteLlmModelProvider.TYPESAFE.value, workspace_id
+    )
+
+
+def _get_decision_api_key(model, organization_id, workspace_id):
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        LiteLLMModelManager,
+        MissingProviderKeyError,
+    )
+
+    from ee.decisions.errors import DecisionGatewayError
+    from ee.jev.client import JevGatewayError
+    from evaluations.decision_models import get_decision_model
+
+    provider = get_decision_model(model).connection
+    try:
+        return LiteLLMModelManager(model).get_provider_api_key(
+            organization_id, provider, workspace_id
+        )
+    except MissingProviderKeyError:
+        raise DecisionGatewayError(
+            provider, JevGatewayError("JEV_KEY_MISSING")
+        ) from None
+
+
+def prepare_jev_config(
+    eval_template,
+    config,
+    effective_model,
+    resolved_version,
+    runtime_config,
+    api_key=None,
+):
+    """Build an effective typed config. The org's TypeSafe key is added only
+    after the mapping validates, so no frame that can raise JevMappingError
+    holds it; callers that can, hand it to JevEvaluator directly."""
+    from copy import deepcopy
+
+    from ee.jev.mapping import validate_jev_mapping
+
+    effective = deepcopy(eval_template.config or {})
+    if resolved_version:
+        effective.update(deepcopy(resolved_version.config_snapshot or {}))
+    effective.update(config)
+    effective, _ = apply_version_overrides(effective, resolved_version)
+    effective.pop("api_key", None)
+    from evaluations.decision_models import get_decision_model
+
+    effective["model"] = effective_model
+    spec = get_decision_model(effective_model)
+    effective["provider"] = spec.connection if spec else "typesafe"
+    effective["output_type"] = effective.get(
+        "output_type", effective.get("output", "Pass/Fail")
+    )
+    effective["choice_scores"] = (
+        getattr(resolved_version, "choice_scores", None)
+        if resolved_version
+        else eval_template.choice_scores
+    )
+    effective["choices"] = (
+        effective.get("choices")
+        or list(effective["choice_scores"] or {})
+        or eval_template.choices
+    )
+    effective["multi_choice"] = bool(
+        effective.get("multi_choice") or getattr(eval_template, "multi_choice", False)
+    )
+    effective["pass_threshold"] = resolve_pass_threshold(
+        eval_template, runtime_config, resolved_version
+    )
+    for key, value in ((runtime_config or {}).get("run_config") or {}).items():
+        if key in _RUNTIME_ALLOWED_KEYS["JevEvaluator"] and value is not None:
+            effective[key] = value
+    mapping = validate_jev_mapping(
+        eval_template,
+        output=effective["output_type"],
+        choice_scores=effective["choice_scores"],
+        multi_choice=effective["multi_choice"],
+        config=effective,
+    )
+    effective["jev_mapping"] = mapping.to_dict()
+    for key in ("organization_id", "workspace_id", "user_id"):
+        effective.pop(key, None)
+    if api_key is not None:
+        effective["api_key"] = api_key
+    return effective
+
+
+def reject_jev_without_code():
+    """Refuse a Jev run in a build without Jev's code (ee/ stripped) with a
+    clear error, instead of failing on the import."""
+    from tfc.ee_gates import JEV_UNAVAILABLE_MESSAGE, jev_available
+
+    if jev_available():
+        return
+    from tfc.capabilities.errors import CapabilityDenied
+    from tfc.licensing.types import DenialReason
+
+    raise CapabilityDenied(
+        feature_id="jev_models",
+        reason_code=DenialReason.EE_CODE_UNAVAILABLE.value,
+        detail=JEV_UNAVAILABLE_MESSAGE,
+    )
+
+
+def reject_unknown_jev_model(model):
+    """Raise JEV_MODEL_UNKNOWN for a jev-* ID that is not a supported Jev model."""
+    from evaluations.decision_models import get_decision_model
+    from tfc.ee_gates import is_jev_model
+
+    if isinstance(model, str) and model.lower().startswith("decision/"):
+        if get_decision_model(model) is None:
+            reject_jev_without_code()
+            from ee.decisions.errors import DecisionMappingError
+
+            raise DecisionMappingError(
+                "DECISION_MODEL_UNKNOWN",
+                "model",
+                "Select a supported decision model and connection.",
+            )
+        return
+    if (
+        isinstance(model, str)
+        and model.lower().startswith("jev-")
+        and not is_jev_model(model)
+    ):
+        reject_jev_without_code()
+        from ee.jev.mapping import JevMappingError
+
+        raise JevMappingError(
+            "JEV_MODEL_UNKNOWN",
+            "model",
+            f"Model {model!r} is not a supported Jev evaluator model. Supported: "
+            "jev-1.13.0, jev-1.14.0, jev-latest.",
+        )
+
+
 def create_eval_instance(
     eval_class,
     eval_template,
     config=None,
-    model="turing_large",
+    model=_DEFAULT_MODEL,
     kb_id=None,
     runtime_config=None,
     organization_id=None,
     workspace_id=None,
     version_number=None,
     is_futureagi=False,
+    use_working_copy=False,
+    resolved_version=_UNSET_VERSION,
 ):
     """
     Create an evaluator instance ready to call .run().
 
     This is the single entry point for evaluator instantiation. It:
-    1. Resolves the template version
+    1. Resolves the template version and applies the rollout switch
     2. Prepares the eval config based on eval_type_id
-    3. Applies version overrides
+    3. Applies binding runtime overrides
     4. Handles function eval params normalization
     5. Instantiates the evaluator class
 
-    Extracted from EvaluationRunner._create_eval_instance (eval_runner.py:1711).
-
-    Returns: (eval_instance, criteria) where criteria may be set by version or config.
+    Returns: (eval_instance, criteria) where criteria may be set by config.
     """
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+    )
     from model_hub.utils.function_eval_params import (
         has_function_params_schema,
         normalize_eval_runtime_config,
     )
 
+    if use_working_copy and version_number is not None:
+        raise ValueError("Cannot specify version_number when use_working_copy=True.")
+
     if config is None:
         config = {}
 
-    # Resolve version
     org = None
     if organization_id:
         from accounts.models.organization import Organization
@@ -460,11 +676,106 @@ def create_eval_instance(
     elif eval_template.organization:
         org = eval_template.organization
 
-    resolved_version = resolve_version(eval_template, version_number, org)
+    if use_working_copy or not build_from_version_enabled():
+        resolved_version = None
+    elif resolved_version is _UNSET_VERSION:
+        if is_template_version_copy(eval_template):
+            resolved_version = None
+        else:
+            resolved_version = resolve_version(eval_template, version_number, org)
+
+    if build_from_version_enabled() and not use_working_copy:
+        effective_template = (
+            eval_template
+            if is_template_version_copy(eval_template)
+            else template_as_of_version(eval_template, resolved_version)
+        )
+    else:
+        effective_template = eval_template
+
+    from tfc.ee_gates import is_jev_model
+
+    template_model = (effective_template.config or {}).get("model")
+    binding = runtime_config or {}
+    binding_model = (binding.get("run_config") or {}).get("model") or binding.get(
+        "model"
+    )
+    supplied_model = None if model is _DEFAULT_MODEL else model
+    effective_model = binding_model or supplied_model or template_model
+    # An unsupported jev-* ID fails closed before any chat, Turing or BYOK logic:
+    # the direct engine path (SDK and other callers) never reaches the view-level
+    # validate_jev_binding guard, so the rejection has to live here.
+    from evaluations.decision_models import (
+        has_decision_prefix,
+        is_decision_model,
+        uses_jev_billing,
+    )
+
+    reject_unknown_jev_model(effective_model)
+    if is_decision_model(effective_model):
+        from tfc.capabilities import service as capability_service
+
+        reject_jev_without_code()
+        if uses_jev_billing(effective_model):
+            capability_service.check_or_raise(
+                "jev_models", org_id=str(org.id) if org is not None else organization_id
+            )
+        if is_jev_model(effective_model):
+            from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+
+            evaluator_class = JevEvaluator
+        else:
+            from ee.decisions.evaluator import DecisionEvaluator
+
+            evaluator_class = DecisionEvaluator
+
+        if kb_id:
+            config = {**config, "knowledge_base_id": str(kb_id)}
+        org_id = organization_id or (
+            str(effective_template.organization.id)
+            if effective_template.organization
+            else None
+        )
+        ws = getattr(effective_template, "workspace", None)
+        ws_id = workspace_id or (str(ws.id) if ws is not None else None)
+        # Validated first; the key is looked up only then and goes straight
+        # to the evaluator.
+        try:
+            jev_config = prepare_jev_config(
+                effective_template,
+                config,
+                effective_model,
+                None,
+                runtime_config,
+            )
+        except ValueError as exc:
+            from ee.jev.mapping import JevMappingError
+
+            if isinstance(exc, JevMappingError) and not is_jev_model(effective_model):
+                from ee.decisions.errors import mapping_error
+
+                raise mapping_error(exc) from None
+            raise
+        if is_jev_model(effective_model):
+            return evaluator_class(
+                **jev_config, api_key=_get_typesafe_api_key(org_id, ws_id)
+            ), None
+        return evaluator_class(
+            **jev_config,
+            api_key=_get_decision_api_key(effective_model, org_id, ws_id),
+        ), None
+
+    jev_selection = any(
+        has_decision_prefix(value) for value in (template_model, effective_model)
+    )
+    if jev_selection:
+        model = effective_model
+    elif model is _DEFAULT_MODEL:
+        model = "turing_large"
 
     # Prepare config based on eval type
     config, criteria = prepare_eval_config(
-        eval_template=eval_template,
+        eval_template=effective_template,
         config=config,
         model=model,
         organization_id=organization_id,
@@ -473,17 +784,17 @@ def create_eval_instance(
         is_futureagi=is_futureagi,
     )
 
-    # Apply version overrides
-    config, criteria = apply_version_overrides(config, resolved_version, criteria)
+    if jev_selection:
+        config["model"] = effective_model
 
     from agentic_eval.core_evals.fi_evals.eval_type import is_function_eval
 
-    _template_config = eval_template.config or {}
+    _template_config = effective_template.config or {}
     if not _template_config.get("function_eval") and not is_function_eval(
         _template_config.get("eval_type_id", "")
     ):
         config["pass_threshold"] = resolve_pass_threshold(
-            eval_template, runtime_config, resolved_version
+            effective_template, runtime_config
         )
 
     # Runtime override merge.
@@ -501,7 +812,7 @@ def create_eval_instance(
     # We use an explicit `is not None` check rather than truthy `or` so that
     # explicit False / 0 / "" overrides survive (e.g. check_internet=False on
     # a binding when the template default is True).
-    eval_type_id_for_overrides = eval_template.config.get("eval_type_id", "")
+    eval_type_id_for_overrides = _template_config.get("eval_type_id", "")
     _allowed = _RUNTIME_ALLOWED_KEYS.get(eval_type_id_for_overrides)
     if _allowed and runtime_config:
         _overrides = (runtime_config or {}).get("run_config") or {}
@@ -513,26 +824,26 @@ def create_eval_instance(
     # which already got its config ({"code": ...}) from prepare_eval_config.
     # Overwriting it with function_params_schema defaults would lose the code
     # and pass unexpected kwargs to the constructor.
-    eval_type_id_check = eval_template.config.get("eval_type_id", "")
+    eval_type_id_check = _template_config.get("eval_type_id", "")
     if (
-        has_function_params_schema(eval_template.config)
+        has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        normalized = normalize_eval_runtime_config(eval_template.config, runtime_config)
+        normalized = normalize_eval_runtime_config(_template_config, runtime_config)
         config = normalized.get("params", {})
     if (
-        eval_template.config.get("function_eval")
-        and not has_function_params_schema(eval_template.config)
+        _template_config.get("function_eval")
+        and not has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        config = eval_template.config.get("config")
+        config = _template_config.get("config")
 
     # Add knowledge base if provided
     if kb_id and config:
         config["knowledge_base_id"] = str(kb_id) if kb_id else None
 
     # Remove org/workspace for evaluators that don't accept them
-    eval_type_id = eval_template.config.get("eval_type_id", "")
+    eval_type_id = _template_config.get("eval_type_id", "")
     if config and eval_type_id != "AgentEvaluator":
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
@@ -541,11 +852,21 @@ def create_eval_instance(
     # Pass template_format only to evaluators that support it (via **kwargs)
     if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
         if "template_format" not in config:
-            config["template_format"] = eval_template.config.get(
+            config["template_format"] = _template_config.get(
                 "template_format", "mustache"
             )
     elif config:
         config.pop("template_format", None)
+
+    # CustomCodeEval takes only its code. A model or prompt stored on the
+    # template version (or a knowledge base) is for LLM evaluators and would
+    # fail the constructor before the user's code runs.
+    if eval_type_id == "CustomCodeEval":
+        config = {"code": (config or {}).get("code", "")}
+
+    if isinstance(config, dict):
+        refuse_decision_model(config.get("model"))
+        refuse_decision_model(config.get("model_type"))
 
     # Instantiate
     if not config and not is_futureagi:

@@ -35,6 +35,10 @@ type streamState struct {
 	currentToolCallID string
 	pendingStopReason string
 	pendingUsage      *models.Usage
+	// startStatedCache is set when message_start stated a cached count, so
+	// message_delta states one too and a client that overwrites the start's
+	// usage with the delta's cannot keep a stale cached count.
+	startStatedCache bool
 	// toolNameMapping maps truncated tool name → original name, populated
 	// when the caller used WithMapping. Applied on tool_use content_block_start
 	// emission so the SDK sees the original name the client sent.
@@ -142,13 +146,12 @@ func handleChunk(ctx context.Context, state *streamState, chunk models.StreamChu
 			state.messageID = generateMsgID()
 		}
 
-		var startUsage ResponseUsage
-		if chunk.Usage != nil {
-			startUsage = ResponseUsage{
-				InputTokens:  chunk.Usage.PromptTokens,
-				OutputTokens: chunk.Usage.CompletionTokens,
-			}
+		start := chunk.Usage
+		if start == nil {
+			start = chunk.ProvisionalUsage
 		}
+		startUsage := responseUsage(start)
+		state.startStatedCache = startUsage.CacheReadInputTokens != nil
 		emit(ctx, events, sseFrame("message_start", MessageStartEvent{
 			Type: "message_start",
 			Message: MessageStartMsg{
@@ -301,9 +304,13 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 		state.currentBlockType = ""
 	}
 
-	var outputTokens int
-	if state.pendingUsage != nil {
-		outputTokens = state.pendingUsage.CompletionTokens
+	// Carry the prompt count too, not only the output count. Providers such
+	// as Gemini and Vertex report usage only on their last chunk, after
+	// message_start has gone out with zero usage, so this is the only event
+	// that can tell the client what the input cost.
+	usage := responseUsage(state.pendingUsage)
+	if state.startStatedCache && usage.CacheReadInputTokens == nil {
+		usage.CacheReadInputTokens = new(int)
 	}
 
 	emit(ctx, events, sseFrame("message_delta", MessageDeltaEvent{
@@ -311,7 +318,7 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 		Delta: MessageDelta{
 			StopReason: state.pendingStopReason,
 		},
-		Usage: ResponseUsage{OutputTokens: outputTokens},
+		Usage: usage,
 	}))
 
 	emit(ctx, events, sseFrame("message_stop", MessageStopEvent{Type: "message_stop"}))
@@ -319,6 +326,7 @@ func flushPendingStop(ctx context.Context, state *streamState, events chan<- []b
 	state.pendingStopReason = ""
 	state.pendingUsage = nil
 	state.messageStarted = false // so we don't double-emit on stream close
+	state.startStatedCache = false
 }
 
 // emitStreamError sends a format-native error event onto the events channel.
@@ -327,7 +335,7 @@ func emitStreamError(ctx context.Context, events chan<- []byte, err error) {
 		Type: "error",
 		Error: StreamError{
 			Type:    "api_error",
-			Message: err.Error(),
+			Message: models.RedactForCaller(err.Error()),
 		},
 	}
 	emit(ctx, events, sseFrame("error", evt))

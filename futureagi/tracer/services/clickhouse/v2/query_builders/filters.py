@@ -590,42 +590,13 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         """
 
         project_scope = self._project_scope_predicate("eu")
-        return f"""
-            WITH
-            matching_end_user_ids AS (
-                SELECT DISTINCT eu.end_user_id
+        return self._expand_end_user_ids_through_remap(
+            f"""SELECT DISTINCT eu.end_user_id
                 FROM end_users AS eu FINAL
                 WHERE {project_scope}
                   AND ({inner})
-                  AND eu.is_deleted = 0
-            ),
-            matching_end_user_group_ids AS (
-                SELECT DISTINCT remap_match.new_id
-                FROM end_user_id_remap AS remap_match FINAL
-                WHERE remap_match.old_id IN (
-                    SELECT end_user_id FROM matching_end_user_ids
-                )
-                   OR remap_match.new_id IN (
-                    SELECT end_user_id FROM matching_end_user_ids
-                )
-            ),
-            expanded_matching_end_user_ids AS (
-                SELECT arrayJoin(arrayDistinct(arrayConcat(
-                    groupArray(remap.old_id),
-                    [remap.new_id]
-                ))) AS expanded_end_user_id
-                FROM end_user_id_remap AS remap FINAL
-                WHERE remap.new_id IN (
-                    SELECT new_id FROM matching_end_user_group_ids
-                )
-                GROUP BY remap.new_id
-            )
-            SELECT end_user_id AS expanded_end_user_id
-            FROM matching_end_user_ids
-            UNION DISTINCT
-            SELECT expanded_end_user_id
-            FROM expanded_matching_end_user_ids
-        """
+                  AND eu.is_deleted = 0"""
+        )
 
     @staticmethod
     def _rewrite_filter_fragment(sql: str) -> str:
@@ -720,8 +691,43 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         return rewrite_v1_sql_to_v2(result)
 
 
+class ExactGraphTraceFilterBuilderV2(ClickHouseFilterBuilderV2):
+    """Trace membership uses the attribute of each live physical winner."""
+
+    def __init__(
+        self,
+        *args,
+        trace_membership_identity_scope: str = "",
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.trace_membership_identity_scope = trace_membership_identity_scope
+
+    def _scope_span_attr_inner(
+        self,
+        inner_predicate: str,
+        *,
+        negate_trace_membership: bool = False,
+        latest_physical_state: bool = False,
+    ) -> str:
+        from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+            latest_span_membership_source_sql,
+        )
+
+        # This graph compiler always needs winning rows, not just for
+        # presence/absence. Distinct leaves may still match different siblings.
+        source = latest_span_membership_source_sql(
+            predicate=inner_predicate,
+            identity_scope=self.trace_membership_identity_scope,
+            adjacent_days=True,
+        )
+        membership = "NOT IN" if negate_trace_membership else "IN"
+        return f"trace_id {membership} (SELECT trace_id FROM ({source}) WHERE matched)"
+
+
 __all__ = [
     "ClickHouseFilterBuilderV2",
+    "ExactGraphTraceFilterBuilderV2",
     "rewrite_v1_sql_to_v2",
     "rewrite_and_apply_v2_settings",
 ]

@@ -39,6 +39,7 @@ export const PREFLIGHT_CONNECTOR = {
   RETELL_CHAT: "retell_chat",
   LIVEKIT: "livekit",
   PHONE: "phone",
+  CUA_ENDPOINT: "cua_endpoint",
 };
 
 // The roster providers that exist in the HarnessAgent.connector enum. `retell`
@@ -66,7 +67,7 @@ export const PROVIDER_TO_CONNECTOR = {
 // that doesn't exist. Italy keeps its 0 in international form.
 const KEEPS_TRUNK_ZERO = new Set(["39"]);
 
-function e164(contact) {
+export function e164(contact) {
   const dial = String(contact?.countryCode || "").replace(/\D/g, "");
   const raw = String(contact?.number || "").trim();
   const local = raw.replace(/\D/g, "");
@@ -80,10 +81,10 @@ function e164(contact) {
 // Who calls whom and who opens, as the backend's two config booleans. Only
 // emitted when the panel collected them, so a draft without contact details
 // keeps the schema defaults.
-function callBehaviour(contact) {
+function callBehaviour(contact, usesPhone) {
   if (!contact) return {};
   return {
-    inbound: contact.inboundCalls !== false,
+    inbound: usesPhone || contact.inboundCalls !== false,
     target_speaks_first: Boolean(contact.agentSpeaksFirst),
   };
 }
@@ -109,8 +110,33 @@ export function environmentNameFor(draft) {
   if (draft.kind === "upload") {
     return draft.folderName || draft.entry || draft.files?.[0]?.name || "agent";
   }
+  if (draft.kind === "cua_endpoint") {
+    try {
+      return new URL(String(draft.endpoint || "").trim()).hostname || "cua-endpoint";
+    } catch {
+      return "cua-endpoint";
+    }
+  }
+  if (draft.kind === "website") {
+    try {
+      return new URL(String(draft.url || "").trim()).hostname || "website";
+    } catch {
+      return "website";
+    }
+  }
   return "agent";
 }
+
+const SUBFOLDER_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/;
+const SUBFOLDER_MAX_LENGTH = 512;
+
+export const normalizeSubfolder = (value) =>
+  String(value || "").trim().replace(/^\.\/+/, "").replace(/\/+$/, "");
+
+export const isValidSubfolder = (value) => {
+  const folder = normalizeSubfolder(value);
+  return !folder || (folder.length <= SUBFOLDER_MAX_LENGTH && SUBFOLDER_PATTERN.test(folder));
+};
 
 // parsed.ref (from a pasted tree URL) beats the panel's default "main"; an
 // explicitly typed non-default branch beats both. Empty on both sides → omit.
@@ -129,7 +155,10 @@ function envelope(draft, name) {
     // to the default when a draft predates the field.
     scenario_count: draft.scenarioCount ?? SCENARIO_COUNT,
     artifacts: { ...ARTIFACTS },
-    metadata: { name, authoring_key: name },
+    metadata: {
+      name: String(draft.displayName || "").trim() || name,
+      authoring_key: name,
+    },
   };
   const parallelism = Math.min(
     MAX_PARALLELISM,
@@ -139,6 +168,30 @@ function envelope(draft, name) {
   // Only code sources have an agent the platform can observe once it reads it.
   if (draft.observabilityEnabled === true && (draft.kind === "repo" || draft.kind === "upload")) {
     payload.metadata.observability_enabled = true;
+  }
+  if (draft.browserSurface?.enabled === true) {
+    const bs = draft.browserSurface;
+    const worksBy = bs.worksBy === "screen" ? "screen" : "page";
+    const vp = bs.viewport && bs.viewport.width && bs.viewport.height
+      ? { width: Number(bs.viewport.width), height: Number(bs.viewport.height) }
+      : { width: 1280, height: 800 };
+    payload.metadata.surface_works_by = worksBy;
+    payload.metadata.browser_viewport = vp;
+    if (worksBy === "screen") {
+      payload.metadata.desktop_environment = vp;
+    }
+    if (typeof bs.firstPage === "string" && bs.firstPage.trim()) {
+      payload.metadata.browser_first_page = bs.firstPage.trim();
+    }
+    const sites = String(bs.allowedSitesText || "")
+      .split(",")
+      .map((s) => s.trim().toLowerCase().replace(/\.$/, ""))
+      .filter(Boolean);
+    if (sites.length) {
+      payload.browser = { allowed_sites: sites };
+    }
+    payload.metadata.browser_local_world = Boolean(bs.localWorld);
+    payload.metadata.browser_read_only_writes = Boolean(bs.readOnlyWrites);
   }
   const domains = parseEgressDomains(draft.egress);
   if (domains.length) {
@@ -153,6 +206,13 @@ function envelope(draft, name) {
   return payload;
 }
 
+function codeEnvelope(draft, name) {
+  const base = envelope(draft, name);
+  const entry = String(draft.entry || "").trim();
+  if (entry) base.metadata.agent_entry = entry;
+  return base;
+}
+
 function repoPayload(draft, name) {
   const parsed = parseGitHubInput(draft.value);
   if (!parsed) return { skipped: "Repository must be owner/repo" };
@@ -164,13 +224,20 @@ function repoPayload(draft, name) {
   };
   const ref = resolveRef(parsed.ref, draft.ref);
   if (ref) source.ref = ref;
+  const subfolder = normalizeSubfolder(draft.subfolder);
+  if (subfolder) source.subfolder = subfolder;
+  if (/^[0-9a-f]{40}$/i.test(draft.commitSha || "")) {
+    source.commit_sha = draft.commitSha;
+  }
   if (draft.visibility === "private" && String(draft.installationId || "").trim()) {
     source.installation_id = String(draft.installationId).trim();
   }
 
+  const base = codeEnvelope(draft, name);
+
   return {
     payload: {
-      ...envelope(draft, name),
+      ...base,
       source,
       // Source detection uses these refs to report credential readiness.
       agent: {
@@ -181,6 +248,9 @@ function repoPayload(draft, name) {
     },
   };
 }
+
+export const OUTBOUND_PHONE_UNSUPPORTED =
+  "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.";
 
 function platformPayload(draft, name) {
   const connector = PROVIDER_TO_CONNECTOR[draft.provider];
@@ -193,38 +263,44 @@ function platformPayload(draft, name) {
     return { skipped: "A phone call needs the agent's number" };
   }
 
+  if (
+    phoneNumber &&
+    (connector === PREFLIGHT_CONNECTOR.VAPI || connector === PREFLIGHT_CONNECTOR.RETELL) &&
+    (draft.callDirection === "outbound" || contact.inboundCalls === false)
+  ) {
+    return { skipped: OUTBOUND_PHONE_UNSUPPORTED };
+  }
+
   let config;
   if (connector === PREFLIGHT_CONNECTOR.PHONE) {
     const prompt = String(draft.prompt || "").trim();
     if (!prompt) return { skipped: "Others needs the agent's system prompt" };
-    // The platform dials the number itself, so the caller can only be the
-    // simulator: inbound is fixed, only who opens is a choice.
     config = {
       phone_number: phoneNumber,
       target_system_prompt: prompt,
-      ...(contact ? { inbound: true, target_speaks_first: Boolean(contact.agentSpeaksFirst) } : {}),
     };
   } else if (connector === PREFLIGHT_CONNECTOR.LIVEKIT) {
     const prompt = String(draft.prompt || "").trim();
     if (!prompt) return { skipped: "LiveKit needs the agent's system prompt" };
-    config = {
-      agent_name: draft.agentId,
-      livekit_url: String(draft.livekitUrl || "").trim(),
-      target_system_prompt: prompt,
-      ...callBehaviour(contact),
-    };
+    config = phoneNumber
+      ? {
+          phone_number: phoneNumber,
+          target_system_prompt: prompt,
+        }
+      : {
+          agent_name: draft.agentId,
+          livekit_url: String(draft.livekitUrl || "").trim(),
+          target_system_prompt: prompt,
+        };
   } else {
     const idKey = connector === PREFLIGHT_CONNECTOR.VAPI ? "assistant_id" : "agent_id";
     config = {
       [idKey]: draft.agentId,
       ...(phoneNumber ? { phone_number: phoneNumber } : {}),
-      ...callBehaviour(contact),
     };
   }
-  // Others is always inbound (the platform dials the number), so it sends that
-  // direction rather than whatever the toggle last held.
-  const callDirection =
-    connector === PREFLIGHT_CONNECTOR.PHONE ? "inbound" : draft.callDirection;
+  // Supported phone tests dial the agent; Web keeps the selected direction.
+  const callDirection = usesPhone ? "inbound" : draft.callDirection;
   const base = envelope(draft, name);
   // The provider's own name for the agent (read back by preflight) labels the
   // environment; `name`/`authoring_key` keep the ID as the stable identity.
@@ -235,7 +311,7 @@ function platformPayload(draft, name) {
       agent: {
         connector,
         mode: "connect_only",
-        config,
+        config: { ...config, ...callBehaviour(contact, usesPhone) },
         // The plaintext key never reaches here — the handoff exchanges it for an
         // opaque `{alias: reference}` map before the draft is persisted. Absent
         // (a provider with no single-key exchange), the schema default applies.
@@ -252,11 +328,129 @@ function uploadPayload(draft, name) {
   if (!draft.archive_artifact_id) {
     return { skipped: "Code upload preflight needs the uploaded archive" };
   }
+  const base = codeEnvelope(draft, name);
+  return {
+    payload: {
+      ...base,
+      source: { kind: "archive", archive_artifact_id: draft.archive_artifact_id },
+      // Source detection uses these refs to report credential readiness.
+      agent: {
+        connector: PREFLIGHT_CONNECTOR.AUTO,
+        config: {},
+        secret_refs: draft.secret_refs || {},
+      },
+    },
+  };
+}
+
+function cuaEndpointPayload(draft, name) {
+  const endpoint = String(draft.endpoint || "").trim();
+  if (!endpoint) {
+    return { skipped: "Remote CUA endpoint needs an https:// URL" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    return { skipped: "Remote CUA endpoint must be a valid https:// URL" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return { skipped: "Remote CUA endpoint must use https://" };
+  }
+  const surface = draft.surface === "desktop" ? "desktop" : "browser";
+  const worksBy = surface === "desktop" ? "screen" : "page";
+  const base = envelope(
+    {
+      ...draft,
+      browserSurface: {
+        viewport: { width: 1280, height: 800 },
+        localWorld: true,
+        readOnlyWrites: true,
+        ...(draft.browserSurface || {}),
+        enabled: true,
+        worksBy,
+      },
+    },
+    name,
+  );
+  return {
+    payload: {
+      ...base,
+      source: {
+        kind: "remote",
+        endpoint,
+      },
+      agent: {
+        connector: PREFLIGHT_CONNECTOR.CUA_ENDPOINT,
+        config: {},
+        secret_refs: draft.secret_refs || {},
+      },
+    },
+  };
+}
+
+const WEBSITE_MODES = new Set(["auto", "replay", "hybrid", "clone"]);
+
+function websitePayload(draft, name) {
+  const url = String(draft.url || "").trim();
+  if (!url) {
+    return { skipped: "Website capture needs an https:// URL" };
+  }
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { skipped: "Website URL must be a valid https:// URL" };
+  }
+  if (parsed.protocol !== "https:" || !parsed.hostname) {
+    return { skipped: "Website URL must use https://" };
+  }
+  if (draft.authorizationAttested !== true) {
+    return {
+      skipped: "Confirm that you own or are authorized to test this website",
+    };
+  }
+
+  const mode = WEBSITE_MODES.has(draft.mode) ? draft.mode : "auto";
+  const authSecretAlias = String(draft.authSecretAlias || "").trim();
+  const openapiSpec = String(draft.openapiSpec || "").trim();
+  const extraOrigins = Array.isArray(draft.extraOrigins)
+    ? draft.extraOrigins
+        .map((origin) => String(origin || "").trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 10)
+    : [];
+  const parsedMaxStates = Number.parseInt(String(draft.maxStates ?? ""), 10);
+  const maxStates = Number.isFinite(parsedMaxStates)
+    ? Math.min(50, Math.max(5, parsedMaxStates))
+    : 50;
+  const targetIsTestTenant = Boolean(
+    authSecretAlias && draft.targetIsTestTenant === true,
+  );
+  const captureWritePolicy =
+    targetIsTestTenant && draft.captureWritePolicy === "sandbox_tenant"
+      ? "sandbox_tenant"
+      : "block";
+
+  const website = {
+    url,
+    mode,
+    ...(authSecretAlias ? { auth_secret_alias: authSecretAlias } : {}),
+    ...(openapiSpec ? { openapi_spec: openapiSpec } : {}),
+    ...(extraOrigins.length ? { extra_origins: extraOrigins } : {}),
+    max_states: maxStates,
+    capture_write_policy: captureWritePolicy,
+    authorization_attested: true,
+    target_is_test_tenant: targetIsTestTenant,
+  };
+
   return {
     payload: {
       ...envelope(draft, name),
-      source: { kind: "archive", archive_artifact_id: draft.archive_artifact_id },
-      // Source detection uses these refs to report credential readiness.
+      source: {
+        kind: "website",
+        website,
+      },
       agent: {
         connector: PREFLIGHT_CONNECTOR.AUTO,
         config: {},
@@ -272,5 +466,7 @@ export function draftToPreflightPayload(draft) {
   if (draft.kind === "repo") return repoPayload(draft, name);
   if (draft.kind === "platform") return platformPayload(draft, name);
   if (draft.kind === "upload") return uploadPayload(draft, name);
+  if (draft.kind === "cua_endpoint") return cuaEndpointPayload(draft, name);
+  if (draft.kind === "website") return websitePayload(draft, name);
   return { skipped: `\`${draft.kind}\` is not a preflightable source` };
 }

@@ -14,6 +14,7 @@ import { enqueueSnackbar } from "notistack";
 import { useRemoveProvider } from "./hooks/useGatewayConfig";
 import ConfirmDialog from "../components/ConfirmDialog";
 import AddProviderDialog from "./AddProviderDialog";
+import { apiFormatLabel } from "./utils";
 
 const ProviderConfigView = ({ config, orgConfig, gatewayId }) => {
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -84,9 +85,9 @@ const ProviderConfigView = ({ config, orgConfig, gatewayId }) => {
             <InfoLine
               label="API Format"
               value={
-                providerConfig.api_format ??
-                providerConfig.apiFormat ??
-                "\u2014"
+                apiFormatLabel(
+                  providerConfig.api_format ?? providerConfig.apiFormat,
+                ) || "\u2014"
               }
             />
             <InfoLine
@@ -171,12 +172,18 @@ const ProviderConfigView = ({ config, orgConfig, gatewayId }) => {
           )
         }
       />
-      <AddProviderDialog
-        open={Boolean(editTarget)}
-        onClose={() => setEditTarget(null)}
-        gatewayId={gatewayId}
-        provider={editTarget}
-      />
+      {/* Mounted while a provider is edited, one editor per provider, so a
+          save still in flight, and a weight correction its refusal asks
+          for, never reach the editor of another provider. */}
+      {editTarget ? (
+        <AddProviderDialog
+          key={`${editTarget.name}@${gatewayId}`}
+          open
+          onClose={() => setEditTarget(null)}
+          gatewayId={gatewayId}
+          provider={editTarget}
+        />
+      ) : null}
     </Stack>
   );
 };

@@ -159,7 +159,8 @@ def _complete_registration(
 
 def ensure_registration() -> tuple[bool, UUID | None]:
     """Returns (is_full_registered, instance_id)."""
-    if not is_self_hosted_deployment():
+    if not is_self_hosted_deployment() or telemetry_is_disabled():
+        # Off means nothing is sent, not even a minimal registration.
         return False, None
 
     state, claimed, already_full = _claim_registration()
@@ -259,9 +260,8 @@ def _log_disclosure() -> None:
         logger.info(
             "deployment_telemetry_disclosure",
             mode="opt_out",
-            sends="one minimal registration ping (instance id, version, "
-            "deployment type, timestamp); no emails, no heartbeats",
-            opt_out_env="FUTURE_AGI_TELEMETRY_DISABLED=true (already set)",
+            sends="nothing",
+            opt_out_env="analytics is off (already set)",
         )
     else:
         logger.info(
@@ -393,15 +393,22 @@ def _run_telemetry_cycle() -> dict:
 
     registration_is_full, instance_id = ensure_registration()
     if telemetry_is_disabled():
-        clear_buffer(instance_id=str(instance_id) if instance_id else None)
-        try:
-            from tfc.deployment_telemetry.event_buffer import clear_events
+        # Off: clear only this install's buffered work, never another's.
+        instance_id = (
+            DeploymentTelemetryState.objects.values_list("instance_id", flat=True)
+            .order_by("pk")
+            .first()
+        )
+        if instance_id:
+            clear_buffer(instance_id=str(instance_id))
+            try:
+                from tfc.deployment_telemetry.event_buffer import clear_events
 
-            clear_events(instance_id=str(instance_id) if instance_id else None)
-        except Exception:
-            logger.warning(
-                "deployment_telemetry_event_buffer_clear_failed", exc_info=True
-            )
+                clear_events(instance_id=str(instance_id))
+            except Exception:
+                logger.warning(
+                    "deployment_telemetry_event_buffer_clear_failed", exc_info=True
+                )
         return {"skipped": True, "reason": "disabled"}
 
     window_start, window_end = compute_previous_utc_window()

@@ -12,6 +12,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 
 import { ENV_TAB_RAIL_HEIGHT } from "../environmentOptions";
+import { subscribeBuilderChatFocus } from "../buildEnvironment/console/builderChatFocusBus";
 import {
   CHAT_PANE_COPY as COPY,
   CHAT_PANE_DEFAULT_WIDTH,
@@ -84,7 +85,12 @@ const initialWidth = () => {
  * chat owns its collapse button (attach `collapseRef` to it so focus can move
  * between it and the rail's expand arrow) and knows when it is visible again.
  */
-export default function ChatSplitPane({ chat, children, busy = false }) {
+export default function ChatSplitPane({
+  chat,
+  children,
+  busy = false,
+  openKey = null,
+}) {
   const containerRef = useRef(null);
   const dragRef = useRef(null);
   const chatLayerRef = useRef(null);
@@ -161,6 +167,13 @@ export default function ChatSplitPane({ chat, children, busy = false }) {
 
   const collapse = useCallback(() => setOpen(false), [setOpen]);
   const expand = useCallback(() => setOpen(true), [setOpen]);
+  // Asked to show one of its messages, the chat opens.
+  useEffect(() => subscribeBuilderChatFocus(expand), [expand]);
+
+  // Something the chat now shows wants it open, e.g. a fix that just started.
+  useEffect(() => {
+    if (openKey != null) expand();
+  }, [openKey, expand]);
 
   const onPointerDown = (event) => {
     // Primary button only: a right-click opens the context menu, which can
@@ -262,6 +275,7 @@ export default function ChatSplitPane({ chat, children, busy = false }) {
       }}
     >
       <Box
+        data-builder-chat=""
         sx={{
           position: "relative",
           width: columnWidth,
@@ -339,7 +353,10 @@ export default function ChatSplitPane({ chat, children, busy = false }) {
                     "&:hover": { color: "text.primary" },
                   }}
                 >
-                  <Iconify icon="solar:double-alt-arrow-right-linear" width={16} />
+                  <Iconify
+                    icon="solar:double-alt-arrow-right-linear"
+                    width={16}
+                  />
                 </IconButton>
               </CustomTooltip>
             </Box>
@@ -442,4 +459,6 @@ ChatSplitPane.propTypes = {
   // Shows a dot on the collapsed rail while the builder is working, waiting
   // on an answer from the user, or a nudge waits for one.
   busy: PropTypes.bool,
+  // Each new non-null value expands a collapsed chat.
+  openKey: PropTypes.string,
 };

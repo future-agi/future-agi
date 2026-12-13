@@ -11,6 +11,7 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 }));
 
 vi.mock("src/api/errorFeed/error-feed", () => ({
+  useErrorFeedList: () => ({ data: { data: [] }, isLoading: false }),
   useErrorFeedRedirect: () => ({
     data: { resolved_cluster_id: CLUSTER_ID },
     isLoading: false,
@@ -57,6 +58,9 @@ vi.mock("../components/TracesTab", () => ({ default: () => null }));
 vi.mock("../components/TrendsTab", () => ({ default: () => null }));
 vi.mock("../components/ClusterHeadlineCard", () => ({ default: () => null }));
 vi.mock("../components/AnalyzeTab", () => ({ default: () => null }));
+vi.mock("../epoch/IssueEpochAction", () => ({ default: () => null }));
+vi.mock("../epoch/IssueEpochStrip", () => ({ default: () => null }));
+vi.mock("../epoch/RunEpochDrawer", () => ({ default: () => null }));
 
 describe("Error Feed detail: Share", () => {
   it("opens the Share dialog for this issue", async () => {

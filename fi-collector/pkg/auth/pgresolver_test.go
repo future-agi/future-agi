@@ -48,7 +48,27 @@ CREATE TABLE simulate_agent_definition (
 	workspace_id uuid NULL,
 	deleted boolean NOT NULL,
 	created_at timestamptz NOT NULL,
-	updated_at timestamptz NOT NULL
+	updated_at timestamptz NOT NULL,
+	-- The links to an agent's source projects come last, so inserts that list
+	-- no columns keep working.
+	observability_provider_id uuid NULL UNIQUE,
+	production_project_id uuid NULL
+);
+
+CREATE TABLE tracer_observability_provider (
+	id uuid PRIMARY KEY,
+	project_id uuid NOT NULL,
+	provider varchar(255) NOT NULL,
+	enabled boolean NOT NULL,
+	organization_id uuid NOT NULL,
+	workspace_id uuid NULL,
+	last_fetched_at timestamptz NULL,
+	metadata jsonb NULL,
+	poll_state jsonb NOT NULL,
+	created_at timestamptz NOT NULL,
+	updated_at timestamptz NOT NULL,
+	deleted boolean NOT NULL,
+	deleted_at timestamptz NULL
 );
 
 CREATE TABLE accounts_orgapikey (
@@ -65,7 +85,8 @@ CREATE TABLE accounts_orgapikey (
 	updated_at timestamptz NOT NULL,
 	deleted boolean NOT NULL,
 	deleted_at timestamptz NULL,
-	simulation_agent_id uuid NULL
+	simulation_agent_id uuid NULL,
+	expires_at timestamptz NULL
 );
 
 CREATE TABLE tracer_project (
@@ -168,7 +189,7 @@ func (f routingFixture) agent(org string, workspace *string, deleted bool) strin
 
 func (f routingFixture) key(keyType, org string, workspace, agent *string) (apiKey, secretKey string) {
 	apiKey, secretKey = uuid.NewString(), uuid.NewString()
-	f.exec(`INSERT INTO accounts_orgapikey VALUES ($1, 'k', $2, $3, $4, $5, true, NULL, $6, now(), now(), false, NULL, $7)`,
+	f.exec(`INSERT INTO accounts_orgapikey VALUES ($1, 'k', $2, $3, $4, $5, true, NULL, $6, now(), now(), false, NULL, $7, NULL)`,
 		uuid.NewString(), apiKey, secretKey, org, keyType, workspace, agent)
 	return apiKey, secretKey
 }
@@ -406,6 +427,10 @@ func TestEnsureSimulationProject(t *testing.T) {
 			row.Workspace == nil || *row.Workspace != ownWS {
 			t.Fatalf("row = %+v", row)
 		}
+		// Routing stamps the type the call returns, not the stored row's.
+		if got.TraceType != row.TraceType {
+			t.Fatalf("returned trace type %q, stored %q", got.TraceType, row.TraceType)
+		}
 	})
 
 	t.Run("is idempotent", func(t *testing.T) {
@@ -417,6 +442,10 @@ func TestEnsureSimulationProject(t *testing.T) {
 		second, err := r.EnsureSimulationProject(ctx, org, agent)
 		if err != nil || second.Created || second.ID != first.ID {
 			t.Fatalf("second = %+v, %v", second, err)
+		}
+		// Both the create and the lookup of the existing row return its type.
+		if row := f.projectOf(agent); first.TraceType != row.TraceType || second.TraceType != row.TraceType {
+			t.Fatalf("returned trace types %q, %q; stored %q", first.TraceType, second.TraceType, row.TraceType)
 		}
 		if n := f.count(`SELECT count(*) FROM tracer_project WHERE simulation_agent_id = $1`, agent); n != 1 {
 			t.Fatalf("%d rows", n)

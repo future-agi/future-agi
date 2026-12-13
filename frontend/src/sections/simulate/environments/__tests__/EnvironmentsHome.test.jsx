@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -28,6 +28,26 @@ vi.mock("src/sections/persona/PersonaListView", () => ({
 vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   listHarnessEnvironments: vi.fn(),
   deleteHarnessEnvironment: vi.fn(),
+}));
+
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useHarnessReleases: () => ({ data: [], isLoading: false, error: null }),
+  useHarnessCatalogue: () => ({
+    data: { results: [], total: 0, filtered_total: 0, facets: {} },
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+  useRecordCatalogueInterest: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useAddCatalogueOpenEnvironment: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
 }));
 
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -99,6 +119,15 @@ describe("EnvironmentsHome", () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
+  // This tree's first render is slow on a busy runner; tests check behaviour, not its speed.
+  beforeAll(async () => {
+    resetEnvironmentsStore();
+    listHarnessEnvironments.mockResolvedValue(HARNESS_ENVS);
+    renderHome("/dashboard/simulate/environments");
+    await screen.findByText("Billing Chat Agent", {}, { timeout: 20000 });
+    cleanup();
+  });
+
   beforeEach(() => {
     resetEnvironmentsStore();
     lastSearch = "";
@@ -107,64 +136,114 @@ describe("EnvironmentsHome", () => {
     listHarnessEnvironments.mockResolvedValue(HARNESS_ENVS);
   });
 
-  it("defaults to the Build environment tab with the matrix", () => {
+  it("defaults to the My Environments tab with the list", async () => {
     renderHome("/dashboard/simulate/environments");
 
     expect(
-      screen.getByRole("tab", { name: "Build environment" }),
+      screen.getByRole("tab", { name: /^My environments/ }),
     ).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Source repository")).toBeInTheDocument();
-    // A table-only harness-job name proves the My Environments list is absent.
-    expect(screen.queryByText("Billing Chat Agent")).toBeNull();
+    expect(await screen.findByText("Billing Chat Agent")).toBeInTheDocument();
   });
 
-  it("shows the build matrix when ?tab=build", () => {
+  it("has no Build environment tab", () => {
+    renderHome("/dashboard/simulate/environments");
+    expect(screen.queryByRole("tab", { name: "Build environment" })).toBeNull();
+  });
+
+  // ?tab=build was the old Build tab. Links and bookmarks to it now open the
+  // drawer over My Environments; the drawer keeps its own build param.
+  it("opens the drawer over My Environments on the old ?tab=build", async () => {
     renderHome("/dashboard/simulate/environments?tab=build");
 
+    expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
+    // The open drawer hides the page behind it from the accessibility tree.
     expect(
-      screen.getByRole("tab", { name: "Build environment" }),
+      screen.getByRole("tab", { name: /^My environments/, hidden: true }),
     ).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText("Source repository")).toBeInTheDocument();
-    // 2 hero + 5 option cards; tabs are role="tab", not button.
-    expect(screen.getAllByRole("button")).toHaveLength(7);
-    // "Customer Support Line" doubles as a Prebuilt hero chip, so assert a
-    // table-only harness-job name to prove the My Environments list is absent.
-    expect(screen.queryByText("Billing Chat Agent")).toBeNull();
+    expect(lastSearch).toBe("?tab=my-environments&build=");
+  });
+
+  it("reopens the drawer on the way the url names", async () => {
+    renderHome(
+      "/dashboard/simulate/environments?tab=my-environments&build=vapi",
+    );
+
+    expect(await screen.findByText("Vapi API key")).toBeInTheDocument();
+  });
+
+  it("does not open the drawer on its own on other tabs", () => {
+    renderHome("/dashboard/simulate/environments?tab=my-environments");
+    expect(screen.queryByText("Connect your agent")).toBeNull();
+  });
+
+  it("renders the Build environment catalog inline when empty and hides both build buttons", async () => {
+    const user = userEvent.setup();
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      count: 0,
+      results: [],
+    });
+    renderHome("/dashboard/simulate/environments?tab=my-environments");
+
+    const fromCodeRow = await screen.findByRole("listitem", {
+      name: "Build from code",
+    });
+    expect(fromCodeRow).toBeInTheDocument();
+    expect(screen.getByText("Connect your agent")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Build from scratch" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Build environment" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Build an environment" }),
+    ).toBeNull();
+
+    await user.click(
+      within(fromCodeRow).getByRole("button", { name: "Open setup" }),
+    );
+    expect(lastSearch).toBe("?tab=my-environments&build=from-code");
   });
 
   it("switches tabs and writes the choice to the url", async () => {
     const user = userEvent.setup();
     renderHome("/dashboard/simulate/environments");
 
-    await user.click(screen.getByRole("tab", { name: "My Environments" }));
-    expect(lastSearch).toContain("tab=my-environments");
-    expect(await screen.findByText("Billing Chat Agent")).toBeInTheDocument();
-
     await user.click(screen.getByRole("tab", { name: "Personas" }));
     expect(lastSearch).toContain("tab=personas");
     expect(screen.getByText("persona-list-stub")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "Build environment" }));
-    expect(lastSearch).toContain("tab=build");
-    expect(screen.getByText("Source repository")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^My environments/ }));
+    expect(lastSearch).toContain("tab=my-environments");
+    expect(await screen.findByText("Billing Chat Agent")).toBeInTheDocument();
   });
 
-  it("renders the three tabs in order", () => {
+  it.each(["my-environments", "personas"])(
+    "opens the Build environment drawer from the header on ?tab=%s",
+    async (tab) => {
+      const user = userEvent.setup();
+      renderHome(`/dashboard/simulate/environments?tab=${tab}`);
+
+      await user.click(
+        await screen.findByRole("button", { name: "Build environment" }),
+      );
+      expect(await screen.findByText("Connect your agent")).toBeInTheDocument();
+      expect(lastSearch).toBe(`?tab=${tab}&build=`);
+    },
+  );
+
+  it("renders the two tabs in order", () => {
     renderHome("/dashboard/simulate/environments");
 
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
-      "Build environment",
-      "My Environments",
-      "Personas",
-    ]);
+    expect(
+      screen.getAllByRole("tab").map((t) => t.textContent.replace(/\d+$/, "")),
+    ).toEqual(["My environments", "Personas"]);
   });
 
   it("tracks a Personas tab click with the personas navigation event", async () => {
     const user = userEvent.setup();
     renderHome("/dashboard/simulate/environments");
-
-    await user.click(screen.getByRole("tab", { name: "My Environments" }));
-    expect(trackEvent).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("tab", { name: "Personas" }));
     expect(trackEvent).toHaveBeenCalledTimes(1);
@@ -181,7 +260,6 @@ describe("EnvironmentsHome", () => {
       "true",
     );
     expect(screen.getByText("persona-list-stub")).toBeInTheDocument();
-    expect(screen.queryByText("Source repository")).toBeNull();
     expect(screen.queryByText("Billing Chat Agent")).toBeNull();
   });
 
@@ -199,15 +277,12 @@ describe("EnvironmentsHome", () => {
     expect(screen.getAllByRole("link", { name: "View Docs" })).toHaveLength(1);
   });
 
-  it.each(["build", "my-environments"])(
-    "has no docs link on the %s tab",
-    (tab) => {
-      renderHome(`/dashboard/simulate/environments?tab=${tab}`);
-      expect(screen.queryByRole("link", { name: "View Docs" })).toBeNull();
-    },
-  );
+  it("has no docs link on the My Environments tab", () => {
+    renderHome("/dashboard/simulate/environments?tab=my-environments");
+    expect(screen.queryByRole("link", { name: "View Docs" })).toBeNull();
+  });
 
-  it("clears the draft on mount so the matrix starts clean", () => {
+  it("clears the draft on mount so each visit starts clean", () => {
     useEnvironmentsStore.getState().setDraft({ kind: "repo" });
     renderHome("/dashboard/simulate/environments");
     expect(useEnvironmentsStore.getState().draft).toBeNull();
@@ -231,15 +306,47 @@ describe("EnvironmentsHome", () => {
   });
 
   it("renders the header and no scratch button", () => {
-    renderHome("/dashboard/simulate/environments?tab=build");
+    renderHome("/dashboard/simulate/environments");
 
     expect(screen.getByText("Environments")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Set up the world your agent is tested in: seeded data, tools and rules.",
+        "Build a simulated world for your agent, then run callers against it and read the failures.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Start from scratch")).toBeNull();
     expect(screen.queryByLabelText("Back to environments")).toBeNull();
+  });
+
+  it("shows how many environments there are on the My Environments tab", async () => {
+    renderHome("/dashboard/simulate/environments");
+    const tab = screen.getByRole("tab", { name: /^My environments/ });
+    expect(await within(tab).findByText("1")).toBeInTheDocument();
+  });
+
+  it("opens the Catalogue inside the SideDrawer over EnvironmentsHome on ?view=worlds and clears params on close", async () => {
+    const user = userEvent.setup();
+    renderHome(
+      "/dashboard/simulate/environments?tab=personas&view=worlds&source=open_environments",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector(
+        '.MuiDrawer-paper [data-catalogue-surface="drawer"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("tab", { name: "Personas", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(lastSearch).toBe("?tab=personas");
+    expect(screen.getByRole("tab", { name: "Personas" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });

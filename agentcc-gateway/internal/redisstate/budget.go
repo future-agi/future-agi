@@ -10,6 +10,7 @@ import (
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -17,11 +18,20 @@ import (
 // All monetary values are stored as integer microdollars (1 USD = 1,000,000)
 // to avoid floating-point drift from HINCRBYFLOAT.
 type BudgetStore struct {
-	client *Client
-	prefix string
+	client               *Client
+	prefix               string
+	operation            string
+	at                   time.Time
+	guardKey, guardToken string
+	receiptTTL           time.Duration
 }
 
 const microUnit = 1_000_000 // 1 USD = 1,000,000 microdollars
+
+// DefaultReceiptTTL is the least lifetime of an operation receipt when the
+// store is not configured: the default 720h video job retention plus the 24h
+// window in which a terminal job may still settle.
+const DefaultReceiptTTL = 744 * time.Hour
 
 // NewBudgetStore creates a Redis-backed budget store.
 func NewBudgetStore(client *Client, prefix string) *BudgetStore {
@@ -33,28 +43,48 @@ func NewBudgetStore(client *Client, prefix string) *BudgetStore {
 
 // budgetKey encodes the period start into the key so period resets happen
 // naturally when the date changes. Old keys auto-expire via TTL.
+//
+// Monthly and total keys end in the bare start date: once the name is
+// canonical, only monthly starts on an unsuffixed 1st of the month and only
+// total starts on 0001-01-01. Daily and weekly keys append the period name, so
+// they never share a counter with monthly on the 1st or with each other on a
+// Monday.
 func (s *BudgetStore) budgetKey(org, level, key, period string) string {
+	budgetpkg.NoteUnknownPeriod(period, level)
+	period = budgetpkg.CanonicalPeriod(period)
 	now := time.Now().UTC()
+	if !s.at.IsZero() {
+		now = s.at.UTC()
+	}
 	start := budgetpkg.PeriodStart(period, now)
 	startStr := start.Format("2006-01-02")
+	var k string
 	if key == "" {
-		return fmt.Sprintf("%s%s:%s:%s", s.prefix, org, level, startStr)
+		k = fmt.Sprintf("%s%s:%s:%s", s.prefix, org, level, startStr)
+	} else {
+		k = fmt.Sprintf("%s%s:%s:%s:%s", s.prefix, org, level, key, startStr)
 	}
-	return fmt.Sprintf("%s%s:%s:%s:%s", s.prefix, org, level, key, startStr)
+	if period == "daily" || period == "weekly" {
+		k += ":" + period
+	}
+	return k
 }
 
 // budgetTTL returns the TTL for a budget key, generously exceeding the period
-// so stale keys self-expire without a cron job.
+// so stale keys self-expire without a cron job. "" and unrecognised names get
+// the monthly TTL, matching the monthly key they are stored under.
 func budgetTTL(period string) time.Duration {
-	switch period {
+	switch budgetpkg.CanonicalPeriod(period) {
 	case "daily":
 		return 48 * time.Hour
 	case "weekly":
 		return 8 * 24 * time.Hour
 	case "monthly":
 		return 35 * 24 * time.Hour
-	default: // "total"
+	case "total":
 		return 0 // no expiry
+	default:
+		return 35 * 24 * time.Hour
 	}
 }
 
@@ -70,20 +100,28 @@ func microsToUSD(micros int64) float64 {
 // setting TTL on first write. Values are integer microdollars.
 //
 // KEYS[1] = budget hash key
+// KEYS[2] = operation receipt key (present only when ARGV[4] > 0)
 // ARGV[1] = cost in microdollars (int)
 // ARGV[2] = model field name ("model:<name>") or "" for no model
 // ARGV[3] = TTL in seconds (0 = no expiry)
+// ARGV[4] = receipt TTL in seconds (0 = not an operation, no receipt)
 //
-// Returns the new total spend in microdollars.
+// Returns the new total spend in microdollars. A replayed operation returns
+// the current total without applying its delta again.
 var recordSpendScript = redis.NewScript(`
 local key = KEYS[1]
-local cost = tonumber(ARGV[1])
 local model_field = ARGV[2]
 local ttl = tonumber(ARGV[3])
+local receipt_ttl = tonumber(ARGV[4] or '0')
+if receipt_ttl > 0 and redis.call('HEXISTS', KEYS[2], key) == 1 then
+    return redis.call('HGET', key, 'total') or '0'
+end
 
-local new_total = redis.call('HINCRBY', key, 'total', cost)
+-- ARGV[1] is passed as sent: tonumber() makes it a double, and MaxInt64 (a
+-- saturated cost) would come back as 2^63, which HINCRBY refuses.
+redis.call('HINCRBY', key, 'total', ARGV[1])
 if model_field ~= '' then
-    redis.call('HINCRBY', key, model_field, cost)
+    redis.call('HINCRBY', key, model_field, ARGV[1])
 end
 if ttl > 0 then
     local current_ttl = redis.call('TTL', key)
@@ -91,18 +129,29 @@ if ttl > 0 then
         redis.call('EXPIRE', key, ttl)
     end
 end
-return new_total
+if receipt_ttl > 0 then
+    redis.call('HSET', KEYS[2], key, ARGV[1])
+    if redis.call('TTL', KEYS[2]) < receipt_ttl then
+        redis.call('EXPIRE', KEYS[2], receipt_ttl)
+    end
+end
+-- The stored integer as a string: a Lua number above 2^53 is not exact.
+return redis.call('HGET', key, 'total')
 `)
 
 // checkAndRecordScript atomically checks budget limit and records spend.
 // Returns -1 if over budget, otherwise the new total in microdollars.
 //
 // KEYS[1] = budget hash key
+// KEYS[2] = operation receipt key (present only when ARGV[6] > 0)
+// KEYS[3] = reservation fence (optional; only with a receipt key)
 // ARGV[1] = cost in microdollars
 // ARGV[2] = limit in microdollars
 // ARGV[3] = model field ("model:<name>") or ""
 // ARGV[4] = model limit in microdollars (0 = no per-model limit)
 // ARGV[5] = TTL in seconds
+// ARGV[6] = receipt TTL in seconds (0 = not an operation, no receipt)
+// ARGV[7] = reservation fence token
 var checkAndRecordScript = redis.NewScript(`
 local key = KEYS[1]
 local cost = tonumber(ARGV[1])
@@ -110,6 +159,13 @@ local limit = tonumber(ARGV[2])
 local model_field = ARGV[3]
 local model_limit = tonumber(ARGV[4])
 local ttl = tonumber(ARGV[5])
+local receipt_ttl = tonumber(ARGV[6] or '0')
+if #KEYS > 2 and redis.call('GET', KEYS[3]) ~= ARGV[7] then
+    return redis.error_reply('reservation fence lost')
+end
+if receipt_ttl > 0 and redis.call('HEXISTS', KEYS[2], key) == 1 then
+    return redis.call('HGET', key, 'total') or '0'
+end
 
 local spent = tonumber(redis.call('HGET', key, 'total') or "0")
 if limit > 0 and spent + cost > limit then
@@ -123,9 +179,11 @@ if model_field ~= '' and model_limit > 0 then
     end
 end
 
-local new_total = redis.call('HINCRBY', key, 'total', cost)
+-- ARGV[1] is passed as sent: tonumber() makes it a double, and MaxInt64 (a
+-- saturated cost) would come back as 2^63, which HINCRBY refuses.
+redis.call('HINCRBY', key, 'total', ARGV[1])
 if model_field ~= '' then
-    redis.call('HINCRBY', key, model_field, cost)
+    redis.call('HINCRBY', key, model_field, ARGV[1])
 end
 if ttl > 0 then
     local current_ttl = redis.call('TTL', key)
@@ -133,7 +191,14 @@ if ttl > 0 then
         redis.call('EXPIRE', key, ttl)
     end
 end
-return new_total
+if receipt_ttl > 0 then
+    redis.call('HSET', KEYS[2], key, ARGV[1])
+    if redis.call('TTL', KEYS[2]) < receipt_ttl then
+        redis.call('EXPIRE', KEYS[2], receipt_ttl)
+    end
+end
+-- The stored integer as a string: a Lua number above 2^53 is not exact.
+return redis.call('HGET', key, 'total')
 `)
 
 // RecordSpend records cost to a budget counter in Redis.
@@ -144,13 +209,14 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 	}
 
 	redisKey := s.budgetKey(org, level, key, period)
-	costMicros := usdToMicros(cost)
+	costMicros := models.SpendMicros(cost)
 	modelField := ""
 	if model != "" {
 		modelField = "model:" + model
 	}
 	ttl := budgetTTL(period)
 	ttlSec := int64(ttl.Seconds())
+	keys, receiptSec := s.receiptKeys(redisKey, period)
 
 	var newTotal int64
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -158,8 +224,8 @@ func (s *BudgetStore) RecordSpend(org, level, key, period, model string, cost fl
 
 	err := s.client.Do(func(rdb redis.UniversalClient) error {
 		res, err := recordSpendScript.Run(ctx, rdb,
-			[]string{redisKey},
-			costMicros, modelField, ttlSec,
+			keys,
+			costMicros, modelField, ttlSec, receiptSec,
 		).Int64()
 		if err != nil {
 			return err
@@ -218,6 +284,14 @@ func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[str
 	return totalSpend, modelSpend, true
 }
 
+// SeedSpendAt pins the Redis key to the window checked by the caller, even
+// if the clock rolls over between snapshot validation and the Redis write.
+func (s *BudgetStore) SeedSpendAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool {
+	pinned := *s
+	pinned.at = at
+	return pinned.SeedSpend(org, level, key, period, totalSpend, modelSpend)
+}
+
 // SeedSpend sets initial spend values. Used at startup to seed from PostgreSQL.
 // Skips seeding if the key already exists (another replica may have seeded and
 // real traffic may have incremented the counters since then).
@@ -265,4 +339,102 @@ func (s *BudgetStore) SeedSpend(org, level, key, period string, totalSpend float
 // Available returns true if Redis is reachable.
 func (s *BudgetStore) Available() bool {
 	return s.client != nil && s.client.Available()
+}
+
+// CheckAndRecordSpend reserves spend atomically with the existing limit-checking
+// script. allowed=false, ok=true means a budget rejection; ok=false means Redis
+// could not confirm the operation. Callers must fail closed on the latter.
+func (s *BudgetStore) CheckAndRecordSpend(org, level, key, period, model string, cost, limit, modelLimit float64) (total float64, allowed, ok bool) {
+	if s.client == nil || !s.client.Available() || cost < 0 || limit < 0 || modelLimit < 0 || math.IsNaN(cost) || math.IsNaN(limit) || math.IsNaN(modelLimit) || math.IsInf(cost, 0) || math.IsInf(limit, 0) || math.IsInf(modelLimit, 0) || cost >= float64(math.MaxInt64)/microUnit || limit >= float64(math.MaxInt64)/microUnit || modelLimit >= float64(math.MaxInt64)/microUnit {
+		return -1, false, false
+	}
+	modelField := ""
+	if model != "" {
+		modelField = "model:" + model
+	}
+	// A reservation fence is only meaningful with the receipt that dedups it.
+	if s.guardKey != "" && s.operation == "" {
+		return -1, false, false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var result int64
+	keys, receiptSec := s.receiptKeys(s.budgetKey(org, level, key, period), period)
+	if s.guardKey != "" {
+		keys = append(keys, s.guardKey)
+	}
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		var err error
+		result, err = checkAndRecordScript.Run(ctx, rdb, keys, models.SpendMicros(cost), usdToMicros(limit), modelField, usdToMicros(modelLimit), int64(budgetTTL(period).Seconds()), receiptSec, s.guardToken).Int64()
+		return err
+	})
+	if err != nil {
+		return -1, false, false
+	}
+	if result < 0 {
+		return -1, false, true
+	}
+	return microsToUSD(result), true, true
+}
+
+// WithOperation pins a signed RecordSpend delta to its reservation period and
+// atomically deduplicates it with a receipt kept outside the counter hash.
+// Copies are immutable and safe across concurrent jobs; the ordinary plugin
+// path is unchanged.
+func (s *BudgetStore) WithOperation(id string, at time.Time) *BudgetStore {
+	copy := *s
+	copy.operation = id
+	copy.at = at
+	return &copy
+}
+
+// WithReceiptTTL sets the least lifetime of operation receipts written by the
+// returned copy. A receipt never expires before the counter hash it protects.
+func (s *BudgetStore) WithReceiptTTL(ttl time.Duration) *BudgetStore {
+	copy := *s
+	copy.receiptTTL = ttl
+	return &copy
+}
+
+// receiptKey holds one operation's receipts, one field per counter hash it
+// changed. Receipts stay out of the counter hashes so ordinary budget reads
+// (HGETALL on every chat request) do not grow with video volume, and the
+// counters keep their period TTL.
+func (s *BudgetStore) receiptKey() string { return s.prefix + "receipt:" + s.operation }
+
+// receiptKeys returns the script keys for a counter hash and the receipt TTL
+// in seconds, which is zero for ordinary (non-operation) spend.
+func (s *BudgetStore) receiptKeys(counter, period string) ([]string, int64) {
+	if s.operation == "" {
+		return []string{counter}, 0
+	}
+	ttl := s.receiptTTL
+	if ttl <= 0 {
+		ttl = DefaultReceiptTTL
+	}
+	ttl = max(ttl, budgetTTL(period))
+	return []string{counter, s.receiptKey()}, max(int64(ttl/time.Second), 1)
+}
+
+// WithReservation fences acceptance against orphan recovery. The existing
+// CheckAndRecordSpend script checks this guard atomically with the budget debit.
+func (s *BudgetStore) WithReservation(id string, at time.Time, guardKey, token string) *BudgetStore {
+	copy := s.WithOperation(id, at)
+	copy.guardKey, copy.guardToken = guardKey, token
+	return copy
+}
+
+// OperationApplied distinguishes a lost reservation reply from an uncharged
+// scope. The receipt is written atomically with the counter change.
+func (s *BudgetStore) OperationApplied(ctx context.Context, org, level, key, period string) (bool, error) {
+	if s.operation == "" {
+		return false, fmt.Errorf("budget operation id required")
+	}
+	var applied bool
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		var err error
+		applied, err = rdb.HExists(ctx, s.receiptKey(), s.budgetKey(org, level, key, period)).Result()
+		return err
+	})
+	return applied, err
 }

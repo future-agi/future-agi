@@ -472,6 +472,8 @@ def test_a_tied_instant_pages_by_resolved_id_on_live_clickhouse(
     assert any("AS instant_end_user_id" in s for s in statements)
 
 
+# Under four pytest-xdist workers its page came back without its last row.
+@pytest.mark.exclusive
 def test_published_totals_are_whole_window_not_slice(ch_client, seeded_tables):
     # Two-id slices make this three-day window a dozen slices, each populated
     # one followed by its survivor statement; give the page the statements

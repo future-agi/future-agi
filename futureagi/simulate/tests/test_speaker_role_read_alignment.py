@@ -25,6 +25,17 @@ from tracer.models.observability_provider import ProviderChoices
 # -------------------------------------------------------------------
 
 
+class _Rows(list):
+    """A transcript queryset stand-in: a list that takes `with_speakers`' annotation, giving each row the speaker a
+    real annotated row carries (none, on these turns)."""
+
+    def annotate(self, **_fields):
+        for row in self:
+            if not hasattr(row, "speaker_name"):
+                row.speaker_name, row.actor_id = "", None
+        return self
+
+
 def _vapi_inbound_call(*, transcripts=None, recordings=None):
     """Mock CallExecution shaped like a VAPI inbound row: FAGI's Vapi
     account transcript, `assistant` = simulator, `user` = tested agent."""
@@ -40,7 +51,7 @@ def _vapi_inbound_call(*, transcripts=None, recordings=None):
         obj.transcripts.exclude.return_value = []
     else:
         obj.transcripts = MagicMock()
-        obj.transcripts.exclude.return_value = transcripts
+        obj.transcripts.exclude.return_value = _Rows(transcripts)
     return obj
 
 
@@ -60,7 +71,7 @@ def _vapi_outbound_call(*, transcripts=None, recordings=None):
         obj.transcripts.exclude.return_value = []
     else:
         obj.transcripts = MagicMock()
-        obj.transcripts.exclude.return_value = transcripts
+        obj.transcripts.exclude.return_value = _Rows(transcripts)
     return obj
 
 
@@ -90,6 +101,14 @@ class TestGetRecordingsSwap:
     """CallExecutionDetailSerializer.get_recordings must swap
     recordings.assistant <-> recordings.customer for VAPI inbound so the
     yellow-color track carries the tested agent's audio in the FE."""
+
+    @pytest.fixture(autouse=True)
+    def _run_keeps_recordings(self, monkeypatch):
+        # These calls stand in for calls of a run that keeps its recordings.
+        monkeypatch.setattr(
+            "simulate.serializers.test_execution.call_recordings_kept",
+            lambda *_args, **_kwargs: True,
+        )
 
     def _get_recordings(self, obj):
         from simulate.serializers.test_execution import CallExecutionDetailSerializer
@@ -173,6 +192,14 @@ class TestStereoChannelRoles:
 
     CUSTOMER_LEFT = {"left": "customer", "right": "assistant"}
     ASSISTANT_LEFT = {"left": "assistant", "right": "customer"}
+
+    @pytest.fixture(autouse=True)
+    def _run_keeps_recordings(self, monkeypatch):
+        # These calls stand in for calls of a run that keeps its recordings.
+        monkeypatch.setattr(
+            "simulate.serializers.test_execution.call_recordings_kept",
+            lambda *_args, **_kwargs: True,
+        )
 
     def _get_recordings(self, obj):
         from simulate.serializers.test_execution import CallExecutionDetailSerializer
@@ -335,7 +362,7 @@ class TestGetTranscriptSwap:
     def _mock_transcripts_qs(self, rows):
         """Build the transcripts queryset chain the serializer calls."""
         qs = MagicMock()
-        qs.exclude.return_value = rows
+        qs.exclude.return_value = _Rows(rows)
         return qs
 
     def _mock_row(self, speaker_role, content):
