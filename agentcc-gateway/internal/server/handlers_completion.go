@@ -463,17 +463,11 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		return
 	}
 
-	var providerErr error
 	for {
 		select {
 		case chunk, ok := <-chunks:
 			if !ok {
-				var outcome streamOutcome
-				if providerErr != nil {
-					outcome = streamOutcome{err: providerErr, fromProvider: true}
-				} else {
-					outcome = closedStreamOutcome(ctx, errCh)
-				}
+				outcome := closedStreamOutcome(ctx, errCh)
 				lease.Complete(ctx, outcome.err)
 				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
 				if outcome.err != nil {
@@ -509,17 +503,35 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
-				providerErr = err
-				errCh = nil
+				// Drain any chunks already buffered ahead of the terminal error
+				// without blocking if the provider leaves chunks open.
+			drainChunks:
+				for {
+					select {
+					case chunk, ok := <-chunks:
+						if !ok {
+							break drainChunks
+						}
+						if !relay(chunk) {
+							return
+						}
+					default:
+						break drainChunks
+					}
+				}
+				outcome := streamOutcome{err: err, fromProvider: true}
+				lease.Complete(ctx, outcome.err)
+				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
+				if apiErr := outcome.apiError(ctx); apiErr != nil {
+					rc.AddError(apiErr)
+					sseWriter.WriteError(apiErr)
+				}
+				finalizeStream(false)
+				return
 			}
 
 		case <-ctx.Done():
-			var outcome streamOutcome
-			if providerErr != nil {
-				outcome = streamOutcome{err: providerErr, fromProvider: true}
-			} else {
-				outcome = closedStreamOutcome(ctx, errCh)
-			}
+			outcome := closedStreamOutcome(ctx, errCh)
 			lease.Complete(ctx, outcome.err)
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. Drain the channel and run post-plugins.

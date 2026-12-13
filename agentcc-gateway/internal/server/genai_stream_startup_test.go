@@ -115,6 +115,36 @@ func TestCompletionStreamDrainsBufferedChunksAndSanitizesError(t *testing.T) {
 	}
 }
 
+func TestCompletionStreamErrorOnOpenChunksReturnsImmediately(t *testing.T) {
+	h, p := reconciliationHandler(t)
+	rc := reconciliationRC(t)
+	rc.Request.Stream, rc.IsStream = true, true
+	chunks := make(chan models.StreamChunk, 1)
+	errs := make(chan error, 1)
+	failure := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream failed")
+	chunks <- firstTestChunk()
+	// Intentionally leave chunks open when delivering the terminal error.
+	errs <- failure
+	p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
+		return chunks, errs
+	}
+	done := make(chan struct{})
+	w := httptest.NewRecorder()
+	go func() {
+		defer close(done)
+		h.handleCompletionStream(t.Context(), w, rc, p)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handleCompletionStream blocked waiting for chunks to close after errCh error")
+	}
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, "partial") || !strings.Contains(body, "upstream failed") {
+		t.Fatalf("status=%d body=%s", w.Code, body)
+	}
+}
+
 func TestWaitForFirstStreamChunkWithErrChSkipsEmptyAckOnQueuedError(t *testing.T) {
 	retryable := models.ErrTooManyRequests("primary rate limit")
 	for i := range 20 {
