@@ -417,9 +417,15 @@ test(
       "UI: Tab reaches the truncated tenant value and its tooltip shows it in full",
       async () => {
         await expect(columnsButton).toBeFocused({ timeout: UI_READY });
+        // The grid moves the keyboard from cell to cell and focuses the cell itself,
+        // never the value inside it; the value's tooltip follows its cell's keyboard
+        // focus (RequestTable passes eGridCell to MetadataValue). So Tab reaches the
+        // tenant cell that holds the preview, and the tooltip then shows the full value.
         await pressUntilFocused(
           page,
-          tenantCells.getByText(longPreview, { exact: true }),
+          tenantCells.filter({
+            has: page.getByText(longPreview, { exact: true }),
+          }),
           "Tab",
         );
         await expect(
