@@ -398,9 +398,7 @@ def test_span_detail_of_a_deleted_span_is_not_found(analytics, seeded_trace):
         )
 
 
-def test_physical_span_detail_returns_project_id_as_a_string(
-    analytics, seeded_trace
-):
+def test_physical_span_detail_returns_project_id_as_a_string(analytics, seeded_trace):
     t = seeded_trace
     reference = {
         "project_id": t.project_id,
@@ -469,7 +467,6 @@ def test_identity_and_anchor_queries_prune_on_the_primary_key(
         assert plan[start + 3].startswith("Condition: (project_id in"), text
         assert plan[start + 4].startswith("Parts: "), text
         selected, total = (
-            int(value)
-            for value in plan[start + 4].removeprefix("Parts: ").split("/")
+            int(value) for value in plan[start + 4].removeprefix("Parts: ").split("/")
         )
         assert selected < total, text
