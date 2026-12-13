@@ -544,7 +544,7 @@ def token_refresh_due(connector) -> bool:
     expires_at = connector.oauth_token_expires_at
     if not expires_at:
         return False
-    return timezone.now() >= expires_at - REFRESH_MARGIN
+    return bool(timezone.now() >= expires_at - REFRESH_MARGIN)
 
 
 def get_valid_access_token(connector, refresh_due: bool | None = None) -> str:
