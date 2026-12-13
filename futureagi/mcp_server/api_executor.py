@@ -22,7 +22,11 @@ from accounts.authentication import APIKeyAuthentication, workspace_write_denied
 from mcp_server.generated_registry import GeneratedTool, registry
 from mcp_server.request_headers import validate_header_mapping
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
-from mcp_server.usage_helpers import is_redacted_param, redact_params
+from mcp_server.usage_helpers import (
+    ARGUMENT_ERROR_PREFIX,
+    is_redacted_param,
+    redact_params,
+)
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -262,7 +266,7 @@ class DjangoAPIExecutor:
             tool.validator.validate(arguments)
         except ValidationError as exc:
             raise APIExecutionError(
-                f"Invalid tool arguments: {_argument_error(exc)}", status_code=400
+                f"{ARGUMENT_ERROR_PREFIX}{_argument_error(exc)}", status_code=400
             ) from exc
         method = tool.request["method"].upper()
         annotation_detail = tool.name == "get_annotation_item_detail"
