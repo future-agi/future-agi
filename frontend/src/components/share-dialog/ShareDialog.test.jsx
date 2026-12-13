@@ -1,7 +1,16 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueSnackbar } from "notistack";
-import { render, screen, waitFor, userEvent } from "src/utils/test-utils";
+import { htmlTreeAsString } from "@sentry/core";
+import { replayIntegration } from "@sentry-internal/replay";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  userEvent,
+} from "src/utils/test-utils";
+import { createSentryReplay } from "src/utils/sentry-replay";
 import ShareDialog from "./ShareDialog";
 
 const mocks = vi.hoisted(() => ({
@@ -23,6 +32,47 @@ vi.mock("src/api/shared-links", () => ({
   useAddSharedLinkAccess: mocks.useAddSharedLinkAccess,
   useRemoveSharedLinkAccess: mocks.useRemoveSharedLinkAccess,
 }));
+
+vi.mock("@sentry-internal/replay", () => ({
+  replayIntegration: vi.fn((options) => ({ name: "Replay", options })),
+}));
+
+const BLOCKED = "[data-sentry-block], .ph-no-capture";
+
+// A ui.click recording event as Sentry Replay builds it: the clicked element
+// is the nearest button or link around the target, and the message is
+// written from the live element by htmlTreeAsString, as Replay calls it. The
+// node is what Replay copies for an element it records in full (its class,
+// title and text), the most it can carry.
+const replayClick = (target) => {
+  const element = target.closest("button,a") || target;
+  const attributes = { class: element.getAttribute("class") };
+  if (element.hasAttribute("title")) {
+    attributes.title = element.getAttribute("title");
+  }
+  return {
+    type: 5,
+    timestamp: 1,
+    data: {
+      tag: "breadcrumb",
+      payload: {
+        timestamp: 1,
+        type: "default",
+        category: "ui.click",
+        message: htmlTreeAsString(element, { maxStringLength: 200 }),
+        data: {
+          nodeId: 7,
+          node: {
+            id: 7,
+            tagName: element.tagName.toLowerCase(),
+            textContent: element.textContent,
+            attributes,
+          },
+        },
+      },
+    },
+  };
+};
 
 function renderDialog() {
   return render(
@@ -134,13 +184,130 @@ describe("ShareDialog", () => {
     renderDialog();
 
     const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
-    // The PostHog recorder's default block class: replay records neither the
-    // text nor the title attribute of this element.
+    // Sentry Replay's block attribute and the PostHog recorder's default
+    // block class, both on the element that shows the link: each recorder
+    // keeps only its size and class.
+    expect(link).toHaveAttribute("data-sentry-block", "");
     expect(link).toHaveClass("ph-no-capture");
-    expect(link).toHaveAttribute(
-      "title",
-      expect.stringContaining("/shared/synthetic-replay-token"),
+    expect(link).not.toHaveAttribute("title");
+    expect(link).not.toHaveAttribute("aria-label");
+    // Nothing around it is blocked, and the Copy button stays recorded
+    // beside it.
+    expect(link.parentElement.closest(BLOCKED)).toBeNull();
+    const copy = screen.getByRole("button", { name: "Copy" });
+    expect(copy.closest(BLOCKED)).toBeNull();
+    expect(copy.parentElement).toBe(link.parentElement);
+  });
+
+  it("shows the whole share link, wrapped rather than cut off", async () => {
+    mocks.useCreateSharedLink.mockReturnValue({
+      mutate: createMutate,
+      isPending: false,
+      data: {
+        data: {
+          result: {
+            id: "link-created",
+            token: "synthetic-replay-token",
+            access_type: "restricted",
+            access_list: [],
+          },
+        },
+      },
+    });
+
+    renderDialog();
+
+    const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
+    // The whole address is the element's text.
+    expect(link).toHaveTextContent(
+      `${window.location.origin}/shared/synthetic-replay-token`,
     );
+    // Not MUI's noWrap, which keeps it on one line cut off with an ellipsis.
+    expect(link).not.toHaveClass("MuiTypography-noWrap");
+    expect(getComputedStyle(link).textOverflow).not.toBe("ellipsis");
+    expect(getComputedStyle(link).whiteSpace).not.toBe("nowrap");
+    // Both block marks, and no title or label repeating the link.
+    expect(link).toHaveAttribute("data-sentry-block", "");
+    expect(link).toHaveClass("ph-no-capture");
+    expect(link).not.toHaveAttribute("title");
+    expect(link).not.toHaveAttribute("aria-label");
+  });
+
+  it("sends a click on the share link to Replay without the link", async () => {
+    mocks.useCreateSharedLink.mockReturnValue({
+      mutate: createMutate,
+      isPending: false,
+      data: {
+        data: {
+          result: {
+            id: "link-created",
+            token: "synthetic-replay-token",
+            access_type: "restricted",
+            access_list: [],
+          },
+        },
+      },
+    });
+
+    renderDialog();
+
+    const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
+    // No title: Replay writes an element's title into its click breadcrumb
+    // from the live element, which the block does not reach.
+    expect(link).not.toHaveAttribute("title");
+    const targets = [];
+    const onClick = (event) => targets.push(event.target);
+    document.addEventListener("click", onClick);
+    fireEvent.click(link);
+    document.removeEventListener("click", onClick);
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toBe(link);
+
+    createSentryReplay();
+    const { beforeAddRecordingEvent } =
+      vi.mocked(replayIntegration).mock.calls.at(-1)[0];
+    const click = replayClick(targets[0]);
+    const recorded = beforeAddRecordingEvent(click);
+    expect(recorded.data.payload.message).toBe(click.data.payload.message);
+    expect(recorded.data.payload.message).toContain(".ph-no-capture");
+    expect(JSON.stringify(recorded)).not.toContain("synthetic-replay-token");
+
+    // A blocked element that does carry a title: the breadcrumb leaves the
+    // title out of its message and node.
+    link.setAttribute("title", link.textContent);
+    const titled = replayClick(link);
+    expect(titled.data.payload.message).toContain("synthetic-replay-token");
+    const scrubbed = beforeAddRecordingEvent(titled);
+    const { message, data } = scrubbed.data.payload;
+    expect(message).not.toContain("title=");
+    expect(data.node.attributes).toEqual({ class: link.getAttribute("class") });
+    expect(JSON.stringify(scrubbed)).not.toContain("synthetic-replay-token");
+  });
+
+  it("keeps the people with access list recorded in session replay", async () => {
+    mocks.useCreateSharedLink.mockReturnValue({
+      mutate: createMutate,
+      isPending: false,
+      data: {
+        data: {
+          result: {
+            id: "link-created",
+            token: "synthetic-replay-token",
+            access_type: "restricted",
+            access_list: [{ id: "access-1", email: "viewer@example.com" }],
+          },
+        },
+      },
+    });
+
+    renderDialog();
+
+    const link = await screen.findByText(/\/shared\/synthetic-replay-token/);
+    expect(link).toHaveAttribute("data-sentry-block");
+    expect(link).toHaveClass("ph-no-capture");
+    // Only the link is blocked: an invited address is not a link value.
+    const email = screen.getByText("viewer@example.com");
+    expect(email.closest("[data-sentry-block], .ph-no-capture")).toBeNull();
   });
 
   it("does not optimistically add an invite when no tokenized link exists yet", async () => {
