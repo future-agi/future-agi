@@ -3466,9 +3466,7 @@ def test_the_assistant_refuses_an_unknown_workspace_role(tool_context):
     )
     target = _member_in_the_organization(tool_context)
 
-    result = _add_to_workspace(
-        actor, tool_context.workspace, target, role="SuperAdmin"
-    )
+    result = _add_to_workspace(actor, tool_context.workspace, target, role="SuperAdmin")
 
     assert result.error_code == "VALIDATION_ERROR", result.content
     seat = WorkspaceMembership.no_workspace_objects.get(
