@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from rest_framework.response import Response
 
@@ -12,7 +12,8 @@ from simulate.serializers.harness_job import (
     PROVIDER_TARGET_CONNECTORS,
     HarnessJobCreateSerializer,
 )
-from simulate.services import harness_fit, harness_releases
+from simulate.services import harness_fit
+from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_provider import HostedHarnessProvider
 from simulate.services.harness_releases import (
     AGENT_BINDING_SCHEMA,
@@ -24,7 +25,6 @@ from simulate.services.harness_releases import (
     connected_agent_connection,
 )
 from simulate.services.hosted_harness_gateway import _connector_egress_domains
-from simulate.services.canonical_json import canonical_digest
 
 
 def _http_agent_version(url: str = "https://agent.example.com/v1/chat/completions"):
