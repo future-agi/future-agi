@@ -34,6 +34,8 @@ UPDATE_SAFETY = {
         "reverse drops the trigger and the function."
     ),
     "large_volume_rehearsal": True,
+    "reviewer": "arjunfagi",
+    "review": "https://github.com/future-agi/future-agi/pull/7856#discussion_r4905639553",
 }
 
 # The first key of the two-int advisory lock a version raise takes; the
