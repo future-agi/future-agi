@@ -260,7 +260,7 @@ def _held_checks(active):
     refuse the save that repairs it."""
     try:
         return _pushed_checks(active)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
         logger.warning(
             "guardrail_env_held_unreadable",
             org_id=str(active.organization_id),
@@ -368,7 +368,7 @@ def policy_checks_missing_eval_id_path(checks, stored=None, path="checks"):
     """
     if not isinstance(checks, list):
         return None
-    held_by_name = {}
+    held_by_name = {}  # type: ignore[var-annotated]
     for item in stored or ():
         if (
             isinstance(item, Mapping)

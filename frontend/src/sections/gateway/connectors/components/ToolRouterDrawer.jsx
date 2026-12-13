@@ -15,6 +15,7 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 import { useQueryClient } from "@tanstack/react-query";
 
+import { apiPath } from "src/api/contracts/apiPath";
 import axios from "src/utils/axios";
 import { GatewayDetailDrawer } from "../../components/frame";
 import { useMCPTools } from "../../mcp/hooks/useMCPConfig";
@@ -29,7 +30,7 @@ import {
   slugifyBundleName,
 } from "../tool-router-client";
 
-const VIRTUAL_BUNDLES_URL = "/agentcc/connectors/virtual-bundles/";
+const VIRTUAL_BUNDLES_URL = apiPath("/agentcc/connectors/virtual-bundles/");
 
 const SAMPLE_QUERIES = [
   "Invoke AWS Lambda function and upload object to AWS S3",

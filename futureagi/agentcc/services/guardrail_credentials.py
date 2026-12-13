@@ -176,7 +176,7 @@ def _new_guardrail_credentials(guardrails):
     value: only one of them could keep it.
     """
     new = []
-    seen = {}
+    seen = {}  # type: ignore[var-annotated]
     for name, check in _guardrail_section_items(guardrails):
         cfg = check.get("config")
         if not isinstance(cfg, dict):
@@ -241,7 +241,7 @@ def _encrypt_new_guardrail_credentials(org, config):
         str(policy.id): _decrypted_policy_secrets(policy)
         for policy in org_guardrail_policies(org.id, named)
     }
-    stored_by_name, sent_by_name = {}, {}
+    stored_by_name, sent_by_name = {}, {}  # type: ignore[var-annotated]
     for name, check, secrets in new:
         stored = previous.get(guardrail_policy_id(check), blob).get(name)
         if isinstance(stored, dict):

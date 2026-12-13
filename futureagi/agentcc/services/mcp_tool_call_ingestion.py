@@ -65,7 +65,7 @@ def ingest_with_counts(records: Sequence[object]) -> tuple[int, int]:
     if not records:
         return 0, 0
 
-    organizations = {}
+    organizations = {}  # type: ignore[var-annotated]
     valid = []
     seen_valid_event_ids = set()
     for record in records:
@@ -107,7 +107,7 @@ def ingest_with_counts(records: Sequence[object]) -> tuple[int, int]:
     if not valid:
         return 0, 0
 
-    by_organization = {}
+    by_organization = {}  # type: ignore[var-annotated]
     for event_id, organization, record in valid:
         bucket = by_organization.setdefault(organization.pk, (organization, []))
         bucket[1].append((event_id, record))
@@ -119,7 +119,7 @@ def ingest_with_counts(records: Sequence[object]) -> tuple[int, int]:
             calls, logs = _ingest_organization(organization, organization_records)
             inserted += calls
             projected += logs
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - boundary exception handling
             # Keep trying later tenants before reporting a failed partition to the
             # shared webhook caller.  Do not include database error text: it can
             # contain a customer's JSON value or SQL literal.
@@ -163,7 +163,7 @@ def _ingest_organization(organization, records):
                 row = _row(event_id, organization, record)
                 _drop_too_deep_content(row)
                 _fit_to_columns(row)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - boundary exception handling
                 logger.warning(
                     "mcp_tool_call_rejected",
                     event_id=event_id,
@@ -281,7 +281,7 @@ def _json_depth(value, limit):
     level = [value]
     while level and deepest <= limit:
         deepest += 1
-        following = []
+        following = []  # type: ignore[var-annotated]
         for container in level:
             items = container.values() if isinstance(container, dict) else container
             following.extend(
@@ -344,7 +344,7 @@ def _extract_reported_units(call) -> int | float | str:
                 if raw is not None and raw != "":
                     try:
                         if float(raw) > 0:
-                            return raw
+                            return raw  # type: ignore[no-any-return]
                     except (TypeError, ValueError):
                         pass
     return 1
@@ -391,7 +391,7 @@ def _settle_managed_tool_calls(organization, calls):
                     tool_name=call.upstream_tool or call.tool,
                     credential_type=cred_type,
                     succeeded=succeeded,
-                    units=units,
+                    units=units,  # type: ignore[arg-type]
                     reported_upstream_micros=(
                         call.upstream_cost_micros
                         if call.cost_source == "price_table"
@@ -426,7 +426,7 @@ def _settle_managed_tool_calls(organization, calls):
                         markup_bps=res.markup_bps,
                         cost_source=res.cost_source,
                     )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - boundary exception handling
             logger.warning(
                 "mcp_managed_tool_settlement_failed",
                 organization_id=str(organization.pk),
@@ -448,7 +448,7 @@ def _queue_exports(organization, event_ids):
     try:
         with transaction.atomic():
             siem_delivery.enqueue(organization, event_ids)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
         logger.warning(
             "siem_export_queue_failed",
             organization_id=str(organization.pk),

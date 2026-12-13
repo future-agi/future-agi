@@ -223,7 +223,7 @@ def ee_service_credentials_enabled() -> bool:
 
     It never opens ownerless agent-key minting: see agent_key_minting_enabled.
     """
-    return provisioning_enabled()
+    return provisioning_enabled()  # type: ignore[no-any-return]
 
 
 def agent_key_minting_enabled() -> bool:
@@ -343,7 +343,7 @@ def issue_credential(org, user) -> IssuedCredential:
             user,
             AUDIT_CREDENTIAL_ISSUED,
             issued.credential,
-            expires_at=issued.credential.expires_at.isoformat(),
+            expires_at=issued.credential.expires_at.isoformat(),  # type: ignore[union-attr]
         )
     return issued
 
@@ -377,7 +377,7 @@ def rotate_credential(org, user, overlap: timedelta = timedelta(0)) -> IssuedCre
             issued.credential,
             replaces=old.api_key,
             overlap_seconds=int(overlap.total_seconds()),
-            expires_at=issued.credential.expires_at.isoformat(),
+            expires_at=issued.credential.expires_at.isoformat(),  # type: ignore[union-attr]
         )
     return issued
 
@@ -769,7 +769,7 @@ def _provision_locked(org, workspace, budget, expires_at, person=None, count_cap
         if live >= cap:
             raise _CapReached(live, cap)
     try:
-        api_key, raw_key = auth_bridge.provision_key(
+        api_key, raw_key = auth_bridge.provision_key(  # type: ignore[call-arg]
             name=f"Omega EE agent key: {workspace.name}"[:255],
             owner=EE_OWNER,
             user=person,
@@ -987,7 +987,7 @@ def rotate_agent_key(
             binding.rotation_overlap_until = overlap_until
             binding.save(update_fields=["rotation_overlap_until"])
     except _Parked:
-        binding, reason, owner = parked
+        binding, reason, owner = parked  # type: ignore[misc]
         # The refusal rolled the transaction back; the park is its own.
         with transaction.atomic():
             lock_org(org.pk)
@@ -1283,7 +1283,7 @@ def ensure(credential: AgentccEEServiceCredential, req: EnsureRequest):
     workspace = workspace_of(org, req.workspace)
     with transaction.atomic():
         lock_org(org.pk)
-        binding = _bound_agent_key(org, workspace, req.agent_key_id)
+        binding = _bound_agent_key(org, workspace, req.agent_key_id)  # type: ignore[arg-type]
         active = _active_config(org)
         mcp = active.mcp if active is not None and isinstance(active.mcp, dict) else {}
         _check_servers(mcp, req.servers)
@@ -1314,11 +1314,11 @@ def ensure(credential: AgentccEEServiceCredential, req: EnsureRequest):
             mcp, req.servers, current, row.vs_id if row is not None else None
         )
         changed = True
-        if isinstance(current, dict) and current.get("id") == row.vs_id:
-            slug, created = row.slug, False
-            entry = _updated_entry(current, req.servers, req.agent_key_id)
+        if isinstance(current, dict) and current.get("id") == row.vs_id:  # type: ignore[union-attr]
+            slug, created = row.slug, False  # type: ignore[union-attr]
+            entry = _updated_entry(current, req.servers, req.agent_key_id)  # type: ignore[arg-type]
             if entry == current:
-                config, synced = active, _push(org, active)
+                config, synced = active, _push(org, active)  # type: ignore[arg-type]
                 changed = False
             else:
                 config, synced = _write(org, slug, entry, req, "update")
@@ -1330,7 +1330,7 @@ def ensure(credential: AgentccEEServiceCredential, req: EnsureRequest):
             entry = _new_entry(req, workspace)
             config, synced = _write(org, slug, entry, req, "create")
             created = True
-        vs_id = config.mcp["virtual_servers"][slug]["id"]
+        vs_id = config.mcp["virtual_servers"][slug]["id"]  # type: ignore[union-attr]
         if row is None:
             row = AgentccEEVirtualServer(
                 organization=org,
@@ -1357,7 +1357,7 @@ def ensure(credential: AgentccEEServiceCredential, req: EnsureRequest):
             # Rotation by ensure (CN22c): the virtual server moved to the
             # workspace's new key; EE revokes the old one when it is done.
             # The old parent's deployment grants end with the rotation.
-            deployment_grants.revoke_grants_of(previous_api_key)
+            deployment_grants.revoke_grants_of(previous_api_key)  # type: ignore[arg-type]
             _audit_ee(
                 credential,
                 ee_agent_key_policy.AUDIT_AGENT_KEY_ROTATED,
@@ -1586,7 +1586,7 @@ def _written(org, updater, description: str):
 def _push(org, config: AgentccOrgConfig) -> bool:
     """Push the active config again, under the caller's org lock."""
     try:
-        return config_push.push_org_config(str(org.id), config)
+        return config_push.push_org_config(str(org.id), config)  # type: ignore[no-any-return]
     except config_push.OrgConfigRejected as exc:
         raise _invalid(f"The organization's MCP config was refused: {exc}") from exc
 

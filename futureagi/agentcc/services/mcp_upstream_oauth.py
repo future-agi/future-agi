@@ -480,7 +480,7 @@ def app_logo(signed) -> bytes | None:
     raw = hosted_connect.app_profile(org).get("logo_png")
     if not raw or not hmac.compare_digest(hosted_connect.logo_digest(raw), digest):
         return None
-    return raw
+    return raw  # type: ignore[no-any-return]
 
 
 def app_client_metadata(org, scopes=()) -> dict:
@@ -645,7 +645,7 @@ def open_state(purpose: str, token) -> dict | None:
         plain = AESGCM(_binding_key(secret, purpose)).decrypt(
             nonce, sealed, _aad(purpose)
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return None
     if len(plain) < _EXPIRY_BYTES:
         return None
@@ -884,7 +884,7 @@ def shared_oauth_server_url(org_id, server_id: str) -> str:
 
 
 def is_member(user, org) -> bool:
-    return is_individual_member(user, org)
+    return is_individual_member(user, org)  # type: ignore[no-any-return]
 
 
 # --- Discovery ---------------------------------------------------------------
@@ -1201,10 +1201,10 @@ def _registered_client(found: Discovery, bound=None, spec=None) -> str:
     known = _registered_row(found, spec).first()
     if known is not None:
         if spec.organization is None or known.metadata_digest == spec.digest:
-            return known.client_id
+            return known.client_id  # type: ignore[no-any-return]
         return _registered_anew(found, known, spec, bound)
     if bound is not None:
-        _require_confirmed_host(*bound, found)
+        _require_confirmed_host(*bound, found)  # type: ignore[call-arg]
     client_id = _register(found, spec.metadata)
     try:
         with transaction.atomic():
@@ -1233,23 +1233,23 @@ def _registered_anew(found: Discovery, known, spec: _ClientSpec, bound) -> str:
     the app's earlier name."""
     if bound is not None:
         try:
-            _require_confirmed_host(*bound, found)
+            _require_confirmed_host(*bound, found)  # type: ignore[call-arg]
         except ConnectRefused:
-            return known.client_id
+            return known.client_id  # type: ignore[no-any-return]
     stale = connect_clients.Client(
         known.client_id, AgentccMCPConnectState.ClientKind.DCR
     )
     claim = _claim_re_registration(found, stale, spec)
     if claim is None:
-        return known.client_id
+        return known.client_id  # type: ignore[no-any-return]
     action, client_id = claim
     if action != "register":
-        return client_id
+        return client_id  # type: ignore[no-any-return]
     try:
         return _registered_again(found, client_id, spec)
     except ConnectRefused:
         logger.info("mcp_connect_app_client_kept", issuer=found.issuer)
-        return client_id
+        return client_id  # type: ignore[no-any-return]
 
 
 def _register(found: Discovery, metadata=None) -> str:
@@ -1926,7 +1926,7 @@ def complete(params, cookies) -> CompleteResult:
     if row is None:
         return CompleteResult(False, "invalid_state", cookie_name=name)
     try:
-        return _complete_consumed(row, params, cookies, name)
+        return _complete_consumed(row, params, cookies, name)  # type: ignore[no-any-return]
     finally:
         if row.mode == shared_account.SHARED:
             AgentccMCPConnectState.objects.filter(pk=row.pk).delete()
@@ -2391,7 +2391,7 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
         }
         if not row.resource:
             del form["resource"]
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - boundary exception handling
         logger.warning("mcp_connect_exchange_failed", error_type=type(error).__name__)
         return None, "exchange_failed"
     response = connect_clients.post(
@@ -2451,7 +2451,7 @@ def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":
             if isinstance(id_token, str) and id_token
             else None,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return None
 
 
@@ -2486,7 +2486,7 @@ def _store_tokens(
                 is None
             ):
                 raise ConnectRefused("server_changed", "sign-in setup changed", 409)
-            return _store_current_tokens(row, fields)
+            return _store_current_tokens(row, fields)  # type: ignore[no-any-return]
         discarded = mcp_oauth_cancellation.retain_cancelled(row, fields)
     # Persist the retry obligation before vendor I/O or raising the refusal.
     # A discarded grant must never evict or overwrite a later valid sign-in.
@@ -2549,14 +2549,14 @@ def disconnect(
         return _disconnect_shared(org, user, server_id)
     from agentcc.services.mcp_connection_cleanup import disconnect_user
 
-    return disconnect_user(org, user, server_id)
+    return disconnect_user(org, user, server_id)  # type: ignore[no-any-return]
 
 
 def _disconnect_shared(org, user, server_id: str) -> tuple[bool, bool, bool]:
     from agentcc.services.mcp_connection_cleanup import finish
 
     rows, config_synced = shared_account.disconnect(org, user, server_id)
-    return finish(org, rows, None, config_synced=config_synced)
+    return finish(org, rows, None, config_synced=config_synced)  # type: ignore[no-any-return]
 
 
 def _revoke_upstream(

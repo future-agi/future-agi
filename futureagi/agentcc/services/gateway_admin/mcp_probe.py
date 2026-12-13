@@ -74,7 +74,7 @@ def probe(
         raise GatewayClientError(
             f"{PROBE_PATH} returned a body that is not mcp-probe-v1 ({type(e).__name__})"
         ) from None
-    return result
+    return result  # type: ignore[no-any-return]
 
 
 class _ProbeClient(GatewayAdminClient):

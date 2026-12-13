@@ -506,7 +506,7 @@ def _find(value, keys, depth=0):
                     return str(found)
         items = value.values()
     elif isinstance(value, list):
-        items = value
+        items = value  # type: ignore[assignment]
     else:
         return None
     for item in items:
@@ -530,7 +530,7 @@ def _result_payload(result):
     if not texts:
         return result, None
     try:
-        return json.loads(texts[0]), texts[0]
+        return json.loads(texts[0]), texts[0]  # type: ignore[arg-type]
     except ValueError:
         return None, texts[0]
 

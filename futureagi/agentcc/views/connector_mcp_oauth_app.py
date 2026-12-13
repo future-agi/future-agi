@@ -105,7 +105,7 @@ class _View(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method != "GET":
-            permissions.append(IsOrgGatewayAdmin())
+            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
         return permissions
 
     def get_throttles(self):

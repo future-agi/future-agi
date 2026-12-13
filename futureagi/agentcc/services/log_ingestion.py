@@ -999,7 +999,7 @@ def _fit_to_columns(row):
 
 def _fits(field, value):
     if isinstance(field, models.CharField):
-        return not isinstance(value, str) or len(value) <= field.max_length
+        return not isinstance(value, str) or len(value) <= field.max_length  # type: ignore[operator]
     if isinstance(field, models.IntegerField):
         if not isinstance(value, int):
             return True

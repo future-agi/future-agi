@@ -437,7 +437,7 @@ def _consumer(
     if consumer.contract_revision not in SERVED_REVISIONS:
         # Never answer entries of a revision the consumer was not provisioned at.
         raise unavailable("no")
-    return consumer
+    return consumer  # type: ignore[no-any-return]
 
 
 def _cursor(consumer, token: str) -> AgentccSettledEntriesCursor:
@@ -485,7 +485,7 @@ def deployment_provenance_for_entry(entry) -> dict | None:
     if not request_id:
         return None
     if _PREFETCHED in entry.__dict__:
-        return entry.__dict__[_PREFETCHED]
+        return entry.__dict__[_PREFETCHED]  # type: ignore[no-any-return]
     return _grant_subject(entry.organization_id, request_id)
 
 
@@ -528,7 +528,7 @@ def prefetch_deployment_provenance(rows, organization_id, *, with_keys=False) ->
                 continue
             subject = {"deploymentId": deployment_id}
             if revision is not None:
-                subject["revision"] = revision
+                subject["revision"] = revision  # type: ignore[assignment]
             subject_of[gateway_key_id] = subject
     own_keys: set[str] = set()
     if with_keys and key_of:
@@ -541,7 +541,7 @@ def prefetch_deployment_provenance(rows, organization_id, *, with_keys=False) ->
     for row in rows:
         request_id = getattr(row, "request_id", "")
         key = key_of.get(request_id)
-        subject = subject_of.get(key) if key is not None else None
+        subject = subject_of.get(key) if key is not None else None  # type: ignore[assignment]
         row.__dict__[_PREFETCHED] = dict(subject) if subject is not None else None
         if with_keys:
             row.__dict__[_KEY_PREFETCHED] = key if key in own_keys else None
@@ -560,7 +560,7 @@ def gateway_key_for_entry(entry) -> str | None:
     if not request_id:
         return None
     if _KEY_PREFETCHED in entry.__dict__:
-        return entry.__dict__[_KEY_PREFETCHED]
+        return entry.__dict__[_KEY_PREFETCHED]  # type: ignore[no-any-return]
     made_by = (
         AgentccRequestLog._base_manager.filter(
             organization_id=entry.organization_id, request_id=request_id
@@ -601,7 +601,7 @@ def _grant_subject(organization_id, request_id: str) -> dict | None:
         return None
     subject = {"deploymentId": grant["deployment_id"]}
     if grant["revision"] is not None:
-        subject["revision"] = grant["revision"]
+        subject["revision"] = grant["revision"]  # type: ignore[assignment]
     return subject
 
 
@@ -643,7 +643,7 @@ def tool_request_id(key: str) -> str:
 def _request_id(row) -> str:
     if getattr(row, "source_kind", "") == "tool_call":
         return tool_request_id(row.idempotency_key)
-    return row.request_id
+    return row.request_id  # type: ignore[no-any-return]
 
 
 def _ineligible(row) -> str | None:
@@ -1005,7 +1005,7 @@ def _history_complete(ledger, organization, through: int) -> bool:
     )
     ids = published.values("entry_id")
     present = _settled_rows(ledger, organization).filter(id__in=ids).count()
-    return present == published.count()
+    return present == published.count()  # type: ignore[no-any-return]
 
 
 # --- entries ---------------------------------------------------------------------------
@@ -1026,7 +1026,7 @@ def _reservations(entry_ids) -> dict:
 def _policy_ref(row) -> str:
     for candidate in (row.price_catalog_version, row.policy_version):
         if is_identifier(candidate):
-            return candidate
+            return candidate  # type: ignore[no-any-return]
     return DEFAULT_POLICY_REF
 
 
@@ -1289,12 +1289,12 @@ def list_entries(organization: Organization, subject: dict, token: str | None) -
         else:
             cursor = _cursor(consumer, token)
         if cursor.page_payload:
-            if cursor.acked_at is None and _now() >= cursor.expires_at:
+            if cursor.acked_at is None and _now() >= cursor.expires_at:  # type: ignore[operator]
                 raise _cursor_expired()
             return _pinned(cursor, consumer)
         return _pin_page(_ledger(), consumer, cursor, published)
 
-    return _with_publication(organization, work, bounded=True)
+    return _with_publication(organization, work, bounded=True)  # type: ignore[no-any-return]
 
 
 # --- ACK ---------------------------------------------------------------------------------
@@ -1324,7 +1324,7 @@ def ack(organization: Organization, subject: dict, token: str, page_id: str) -> 
             _pinned(cursor, consumer)
             return _replayed(cursor.ack_payload)
         now = _now()
-        if now >= cursor.expires_at:
+        if now >= cursor.expires_at:  # type: ignore[operator]
             raise _cursor_expired()
         if cursor.after_sequence != consumer.checkpoint_sequence:
             raise _ack_conflict()
@@ -1346,7 +1346,7 @@ def ack(organization: Organization, subject: dict, token: str, page_id: str) -> 
                     "coversThroughSequence": covers,
                 }
                 # Live again, strictly after the captured fence.
-                through = max(through, recovery.covers_through_sequence)
+                through = max(through, recovery.covers_through_sequence)  # type: ignore[type-var]
             else:
                 progress = {
                     "kind": "replaying",
@@ -1355,7 +1355,7 @@ def ack(organization: Organization, subject: dict, token: str, page_id: str) -> 
                 }
                 next_mode = AgentccSettledEntriesCursor.Mode.RECOVERY
                 next_recovery = recovery
-        following = AgentccSettledEntriesCursor.objects.create(
+        following = AgentccSettledEntriesCursor.objects.create(  # type: ignore[misc]
             consumer=consumer,
             token=_token(),
             epoch=consumer.epoch,
@@ -1376,7 +1376,7 @@ def ack(organization: Organization, subject: dict, token: str, page_id: str) -> 
         cursor.acked_at = now
         cursor.ack_payload = payload
         cursor.save(update_fields=["acked_at", "ack_payload"])
-        consumer.checkpoint_sequence = through
+        consumer.checkpoint_sequence = through  # type: ignore[assignment]
         consumer.has_progress = True
         consumer.pending_page_id = ""
         consumer.pending_cursor = ""
@@ -1438,7 +1438,7 @@ def recover(
         if reason["kind"] == "cursor_expired":
             cursor = _cursor(consumer, reason["cursor"])
             expired = cursor.acked_at is None and (
-                (cursor.page_payload and now >= cursor.expires_at)
+                (cursor.page_payload and now >= cursor.expires_at)  # type: ignore[operator]
                 or (
                     not cursor.page_payload
                     and cursor.recovery is not None
@@ -1506,4 +1506,4 @@ def recover(
         )
         return payload
 
-    return _with_publication(organization, work, bounded=False)
+    return _with_publication(organization, work, bounded=False)  # type: ignore[no-any-return]

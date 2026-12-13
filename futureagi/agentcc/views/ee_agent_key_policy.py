@@ -234,7 +234,7 @@ class RefusalEventSerializer(serializers.Serializer):
 
 
 class RefusalsRequestSerializer(serializers.Serializer):
-    events = RefusalEventSerializer(many=True, max_length=MAX_REFUSAL_EVENTS)
+    events = RefusalEventSerializer(many=True, max_length=MAX_REFUSAL_EVENTS)  # type: ignore[call-arg]
 
 
 class RefusalsResultSerializer(serializers.Serializer):
@@ -326,7 +326,7 @@ class WorkspaceAgentKeysView(ProvisioningAvailabilityMixin, APIView):
 
     authentication_classes = [
         EEServiceCredentialIfPresent,
-        *api_settings.DEFAULT_AUTHENTICATION_CLASSES,
+        *api_settings.DEFAULT_AUTHENTICATION_CLASSES,  # type: ignore[list-item]
     ]
     permission_classes = [
         IsEEServiceCredential | (IsAuthenticated & IsOrgGatewayAdminRole)

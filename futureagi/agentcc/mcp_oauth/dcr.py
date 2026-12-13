@@ -92,7 +92,7 @@ def application_type_for(redirect_uris, declared) -> str:
         raise RegistrationError(
             "invalid_redirect_uri", "A web client registers https redirect URIs only."
         )
-    return declared
+    return declared  # type: ignore[no-any-return]
 
 
 def check_grants(body):

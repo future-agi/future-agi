@@ -66,7 +66,7 @@ class OAuthClientCreateRequestSerializer(serializers.Serializer):
         max_length=vault.URL_MAX_LENGTH, trim_whitespace=False
     )
     client_secret = _SealedSecretField()
-    label = serializers.CharField(
+    label = serializers.CharField(  # type: ignore[assignment]
         max_length=255, required=False, allow_blank=True, default=""
     )
 
@@ -92,7 +92,7 @@ class OAuthClientSerializer(serializers.Serializer):
     client_group = serializers.CharField(allow_null=True)
     server_id = serializers.CharField(allow_null=True)
     client_id = serializers.CharField()
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     status = serializers.CharField()
     version = serializers.IntegerField()
     created_at = serializers.DateTimeField()
@@ -178,8 +178,8 @@ class OAuthClientListView(_OAuthClientView):
         if org is None:
             return self._gm.bad_request("Organization context is required")
         paginator = _ClientPagination()
-        page = paginator.paginate_queryset(
-            [
+        page = paginator.paginate_queryset(  # type: ignore[var-annotated]
+            [  # type: ignore[arg-type]
                 row
                 for row in vault.oauth_clients_for_org(org)
                 if self._visible(vault.describe_oauth_client(row))
@@ -188,7 +188,7 @@ class OAuthClientListView(_OAuthClientView):
             view=self,
         )
         return paginator.get_paginated_response(
-            [vault.describe_oauth_client(row) for row in page]
+            [vault.describe_oauth_client(row) for row in page]  # type: ignore[union-attr]
         )
 
     @validated_request(

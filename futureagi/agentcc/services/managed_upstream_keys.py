@@ -324,7 +324,7 @@ def push_active_config(org_id) -> bool | None:
                     reason="no active config",
                 )
                 return None
-            return config_push.push_org_config(str(org_id), config)
+            return config_push.push_org_config(str(org_id), config)  # type: ignore[no-any-return]
     except Exception:
         # Fail open, as every config push does: the key change is committed,
         # and the gateway picks it up on its next config sync. Only the lock
@@ -388,7 +388,7 @@ def _check_key_fields(provider_id, api_key, key_hash, label) -> None:
         ("key_hash", key_hash),
         ("label", label),
     ):
-        if len(value) > _MAX_LENGTHS[field]:
+        if len(value) > _MAX_LENGTHS[field]:  # type: ignore[operator]
             raise InvalidUpstreamKey(
                 f"{field} is longer than {_MAX_LENGTHS[field]} characters"
             )
@@ -411,7 +411,7 @@ def _decrypted_key(row) -> str | None:
         return None
     try:
         api_key = decrypt_token(row.encrypted_key)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - boundary exception handling
         # Any failure drops this row only: the org's other keys still push,
         # and the gateway fails closed for this provider in per_org mode.
         # Logged by type, as config_push does, never by message.

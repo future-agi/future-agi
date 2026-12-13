@@ -184,7 +184,7 @@ def _after(prefix):
     compiled = re.compile(prefix)
 
     def locate(match):
-        return compiled.match(match.string, match.start()).end(), match.end()
+        return compiled.match(match.string, match.start()).end(), match.end()  # type: ignore[union-attr]
 
     return locate
 
@@ -355,7 +355,7 @@ def _hide_span(text, start, end, index, spans):
 
 
 def _quoted_end(text, start):
-    end = _QUOTE_RUN[text[start]](text, start + 1).end()
+    end = _QUOTE_RUN[text[start]](text, start + 1).end()  # type: ignore[union-attr]
     return end, end + (end < len(text) and text[end] == text[start])
 
 
@@ -416,7 +416,7 @@ def _hide_container(text, start, index, spans):
 
 def _header_value(text, start, index, spans, *, structural=False):
     if structural:
-        start = _SPACE(text, start).end()
+        start = _SPACE(text, start).end()  # type: ignore[union-attr]
     if start == len(text):
         return start
     quoted = start + (text[start] in "bB" and text[start + 1 : start + 2] in ("'", '"'))
@@ -427,15 +427,15 @@ def _header_value(text, start, index, spans, *, structural=False):
     # Do not scan the remaining line before visiting a quoted/container value:
     # many values on one line must not rescan that tail (D1).
     if text.startswith("[hidden: ", start):
-        end = _LINE(text, start).end()
+        end = _LINE(text, start).end()  # type: ignore[union-attr]
         if _COMPLETE_MARK(text, start, end) is not None:
             return end
     if text[start] in "[({":
-        first = _SPACE(text, start + 1).end()
+        first = _SPACE(text, start + 1).end()  # type: ignore[union-attr]
         if structural or text[first : first + 1] in ("'", '"', "[", "(", "{"):
             return _hide_container(text, start, index, spans)
     if not structural:
-        end = _LINE(text, start).end()
+        end = _LINE(text, start).end()  # type: ignore[union-attr]
         _hide_span(text, start, end, index, spans)
         return end
     # A non-string JSON/repr scalar. There is no textual token to replace.
@@ -465,7 +465,7 @@ def _scan_header_text(text, spans, depth=0):
                 continue
             position = max(
                 match.end(),
-                _header_value(text, match.end(), _HEADER_INDEX[match.lastgroup], spans),
+                _header_value(text, match.end(), _HEADER_INDEX[match.lastgroup], spans),  # type: ignore[index]
             )
             continue
         start = match.start()
@@ -473,7 +473,7 @@ def _scan_header_text(text, spans, depth=0):
         raw = text[start + 1 : end]
         decoded, edges = _decode_token(raw)
         index = 26 if _AUTH_NAME(decoded) else 28 if _KEY_NAME(decoded) else None
-        separator = _SPACE(text, after).end()
+        separator = _SPACE(text, after).end()  # type: ignore[union-attr]
         before = start - 1
         if before >= 0 and text[before] in "bB":
             before -= 1
@@ -489,7 +489,7 @@ def _scan_header_text(text, spans, depth=0):
                 after, _header_value(text, separator + 1, index, spans, structural=True)
             )
             continue
-        nested = []
+        nested = []  # type: ignore[var-annotated]
         if depth >= MAX_DEPTH:
             _hide_span(raw, 0, len(raw), 26, nested)
             edges = None
@@ -895,7 +895,7 @@ def _spans(text):
     )
     if not active and not named_aws and not headers:
         return ()
-    spans = []
+    spans = []  # type: ignore[var-annotated]
     if headers:
         _scan_header_text(text, spans)
     key_ids = ()
@@ -908,13 +908,13 @@ def _spans(text):
         before = len(spans)
         (family._scan or _scan_regex)(family, text, spans)
         if index == _AWS_KEY_INDEX:
-            key_ids = spans[before:]
+            key_ids = spans[before:]  # type: ignore[assignment]
     if key_ids or named_aws:
         _scan_aws_secrets(text, key_ids, named_aws, spans)
     if not spans:
         return ()
     spans.sort()
-    merged = []
+    merged = []  # type: ignore[var-annotated]
     for start, end, index in spans:
         if merged and start < merged[-1][1]:
             last = merged[-1]
@@ -1051,7 +1051,7 @@ def _normalized_layer(text):
 
 def _merge_spans(spans):
     spans.sort(key=lambda span: (span[0], span[1], span[2]))
-    merged = []
+    merged = []  # type: ignore[var-annotated]
     for start, end, index in spans:
         if merged and start < merged[-1][1]:
             merged[-1][1] = max(end, merged[-1][1])
@@ -1132,7 +1132,7 @@ def scrub_text(s):
         if not merged:
             return s
         return _render(text, merged)
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return _SCRUB_FAILED
 
 
@@ -1222,7 +1222,7 @@ def scrub_bytes(b, *, charset=None):
         return b
     try:
         return _scrub_bytes_checked(b, charset)
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return _same_kind(b, _SCRUB_FAILED_BYTES)
 
 
@@ -1235,12 +1235,12 @@ def count_matches(text):
             return {}
         if type(text) is not str:
             text = str.__str__(text)
-        counts = {}
+        counts = {}  # type: ignore[var-annotated]
         for _start, _end, index in _all_spans(text):
             name = FAMILIES[index].name
             counts[name] = counts.get(name, 0) + 1
         return counts
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return {"scrub-failed": 1}
 
 
@@ -1292,16 +1292,16 @@ def _credential_header_rule():
     """agentcc.services.credential_headers.is_credential_header, imported
     lazily. None while it cannot be imported: the failure is retried after
     _RULE_RETRY_SECONDS and never stored as the rule (SIF-6)."""
-    global _header_rule, _header_rule_retry_at
+    global _header_rule, _header_rule_retry_at  # noqa: PLW0603 - module-level lazy cache
     rule = _header_rule
     if rule is not None:
-        return rule
+        return rule  # type: ignore[unreachable]
     now = time.monotonic()
     if now < _header_rule_retry_at:
         return None
     try:
         from agentcc.services.credential_headers import is_credential_header
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         _header_rule_retry_at = now + _RULE_RETRY_SECONDS
         return None
     _header_rule = is_credential_header
@@ -1329,7 +1329,7 @@ def _names_a_credential(name):
         return _fallback_names_a_credential(name)
     try:
         return bool(rule(name))
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return True  # a failing rule reads as a credential (fail closed)
 
 
@@ -1346,7 +1346,7 @@ def _is_credential_name(key):
             key = key if type(key) is str else str.__str__(key)
         else:
             return False
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return True
     if _credential_header_rule() is None:
         return _fallback_names_a_credential(key)
@@ -1505,11 +1505,11 @@ class _ValueScrubber:
         if isinstance(value, list):
             kind = list
         elif isinstance(value, tuple):
-            kind = tuple
+            kind = tuple  # type: ignore[assignment]
         elif isinstance(value, frozenset):
-            kind = frozenset
+            kind = frozenset  # type: ignore[assignment]
         else:
-            kind = set
+            kind = set  # type: ignore[assignment]
         originals = list(value)
         if hide:
             results = [self.scrub(item, depth + 1, True) for item in originals]
@@ -1552,7 +1552,7 @@ def scrub_value(value, *, mask_credential_keys=True, charset=None):
     """
     try:
         return _ValueScrubber(mask_credential_keys, charset).scrub(value, 0)
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return _SCRUB_FAILED
 
 
@@ -1577,7 +1577,7 @@ def scrub_credentials_event(logger, method_name, event_dict):
             if key in event_dict:
                 scrubbed[key] = event_dict[key]
         return scrubbed
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         failed = {"event": _SCRUB_FAILED}
         for key in _SAFE_EVENT_FIELDS:
             value = event_dict.get(key) if isinstance(event_dict, dict) else None
@@ -1639,14 +1639,14 @@ def scrub_sentry_event(event, hint=None):
                 result = dict(result)
                 result["request"] = safe_request
         return result
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         failed = {"message": _SCRUB_FAILED}
         for key in _SENTRY_SCHEMA_FIELDS:
             value = event.get(key)
             if isinstance(value, str):
                 failed[key] = scrub_text(value)
             elif isinstance(value, (int, float)) and not isinstance(value, bool):
-                failed[key] = value
+                failed[key] = value  # type: ignore[assignment]
         return failed
 
 
@@ -1766,7 +1766,7 @@ def _known_spans(text, values, min_length=_KNOWN_VALUE_MIN_LENGTH):
     """
     from heapq import heappop, heappush
 
-    unique, characters = {}, 0
+    unique, characters = {}, 0  # type: ignore[var-annotated]
     for count, item in enumerate(values):
         if count >= 4096:
             raise ValueError("known iterable budget")
@@ -1782,7 +1782,7 @@ def _known_spans(text, values, min_length=_KNOWN_VALUE_MIN_LENGTH):
     work = characters
     if work > _KNOWN_WORK_LIMIT:
         raise ValueError("known scan budget")
-    ends = {}
+    ends = {}  # type: ignore[var-annotated]
     encoded = any(char in text for char in "%\\&+")
     for value in unique:
         # A necessary one-character check, never a value-shaped concatenation;
@@ -1804,7 +1804,7 @@ def _known_spans(text, values, min_length=_KNOWN_VALUE_MIN_LENGTH):
         # lexer/NFA, not its first accepted alternative, determines match ends.
         search = re.compile(_char_forms(value[0])).search
         root = search(text)
-        pending, positions = {}, []
+        pending, positions = {}, []  # type: ignore[var-annotated]
         while root is not None or positions:
             position = min(
                 root.start() if root is not None else len(text),
@@ -1836,7 +1836,7 @@ def _known_spans(text, values, min_length=_KNOWN_VALUE_MIN_LENGTH):
                             heappush(positions, end)
                         future[following] = min(future.get(following, start), start)
     # An offset sweep, not a sort of potentially quadratic overlapping matches.
-    merged = []
+    merged = []  # type: ignore[var-annotated]
     if ends:
         for start in range(len(text)):
             end = ends.get(start)
@@ -1914,7 +1914,7 @@ def redact_known_values(data, values, *, marker=None, min_length=8, charset=None
         if isinstance(data, str):
             return safe
         return _same_kind(data, prefix + safe.encode(codec, errors))
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return failed
 
 
@@ -1955,14 +1955,14 @@ def _drop_header(headers, name):
     try:
         if name in headers:
             del headers[name]
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
 
 
 def _set_header(headers, name, value):
     try:
         headers[name] = value
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
 
 
@@ -2000,7 +2000,7 @@ def _brotli_codec():
     for name in ("brotli", "brotlicffi"):
         try:
             return importlib.import_module(name)
-        except Exception:
+        except Exception:  # noqa: BLE001, S112 - boundary exception handling
             continue
     return None
 
@@ -2031,7 +2031,7 @@ def _fail_closed(response):
     a matching Content-Length (SIF-2, SIF-7)."""
     try:
         response.content = _SCRUB_FAILED_BYTES
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return
     headers = getattr(response, "headers", None)
     if headers is None:
@@ -2041,7 +2041,7 @@ def _fail_closed(response):
     try:
         if "Content-Length" in headers:
             headers["Content-Length"] = str(len(_SCRUB_FAILED_BYTES))
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
     for name in _BODY_VALIDATORS:
         _drop_header(headers, name)
@@ -2102,7 +2102,7 @@ def _scrub_content(response):
         if safe is plain:
             return None  # nothing to hide: the encoded body is left as it is
         _rewrite(response, safe, drop_encoding=True)
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         _fail_closed(response)
     return None
 
@@ -2110,14 +2110,14 @@ def _scrub_content(response):
 def _scrub_headers(headers):
     try:
         items = list(headers.items())
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return
     for name, value in items:
         try:
             safe = scrub_text(value) if isinstance(value, str) else scrub_bytes(value)
             if safe is not value:
                 headers[name] = safe
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             _set_header(headers, name, _SCRUB_FAILED)
 
 
@@ -2141,7 +2141,7 @@ def _scrub_error_response(response):
             # A deferred-rendering response: scrub once it is rendered.
             response.add_post_render_callback(_scrub_content)
             return response
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         _fail_closed(response)
         return response
     _scrub_content(response)

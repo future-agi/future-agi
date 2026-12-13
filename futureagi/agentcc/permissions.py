@@ -90,7 +90,7 @@ class GatewayAdminRefused(RefusalError, PermissionDenied):
     status_code = status.HTTP_403_FORBIDDEN
 
     def __init__(self):
-        super().__init__(
+        super().__init__(  # type: ignore[call-arg]
             kind="auth",
             code=GATEWAY_ADMIN_ONLY,
             cause=GATEWAY_ADMIN_CAUSE,

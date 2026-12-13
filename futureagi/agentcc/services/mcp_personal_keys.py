@@ -30,7 +30,7 @@ class NotKeyOwner(PermissionError):
 
 
 def is_personal(key: AgentccAPIKey) -> bool:
-    return AgentccMCPPersonalKey.objects.filter(
+    return AgentccMCPPersonalKey.objects.filter(  # type: ignore[misc]
         api_key=key, user_id=key.user_id
     ).exists()
 

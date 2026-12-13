@@ -299,7 +299,7 @@ function KeyHelp({ id, provider, app }) {
             sx={HELP_LINK_SX}
           >
             {linkLabel}
-            <Iconify icon="mdi:open-in-new" width={14} />
+            <Iconify icon="solar:arrow-right-up-linear" width={14} />
           </Link>
         )}
         {echo && !direct && (

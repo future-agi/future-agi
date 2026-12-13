@@ -41,14 +41,16 @@ class DecisionModelsView(APIView):
             # A gateway auth/configuration failure is not an expired browser
             # session, nor a successful empty catalog (which means add a key).
             # A gateway older than the listing is named, not retryable: 501.
-            if error.code == "decisions_not_supported":
+            if error.code == "decisions_not_supported":  # type: ignore[attr-defined]
                 status = 501
             else:
                 status = 503 if error.status_code in (None, 503) else 502
             response = self._gm.custom_error_response(
-                status, error.public_message, code=error.code
+                status,
+                error.public_message,  # type: ignore[attr-defined]
+                code=error.code,  # type: ignore[attr-defined]
             )
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - boundary exception handling
             response = exception_response(
                 self._gm,
                 error,

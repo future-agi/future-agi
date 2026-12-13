@@ -496,7 +496,7 @@ def app_profile(org) -> dict:
             profile[key] = url
     raw = logo_png_of(stored.get("logo_png"))
     if raw is not None:
-        profile["logo_png"] = raw
+        profile["logo_png"] = raw  # type: ignore[assignment]
     return profile
 
 
@@ -522,10 +522,10 @@ def app_return_url(link) -> str:
     if link is None:
         return ""
     if link.success_redirect_uri:
-        return link.success_redirect_uri
+        return link.success_redirect_uri  # type: ignore[no-any-return]
     origin = origin_of(link.return_url)
     if origin and origin in return_origins(link.organization_id):
-        return origin + "/"
+        return origin + "/"  # type: ignore[no-any-return]
     return ""
 
 
@@ -538,7 +538,7 @@ def _allowed_return_url(org, url) -> str:
             "return_url_not_allowed",
             "return_url is not on one of the organization's registered return origins",
         )
-    return url
+    return url  # type: ignore[no-any-return]
 
 
 def hosted_url(org_id) -> str:

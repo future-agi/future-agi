@@ -37,6 +37,7 @@ class AuditAction:
     GATEWAY_KEY_CREATED = "gateway_api_key.created"
     GATEWAY_KEY_UPDATED = "gateway_api_key.updated"
     GATEWAY_KEY_REVOKED = "gateway_api_key.revoked"
+    MCP_HOST_SELECTOR_CHANGED = "mcp.host_selector_changed"
     USER_PRIVILEGED_CREATED = "user.privileged_created"
     TRACES_DELETED = "traces.deleted"
     TRACES_DELETE_FAILED = "traces.delete_failed"

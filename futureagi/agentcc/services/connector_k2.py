@@ -195,7 +195,7 @@ def _pilot(entry, record=None) -> Pilot | None:
     if not isinstance(record, Mapping):
         return None
     app_id = record.get("app")
-    group = PILOT_GROUPS.get(app_id)
+    group = PILOT_GROUPS.get(app_id)  # type: ignore[arg-type]
     auth = record.get("auth")
     oauth2 = auth.get("oauth2") if isinstance(auth, Mapping) else None
     if (
@@ -204,7 +204,7 @@ def _pilot(entry, record=None) -> Pilot | None:
         or record.get("kind") != "rest"
         or record.get("publisher") != "futureagi"
         or "user" not in (record.get("accountModes") or [])
-        or auth.get("kind") != "oauth2"
+        or auth.get("kind") != "oauth2"  # type: ignore[union-attr]
         or not isinstance(oauth2, Mapping)
         or oauth2.get("clientGroup") != group
         or oauth2.get("pkce") is not True
@@ -220,7 +220,7 @@ def _pilot(entry, record=None) -> Pilot | None:
     revocation = oauth2.get("revocation")
     revoke = ""
     if isinstance(revocation, Mapping):
-        revoke = _render(revocation.get("url"), values)
+        revoke = _render(revocation.get("url"), values)  # type: ignore[assignment]
         if revoke is None or revocation.get("tokenField", "token") != "token":
             return None
     if not (_reachable(authorize) and _reachable(token)) or (
@@ -233,11 +233,11 @@ def _pilot(entry, record=None) -> Pilot | None:
         return None
     parts = urlsplit(authorize)
     return Pilot(
-        app_id=app_id,
+        app_id=app_id,  # type: ignore[arg-type]
         client_group=group,
-        issuer=f"{parts.scheme}://{parts.netloc}",
-        authorize_url=authorize,
-        token_url=token,
+        issuer=f"{parts.scheme}://{parts.netloc}",  # type: ignore[str-bytes-safe]
+        authorize_url=authorize,  # type: ignore[arg-type]
+        token_url=token,  # type: ignore[arg-type]
         revocation_url=revoke or "",
         scopes=tuple(scopes),
         authorize_params=params,
@@ -368,7 +368,7 @@ def admits_platform(entry) -> bool:
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
-    return record.get("app") in PLATFORM_CLIENT_APPS and (
+    return record.get("app") in PLATFORM_CLIENT_APPS and (  # type: ignore[union-attr,operator]
         connect_clients.PLATFORM in _client_sources(record)
     )
 

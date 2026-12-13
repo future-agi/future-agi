@@ -160,7 +160,7 @@ def error_redirect(pending_or_params, error, description=None) -> str:
         else lambda k: getattr(pending_or_params, k, None)
     )
     return redirect_url(
-        getter("redirect_uri"),
+        getter("redirect_uri"),  # type: ignore[arg-type]
         {"error": error, "error_description": description, "state": getter("state")},
     )
 
@@ -216,7 +216,7 @@ def decide(request_id, user, *, approve: bool, organization_id=None) -> str:
         if organization_id is None and len(orgs) == 1:
             org = orgs[0]
         else:
-            org = next((o for o in orgs if str(o.id) == str(organization_id)), None)
+            org = next((o for o in orgs if str(o.id) == str(organization_id)), None)  # type: ignore[assignment]
         if org is None:
             raise ValueError("Choose one of the organizations offered.")
     if not cache.add(

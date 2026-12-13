@@ -191,7 +191,7 @@ def refresh(client: clients.Client, params) -> dict:
     if isinstance(outcome, TokenError):
         raise outcome
     _keep_gateway_keys_current()
-    return outcome
+    return outcome  # type: ignore[no-any-return]
 
 
 def _refresh_locked(client, raw, params):

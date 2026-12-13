@@ -211,8 +211,8 @@ def verify(
     # Used once: the first request to insert the jti wins. The row lives in the request's
     # transaction and its unique constraint settles races between replicas.
     if consume:
-        _consume(jti, exp)
-    return Attested(user=user, jti=jti, exp=exp)
+        _consume(jti, exp)  # type: ignore[arg-type]
+    return Attested(user=user, jti=jti, exp=exp)  # type: ignore[arg-type]
 
 
 def spend(attested: Attested) -> None:

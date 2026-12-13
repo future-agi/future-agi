@@ -56,7 +56,7 @@ class _RevisionView(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method == "POST":
-            permissions.append(IsOrgGatewayAdmin())
+            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
         return permissions
 
     def _org(self, request):

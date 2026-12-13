@@ -12,7 +12,7 @@ try:
 except ImportError:
     from agentcc._compat.external import workspace_scope_is_empty
 try:
-    from tfc.utils.base_viewset import active_request_organization
+    from tfc.utils.base_viewset import active_request_organization  # type: ignore[attr-defined]
 except ImportError:
     from agentcc._compat.external import active_request_organization
 from tfc.utils.base_viewset import (
@@ -55,7 +55,7 @@ class OrganizationRequestLogScopeMixin(BaseModelViewSetMixinWithUserOrg):
         ):
             # Ingestion writes organization logs with workspace=NULL. Selecting
             # a workspace must not hide them from active global org roles.
-            return self.queryset.all().filter(organization=organization, deleted=False)
+            return self.queryset.all().filter(organization=organization, deleted=False)  # type: ignore[attr-defined]
         # Keep restricted-member authorization and the authenticated-empty /
         # bound-session-without-workspace guards in the shared mixin.
         return super().get_queryset()

@@ -45,7 +45,7 @@ class MCPCredentialCreateRequestSerializer(serializers.Serializer):
     def get_fields(self):
         return _placement_fields(super().get_fields())
 
-    label = serializers.CharField(
+    label = serializers.CharField(  # type: ignore[assignment]
         max_length=255, required=False, allow_blank=True, default=""
     )
     # Per-user credentials come from each user's own connect flow.
@@ -84,7 +84,7 @@ class MCPCredentialSerializer(serializers.Serializer):
     )
     status = serializers.CharField()
     version = serializers.IntegerField()
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     created_at = serializers.DateTimeField()
     rotated_at = serializers.DateTimeField(allow_null=True)
     last_used_at = serializers.DateTimeField(allow_null=True)

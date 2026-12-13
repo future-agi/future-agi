@@ -41,7 +41,7 @@ class Command(BaseCommand):
                 keys = keys.filter(organization_id=uuid.UUID(options["org"]))
             except ValueError as exc:
                 raise CommandError("--org must be an organization ID") from exc
-        keys = list(keys)
+        keys = list(keys)  # type: ignore[assignment]
 
         repairable = []
         to_review = []

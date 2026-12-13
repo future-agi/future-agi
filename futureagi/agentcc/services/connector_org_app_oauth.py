@@ -50,7 +50,7 @@ def is_org_app_server(entry) -> bool:
     credential = entry.get("credential")
     if not isinstance(credential, Mapping) or credential.get("mode") != PER_USER:
         return False
-    return connector_catalog.oauth2_by_org_app(connector_catalog.provider_record(entry))
+    return connector_catalog.oauth2_by_org_app(connector_catalog.provider_record(entry))  # type: ignore[arg-type]
 
 
 def declared(entry) -> "connector_k2.Pilot | None":
@@ -58,7 +58,7 @@ def declared(entry) -> "connector_k2.Pilot | None":
     the shape of a pilot connector's; None for any other server, or for a
     record or value this module cannot vouch for (fail closed)."""
     try:
-        return _declared(entry)
+        return _declared(entry)  # type: ignore[no-any-return]
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
         logger.warning(
             "connector_org_app_record_unreadable", error_type=type(exc).__name__
@@ -70,7 +70,7 @@ def _declared(entry):
     if not is_org_app_server(entry):
         return None
     record = connector_catalog.provider_record(entry)
-    oauth2 = record["auth"]["oauth2"]
+    oauth2 = record["auth"]["oauth2"]  # type: ignore[index]
     values = connector_k2._variables(entry, oauth2.get("urlVariables") or {})
     if values is None:
         return None
@@ -79,9 +79,9 @@ def _declared(entry):
     revocation = oauth2.get("revocation")
     revoke = ""
     if isinstance(revocation, Mapping):
-        revoke = connector_k2._render(revocation.get("url"), values)
+        revoke = connector_k2._render(revocation.get("url"), values)  # type: ignore[assignment]
         if revoke is None:
-            return None
+            return None  # type: ignore[unreachable]
     reachable = connector_k2._reachable
     if not (reachable(authorize) and reachable(token)) or (
         revoke and not reachable(revoke)
@@ -93,11 +93,11 @@ def _declared(entry):
         return None
     parts = urlsplit(authorize)
     return connector_k2.Pilot(
-        app_id=record["app"],
-        client_group=oauth2.get("clientGroup") or record["app"],
-        issuer=f"{parts.scheme}://{parts.netloc}",
-        authorize_url=authorize,
-        token_url=token,
+        app_id=record["app"],  # type: ignore[index]
+        client_group=oauth2.get("clientGroup") or record["app"],  # type: ignore[index]
+        issuer=f"{parts.scheme}://{parts.netloc}",  # type: ignore[str-bytes-safe]
+        authorize_url=authorize,  # type: ignore[arg-type]
+        token_url=token,  # type: ignore[arg-type]
         revocation_url=revoke,
         scopes=tuple(scopes),
         authorize_params=params,

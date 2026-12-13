@@ -20,7 +20,7 @@ export function connectorAppCommandsOf(apps) {
       group: "Go to",
       label: `${app.name} in Connectors`,
       keywords: [app.name, app.id, "connector", "app"],
-      icon: "mdi:connection",
+      icon: "solar:plug-circle-linear",
       hint: "AI Gateway · Connectors",
       href: `${paths.dashboard.gateway.integrations}?app=${encodeURIComponent(app.id)}`,
     }));

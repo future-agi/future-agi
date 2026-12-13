@@ -78,7 +78,7 @@ def revoke_key_with_audit(api_key, actor, *, outcome=None, locked_source=False):
                 gateway_key_id
             )
             outcome["gateway_failed"] = confirmed is not True
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             logger.warning("gateway_key_revocation_push_pending")
 
     try:

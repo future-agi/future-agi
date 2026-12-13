@@ -16,7 +16,7 @@ from agentcc.models.org_config import AgentccOrgConfig
 
 
 def stamp_cap_activation(config, *, advance_revision=True):
-    budgets = BudgetsConfig._normalize_input_aliases(deepcopy(config.budgets or {}))
+    budgets = BudgetsConfig._normalize_input_aliases(deepcopy(config.budgets or {}))  # type: ignore[operator]
     enabled = budgets.get("admission_caps_enabled") is True
     row = AgentccCapPolicyRevision.objects.filter(
         organization_id=config.organization_id
@@ -44,21 +44,21 @@ def stamp_cap_activation(config, *, advance_revision=True):
     for name, prefix in (("agents", "agent:"), ("key_ids", "key_id:")):
         for identity, cap in (budgets.get(name) or {}).items():
             # Neither an updater nor a client may select or reset activation.
-            cap = AdmissionCapConfig._normalize_input_aliases(cap)
+            cap = AdmissionCapConfig._normalize_input_aliases(cap)  # type: ignore[operator]
             budgets[name][identity] = cap
             cap.pop("activated_at", None)
             if enabled:
-                row, _ = AgentccCapActivation.objects.get_or_create(
+                row, _ = AgentccCapActivation.objects.get_or_create(  # type: ignore[assignment]
                     organization_id=config.organization_id, level=prefix + identity
                 )
                 cap["activated_at"] = (
-                    row.activated_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+                    row.activated_at.astimezone(UTC).isoformat().replace("+00:00", "Z")  # type: ignore[union-attr]
                 )
     config.budgets = budgets
 
 
 def cap_accounting(budgets):
-    budgets = BudgetsConfig._normalize_input_aliases(budgets or {})
+    budgets = BudgetsConfig._normalize_input_aliases(budgets or {})  # type: ignore[operator]
     policies = {}
     for name, prefix in (("agents", "agent:"), ("key_ids", "key_id:")):
         for identity, cap in (budgets.get(name) or {}).items():

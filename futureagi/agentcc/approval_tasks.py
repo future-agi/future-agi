@@ -50,7 +50,7 @@ def reconcile_mcp_approvals():
             # MCP is off on the gateway: nothing to reconcile, not a failure.
             disabled = True
             skipped += 1
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             # Do not log HTTP error bodies, opaque ids or principal material.
             failures += 1
             logger.warning(

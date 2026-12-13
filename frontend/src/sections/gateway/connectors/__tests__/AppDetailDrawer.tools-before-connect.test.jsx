@@ -1,5 +1,6 @@
 import React from "react";
 import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { resolve } from "node:path";
 import process from "node:process";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -64,13 +65,14 @@ vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
 const bundle = JSON.parse(
-  readFileSync(
-    resolve(
-      process.cwd(),
-      "../futureagi/agentcc/connector_catalog/catalog.json",
+  gunzipSync(
+    readFileSync(
+      resolve(
+        process.cwd(),
+        "../futureagi/agentcc/connector_catalog/catalog.json.gz",
+      ),
     ),
-    "utf8",
-  ),
+  ).toString("utf8"),
 );
 
 // A key app the organization has not added, whose catalog card lists tools.

@@ -88,7 +88,7 @@ def _unassembled_providers(org_id, assembled_ids):
     the rows without decrypting anything; used only for matching."""
     from agentcc.models.provider_credential import AgentccProviderCredential
 
-    unsure = {}
+    unsure = {}  # type: ignore[var-annotated]
     rows = AgentccProviderCredential.no_workspace_objects.filter(
         organization_id=org_id, is_active=True, deleted=False
     ).values_list("provider_name", "models_list")
@@ -247,13 +247,13 @@ def _catalog(client):
     # The cache is an optimisation: a cache outage reads the gateway instead.
     try:
         data = cache.get(CATALOG_CACHE_KEY)
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         data = None
     if data is None:
         data = client.get_catalog()
         try:
             cache.set(CATALOG_CACHE_KEY, data, CATALOG_CACHE_SECONDS)
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             logger.info("console_models_catalog_cache_unavailable")
     return data
 
@@ -323,7 +323,7 @@ def list_console_models(organization, workspace=None):
     try:
         credits_on, model_map = _org_settings(organization)
         providers, unsure = _usable_org_providers(org_id)
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         logger.warning("console_models_org_unavailable", org_id=org_id)
         raise ConsoleModelsUnavailable(503) from None
 
@@ -350,7 +350,7 @@ def list_console_models(organization, workspace=None):
                 m for m in catalog.get("models") or [] if isinstance(m, dict)
             ]
     except GatewayClientError as error:
-        if not (error.status_code == 404 and error.code == "managed_models_disabled"):
+        if not (error.status_code == 404 and error.code == "managed_models_disabled"):  # type: ignore[attr-defined]
             managed["available"] = False
             managed["error"] = _source_error(error)
         else:
@@ -361,9 +361,9 @@ def list_console_models(organization, workspace=None):
     }
     # "<provider>/<model>" catalog ids by their exact model part, for a listed
     # bare id's details: the provider part folds, the model part is exact.
-    catalog_by_model = {}
-    for key in sorted(catalog_by_id):
-        prefix, sep, bare = key.partition("/")
+    catalog_by_model = {}  # type: ignore[var-annotated]
+    for key in sorted(catalog_by_id):  # type: ignore[type-var]
+        prefix, sep, bare = key.partition("/")  # type: ignore[union-attr]
         if sep and prefix and bare:
             catalog_by_model.setdefault(bare, []).append((prefix, catalog_by_id[key]))
 
@@ -375,7 +375,7 @@ def list_console_models(organization, workspace=None):
 
     rows = {}
     # byok: listed (projected) models; model-map aliases route but are not listed.
-    listed = {}
+    listed = {}  # type: ignore[var-annotated]
     for provider_id in sorted(providers):
         for model in providers[provider_id]:
             listed.setdefault(model, provider_id)
@@ -411,7 +411,7 @@ def list_console_models(organization, workspace=None):
     # managed: priced catalog models the org's key does not already serve.
     if credits_on and managed["available"]:
         for model_id, info in catalog_by_id.items():
-            if ":batch" in model_id or model_id in rows or not _showable(model_id):
+            if ":batch" in model_id or model_id in rows or not _showable(model_id):  # type: ignore[operator]
                 continue
             if _redirected(model_id, providers, model_map):
                 continue

@@ -180,7 +180,7 @@ def _require_registration(org, app_id, entry):
         declared = k2.pilot(entry)
         raise catalog.ConnectorConflict(
             k2.ORG_CLIENT_REQUIRED,
-            k2.required_message(app_id, declared.client_group),
+            k2.required_message(app_id, declared.client_group),  # type: ignore[union-attr]
         )
 
 

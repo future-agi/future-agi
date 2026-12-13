@@ -78,7 +78,7 @@ def names(entry, row: AgentccMCPCredential) -> bool:
     if not is_shared_oauth(entry):
         return False
     credential = entry["credential"]
-    return credential.get("credential_id") == str(row.pk) and (
+    return credential.get("credential_id") == str(row.pk) and (  # type: ignore[no-any-return]
         credential.get("state", Status.ACTIVE) == Status.ACTIVE
     )
 
@@ -111,7 +111,7 @@ def store(state, tokens) -> tuple[AgentccMCPCredential, bool]:
         servers = (config.mcp or {}).get("servers")
         entry = servers.get(state.server_id) if isinstance(servers, dict) else None
         if not is_shared_oauth(entry) or (
-            vault.origin_of(entry.get("url")) != state.origin
+            vault.origin_of(entry.get("url")) != state.origin  # type: ignore[union-attr]
         ):
             raise ServerChanged(state.server_id)
         current = (
@@ -232,7 +232,7 @@ def disconnect(org: Organization, actor: User, server_id: str):
             mark_revoked(row)
         synced = True
         if rows:
-            synced = vault.write_reference_state(rows[-1], Status.REVOKED, actor)
+            synced = vault.write_reference_state(rows[-1], Status.REVOKED, actor)  # type: ignore[assignment]
     if rows:
         logger.info(
             "mcp_shared_oauth_disconnected",

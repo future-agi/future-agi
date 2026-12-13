@@ -186,7 +186,7 @@ class MCPAccountToolSerializer(serializers.Serializer):
     name = serializers.CharField(help_text="The tool's name on the app.")
     title = serializers.CharField(allow_blank=True)
     description = serializers.CharField(allow_blank=True)
-    read_only = serializers.BooleanField()
+    read_only = serializers.BooleanField()  # type: ignore[assignment]
     destructive = serializers.BooleanField()
 
 

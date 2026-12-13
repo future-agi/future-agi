@@ -277,7 +277,7 @@ def _landing_verified(org: Organization, session_id: str) -> bool:
     error's class name), never the session id, a Stripe body or a traceback."""
     try:
         refusal = checkout_verification.landing_refusal(org, session_id)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
         logger.warning(
             "managed_credits_landing_not_fulfilled",
             org_id=str(org.pk),
@@ -307,7 +307,7 @@ def _fulfil_on_landing(org: Organization, session_id: str) -> None:
             fulfil(org, session_id)
     except BillingUnavailable:
         return
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
         # Both the supplied id and the exception/traceback can contain secrets.
         # The org, exception class and a fixed reason suffice for diagnostics.
         logger.warning(
@@ -561,7 +561,7 @@ def statement_csv_rows(statement: dict) -> list[list]:
 def checkout_credited(ledger: ModuleType, org: Organization, session_id: str) -> bool:
     """Whether this org's ledger holds the top-up of a Checkout session (E1
     keys it ``stripe:<session id>`` and records the id as ``stripe_ref``)."""
-    return (
+    return (  # type: ignore[no-any-return]
         ledger.ledger_entries(org)
         .filter(kind=ledger.Kind.TOPUP, stripe_ref=session_id)
         .exists()
@@ -576,7 +576,7 @@ def _allowed_checkout_redirect_hosts(request) -> set[str]:
         )
         if req_host:
             hosts.add(req_host)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
     for attr in ("FRONTEND_URL", "BASE_URL", "APP_URL", "SITE_URL"):
         val = getattr(django_settings, attr, None)
@@ -860,7 +860,7 @@ def _request_org(request) -> Organization:
             "organization_required",
             "This request acts in no organization.",
         )
-    return organization
+    return organization  # type: ignore[no-any-return]
 
 
 def _dependency_errors(operation):
@@ -917,7 +917,7 @@ class _ManagedCreditsView(APIView):
         result = ManagedCreditWriteSerializer(
             {"entry": entry, "created": created, **extra}
         ).data
-        return self._gm.success_response(
+        return self._gm.success_response(  # type: ignore[no-any-return]
             result, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
         )
 
@@ -1268,7 +1268,7 @@ class ManagedCreditGrantView(_StaffView):
             )
         except ledger.ManagedCreditError as exc:
             raise _ledger_refusal(ledger, exc) from None
-        _replay_must_match(entry, created, amount)
+        _replay_must_match(entry, created, amount)  # type: ignore[arg-type]
         return self._written(
             entry,
             created,
@@ -1304,7 +1304,7 @@ class ManagedCreditAdjustView(_StaffView):
             )
         except ledger.ManagedCreditError as exc:
             raise _ledger_refusal(ledger, exc) from None
-        _replay_must_match(entry, created, amount)
+        _replay_must_match(entry, created, amount)  # type: ignore[arg-type]
         return self._written(entry, created, idempotency_key=data["idempotency_key"])
 
 

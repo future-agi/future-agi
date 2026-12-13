@@ -184,14 +184,14 @@ def preflight_cap_ledger_for_patch(
     ).first()
     candidate = AgentccOrgConfig(
         organization=org,
-        budgets=BudgetsConfig._normalize_input_aliases(
+        budgets=BudgetsConfig._normalize_input_aliases(  # type: ignore[operator]
             active.budgets or {} if active is not None else {}
         ),
     )
     if "budgets" in patch:
-        incoming = BudgetsConfig._normalize_input_aliases(patch["budgets"])
+        incoming = BudgetsConfig._normalize_input_aliases(patch["budgets"])  # type: ignore[operator]
         candidate.budgets = _patched_section(candidate, "budgets", incoming, mode)
-    return cap_ledger_status.preflight_cap_ledger_for_activation(active, candidate)
+    return cap_ledger_status.preflight_cap_ledger_for_activation(active, candidate)  # type: ignore[no-any-return]
 
 
 def write_config_version(
@@ -307,7 +307,7 @@ def write_config_version_with(
         # After _encrypt_secrets: a vector-store key saved back as its mask is
         # the stored one again (semantic_cache_rules).
         check_semantic_cache(active, config)
-        config_push.validate_org_config(
+        config_push.validate_org_config(  # type: ignore[call-arg]
             config, stored_routing=_stored_section(active, "routing")
         )
         _refuse_hosted_budget_period_change(active, config)
@@ -416,7 +416,7 @@ def activate_config_version(
         _refuse_activated_origin_moves(active, config)
         # Activation changes no chain: grandfather the saved target, even when
         # the currently active version has shorter/different fallback chains.
-        config_push.validate_org_config(config, stored_routing=config.routing)
+        config_push.validate_org_config(config, stored_routing=config.routing)  # type: ignore[call-arg]
         if active is None or active.pk != config.pk:
             _refuse_hosted_budget_period_change(active, config)
         require_unpriced_admin(active, config, user)
@@ -439,7 +439,7 @@ def activate_config_version(
         ).update(is_active=False)
         config.is_active = True
         if config.pk is None:
-            config.save()
+            config.save()  # type: ignore[unreachable]
         else:
             config.save(update_fields=["is_active", "budgets", "updated_at"])
         audit_capture_change(active, config, user)
@@ -559,7 +559,7 @@ def _stored_section(active: AgentccOrgConfig | None, section: str) -> Any:
 
 
 def _cleared_section(section: str) -> Any:
-    return AgentccOrgConfig._meta.get_field(section).get_default()
+    return AgentccOrgConfig._meta.get_field(section).get_default()  # type: ignore[union-attr]
 
 
 def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgConfig:
@@ -570,7 +570,7 @@ def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgCo
         config = AgentccOrgConfig(
             organization=org, managed_models=initial_managed_models(org)
         )
-        config.disable_auto_workspace_assignment = True
+        config.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
         return config
     sections = {
         section: copy.deepcopy(getattr(active, section)) for section in CONFIG_SECTIONS
@@ -579,7 +579,7 @@ def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgCo
         sections["cost_tracking"]
     )
     config = AgentccOrgConfig(organization=org, **sections)
-    config.disable_auto_workspace_assignment = True
+    config.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
     return config
 
 

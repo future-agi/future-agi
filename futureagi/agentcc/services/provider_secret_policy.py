@@ -170,7 +170,7 @@ def safe_model_identifiers(values, submitted_secrets, *, normalize=None):
         if normalize is not None:
             try:
                 value = normalize(value)
-            except Exception:
+            except Exception:  # noqa: BLE001, S112 - boundary exception handling
                 # A normalizer must not turn malformed input into an error echo.
                 continue
         if safe(value):

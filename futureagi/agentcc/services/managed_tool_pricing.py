@@ -459,7 +459,7 @@ def resolve_managed_tool_rate(
                             "managed_tool_rate_expired app_id=%s tool_name=%s effective_until=%s",
                             row.app_id,
                             row.tool_name,
-                            row.price_effective_until.isoformat(),
+                            row.price_effective_until.isoformat(),  # type: ignore[union-attr]
                         )
                         continue
                     return _from_row(row, "db_tool_override")
@@ -469,11 +469,11 @@ def resolve_managed_tool_rate(
                     logger.warning(
                         "managed_tool_rate_expired app_id=%s tool_name='' effective_until=%s",
                         row.app_id,
-                        row.price_effective_until.isoformat(),
+                        row.price_effective_until.isoformat(),  # type: ignore[union-attr]
                     )
                     continue
                 return _from_row(row, "db_default")
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - boundary exception handling
         # Pure unit-test or unmigrated DB contexts safely fall back to defaults.
         pass
 
@@ -512,12 +512,12 @@ def build_tool_price_cards_payload(*, now: datetime | None = None) -> dict[str, 
                     "managed_tool_rate_expired app_id=%s tool_name=%s effective_until=%s",
                     row.app_id,
                     row.tool_name,
-                    row.price_effective_until.isoformat(),
+                    row.price_effective_until.isoformat(),  # type: ignore[union-attr]
                 )
                 continue
             src = "db_tool_override" if row.tool_name else "db_default"
             by_key[(row.app_id, row.tool_name)] = _from_row(row, src)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
 
     cards = [by_key[key].to_gateway_price_card() for key in sorted(by_key.keys())]
@@ -665,7 +665,7 @@ def sync_managed_tool_rates(
                 )
             )
             markup_bps = int(
-                raw.get("markup_bps")
+                raw.get("markup_bps")  # type: ignore[arg-type]
                 if raw.get("markup_bps") is not None
                 else DEFAULT_MANAGED_TOOL_MARKUP_BPS
             )
@@ -688,7 +688,7 @@ def sync_managed_tool_rates(
                 .first()
             )
             if existing is None:
-                obj = ManagedToolPriceRate(
+                obj = ManagedToolPriceRate(  # type: ignore[misc]
                     app_id=app_id,
                     tool_name=tool_name,
                     unit=unit,
@@ -716,7 +716,7 @@ def sync_managed_tool_rates(
                 existing.free_on_failure = free_on_failure
                 existing.max_usd_per_call = max_usd
                 existing.vendor_pricing_url = vendor_url
-                existing.last_verified_at = verified_at
+                existing.last_verified_at = verified_at  # type: ignore[assignment]
                 existing.price_effective_until = effective_until
                 existing.is_active = is_active
                 existing.notes = notes

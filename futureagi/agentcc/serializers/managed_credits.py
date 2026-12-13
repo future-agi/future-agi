@@ -49,7 +49,7 @@ class ManagedCreditErrorResultField(StringOrObjectField):
 
 
 class ManagedCreditErrorResponseSerializer(AgentccErrorResponseSerializer):
-    result = ManagedCreditErrorResultField(
+    result = ManagedCreditErrorResultField(  # type: ignore[assignment]
         required=False,
         allow_null=True,
         help_text="A refusal message, or an object with its message and credit-conflict details.",
@@ -617,7 +617,7 @@ class ManagedCreditContextErrorResponseSerializer(AgentccErrorResponseSerializer
 
     # The same bounded details ManagedCreditsApiError emits (message plus one
     # money field), so the published object is shaped, not an open object.
-    result = ManagedCreditErrorResultField(
+    result = ManagedCreditErrorResultField(  # type: ignore[assignment]
         required=False,
         allow_null=True,
         help_text="A refusal message, or an object with its message and credit-conflict details.",

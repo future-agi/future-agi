@@ -11,7 +11,6 @@ import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
-import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 import { getErrorMessage } from "../../settings/integrations/utils";
 
 import {
@@ -267,8 +266,9 @@ export default function SessionExplorerSection() {
           }),
         onError: (err) => {
           const fallback = closeFailedMessage(session);
-          setCloseError(getInlineActionErrorMessage(err, fallback));
-          enqueueSnackbar(getErrorMessage(err, fallback) || fallback, {
+          const message = getErrorMessage(err, fallback) || fallback;
+          setCloseError(message);
+          enqueueSnackbar(message, {
             variant: "error",
           });
         },

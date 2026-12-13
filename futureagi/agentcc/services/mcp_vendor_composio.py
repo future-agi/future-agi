@@ -82,7 +82,7 @@ class Composio:
                 )
             ):
                 raise VendorUnavailable()
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             self.offboard(session)
             raise VendorUnavailable() from None
         return session, endpoint

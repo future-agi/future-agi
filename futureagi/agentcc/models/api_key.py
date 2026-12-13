@@ -94,9 +94,9 @@ class AgentccAPIKey(BaseModel):
     last_used_at = models.DateTimeField(null=True, blank=True)
     expires_at = models.DateTimeField(null=True, blank=True)
 
-    objects = BaseModelManager.from_queryset(APIKeyQuerySet)()
-    all_objects = AllObjectsManager.from_queryset(APIKeyQuerySet)()
-    no_workspace_objects = NoWorkspaceFilterManager.from_queryset(APIKeyQuerySet)()
+    objects = BaseModelManager.from_queryset(APIKeyQuerySet)()  # type: ignore[misc]
+    all_objects = AllObjectsManager.from_queryset(APIKeyQuerySet)()  # type: ignore[misc]
+    no_workspace_objects = NoWorkspaceFilterManager.from_queryset(APIKeyQuerySet)()  # type: ignore[misc]
     unscoped_objects = models.Manager.from_queryset(APIKeyQuerySet)()
 
     class Meta:

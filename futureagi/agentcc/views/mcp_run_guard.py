@@ -203,7 +203,7 @@ class _RunGuardView(APIView):
             state = _guard_state(
                 call(str(org_id), run_scope, **kwargs), str(org_id), run_scope
             )
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - boundary exception handling
             # The gateway's response body or transport error can carry private
             # diagnostics. Keep the same typed refusal as other MCP reads.
             logger.warning(

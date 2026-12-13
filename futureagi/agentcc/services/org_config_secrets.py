@@ -1222,7 +1222,7 @@ def _read_stored(value):
         return CLEAR, value
     try:
         return CIPHERTEXT, _decrypt(value)
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         if _fernet_shaped(value[len(ENCRYPTED_PREFIX) :]):
             return UNREADABLE, None
         return CLEAR, value
@@ -1488,7 +1488,7 @@ def iter_secret_slots(sections):
         # name (every entry counts, whether or not its URL is a secret, so a
         # rank names the same channel in the stored list and the new one).
         # A name-keyed entry's pointer is its name already.
-        ranks = {}
+        ranks = {}  # type: ignore[var-annotated]
         for idx, channel in _enumerate(channels):
             if not isinstance(channel, Mapping):
                 continue
@@ -1613,7 +1613,7 @@ def encrypt_config_secrets(config, active):
     # one token for A2A agents on two hosts), and migration 0047 stores it
     # there as one ciphertext per org, so each of those leaves reads back the
     # same mask.
-    by_fingerprint = {}
+    by_fingerprint = {}  # type: ignore[var-annotated]
     # Each self-bound slot's stored (value, url) by its owner, an alert
     # channel's (name, rank), for a blank whose list index moved. One entry
     # per channel: two channels that share a name differ in rank.

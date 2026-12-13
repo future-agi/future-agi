@@ -29,7 +29,7 @@ def credit_entries(ledger: ModuleType, org: Organization, query: dict) -> QueryS
         entries = entries.filter(
             Q(occurred_at__lt=at) | Q(occurred_at=at, id__lt=entry_id)
         )
-    return entries.order_by("-occurred_at", "-id")
+    return entries.order_by("-occurred_at", "-id")  # type: ignore[no-any-return]
 
 
 def credit_entries_page(entries: QuerySet, limit: int) -> dict:
@@ -62,7 +62,7 @@ def settled_spend_entries(
         raise ValueError("organization is required")
     query = {"kind": ["spend"]}
     if cursor is not None:
-        query["cursor"] = decode_cursor(cursor)
+        query["cursor"] = decode_cursor(cursor)  # type: ignore[assignment]
     limit = max(1, min(limit, MAX_PAGE_SIZE))
     # Reuse the existing optional-EE boundary. Import lazily because the HTTP
     # module itself uses the query/page helpers above; importing is not a read

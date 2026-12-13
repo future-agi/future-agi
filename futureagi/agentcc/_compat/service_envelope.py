@@ -274,9 +274,9 @@ def _decode(token):
         raise EnvelopeRejected() from None
     fields = FIELDS
     if parts[0] == CONSOLE_RUN_VERSION:
-        fields = (*FIELDS, MODELS_FIELD)
+        fields = (*FIELDS, MODELS_FIELD)  # type: ignore[assignment]
     elif parts[0] == RUN_AUTHORIZATION_VERSION:
-        fields = (*FIELDS, MODELS_FIELD, EE_FIELD)
+        fields = (*FIELDS, MODELS_FIELD, EE_FIELD)  # type: ignore[assignment]
     _require(len(lines) == len(fields))
     c = dict(zip(fields, lines, strict=True))
     _require(c["version"] == parts[0])

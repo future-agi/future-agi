@@ -331,11 +331,11 @@ def smtp_connect_addresses(host: str, port=None) -> list[str]:
     address checked. Raises ``ValueError``."""
     if not isinstance(host, str) or not host.strip():
         raise ValueError(SMTP_HOST_ERROR)
-    return _checked_addresses(
+    return _checked_addresses(  # type: ignore[misc]
         host.strip(),
-        _port_number(port),
-        SMTP_HOST_ERROR,
-        ValueError,
+        _port_number(port),  # type: ignore[arg-type]
+        SMTP_HOST_ERROR,  # type: ignore[arg-type]
+        ValueError,  # type: ignore[arg-type]
         allow_private=private_provider_urls_allowed(),
         private_message=SMTP_PRIVATE_HOST_ERROR,
     )

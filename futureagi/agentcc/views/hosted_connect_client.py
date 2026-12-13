@@ -51,8 +51,8 @@ def initials(name: str) -> str:
     if not words:
         return "?"
     if len(words) > 1 and re.search(r"\s", plain):
-        return (words[0][0] + words[1][0]).upper()
-    return words[0][0].upper()
+        return (words[0][0] + words[1][0]).upper()  # type: ignore[no-any-return]
+    return words[0][0].upper()  # type: ignore[no-any-return]
 
 
 def colour(name: str) -> str:

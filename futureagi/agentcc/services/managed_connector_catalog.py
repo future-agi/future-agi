@@ -78,7 +78,7 @@ def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:
             secret = decrypt_token(row.encrypted_key)
             if isinstance(secret, str) and secret.strip():
                 return secret.strip(), "vault"
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - boundary exception handling
         # DB may not be migrated/available in pure unit-test contexts; fall back to env.
         pass
 
@@ -110,7 +110,7 @@ def active_managed_vault_slots() -> set[str]:
             .values_list("provider_id", flat=True)
             if isinstance(pid, str) and pid.strip()
         }
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return set()
 
 
@@ -169,7 +169,7 @@ def is_managed_provider_ready(
             ) or os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL", "")
             if not (isinstance(runtime_url, str) and runtime_url.strip()):
                 return False
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return False
     return is_platform_vendor_key_configured(
         app_id, active_vault_slots=active_vault_slots
@@ -216,7 +216,7 @@ def is_platform_oauth_client_configured(
 
         if not mcp_features.enabled(mcp_features.UPSTREAM_OAUTH):
             return False
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return False
 
     approval = auth.get("clientApproval")
@@ -249,7 +249,7 @@ def is_platform_oauth_client_configured(
                 return False
             entries, problem = ms_identity.file_metadata(clients_path)
             return problem is None and app_id in entries
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             return False
 
     oauth2 = auth.get("oauth2")
@@ -292,7 +292,7 @@ def is_platform_oauth_client_configured(
             return False
         entries, problem = ms_identity.file_metadata(clients_path)
         return problem is None and group in entries
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return False
 
 
@@ -369,7 +369,7 @@ def app_auth_capabilities(
             ordered_modes.append(mode)
 
         auth = record.get("auth") if isinstance(record.get("auth"), Mapping) else {}
-        kind = auth.get("kind")
+        kind = auth.get("kind")  # type: ignore[union-attr]
         if kind == MANAGED_VENDOR_AUTH_KIND:
             if managed_ready is not False:
                 supports_managed_instant = True
@@ -381,10 +381,10 @@ def app_auth_capabilities(
             supports_custom_oauth = True
         elif kind == "oauth2":
             oauth2 = (
-                auth.get("oauth2") if isinstance(auth.get("oauth2"), Mapping) else {}
+                auth.get("oauth2") if isinstance(auth.get("oauth2"), Mapping) else {}  # type: ignore[union-attr]
             )
-            client_sources = oauth2.get("clientSources") or []
-            registration = oauth2.get("registration") or []
+            client_sources = oauth2.get("clientSources") or []  # type: ignore[union-attr]
+            registration = oauth2.get("registration") or []  # type: ignore[union-attr]
             if one_click_oauth_ready is not False and (
                 "platform" in client_sources
                 or "dcr" in registration
@@ -428,7 +428,7 @@ def resolve_gateway_managed_credential(
     app_id = body.get("app_id") or body.get("server_id")
     if not is_valid_managed_app_id(app_id):
         return {"error": "invalid_request"}, 400
-    secret, source = resolve_platform_vendor_key(app_id)
+    secret, source = resolve_platform_vendor_key(app_id)  # type: ignore[arg-type]
     if not secret:
         return {"error": "vendor_key_not_configured", "app_id": app_id}, 503
     return (

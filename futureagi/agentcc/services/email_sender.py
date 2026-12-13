@@ -352,7 +352,7 @@ def deliver_email(alert, recipients, subject, body):
     if alert.encrypted_config:
         try:
             config = CredentialManager.decrypt(bytes(alert.encrypted_config))
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             return {"success": False, "error": INVALID_CONFIG}
 
     try:

@@ -57,7 +57,7 @@ def revocation_authority():
         yield client
     except RevocationAuthorityUnavailable:
         raise
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
         # Redis exceptions may contain connection credentials or members: keep
         # only the step and the exception class.
         if isinstance(exc, UNREACHABLE):
@@ -67,7 +67,7 @@ def revocation_authority():
         if client is not None:
             try:
                 client.close()
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 - boundary exception handling
                 pass
 
 

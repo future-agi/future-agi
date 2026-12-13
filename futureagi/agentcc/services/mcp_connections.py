@@ -141,7 +141,7 @@ def own_connections(
     rows = _own_rows(org, user, server_id)
     ids = {
         sid
-        for sid, entry in servers.items()
+        for sid, entry in servers.items()  # type: ignore[union-attr]
         if _listed(sid, entry) and (server_id is None or sid == server_id)
     }
     ids.update(
@@ -151,9 +151,9 @@ def own_connections(
     mcp_on = mcp.get("enabled") is True
     result = []
     for sid in sorted(ids):
-        if not mcp_features.server_visible(servers.get(sid)):
+        if not mcp_features.server_visible(servers.get(sid)):  # type: ignore[union-attr]
             continue
-        server = _server(servers.get(sid))
+        server = _server(servers.get(sid))  # type: ignore[union-attr]
         mine = [row for row in rows if row.server_id == sid]
         result.append(
             _row(org, sid, server, mine, mcp_on=mcp_on, channel_on=channel_on)
@@ -219,7 +219,7 @@ def _server(entry) -> _Server:
     return _Server(
         entry,
         mode == connect.PER_USER and bool(origin_of(url)),
-        url,
+        url,  # type: ignore[arg-type]
         # Provenance survives retirement, an unavailable bundle, malformed
         # references and incompatible major versions. Only URL-added entries
         # (no catalogue reference at all) enter URL readiness.
@@ -280,7 +280,7 @@ def _row(org, server_id, server, mine, *, mcp_on, channel_on) -> dict:
             and server.entry.get("enabled", True) is True
             and not cleanup_pending
             # Such a token is served only for the registration that issued it.
-            and (not server.org_registration or registered == active.oauth_client_id)
+            and (not server.org_registration or registered == active.oauth_client_id)  # type: ignore[union-attr]
         ),
         "cleanup_pending": cleanup_pending,
         "upstream_revocation": revocation_outcome(current),

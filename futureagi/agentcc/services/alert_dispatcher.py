@@ -125,7 +125,7 @@ def _expiry(value):
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo else timezone.make_aware(parsed, timezone.utc)
+    return parsed if parsed.tzinfo else timezone.make_aware(parsed, timezone.utc)  # type: ignore[attr-defined]
 
 
 def claim_budget_key(keys, key, expires_at, now):
@@ -283,7 +283,7 @@ def start_dispatch(org_id):
             queue="default",
             dispatch_timeout_seconds=START_TIMEOUT_SECONDS,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
         logger.warning(
             "email_alert_dispatch_start_failed", org_id=str(org_id), error=str(exc)
         )
@@ -371,7 +371,7 @@ def _send_one(alert_id, now):
     alert, pending, previous = claimed
     try:
         result = send_alert_digest(alert, pending)
-    except Exception as exc:  # never raised past the dispatcher
+    except Exception as exc:  # never raised past the dispatcher  # noqa: BLE001 - boundary exception handling
         result = {
             "success": False,
             "error": SEND_FAILED,

@@ -37,7 +37,7 @@ class EventStreamResponse(StreamingHttpResponse):
         self["X-Accel-Buffering"] = "no"
 
     async def __aiter__(self):
-        pieces = iter(self.streaming_content)
+        pieces = iter(self.streaming_content)  # type: ignore[arg-type]
         read = sync_to_async(_next_piece, thread_sensitive=True)
         try:
             while (piece := await read(pieces)) is not _END:

@@ -88,9 +88,11 @@ class AgentccManagedModelsViewSet(ViewSet):
             )
         except GatewayClientError as e:
             logger.info(
-                "managed_models_unavailable", code=e.code, status_code=e.status_code
+                "managed_models_unavailable",
+                code=e.code,  # type: ignore[attr-defined]
+                status_code=e.status_code,
             )
-            if not (e.status_code == 404 and e.code == "managed_models_disabled"):
+            if not (e.status_code == 404 and e.code == "managed_models_disabled"):  # type: ignore[attr-defined]
                 return _gateway_error_response(e)
         return self._gm.success_response(result)
 
@@ -118,7 +120,7 @@ class AgentccManagedModelsViewSet(ViewSet):
                 # no managed providers. That answer is not cached, so the
                 # catalog comes back with the status; an unreachable gateway
                 # stays an error the console retries.
-                if e.status_code == 404 and e.code == "managed_models_disabled":
+                if e.status_code == 404 and e.code == "managed_models_disabled":  # type: ignore[attr-defined]
                     return self._gm.success_response(disabled_catalog())
                 return _gateway_error_response(e)
             if isinstance(data, dict) and "markup_percent" in data:

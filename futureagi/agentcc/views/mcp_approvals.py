@@ -31,6 +31,7 @@ from agentcc.services.mcp_approval_summary import (
     approve_refusal,
     summarize,
 )
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
 
 # Why approvals are unavailable, word for word as the console's Approvals tab
@@ -164,10 +165,11 @@ class MCPApprovalDetailView(ApprovalView):
 
 
 class MCPApprovalDecisionView(ApprovalView):
-    @swagger_auto_schema(
+    @validated_request(
+        MCPApprovalDecisionSerializer,
+        strict_request_validation=False,
         operation_id="agentcc_mcp_approvals_decision_create",
         tags=["agentcc"],
-        request_body=MCPApprovalDecisionSerializer,
         responses={
             200: MCPApprovalResultSerializer(),
             400: ManagementAPIErrorResponseSerializer,

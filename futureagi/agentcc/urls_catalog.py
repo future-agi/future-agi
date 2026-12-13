@@ -4,4 +4,4 @@ Endpoints, access, stats, history, refresh and replay. Included ahead of the
 router in agentcc/urls.py.
 """
 
-urlpatterns = []
+urlpatterns = []  # type: ignore[var-annotated]

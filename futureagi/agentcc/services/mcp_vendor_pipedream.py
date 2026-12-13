@@ -58,7 +58,7 @@ class Pipedream:
         ):
             self.expires_at = row.bearer_expires_at
             return decrypt_token(row.encrypted_bearer)
-        if self._bearer and self.expires_at > now:
+        if self._bearer and self.expires_at > now:  # type: ignore[operator]
             return self._bearer
         body = object_body(
             fetch(

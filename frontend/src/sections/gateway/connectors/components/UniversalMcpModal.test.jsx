@@ -5,7 +5,7 @@ import { fireEvent, screen } from "@testing-library/react";
 import { renderMcp } from "../../mcp/testing/renderMcp";
 import UniversalMcpModal, {
   buildUniversalClientSnippet,
-  buildUniversalMcpUrl,
+  buildMcpEndpointUrl,
   resolveEffectiveMcpEndpoint,
 } from "./UniversalMcpModal";
 
@@ -70,14 +70,14 @@ const GATEWAY_KEYS = [
 
 describe("Universal MCP helpers", () => {
   it("builds the real gateway /mcp and /mcp/v/<slug> URLs", () => {
-    expect(buildUniversalMcpUrl("https://gw.example.com/", "all")).toBe(
+    expect(buildMcpEndpointUrl("https://gw.example.com/")).toBe(
       "https://gw.example.com/mcp",
     );
-    expect(buildUniversalMcpUrl("https://gw.example.com/v1", "workspace")).toBe(
+    expect(buildMcpEndpointUrl("https://gw.example.com/v1")).toBe(
       "https://gw.example.com/mcp",
     );
     expect(
-      buildUniversalMcpUrl("https://gw.example.com/v1", "all", "docs-direct"),
+      buildMcpEndpointUrl("https://gw.example.com/v1", "docs-direct"),
     ).toBe("https://gw.example.com/mcp/v/docs-direct");
   });
 
@@ -87,7 +87,6 @@ describe("Universal MCP helpers", () => {
       clientId: "claude-code",
       mcpUrl: url,
       authMode: "oauth",
-      visibility: "all",
     });
     expect(oauth).toContain("claude mcp add --transport http");
     expect(oauth).not.toContain("Authorization");
@@ -95,9 +94,8 @@ describe("Universal MCP helpers", () => {
       clientId: "cursor",
       mcpUrl: url,
       authMode: "token",
-      visibility: "workspace",
     });
-    expect(token).toContain("future-agi-workspace");
+    expect(token).toContain("future-agi-mcp");
     expect(token).toContain("Authorization");
     expect(token).toContain("AGENTCC_API_KEY");
   });
@@ -195,10 +193,7 @@ describe("UniversalMcpModal", () => {
       "Authorization: Bearer",
     );
 
-    fireEvent.click(screen.getByTestId("universal-mcp-scope-workspace"));
-    expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
-      "Exposes 3 Workspace apps · 62 tools",
-    );
+
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-vscode"));
     expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
@@ -328,12 +323,11 @@ describe("UniversalMcpModal", () => {
 
   it("unwraps snippetBaseUrl objects without rendering [object Object]", () => {
     expect(
-      buildUniversalMcpUrl(
+      buildMcpEndpointUrl(
         { url: "https://gateway.example.com/v1", isPlaceholder: false },
-        "all",
       ),
     ).toBe("https://gateway.example.com/mcp");
-    expect(buildUniversalMcpUrl({}, "workspace")).toBe(
+    expect(buildMcpEndpointUrl({})).toBe(
       "https://YOUR_GATEWAY_URL/mcp",
     );
   });

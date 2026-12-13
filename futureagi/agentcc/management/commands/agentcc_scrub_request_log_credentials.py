@@ -201,15 +201,15 @@ class _Report:
         self.masked = []
         self.masked_rows = 0
         # org -> (key org, key id, status) -> {"rows": set, "headers": set}
-        self.keys = defaultdict(
+        self.keys = defaultdict(  # type: ignore[var-annotated]
             lambda: defaultdict(lambda: {"rows": set(), "headers": set()})
         )
         # org -> request key id ("" for none) -> {"rows": set, "headers": set}
-        self.unnamed = defaultdict(
+        self.unnamed = defaultdict(  # type: ignore[var-annotated]
             lambda: defaultdict(lambda: {"rows": set(), "headers": set()})
         )
         # org -> header name -> rows
-        self.other = defaultdict(lambda: defaultdict(set))
+        self.other = defaultdict(lambda: defaultdict(set))  # type: ignore[var-annotated]
 
     def add(self, pk, org_id, api_key_id, held, keys):
         self.rows += 1

@@ -573,7 +573,7 @@ class HostedConnectLinkView(APIView):
         response = self._gm.success_response(
             {
                 "url": minted.url,
-                "expires_at": minted.expires_at.isoformat(),
+                "expires_at": minted.expires_at.isoformat(),  # type: ignore[attr-defined]
                 "link_id": minted.link_id,
             },
             status=201,

@@ -194,7 +194,7 @@ class Command(BaseCommand):
                 self.run_phase(connection, phase, key_op, options)
         except CommandError:
             raise
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             raise CommandError(
                 "Hosted phase failed; preserve applied-state metadata and rehearse recovery"
             ) from None

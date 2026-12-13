@@ -119,7 +119,7 @@ def _connector_virtual_server(organization: "Organization", server_id: str) -> s
     members = own.get("members") if isinstance(own, dict) else None
     if not isinstance(members, list) or server_id not in members:
         return ""
-    vs_id = own.get("id")
+    vs_id = own.get("id")  # type: ignore[union-attr]
     return vs_id if isinstance(vs_id, str) else ""
 
 
@@ -200,7 +200,7 @@ def org_served_tools(
     """
     if organization is None:
         raise GatewayClientError("Organization not found", 404, "org_not_found")
-    return _gateway_read(
+    return _gateway_read(  # type: ignore[no-any-return]
         lambda oid: gateway_mcp.list_served_tools(oid, vs, key_id, server_id),
         str(organization.id),
     )
@@ -230,7 +230,7 @@ def run_tool_test(
     servers = org_server_ids(organization)
     if not servers:
         raise NoMCPServers(NO_MCP_SERVERS_MESSAGE)
-    org_id = str(organization.id)
+    org_id = str(organization.id)  # type: ignore[union-attr]
     if not _is_org_scoped(org_id):
         raise NoMCPServers(NO_MCP_SERVERS_MESSAGE)
     # The tool's server is the one the gateway's tool list names. A name prefix
@@ -239,8 +239,8 @@ def run_tool_test(
     owner = next((t["server_id"] for t in tools if t.get("name") == name), None)
     if owner not in servers:
         raise MCPToolNotFound(MCP_TOOL_NOT_FOUND_MESSAGE)
-    vs = _connector_virtual_server(organization, owner)
-    return _gateway_read(
+    vs = _connector_virtual_server(organization, owner)  # type: ignore[arg-type]
+    return _gateway_read(  # type: ignore[no-any-return]
         lambda oid: gateway_mcp.run_tool_test(oid, name, arguments, vs), org_id
     )
 
@@ -262,7 +262,7 @@ def _org_items(
     servers = org_server_ids(organization)
     if not servers:
         return []
-    org_id = str(organization.id)
+    org_id = str(organization.id)  # type: ignore[union-attr]
     if not _is_org_scoped(org_id):
         return []
     items = _gateway_read(fetch, org_id)

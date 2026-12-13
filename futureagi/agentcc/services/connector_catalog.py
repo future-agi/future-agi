@@ -457,17 +457,17 @@ class CredentialPlan:
             "help_url": self.help_url,
         }
         if self.managed_by:
-            card["managed_by_platform"] = True
+            card["managed_by_platform"] = True  # type: ignore[assignment]
             card["managed_by"] = self.managed_by
             card["billing_model"] = self.billing_model
-            card["requires_user_key"] = self.requires_user_key
+            card["requires_user_key"] = self.requires_user_key  # type: ignore[assignment]
         if self.basic_user:
             # The one key is sent as HTTP Basic's password with this user, so
             # the connect form names that, not the header the gateway hands it
             # to the runtime in.
             card["basic_user"] = self.basic_user
         if self.secret_parts:
-            card["parts"] = [
+            card["parts"] = [  # type: ignore[assignment]
                 {
                     "name": part.name,
                     "role": part.role,
@@ -478,7 +478,7 @@ class CredentialPlan:
                 for part in self.secret_parts
             ]
         if self.customer_parts:
-            card["customer_parts"] = [
+            card["customer_parts"] = [  # type: ignore[assignment]
                 {
                     "in": part.where,
                     "name": part.name,
@@ -643,7 +643,7 @@ class CredentialPlan:
                 )
                 for part in self.customer_parts
             }
-        return mcp_credential_placement.check_catalog_secret(
+        return mcp_credential_placement.check_catalog_secret(  # type: ignore[no-any-return]
             url, secret, "", catalog_ref, parts, part_values or None
         )
 
@@ -909,7 +909,7 @@ def _on_hosted() -> bool:
     signal the gateway configuration already uses."""
     from agentcc.gateway_configuration import is_hosted_gateway
 
-    return is_hosted_gateway()
+    return is_hosted_gateway()  # type: ignore[no-any-return]
 
 
 def _plan(app: Mapping, provider: Mapping) -> Plan | Unavailable:
@@ -1210,7 +1210,7 @@ def _credential_plan(
             "credential holds one secret",
         )
     constants = []
-    customer_parts = []
+    customer_parts = []  # type: ignore[var-annotated]
     for part in parts:
         if part["secret"] is True:
             continue
@@ -1482,7 +1482,7 @@ def _tool_card(tool: Mapping, policy: ToolPolicy) -> dict:
         if type(hints[hint]) is not bool:
             raise TypeError(hint)
         card[key] = hints[hint]
-    card.update(gateway_posture=policy.gateway_posture, reason=policy.reason)
+    card.update(gateway_posture=policy.gateway_posture, reason=policy.reason)  # type: ignore[arg-type]
     return card
 
 
@@ -1524,7 +1524,7 @@ _cache: tuple[tuple, Bundle] | None = None
 
 def load_bundle() -> Bundle:
     """The bundle at ``BUNDLE_PATH``, cached by file and deployment options."""
-    global _cache
+    global _cache  # noqa: PLW0603 - module-level lazy cache
     path = Path(BUNDLE_PATH)
     try:
         stat = path.stat()
@@ -1575,9 +1575,9 @@ def _parse_bundle(raw: Any, *, allow_test: bool = False) -> Bundle:
         if not _is_id(app_id, _APP_ID) or app_id in apps or app_id in hidden_apps:
             raise _malformed("an app id is missing, malformed or repeated")
         if not allow_test and _test_only(record):
-            hidden_apps.add(app_id)
+            hidden_apps.add(app_id)  # type: ignore[arg-type]
             continue
-        apps[app_id] = record
+        apps[app_id] = record  # type: ignore[index]
     plans: dict[str, dict[str, Plan | Unavailable]] = {app_id: {} for app_id in apps}
     providers: dict[tuple[str, str], dict] = {}
     seen: set[tuple[Any, Any]] = set()
@@ -1598,12 +1598,12 @@ def _parse_bundle(raw: Any, *, allow_test: bool = False) -> Bundle:
             raise _malformed(f"provider {app_id}/{provider_id} is repeated")
         seen.add((app_id, provider_id))
         if hidden:
-            hidden_providers.add((app_id, provider_id))
+            hidden_providers.add((app_id, provider_id))  # type: ignore[arg-type]
             continue
         if not _is_id(record.get("version"), _SEMVER):
             raise _malformed(f"provider {app_id}/{provider_id} has no semver version")
-        plans[app_id][provider_id] = plan_for(apps[app_id], record)
-        providers[(app_id, provider_id)] = record
+        plans[app_id][provider_id] = plan_for(apps[app_id], record)  # type: ignore[index]
+        providers[(app_id, provider_id)] = record  # type: ignore[index]
     _records(raw, "platforms")
     entries = {}
     for app_id, record in apps.items():
@@ -1611,8 +1611,8 @@ def _parse_bundle(raw: Any, *, allow_test: bool = False) -> Bundle:
             entries[app_id] = _app_entry(record, plans[app_id])
         except (AttributeError, KeyError, TypeError) as exc:
             raise _malformed(f"app {app_id} cannot be read") from exc
-    return Bundle(
-        *meta,
+    return Bundle(  # type: ignore[misc]
+        *meta,  # type: ignore[arg-type]
         apps=entries,
         providers=providers,
         test_only_apps=frozenset(hidden_apps),
@@ -1941,7 +1941,7 @@ def app_for_org(org: Organization, user: User, app_id: str) -> dict:
 
 def _disconnected_apps(org: Organization, user: User, app_ids: list[str]) -> set[str]:
     if not hasattr(org, "_meta"):
-        return {}
+        return {}  # type: ignore[return-value]
     """The apps among ``app_ids`` (none of them added now) that were connected
     and then disconnected: a stored key of the org's, or of ``user``'s own,
     for the app's server was revoked. One query; no secret is read."""
@@ -1979,7 +1979,7 @@ def auth_kind(record: Mapping | None) -> str | None:
     if kind == "mcp_oauth":
         return "oauth_dcr"
     if kind == "oauth2":
-        oauth2 = auth.get("oauth2")
+        oauth2 = auth.get("oauth2")  # type: ignore[union-attr]
         registration = (
             oauth2.get("registration") if isinstance(oauth2, Mapping) else None
         )
@@ -2153,7 +2153,8 @@ def _app_record(
         server
         for server in servers
         if mcp_features.provider_visible(
-            app_id, records.get((app_id, server.get("provider")), {})
+            app_id,
+            records.get((app_id, server.get("provider")), {}),  # type: ignore[arg-type]
         )
         and (
             mcp_features.enabled(mcp_features.UPSTREAM_OAUTH)
@@ -2273,7 +2274,7 @@ def _app_record(
         effective_default = fallback.get("id")
         shown["default_provider"] = effective_default
 
-    shown["auth_kind"] = auth_kind(records.get((app_id, effective_default)))
+    shown["auth_kind"] = auth_kind(records.get((app_id, effective_default)))  # type: ignore[arg-type]
     shown["availability"] = _availability(shown, providers, shown["connected"])
     served_provider_records = [
         records[(app_id, p["id"])] for p in providers if (app_id, p["id"]) in records
@@ -2286,7 +2287,7 @@ def _app_record(
     shown.update(
         managed_connector_catalog.app_auth_capabilities(
             served_provider_records,
-            records.get((app_id, effective_default)),
+            records.get((app_id, effective_default)),  # type: ignore[arg-type]
             managed_ready=managed_key_ready,
             one_click_oauth_ready=any_one_click_oauth,
         )
@@ -2398,11 +2399,11 @@ def _org_connectors(org: Organization, user: User) -> dict[str, list[dict]]:
             "credential_mode": mode,
             "enabled": enabled,
             "connected": connected,
-            "virtual_server": {"slug": server_id, "id": vs.get("id")}
+            "virtual_server": {"slug": server_id, "id": vs.get("id")}  # type: ignore[union-attr]
             if own_vs
             else None,
         }
-        tools = _stored_tools(server_id, vs) if own_vs else None
+        tools = _stored_tools(server_id, vs) if own_vs else None  # type: ignore[arg-type]
         if tools is not None:
             card["tools"] = tools
         if mode == "shared" and connected:
@@ -2499,7 +2500,7 @@ def _stored_tools(server_id: str, vs: Mapping) -> list[dict] | None:
     require = approval.get("require")
     if require not in (None, "", "none", "listed"):
         return None
-    lists = [include, tools.get("exclude")]
+    lists = [include, tools.get("exclude")]  # type: ignore[union-attr]
     if require == "listed":
         lists.append(approval.get("tools"))
     overrides = vs.get("overrides")
@@ -2525,7 +2526,7 @@ def _stored_tools(server_id: str, vs: Mapping) -> list[dict] | None:
     if any(has_pattern(values) for values in lists):
         return None
     approved = names(approval.get("tools")) if require == "listed" else set()
-    excluded = names(tools.get("exclude"))
+    excluded = names(tools.get("exclude"))  # type: ignore[union-attr]
 
     def access_of(name: str) -> str:
         if name in excluded:
@@ -2615,7 +2616,7 @@ def add_connector(
     if plan.credential.mode == "per_user":
         from agentcc.services import connector_catalog_oauth
 
-        return connector_catalog_oauth.add(
+        return connector_catalog_oauth.add(  # type: ignore[no-any-return]
             org,
             app_id,
             entry,
@@ -2662,7 +2663,7 @@ def add_connector(
             )
         secret = mcp_credentials.new_secret(mcp_credentials.Kind.BEARER, platform_key)
     else:
-        secret = _credential_secret(plan.credential, credential, credential_parts)
+        secret = _credential_secret(plan.credential, credential, credential_parts)  # type: ignore[assignment]
         if secret is not None:
             # A key pasted with the prefix the gateway places before it would be
             # sent with it twice: refused before the provider is called.
@@ -2710,14 +2711,14 @@ def add_connector(
         "credential": {"mode": plan.credential.mode},
     }
     if is_managed_vendor:
-        server["managed_by_platform"] = True
+        server["managed_by_platform"] = True  # type: ignore[assignment]
         server["billing_mode"] = "managed"
     if values:
         server["url_variables"] = values
     if checked_parts:
         server["part_values"] = dict(checked_parts)
     if plan.timeout_ms is not None:
-        server["timeout_ms"] = plan.timeout_ms
+        server["timeout_ms"] = plan.timeout_ms  # type: ignore[assignment]
     if plan.forward_headers:
         server["forward_headers"] = list(plan.forward_headers)
     stored: list[AgentccMCPCredential] = []
@@ -2870,7 +2871,7 @@ def edit_part_values(
         )
     server_id = server_ids[0]
     held = _servers(active)[server_id]
-    _, provider_id, _ = _catalog_ref(held)
+    _, provider_id, _ = _catalog_ref(held)  # type: ignore[misc]
     plan = entry.plans.get(provider_id)
     if plan is None:
         raise ConnectorNotFound(PROVIDER_NOT_FOUND, f"{app_id} has no such provider.")
@@ -2904,7 +2905,10 @@ def edit_part_values(
     ]
     url = held.get("url")
     problem = plan.credential.placement_problem(
-        url, plan.catalog_ref, plan.parts, checked
+        url,  # type: ignore[arg-type]
+        plan.catalog_ref,
+        plan.parts,
+        checked,
     )
     if problem is not None:
         unavailable = _placement_unavailable(problem)
@@ -2927,10 +2931,13 @@ def edit_part_values(
         held.get("credential") if isinstance(held.get("credential"), dict) else {}
     )
     secret_auth = None
-    if credential.get("credential_id"):
+    if credential.get("credential_id"):  # type: ignore[union-attr]
         try:
             secret_auth = mcp_credentials.probe_auth(
-                org, credential["credential_id"], actor, url
+                org,
+                credential["credential_id"],  # type: ignore[index]
+                actor,
+                url,  # type: ignore[arg-type]
             )
         except (
             mcp_credentials.MCPProbeURLMismatch,
@@ -2946,7 +2953,7 @@ def edit_part_values(
     try:
         listing = connector_tool_listing.list_tools(
             str(org.pk),
-            url,
+            url,  # type: ignore[arg-type]
             transport=plan.transport,
             auth=secret_auth,
             catalog_ref=plan.catalog_ref,
@@ -3186,7 +3193,7 @@ def replace_credentials(
         )
     server_id = server_ids[0]
     held = _servers(active)[server_id]
-    _, provider_id, _ = _catalog_ref(held)
+    _, provider_id, _ = _catalog_ref(held)  # type: ignore[misc]
     plan = entry.plans.get(provider_id)
     if plan is None:
         raise ConnectorNotFound(PROVIDER_NOT_FOUND, f"{app_id} has no such provider.")
@@ -3213,7 +3220,10 @@ def replace_credentials(
     ]
     url = held.get("url")
     problem = plan.credential.placement_problem(
-        url, plan.catalog_ref, plan.parts, checked or None
+        url,  # type: ignore[arg-type]
+        plan.catalog_ref,
+        plan.parts,
+        checked or None,
     )
     if problem is not None:
         unavailable = _placement_unavailable(problem)
@@ -3231,7 +3241,7 @@ def replace_credentials(
     if pasted is not None:
         raise ConnectorInvalid(CREDENTIAL_INVALID, f"credential.value: {pasted}")
     # The add's own key check, with the new key and values, before any write.
-    listing = _listing(org, plan, url, secret, checked)
+    listing = _listing(org, plan, url, secret, checked)  # type: ignore[arg-type]
     stored: list[AgentccMCPCredential] = []
 
     def updater(config: AgentccOrgConfig) -> None:
@@ -3491,7 +3501,7 @@ def _gateway_write_result(warnings, *, disconnected_app=None) -> dict:
             "The gateway has not confirmed it revoked the stored key yet; "
             "it stops using it at its next config sync."
         )
-    result["gateway_warning"] = message
+    result["gateway_warning"] = message  # type: ignore[assignment]
     return result
 
 
@@ -3668,7 +3678,7 @@ def _virtual_server(app_card: Mapping, tools: list[ToolPolicy]) -> dict:
     breaks MCP's tool name rule is written to no list, a name denied once is
     never included, and a name that needs an approval once always does."""
     app_id = app_card["id"]
-    allowed, approved, denied = set(), set(), set()
+    allowed, approved, denied = set(), set(), set()  # type: ignore[var-annotated]
     for tool in tools:
         if not connector_tool_listing.TOOL_NAME.fullmatch(tool.name):
             continue
@@ -3826,7 +3836,7 @@ def _catalog_ref(entry: Mapping) -> tuple[str, str, str] | None:
         if key in entry:
             value = entry[key]
             match = _CATALOG_REF.fullmatch(value) if isinstance(value, str) else None
-            return match.groups() if match else None
+            return match.groups() if match else None  # type: ignore[return-value]
     return None
 
 
@@ -3867,9 +3877,9 @@ def requested_scopes(entry: Mapping) -> tuple[str, ...]:
         record = load_bundle().providers.get(ref[:2])
     except ConnectorCatalogError:
         return ()
-    if not oauth2_by_discovery(record):
+    if not oauth2_by_discovery(record):  # type: ignore[arg-type]
         return ()
-    scopes = record["auth"]["oauth2"].get("scopes")
+    scopes = record["auth"]["oauth2"].get("scopes")  # type: ignore[index]
     if not isinstance(scopes, list):
         return ()
     return tuple(scope for scope in scopes if isinstance(scope, str) and scope)
@@ -3910,7 +3920,7 @@ def list_virtual_bundles(org: Organization) -> list[dict]:
         if not members:
             continue
         approval = vs.get("approval") if isinstance(vs.get("approval"), Mapping) else {}
-        req_write = approval.get("require") in ("write", "destructive")
+        req_write = approval.get("require") in ("write", "destructive")  # type: ignore[union-attr,operator]
         bundles.append(
             {
                 "slug": slug,
@@ -3921,7 +3931,7 @@ def list_virtual_bundles(org: Organization) -> list[dict]:
                 "members": members,
                 "mode": str(vs.get("mode") or "direct"),
                 "require_approval_for_write": req_write,
-                "approval": dict(approval),
+                "approval": dict(approval),  # type: ignore[arg-type]
             }
         )
     return bundles

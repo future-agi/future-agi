@@ -62,7 +62,7 @@ def from_row(row: AgentccMCPOAuthClient, **overrides) -> Client:
         "verified": row.kind == AgentccMCPOAuthClient.Kind.PREREGISTERED,
     }
     values.update(overrides)
-    return Client(**values)
+    return Client(**values)  # type: ignore[arg-type]
 
 
 def _first_party(client_id: str) -> Client | None:
@@ -122,7 +122,7 @@ def resolve(client_id) -> Client | None:
     for resolver in (_first_party, _stored, *RESOLVERS):
         client = resolver(client_id)
         if client is not None:
-            return client
+            return client  # type: ignore[no-any-return]
     return None
 
 

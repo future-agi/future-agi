@@ -39,9 +39,8 @@ const CLIENT_TABS = [
   { id: "sdk", label: "Python / TS SDK" },
 ];
 
-export function buildUniversalMcpUrl(
+export function buildMcpEndpointUrl(
   baseUrl,
-  _visibility,
   virtualServerSlug = "",
 ) {
   const raw =
@@ -66,11 +65,9 @@ export function buildUniversalClientSnippet({
   clientId,
   mcpUrl,
   authMode = "token",
-  visibility,
 }) {
   const isOAuth = authMode === "oauth";
-  const serverName =
-    visibility === "workspace" ? "future-agi-workspace" : "future-agi-mcp";
+  const serverName = "future-agi-mcp";
 
   if (clientId === "claude-code") {
     if (isOAuth) {
@@ -205,7 +202,6 @@ export default function UniversalMcpModal({
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const [authMode, setAuthMode] = useState("token");
-  const [visibility, setVisibility] = useState("all");
   const [clientTab, setClientTab] = useState("claude-code");
   const [selectedKeyId, setSelectedKeyId] = useState("");
   const [selectedVirtualSlug, setSelectedVirtualSlug] = useState("");
@@ -235,22 +231,16 @@ export default function UniversalMcpModal({
       : "";
 
   const mcpUrl = useMemo(
-    () => buildUniversalMcpUrl(baseUrl, visibility, activeVirtualSlug),
-    [baseUrl, visibility, activeVirtualSlug],
+    () => buildMcpEndpointUrl(baseUrl, activeVirtualSlug),
+    [baseUrl, activeVirtualSlug],
   );
 
-  const inventoryTools =
-    visibility === "workspace"
-      ? workspaceTools
-      : personalTools + workspaceTools;
+  const inventoryTools = personalTools + workspaceTools;
 
   const inventorySummary = useMemo(() => {
     const toolsText = `${inventoryTools.toLocaleString()} ${inventoryTools === 1 ? "tool" : "tools"}`;
-    if (visibility === "workspace") {
-      return `Connected inventory: ${workspaceCount} Workspace ${workspaceCount === 1 ? "app" : "apps"} · ${toolsText}`;
-    }
     return `Connected inventory: ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
-  }, [visibility, personalCount, workspaceCount, inventoryTools]);
+  }, [personalCount, workspaceCount, inventoryTools]);
 
   const exposedTools = hasGatewayConfig
     ? resolvedEndpoint?.effectiveTools ?? 0
@@ -259,9 +249,6 @@ export default function UniversalMcpModal({
   const exposureSummary = useMemo(() => {
     const toolsText = `${exposedTools.toLocaleString()} ${exposedTools === 1 ? "tool" : "tools"}`;
     if (!hasGatewayConfig) {
-      if (visibility === "workspace") {
-        return `Exposes ${workspaceCount} Workspace ${workspaceCount === 1 ? "app" : "apps"} · ${toolsText}`;
-      }
       return `Exposes ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
     }
     const mode = resolvedEndpoint?.mode;
@@ -282,7 +269,6 @@ export default function UniversalMcpModal({
   }, [
     hasGatewayConfig,
     resolvedEndpoint,
-    visibility,
     personalCount,
     workspaceCount,
     exposedTools,
@@ -294,9 +280,8 @@ export default function UniversalMcpModal({
         clientId: clientTab,
         mcpUrl,
         authMode,
-        visibility,
       }),
-    [clientTab, mcpUrl, authMode, visibility],
+    [clientTab, mcpUrl, authMode],
   );
 
   const copyText = async (key, text) => {
@@ -466,7 +451,6 @@ export default function UniversalMcpModal({
                   variant="text"
                   data-testid="universal-mcp-reset-endpoint-btn"
                   onClick={() => setSelectedVirtualSlug("")}
-                  sx={{ py: 0, minHeight: 24 }}
                 >
                   Use unified /mcp instead
                 </Button>
@@ -773,71 +757,6 @@ export default function UniversalMcpModal({
                   >
                     {item.description}
                   </Typography>
-                </ButtonBase>
-              );
-            })}
-          </Box>
-        </Box>
-
-        {/* 3. Connection Visibility Scope Toggle */}
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-          <Typography typography="s2" fontWeight={600} color="text.primary">
-            Connection visibility scope
-          </Typography>
-          <Box
-            role="radiogroup"
-            aria-label="Universal MCP connection visibility"
-            sx={{
-              display: "inline-flex",
-              flexWrap: "wrap",
-              gap: 0.75,
-              p: 0.5,
-              borderRadius: 1.25,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: isDark
-                ? alpha(theme.palette.common.white, 0.025)
-                : alpha(theme.palette.grey[500], 0.055),
-              alignSelf: "flex-start",
-              maxWidth: "100%",
-            }}
-          >
-            {[
-              {
-                id: "all",
-                label: `My Personal + Workspace apps (${personalCount + workspaceCount})`,
-              },
-              {
-                id: "workspace",
-                label: `Workspace apps only (${workspaceCount})`,
-              },
-            ].map((opt) => {
-              const active = visibility === opt.id;
-              return (
-                <ButtonBase
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  data-testid={`universal-mcp-scope-${opt.id}`}
-                  onClick={() => setVisibility(opt.id)}
-                  sx={{
-                    px: 1.4,
-                    py: 0.65,
-                    borderRadius: 1,
-                    fontSize: 12.5,
-                    fontWeight: active ? 600 : 500,
-                    fontVariantNumeric: "tabular-nums",
-                    color: active ? "text.primary" : "text.secondary",
-                    bgcolor: active ? "background.paper" : "transparent",
-                    boxShadow: active
-                      ? isDark
-                        ? "0 1px 3px rgba(0,0,0,0.45)"
-                        : "0 1px 3px rgba(15,23,42,0.08)"
-                      : "none",
-                  }}
-                >
-                  {opt.label}
                 </ButtonBase>
               );
             })}

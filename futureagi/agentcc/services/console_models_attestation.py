@@ -61,7 +61,7 @@ def _es_number(number):
     sign = "-" if number < 0 else ""
     _, digits, exponent = Decimal(repr(abs(number))).as_tuple()
     significant = "".join(map(str, digits)).rstrip("0")
-    exponent += len(digits) - len(significant)
+    exponent += len(digits) - len(significant)  # type: ignore[operator]
     k = len(significant)
     n = k + exponent
     if k <= n <= 21:

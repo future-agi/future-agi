@@ -53,7 +53,7 @@ class TransitionRunner:
         return query.filter(pk__gt=after) if after is not None else query
 
     def _scan(self, stores, crypto):
-        counts = Counter()
+        counts = Counter()  # type: ignore[var-annotated]
         for store in stores:
             after = None
             while True:

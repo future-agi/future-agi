@@ -168,7 +168,7 @@ class PersonalConnectionAuthentication(APIKeyAuthentication):
             )
         return org
 
-    def _get_or_create_default_workspace(self, user, organization):
+    def _get_or_create_default_workspace(self, user, organization):  # type: ignore[override]
         # Keep existing preference and workspace-role checks, without onboarding.
         return self._get_scoped_default_workspace(user, organization)
 

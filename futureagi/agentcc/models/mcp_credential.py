@@ -66,7 +66,7 @@ class EncryptedAtRestModel(models.Model):
         errors = {}
         for name in names:
             value = getattr(self, name)
-            if value is None and self._meta.get_field(name).null:
+            if value is None and self._meta.get_field(name).null:  # type: ignore[union-attr]
                 continue
             if (
                 not isinstance(value, str)

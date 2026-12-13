@@ -48,7 +48,7 @@ class Store:
             counts = Counter()
             converted = {}
             for name, value in values.items():
-                field = self.model._meta.get_field(name)
+                field = self.model._meta.get_field(name)  # type: ignore[attr-defined]
                 converted[name], kind = crypto.convert(
                     value,
                     wrapped=self.wrapped,
@@ -114,7 +114,7 @@ def transform_config(values, crypto):
             refuse_unknown(value)
 
     refuse_unknown(converted)
-    counts = Counter()
+    counts = Counter()  # type: ignore[var-annotated]
     for slot in slots:
         value, kind = crypto.convert(
             slot.value, wrapped=True, nullable=True, blank=True

@@ -40,7 +40,7 @@ def purge(
         # An app's own end user (hosted connect): its slot, never a person's.
         body["end_user_id"] = end_user_id
     if revision:
-        body["revision"] = revision
+        body["revision"] = revision  # type: ignore[assignment]
     try:
         GatewayAdminClient().request("POST", PURGE_PATH, json=body)
     except (GatewayClientError, httpx.HTTPError, ValueError) as error:

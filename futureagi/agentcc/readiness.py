@@ -102,7 +102,7 @@ def _check_dependencies():
             reason = "shared_state"
             if not shared_state_ready():
                 return reason
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         # Dependency exceptions frequently contain addresses/passwords/SQL.
         # Neither log nor return them from this unauthenticated probe.
         return reason
@@ -110,12 +110,12 @@ def _check_dependencies():
 
 
 def readiness(request):
-    global _pending
+    global _pending  # noqa: PLW0603 - module-level lazy cache
     if not _probe_lock.acquire(blocking=False):
         return _not_ready("probe_busy")
     try:
-        if _pending is not None and not _pending.done():
-            return _not_ready("dependency_timeout")
+        if _pending is not None and not _pending.done():  # type: ignore[unreachable]
+            return _not_ready("dependency_timeout")  # type: ignore[unreachable]
         # Discard any late result: never reuse a prior probe's cached success.
         _pending = _probe_pool.submit(_check_dependencies)
         try:

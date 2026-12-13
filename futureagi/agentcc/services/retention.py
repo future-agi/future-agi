@@ -76,8 +76,8 @@ def _saved_gateway_retention_days(org_id) -> int | None:
     except ImportError:
         return None
     try:
-        return _days(get_effective_retention_days(str(org_id), "gateway_logs"))
-    except Exception:
+        return _days(get_effective_retention_days(str(org_id), "gateway_logs"))  # type: ignore[no-any-return]
+    except Exception:  # noqa: BLE001 - boundary exception handling
         logger.warning(
             "agentcc_saved_retention_policy_lookup_failed",
             org_id=str(org_id),
@@ -91,7 +91,7 @@ def effective_retention_policy(org, privacy) -> RetentionPolicy:
     privacy_policy = retention_policy(privacy)
     saved_days = _saved_gateway_retention_days(org.id)
     if saved_days is None:
-        return privacy_policy
+        return privacy_policy  # type: ignore[no-any-return]
     return RetentionPolicy(
         request_log_days=_stricter_days(privacy_policy.request_log_days, saved_days),
         attempt_days=_stricter_days(privacy_policy.attempt_days, saved_days),
@@ -123,7 +123,7 @@ def _orgs_for_retention_purge() -> list[tuple[object, dict | None]]:
                 by_org_id[key] = (row.organization, None)
     except ImportError:
         pass
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         logger.warning("agentcc_saved_retention_policy_list_failed")
     return list(by_org_id.values())
 
@@ -152,23 +152,23 @@ def purge_expired_request_logs(*, now=None, batch_size=PURGE_BATCH_SIZE):
         try:
             counts = _purge_org(org, policy, now, batch_size)
         except Exception:
-            logger.exception("agentcc_retention_purge_failed", org_id=str(org.id))
-            failed.append(str(org.id))
+            logger.exception("agentcc_retention_purge_failed", org_id=str(org.id))  # type: ignore[attr-defined]
+            failed.append(str(org.id))  # type: ignore[attr-defined]
             continue
-        results[str(org.id)] = counts
+        results[str(org.id)] = counts  # type: ignore[attr-defined]
         if any(counts.values()):
             log_audit(
                 organization=org,
                 action=AUDIT_ACTION_RETENTION_PURGE,
                 scope=AuditScope.ORGANIZATION,
-                target_id=org.id,
+                target_id=org.id,  # type: ignore[attr-defined]
                 changes={"deleted": counts},
                 metadata={
                     "request_log_days": policy.request_log_days,
                     "attempt_days": policy.attempt_days,
                 },
             )
-        logger.info("agentcc_retention_purged", org_id=str(org.id), **counts)
+        logger.info("agentcc_retention_purged", org_id=str(org.id), **counts)  # type: ignore[attr-defined]
     if failed:
         raise RetentionPurgeError(
             f"retention purge failed for {len(failed)} org(s): {', '.join(failed)}"

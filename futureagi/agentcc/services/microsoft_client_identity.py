@@ -49,25 +49,25 @@ class _IDsReader:
             if not self.char or ord(self.char) < 32:
                 raise ValueError
             if keep:
-                text.append(self.char)
+                text.append(self.char)  # type: ignore[union-attr]
             if self.char == "\\":
                 self.advance()
                 if not self.char or self.char not in '"\\/bfnrtu':
                     raise ValueError
                 if keep:
-                    text.append(self.char)
+                    text.append(self.char)  # type: ignore[union-attr]
                 if self.char == "u":
                     for _ in range(4):
                         self.advance()
                         if not self.char or self.char not in "0123456789abcdefABCDEF":
                             raise ValueError
                         if keep:
-                            text.append(self.char)
+                            text.append(self.char)  # type: ignore[union-attr]
             self.advance()
         self.advance()
         if keep:
-            text.append('"')
-            return json.loads("".join(text))
+            text.append('"')  # type: ignore[union-attr]
+            return json.loads("".join(text))  # type: ignore[arg-type]
         return None
 
     def shape_error(self, reason):
@@ -348,5 +348,5 @@ def platform_file(path, seal):
         return None, str(error)
     except (ValueError, UnicodeError):
         return None, "is not UTF-8 JSON"
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - boundary exception handling
         return None, f"cannot be read ({type(error).__name__})"

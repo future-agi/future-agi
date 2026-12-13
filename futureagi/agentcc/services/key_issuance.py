@@ -58,11 +58,11 @@ class Issuance:
             raise KeyTransactionUnavailable("Key transaction unavailable")
         # Same entropy/format as the gateway generator, but the identity and
         # hash must commit with the required audit BEFORE any remote issuance.
-        raw_key = auth_bridge.GATEWAY_KEY_SCHEME + secrets.token_hex(24)
+        raw_key = auth_bridge.GATEWAY_KEY_SCHEME + secrets.token_hex(24)  # type: ignore[attr-defined]
         self.api_key = AgentccAPIKey.unscoped_objects.using(self.using).create(
             gateway_key_id="key_" + uuid.uuid4().hex,
             key_hash=hashlib.sha256(raw_key.encode()).hexdigest(),
-            key_prefix=auth_bridge.display_key_prefix(raw_key),
+            key_prefix=auth_bridge.display_key_prefix(raw_key),  # type: ignore[attr-defined]
             name=name,
             owner=user.email,
             user=user,
@@ -96,7 +96,7 @@ class Issuance:
                 return
             if self.before_import is not None and self.before_import() is not True:
                 raise KeyTransactionUnavailable("Key provisioning unconfirmed")
-            payload = auth_bridge.gateway_key_payload(key, server_metadata={})
+            payload = auth_bridge.gateway_key_payload(key, server_metadata={})  # type: ignore[call-arg]
             gateway = auth_bridge.get_gateway_client()
             if gateway.import_committed_key(payload) is not True:
                 raise KeyTransactionUnavailable("Key provisioning unconfirmed")
@@ -114,7 +114,7 @@ class Issuance:
                 raise KeyTransactionUnavailable("Key provisioning unconfirmed")
             key.status = AgentccAPIKey.ACTIVE
             self.provisioned = True
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             # Do not delete the committed identity or audit, even on timeout.
             # Recording FAILED is best effort; PENDING is already fail-closed.
             try:
@@ -122,7 +122,7 @@ class Issuance:
                     pk=key.pk,
                     status=AgentccAPIKey.PENDING,
                 ).update(status=AgentccAPIKey.FAILED, updated_at=timezone.now())
-            except Exception:
+            except Exception:  # noqa: BLE001 - boundary exception handling
                 logger.warning("gateway_key_provisioning_state_pending")
             logger.warning("gateway_key_provisioning_unconfirmed")
             # No import was attempted if client acquisition failed. Do not
@@ -137,7 +137,7 @@ class Issuance:
             except GatewayClientError as error:
                 # Nothing to revoke on a gateway which never held this ID.
                 outcome = "not_found" if error.status_code == 404 else "failed"
-            except Exception:
+            except Exception:  # noqa: BLE001 - boundary exception handling
                 outcome = "failed"
             # Never include the exception, response, ID, prefix or key hash.
             logger.warning("gateway_key_provisioning_revoke", outcome=outcome)

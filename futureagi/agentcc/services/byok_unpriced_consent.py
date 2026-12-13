@@ -18,7 +18,7 @@ def _value(routing):
         return None  # The whole-config contract rejects malformed containers.
     # Match the value the gateway receives, including canonical-name precedence
     # when a legacy row supplies both spellings. Never audit a shadowed alias.
-    agents = AgentsConfig._normalize_input_aliases(agents)
+    agents = AgentsConfig._normalize_input_aliases(agents)  # type: ignore[operator]
     value = agents.get(FIELD)
     if value is not None and (
         not isinstance(value, str) or value not in ("reject", "allow")

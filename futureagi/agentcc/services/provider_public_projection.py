@@ -19,7 +19,7 @@ def public_provider_models(instance, *, credentials=_UNSET, prior_credentials=()
             credentials = CredentialManager.decrypt(
                 bytes(instance.encrypted_credentials)
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             credentials = None
     try:
         if not isinstance(credentials, dict):

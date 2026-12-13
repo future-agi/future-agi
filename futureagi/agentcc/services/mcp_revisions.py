@@ -350,7 +350,7 @@ def _baseline(
             and REVISION.fullmatch(revision)
             and tool.get("quarantined") is not True
         ):
-            found.setdefault(server_id, {})[f"{server_id}/{name}"] = revision
+            found.setdefault(server_id, {})[f"{server_id}/{name}"] = revision  # type: ignore[arg-type]
     if not found:
         return [], []
     pinned: list[str] = []

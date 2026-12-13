@@ -125,7 +125,7 @@ def revoke(
         return Revocation(
             "unconfirmed" if terminal else "pending", f"http_{response.status}"
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         # No exception text: it may contain an upstream response or credential.
         return Revocation("pending", "revocation_failed")
 

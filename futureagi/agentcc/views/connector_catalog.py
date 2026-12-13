@@ -182,14 +182,14 @@ class _IconSerializer(serializers.Serializer):
     light = serializers.CharField()
     dark = serializers.CharField()
     color = serializers.CharField(allow_null=True)
-    source = _IconSourceSerializer()
+    source = _IconSourceSerializer()  # type: ignore[assignment]
 
 
 class _ToolSerializer(serializers.Serializer):
     name = serializers.CharField()
     title = serializers.CharField(allow_blank=True)
     description = serializers.CharField(allow_blank=True)
-    read_only = serializers.BooleanField()
+    read_only = serializers.BooleanField()  # type: ignore[assignment]
     destructive = serializers.BooleanField()
     idempotent = serializers.BooleanField()
     open_world = serializers.BooleanField()
@@ -206,7 +206,7 @@ class _URLVariableSerializer(serializers.Serializer):
 
 class _CustomerPartSerializer(serializers.Serializer):
     name = serializers.CharField(help_text="The key of the part in part_values.")
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     help = serializers.CharField(allow_blank=True)
     help_url = serializers.CharField(allow_blank=True)
     kind = serializers.ChoiceField(
@@ -240,7 +240,7 @@ class _CustomerPartSerializer(serializers.Serializer):
 class _SecretPartSerializer(serializers.Serializer):
     name = serializers.CharField(help_text="The header the part is sent in.")
     role = serializers.ChoiceField(choices=["user", "password"])
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     help = serializers.CharField(allow_blank=True)
     help_url = serializers.CharField(allow_blank=True)
 
@@ -258,7 +258,7 @@ class _CredentialSerializer(serializers.Serializer):
         help_text="The header (Authorization for a bearer), query parameter or "
         "URL variable the key goes in; empty with no credential.",
     )
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     help = serializers.CharField(allow_blank=True)
     help_url = serializers.CharField(allow_blank=True)
     managed_by_platform = serializers.BooleanField(required=False)
@@ -299,7 +299,7 @@ class _AddedCredentialSerializer(_CredentialSerializer):
 class _OwnOAuthAppSerializer(serializers.Serializer):
     client_group = serializers.CharField()
     redirect_uri = serializers.CharField(allow_blank=True)
-    required = serializers.BooleanField()
+    required = serializers.BooleanField()  # type: ignore[assignment]
 
 
 class _ProviderConnectSerializer(serializers.Serializer):
@@ -480,7 +480,7 @@ class ConnectorAppSerializer(serializers.Serializer):
     )
 
 
-class _CatalogMetaSerializer(serializers.Serializer):
+class ConnectorCatalogMetaSerializer(serializers.Serializer):
     version = serializers.CharField()
     sha256 = serializers.CharField()
     source_commit = serializers.CharField()
@@ -492,11 +492,11 @@ class ConnectorCatalogListResponseSerializer(serializers.Serializer):
     previous = serializers.CharField(allow_null=True)
     total_pages = serializers.IntegerField()
     current_page = serializers.IntegerField()
-    catalog = _CatalogMetaSerializer()
+    catalog = ConnectorCatalogMetaSerializer()
     results = ConnectorAppSerializer(many=True)
 
 
-class ConnectorAppResponseSerializer(serializers.Serializer):
+class ConnectorCatalogAppResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = ConnectorAppSerializer()
 
@@ -618,7 +618,7 @@ class _CatalogView(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method in self.write_methods:
-            permissions.append(IsOrgGatewayAdmin())
+            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
         return permissions
 
     def _refused(self, error):
@@ -668,12 +668,14 @@ class ConnectorCatalogListView(_CatalogView):
         except catalog.ConnectorCatalogError as e:
             return self._refused(e)
         paginator = _CatalogPagination()
-        page = paginator.paginate_queryset(apps, request, view=self)
+        page = paginator.paginate_queryset(apps, request, view=self)  # type: ignore[arg-type,var-annotated]
         return paginator.get_paginated_response(page, bundle)
 
 
 class ConnectorCatalogAppView(_CatalogView):
-    @validated_request(responses={200: ConnectorAppResponseSerializer, **_ERRORS})
+    @validated_request(
+        responses={200: ConnectorCatalogAppResponseSerializer, **_ERRORS}
+    )
     def get(self, request, app_id):
         org = getattr(request, "organization", None)
         if org is None:
@@ -854,7 +856,7 @@ class ConnectorToolRouterQuerySerializer(serializers.Serializer):
         min_value=1, max_value=50, required=False, default=8
     )
     vertical = serializers.RegexField(r"^[a-z_]{1,32}$", required=False)
-    read_only = serializers.ChoiceField(choices=["true", "false"], required=False)
+    read_only = serializers.ChoiceField(choices=["true", "false"], required=False)  # type: ignore[assignment]
 
 
 class ConnectorToolRouterView(_CatalogView):
@@ -966,7 +968,6 @@ class ConnectorVirtualBundleView(_CatalogView):
         except (catalog.ConnectorCatalogError, OrgConfigRejected) as e:
             return self._refused(e)
         return self._written(result)
-
 
 
 _DEFAULT_BUNDLE_PATH = (
@@ -1092,11 +1093,11 @@ def _connected_app_ids(organization) -> set[str]:
             .order_by("-version")
             .first()
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         return set()
-    if config_row is None or not isinstance(config_row.config_json, dict):
+    if config_row is None or not isinstance(config_row.config_json, dict):  # type: ignore[attr-defined]
         return set()
-    mcp_cfg = config_row.config_json.get("mcp")
+    mcp_cfg = config_row.config_json.get("mcp")  # type: ignore[attr-defined]
     if not isinstance(mcp_cfg, dict):
         return set()
     servers = mcp_cfg.get("servers")

@@ -94,14 +94,14 @@ def redact_session_ids(text):
     spans += _encoded_spans(text)
     if not spans:
         return text
-    pieces, cursor, start, end = [], 0, None, None
+    pieces, cursor, start, end = [], 0, None, None  # type: ignore[var-annotated]
     for span_start, span_end in sorted(_widened(spans, text)):
         if start is not None and span_start <= end:
             end = max(end, span_end)
             continue
         if start is not None:
             pieces.extend((text[cursor:start], _MARKER))
-            cursor = end
+            cursor = end  # type: ignore[assignment]
         start, end = span_start, span_end
     pieces.extend((text[cursor:start], _MARKER, text[end:]))
     return "".join(pieces)

@@ -287,7 +287,7 @@ def disconnect(connection_id, *, offboard=False):
     if row.gateway_purge_pending:
         try:
             purged = bool(purge_gateway(row))
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             purged = False
     if row.vendor_revoke_pending and not row.connect_pending:
         try:
@@ -296,7 +296,7 @@ def disconnect(connection_id, *, offboard=False):
                 if row.offboard_requested
                 else revoke_vendor(row)
             )
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             result = Revocation("pending", "vendor_unavailable")
     with transaction.atomic():
         locked_bindings().get(pk=binding_id)

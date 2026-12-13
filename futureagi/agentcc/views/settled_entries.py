@@ -165,7 +165,7 @@ class _SettledEntriesView(APIView):
         # Each publication batch must be a real transaction, never a savepoint
         # of a request-wide one: opt out of ATOMIC_REQUESTS on every database.
         view = super().as_view(**initkwargs)
-        view._non_atomic_requests = set(connections)
+        view._non_atomic_requests = set(connections)  # type: ignore[attr-defined]
         return view
 
     def initial(self, request, *args, **kwargs):

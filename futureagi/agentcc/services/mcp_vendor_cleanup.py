@@ -55,7 +55,7 @@ def run(row, revoke_one, *, offboard=False):
         snapshot.encrypted_session = obligation.encrypted_session
         try:
             result = revoke_one(snapshot, offboard=offboard)
-        except Exception:
+        except Exception:  # noqa: BLE001 - boundary exception handling
             result = Revocation("pending", "vendor_unavailable")
         if obligation.in_flight:
             result = Revocation("pending", "lease_incomplete")

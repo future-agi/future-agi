@@ -148,7 +148,7 @@ class _SIEMView(APIView):
 
 
 def _counts(organization):
-    counts = {}
+    counts = {}  # type: ignore[var-annotated]
     rows = (
         AgentccSIEMDelivery.objects.filter(
             organization=organization, status__in=[Status.PENDING, Status.DEAD_LETTER]
@@ -302,14 +302,14 @@ class _SIEMDeliveryActionView(_SIEMView):
         if delivery is None:
             return self._gm.not_found("SIEM delivery not found")
         try:
-            getattr(service, self.operation)(delivery, request.user)
+            getattr(service, self.operation)(delivery, request.user)  # type: ignore[call-overload]
         except (service.DestinationError, service.AuditUnavailable) as exc:
             return self._refused(exc)
         return self._gm.success_response(delivery_json(delivery))
 
 
 class SIEMDeliveryRetryView(_SIEMDeliveryActionView):
-    operation = "retry"
+    operation = "retry"  # type: ignore[assignment]
 
     @validated_request(
         request_serializer=AgentccEmptyRequestSerializer,
@@ -322,7 +322,7 @@ class SIEMDeliveryRetryView(_SIEMDeliveryActionView):
 
 
 class SIEMDeliveryDiscardView(_SIEMDeliveryActionView):
-    operation = "discard"
+    operation = "discard"  # type: ignore[assignment]
 
     @validated_request(
         request_serializer=AgentccEmptyRequestSerializer,

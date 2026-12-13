@@ -288,11 +288,11 @@ def update(destination, actor, data):
     }
     changes = {k: {"old": old[k], "new": new[k]} for k in old if old[k] != new[k]}
     if value_changed:
-        changes["auth_value"] = "changed"
+        changes["auth_value"] = "changed"  # type: ignore[assignment]
     elif had_secret and not destination.encrypted_secret:
-        changes["auth_value"] = "cleared"
+        changes["auth_value"] = "cleared"  # type: ignore[assignment]
     if "url" in data and "url_host" not in changes:
-        changes["url"] = "changed"
+        changes["url"] = "changed"  # type: ignore[assignment]
     with transaction.atomic():
         try:
             with transaction.atomic():

@@ -45,7 +45,7 @@ def presented_gateway_key(request) -> str:
     if auth.startswith("Bearer "):
         token = auth[7:].strip()
         if token.startswith(GATEWAY_KEY_PREFIX):
-            return token
+            return token  # type: ignore[no-any-return]
     api_key = request.headers.get("X-Api-Key", "").strip()
     return api_key if api_key.startswith(GATEWAY_KEY_PREFIX) else ""
 
@@ -111,7 +111,7 @@ class EEAgentKeyScopeMiddleware:
         window = f"cn22c:scope-refused:{binding.id}:{request.method}:{hashlib.sha256(path.encode()).hexdigest()[:16]}"
         try:
             first = cache.add(window, 1, AUDIT_WINDOW_SECONDS)
-        except Exception:  # an unreachable cache must not hide the refusal
+        except Exception:  # an unreachable cache must not hide the refusal  # noqa: BLE001 - boundary exception handling
             first = True
         if not first:
             return

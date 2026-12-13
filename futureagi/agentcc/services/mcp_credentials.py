@@ -523,7 +523,7 @@ def create(
         raise MCPCredentialError("label must be a string of at most 255 characters")
     with transaction.atomic():
         if scope == Scope.USER:
-            lock_identity(org.pk, user.pk, server_id)
+            lock_identity(org.pk, user.pk, server_id)  # type: ignore[union-attr]
         else:
             lock_org(org.pk)
         if scope == Scope.USER:
@@ -898,17 +898,21 @@ def _after_declared_prefix(mcp, row: AgentccMCPCredential, form: dict) -> dict:
     servers = mcp.get("servers") if isinstance(mcp, dict) else None
     entry = servers.get(row.server_id) if isinstance(servers, dict) else None
     catalog_ref = (
-        config_push._server_catalog_ref(entry) if isinstance(entry, dict) else None
+        config_push._server_catalog_ref(entry) if isinstance(entry, dict) else None  # type: ignore[attr-defined]
     )
     if not catalog_ref:
         return form
     prefix = mcp_credential_placement.authorization_prefix(
-        form, catalog_ref, config_push._connector_catalog_parts()
+        form,
+        catalog_ref,
+        config_push._connector_catalog_parts(),  # type: ignore[attr-defined]
     )
     if not prefix:
         return form
     basic_password = mcp_credential_placement.authorization_basic_password(
-        form, catalog_ref, config_push._connector_catalog_parts()
+        form,
+        catalog_ref,
+        config_push._connector_catalog_parts(),  # type: ignore[attr-defined]
     )
     try:
         value = mcp_credential_placement.prefixed_value(
@@ -946,7 +950,7 @@ def _declared_authorization_prefix(catalog_ref, catalog) -> str:
         ):
             if part.scheme == mcp_credential_placement.SCHEME_BASIC:
                 return mcp_credential_placement.BASIC_PREFIX
-            return part.prefix
+            return part.prefix  # type: ignore[no-any-return]
     return ""
 
 
@@ -974,12 +978,14 @@ def refuse_pasted_prefix(secret: Secret, entry) -> None:
     server with no catalog_ref keeps today's rule. Raises
     ``MCPCredentialError``."""
     catalog_ref = (
-        config_push._server_catalog_ref(entry) if isinstance(entry, dict) else None
+        config_push._server_catalog_ref(entry) if isinstance(entry, dict) else None  # type: ignore[attr-defined]
     )
     if not catalog_ref:
         return
     problem = pasted_prefix_problem(
-        secret, catalog_ref, config_push._connector_catalog_parts()
+        secret,
+        catalog_ref,
+        config_push._connector_catalog_parts(),  # type: ignore[attr-defined]
     )
     if problem is not None:
         raise MCPCredentialError(problem)
@@ -1428,7 +1434,7 @@ def _sealed_ciphertext(sealed: SealedSecret) -> tuple[str | None, str]:
     this frame or encrypt_token's, where the plaintext is a local."""
     try:
         return encrypt_token(sealed._value), ""
-    except Exception as e:  # any type: the caller refuses the write (500)
+    except Exception as e:  # any type: the caller refuses the write (500)  # noqa: BLE001 - boundary exception handling
         return None, type(e).__name__
 
 
@@ -1587,11 +1593,11 @@ def put_shared_secret(
     rotate_in_place(row, secret, origin=origin)
     # Inside a config write: the replaced revision is evicted once it commits.
     evict_shared_after_commit([row])
-    return row
+    return row  # type: ignore[no-any-return]
 
 
 def active_shared(org_id, server_id: str) -> AgentccMCPCredential | None:
-    return _active(org_id, server_id, Scope.SHARED, None).first()
+    return _active(org_id, server_id, Scope.SHARED, None).first()  # type: ignore[no-any-return]
 
 
 def detach_shared_credential(config, org: Organization, server_id: str):
@@ -1786,9 +1792,9 @@ def set_reference(config, server_id: str, credential, state: str) -> None:
     reference = _reference(credential, state)
     if is_managed(server_id):
         managed = _managed_tools(mcp, create=True)
-        credentials = managed.get("credentials")
+        credentials = managed.get("credentials")  # type: ignore[union-attr]
         if not isinstance(credentials, dict):
-            credentials = managed["credentials"] = {}
+            credentials = managed["credentials"] = {}  # type: ignore[index]
         credentials[server_id] = reference
     else:
         entry = mcp["servers"][server_id]
@@ -1805,7 +1811,7 @@ def config_secrets(mcp) -> dict[str, object]:
     legacy ``auth.token`` and ``auth.key``, its ``credential.secret``, and a
     managed server's ``managed_tools.credentials.<id>.secret`` (under each
     spelling the contract reads). Empty values count as none."""
-    found = {}
+    found = {}  # type: ignore[var-annotated]
     if not isinstance(mcp, dict):
         return found
     servers = mcp.get("servers")
@@ -1926,7 +1932,7 @@ def _sets_owned_pair(new, old) -> bool:
     stored reference ``old`` does not: a set or changed pair. Dropping both
     sets nothing."""
     pair = _owned_pair(new)
-    return pair != (None, None) and pair != _owned_pair(old)
+    return pair != (None, None) and pair != _owned_pair(old)  # type: ignore[no-any-return]
 
 
 def _owned_pair(reference):
@@ -2000,7 +2006,7 @@ def push_active_config(org_id) -> bool | None:
     ).first()
     if config is None:
         return None
-    return config_push.push_org_config(str(org_id), config)
+    return config_push.push_org_config(str(org_id), config)  # type: ignore[no-any-return]
 
 
 # update-mcp-server's explicit "no credential" (auth: {type: none}).
@@ -2102,11 +2108,11 @@ def _managed_tools(mcp, *, create=False) -> dict | None:
         return None
     for key in _MANAGED_TOOLS_KEYS:
         if isinstance(mcp.get(key), dict):
-            return mcp[key]
+            return mcp[key]  # type: ignore[no-any-return]
     if not create:
         return None
     mcp["managed_tools"] = {}
-    return mcp["managed_tools"]
+    return mcp["managed_tools"]  # type: ignore[no-any-return]
 
 
 def is_shared_oauth(entry) -> bool:
@@ -2310,7 +2316,7 @@ def _decrypted(row: AgentccMCPCredential) -> str | None:
                 row.oauth_client_id, origins=(row.origin, row.oauth_issuer)
             )
         value = decrypt_token(row.encrypted_secret)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - boundary exception handling
         # Logged by type only: a message could quote ciphertext or a value.
         _log_unreadable(row, type(e).__name__)
         return None

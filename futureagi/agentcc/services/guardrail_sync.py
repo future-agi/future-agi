@@ -245,5 +245,5 @@ def policy_guardrails(org):
     # refused (release round 6B, fix (a)).
     merged_guardrails = {"checks": list(merged_checks.values())}
     if merged_checks:
-        merged_guardrails = {"enabled": True, **merged_guardrails}
+        merged_guardrails = {"enabled": True, **merged_guardrails}  # type: ignore[dict-item]
     return merged_guardrails, len(policies)

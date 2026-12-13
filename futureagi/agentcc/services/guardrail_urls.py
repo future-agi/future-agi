@@ -122,7 +122,7 @@ def _held_by_name(items):
     holds every URL stored under it, not one: with one URL per name, the last
     same-named entry's URL hid the others' and an unchanged malformed one read
     as new."""
-    held = {}
+    held = {}  # type: ignore[var-annotated]
     for key, url in items:
         held.setdefault(key, []).append(url)
     return held

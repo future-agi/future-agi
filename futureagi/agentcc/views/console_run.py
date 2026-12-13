@@ -7,14 +7,14 @@
   session, no API key).
 """
 
-from drf_yasg import openapi
-from drf_yasg.utils import swagger_auto_schema
+from rest_framework import serializers
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.throttling import AnonRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
 from agentcc.services.console_run_auth import ConsoleRunRefused, authorize_console_run
 from agentcc.services.console_run_signer import SignRefused, sign_console_run
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 MAX_BODY_BYTES = 64 * 1024
@@ -41,27 +41,42 @@ class ConsoleRunSignThrottle(AnonRateThrottle):
     rate = "600/min"
 
 
+class ConsoleRunAuthorizationsRequestSerializer(serializers.Serializer):
+    models = serializers.ListField(
+        child=serializers.CharField(min_length=1),
+        min_length=1,
+        max_length=8,
+        help_text="Models from the person's own Console model list.",
+    )
+
+
+class ConsoleRunSignRequestSerializer(serializers.Serializer):
+    run_authorization = serializers.CharField(
+        help_text="Run authorization issued for this agent service deployment.",
+    )
+    route = serializers.ChoiceField(choices=["/-/delegated/v1/chat/completions"])
+    method = serializers.ChoiceField(choices=["POST"])
+    body_sha256 = serializers.RegexField(
+        regex=r"^[0-9a-f]{64}$",
+        min_length=64,
+        max_length=64,
+        help_text="Lowercase hexadecimal SHA-256 digest of the gateway request body.",
+    )
+    model = serializers.CharField(
+        min_length=1,
+        help_text="A model permitted by the run authorization.",
+    )
+
+
 class ConsoleRunAuthorizationsView(APIView):
     permission_classes = [IsAuthenticated]
     throttle_classes = [ConsoleRunAuthorizationsThrottle]
     _gm = GeneralMethods()
 
-    @swagger_auto_schema(
+    @validated_request(
+        ConsoleRunAuthorizationsRequestSerializer,
+        strict_request_validation=False,
         operation_description="A run authorization for one Console chat.",
-        request_body=openapi.Schema(
-            type=openapi.TYPE_OBJECT,
-            required=["models"],
-            properties={
-                "models": openapi.Schema(
-                    type=openapi.TYPE_ARRAY,
-                    description="Models from the person's own Console model list.",
-                    items=openapi.Items(type=openapi.TYPE_STRING, min_length=1),
-                    min_items=1,
-                    max_items=8,
-                    unique_items=True,
-                ),
-            },
-        ),
     )
     def post(self, request):
         if _body_exceeds_limit(request):
@@ -93,36 +108,10 @@ class ConsoleRunSignView(APIView):
     throttle_classes = [ConsoleRunSignThrottle]
     _gm = GeneralMethods()
 
-    @swagger_auto_schema(
+    @validated_request(
+        ConsoleRunSignRequestSerializer,
+        strict_request_validation=False,
         operation_description="The grant and envelope for one Console run call.",
-        request_body=openapi.Schema(
-            type=openapi.TYPE_OBJECT,
-            required=["run_authorization", "route", "method", "body_sha256", "model"],
-            additional_properties=False,
-            properties={
-                "run_authorization": openapi.Schema(
-                    type=openapi.TYPE_STRING,
-                    description="Run authorization issued for this agent service deployment.",
-                ),
-                "route": openapi.Schema(
-                    type=openapi.TYPE_STRING,
-                    enum=["/-/delegated/v1/chat/completions"],
-                ),
-                "method": openapi.Schema(type=openapi.TYPE_STRING, enum=["POST"]),
-                "body_sha256": openapi.Schema(
-                    type=openapi.TYPE_STRING,
-                    description="Lowercase hexadecimal SHA-256 digest of the gateway request body.",
-                    pattern="^[0-9a-f]{64}$",
-                    min_length=64,
-                    max_length=64,
-                ),
-                "model": openapi.Schema(
-                    type=openapi.TYPE_STRING,
-                    description="A model permitted by the run authorization.",
-                    min_length=1,
-                ),
-            },
-        ),
     )
     def post(self, request):
         try:

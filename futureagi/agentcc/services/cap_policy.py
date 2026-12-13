@@ -64,7 +64,7 @@ def validate_cap_input_numbers(budgets, routing):
 
     if not isinstance(budgets, dict):
         return  # The generated object validator supplies the structural error.
-    budgets = BudgetsConfig._normalize_input_aliases(budgets)
+    budgets = BudgetsConfig._normalize_input_aliases(budgets)  # type: ignore[operator]
     enabled = budgets.get("admission_caps_enabled", False)
     if enabled is False or enabled is None:
         return
@@ -81,10 +81,10 @@ def validate_cap_input_numbers(budgets, routing):
     def check_route(value, allow_rollout=True):
         if not isinstance(value, dict):
             return
-        value = RoutingConfig._normalize_input_aliases(value)
+        value = RoutingConfig._normalize_input_aliases(value)  # type: ignore[operator]
         agents = value.get("agents")
         if isinstance(agents, dict):
-            agents = AgentsConfig._normalize_input_aliases(agents)
+            agents = AgentsConfig._normalize_input_aliases(agents)  # type: ignore[operator]
             if agents.get("max_run_usd") is not None:
                 _limit(agents["max_run_usd"], "routing.agents.max_run_usd")
         rollout = value.get("rollout")

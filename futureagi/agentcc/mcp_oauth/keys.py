@@ -40,9 +40,9 @@ PRIVATE_MEMBERS = {"d", "p", "q", "dp", "dq", "qi", "k", "oth"}
 def _public_jwk(private_key, kid: str) -> dict:
     jwk = ECAlgorithm.to_jwk(private_key.public_key())
     jwk = json.loads(jwk) if isinstance(jwk, str) else dict(jwk)
-    jwk = {k: v for k, v in jwk.items() if k not in PRIVATE_MEMBERS}
+    jwk = {k: v for k, v in jwk.items() if k not in PRIVATE_MEMBERS}  # type: ignore[assignment]
     jwk.update({"kid": kid, "use": "sig", "alg": config.SIGNING_ALG})
-    return jwk
+    return jwk  # type: ignore[no-any-return]
 
 
 def create_key(status=Status.ACTIVE) -> AgentccMCPOAuthSigningKey:
@@ -118,7 +118,10 @@ def sign(claims: dict) -> str:
         decrypt_token(key.encrypted_private).encode(), password=None
     )
     return jwt.encode(
-        claims, private_key, algorithm=config.SIGNING_ALG, headers={"kid": key.kid}
+        claims,
+        private_key,  # type: ignore[arg-type]
+        algorithm=config.SIGNING_ALG,
+        headers={"kid": key.kid},
     )
 
 

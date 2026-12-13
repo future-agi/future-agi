@@ -29,7 +29,7 @@ class ManagedCatalogModelSerializer(serializers.Serializer):
 
 class ManagedCatalogProviderSerializer(serializers.Serializer):
     provider = serializers.CharField()
-    source = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]
     fetched_at = serializers.CharField()
     models = serializers.IntegerField()
 

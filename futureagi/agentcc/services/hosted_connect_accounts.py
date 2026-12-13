@@ -119,7 +119,7 @@ def _revoke(org, rows) -> Revoked:
     if not rows:
         return Revoked(0, True, False)
     synced, pending = True, False
-    groups = {}
+    groups = {}  # type: ignore[var-annotated]
     for row in rows:
         groups.setdefault((row.end_user.external_user_id, row.server_id), []).append(
             row

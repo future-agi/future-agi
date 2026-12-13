@@ -69,7 +69,7 @@ def contains_encoded_prefix(text):
 
 
 def _decode_with_offsets(text, offsets):
-    pieces, mapped, cursor = [], [], 0
+    pieces, mapped, cursor = [], [], 0  # type: ignore[var-annotated]
     for match in _ESCAPE.finditer(text):
         replacement = _character(match)
         if replacement == match[0]:
@@ -115,7 +115,7 @@ def scrub_encoded_paths(text):
         decoded, offsets = level
     # Union overlapping spans: a literal prefix can end early at an escaped
     # character that a later decoded level shows is part of the same segment.
-    pieces, cursor, start, end = [], 0, None, None
+    pieces, cursor, start, end = [], 0, None, None  # type: ignore[assignment,var-annotated]
     for span_start, span_end in sorted(spans):
         if start is not None and span_start <= end:
             end = max(end, span_end)

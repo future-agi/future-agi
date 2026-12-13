@@ -381,8 +381,8 @@ def _invalid_request(errors) -> Response:
     plain string."""
     flat = _flat_errors(errors)
     named = [entry for entry in flat if entry[0] not in GENERIC_DETAIL_KEYS]
-    field, (place, text), _ = (named or flat)[0]
-    message = f"{place or field}: {text}" if named else text
+    field, (place, text), _ = (named or flat)[0]  # type: ignore[misc]
+    message = f"{place or field}: {text}" if named else text  # type: ignore[has-type]
     details = {name: texts for name, _, texts in flat}
     body = build_error_envelope(message, code="invalid", details=details)
     return Response(body, status=status.HTTP_400_BAD_REQUEST)

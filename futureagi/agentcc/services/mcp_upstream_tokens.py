@@ -98,7 +98,7 @@ class TokenAnswer:
         return {
             "access_token": self.access.reveal(),
             "token_type": "Bearer",
-            "expires_at": self.expires_at.astimezone(UTC).strftime(
+            "expires_at": self.expires_at.astimezone(UTC).strftime(  # type: ignore[attr-defined]
                 "%Y-%m-%dT%H:%M:%SZ"
             ),
             "credential_version": self.version,
@@ -138,7 +138,7 @@ def valid_request(body) -> bool:
             return False
         keys = ("org_id", "server_id")
     elif fields == {"org_id", "user_id", "server_id"}:
-        keys = ("org_id", "user_id", "server_id")
+        keys = ("org_id", "user_id", "server_id")  # type: ignore[assignment]
     elif fields == {"org_id", "end_user", "server_id"}:
         # An end user of the organization, exclusive with user_id (a request
         # naming both has a field set no branch accepts, so it is refused).
@@ -177,7 +177,7 @@ def end_user_token(org_id: str, end_user: str, server_id: str) -> TokenAnswer:
     )
     if not policy_refused:
         _audit(org_id, label, server_id, answer, credential)
-    return answer
+    return answer  # type: ignore[no-any-return]
 
 
 def _end_user_answer(org_id, external_id, server_id):
@@ -301,7 +301,7 @@ def _policy_selected_answer(org, user, server_id, *, shared, refresh, end_user=N
         entry = connect.server_entry(org.pk, server_id)
         if not shared_account.names(entry, row):
             return refuse("no_credential"), row, False
-        url = entry.get("url")
+        url = entry.get("url")  # type: ignore[union-attr]
     else:
         if row.gateway_purge_pending:
             return refuse("needs_reauth"), row, False
@@ -322,7 +322,7 @@ def _policy_selected_answer(org, user, server_id, *, shared, refresh, end_user=N
         org, server_id, entry, row.oauth_client_id
     ):
         return refuse("needs_reauth"), row, False
-    answer, credential = _fresh(row, url, refresh=refresh)
+    answer, credential = _fresh(row, url, refresh=refresh)  # type: ignore[arg-type]
     if end_user is not None:
         answer = _end_user_refusal(answer)
     return answer, credential, False
@@ -354,7 +354,7 @@ def _policy_answer(org_id, server_id, user_id=None, *, refresh):
             # Shared writes already take this lock before the default row.
             lock_org(org.pk)
         else:
-            lock_identity(org.pk, user.pk, server_id)
+            lock_identity(org.pk, user.pk, server_id)  # type: ignore[union-attr]
         return _policy_selected_answer(
             org, user, server_id, shared=user_id is None, refresh=refresh
         )
@@ -367,7 +367,7 @@ def shared_token(org_id: str, server_id: str, *, refresh: bool = True) -> TokenA
     )
     if not policy_refused:
         _audit(org_id, "", server_id, answer, credential)
-    return answer
+    return answer  # type: ignore[no-any-return]
 
 
 def upstream_token(
@@ -379,7 +379,7 @@ def upstream_token(
     )
     if not policy_refused:
         _audit(org_id, user_id, server_id, answer, credential)
-    return answer
+    return answer  # type: ignore[no-any-return]
 
 
 def _audit(org_id, user_id, server_id, answer, credential) -> None:
@@ -456,10 +456,10 @@ def _shared_answer(org_id: str, server_id: str, *, refresh: bool = True):
     entry = connect.server_entry(org.pk, server_id)
     if not shared_account.names(entry, row):
         return refuse("no_credential"), row
-    url = entry.get("url")
+    url = entry.get("url")  # type: ignore[union-attr]
     if not row.origin or origin_of(url) != row.origin:
         return refuse("needs_reauth"), row
-    return _fresh(row, url, refresh=refresh)
+    return _fresh(row, url, refresh=refresh)  # type: ignore[arg-type]
 
 
 def _fresh(row: AgentccMCPCredential, url: str, *, refresh: bool = True):
@@ -511,7 +511,7 @@ def _refreshed(row: AgentccMCPCredential, url: str, now):
         row.encrypted_secret = encrypt_token(tokens.access.reveal())
         if tokens.refresh is not None:
             row.encrypted_refresh = encrypt_token(tokens.refresh.reveal())
-        row.token_expires_at = tokens.expires_at
+        row.token_expires_at = tokens.expires_at  # type: ignore[assignment]
         if tokens.scopes:
             row.scopes = list(tokens.scopes)
         row.version += 1
@@ -588,7 +588,7 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
             return None
         form = {
             "grant_type": "refresh_token",
-            "refresh_token": decrypt_token(row.encrypted_refresh),
+            "refresh_token": decrypt_token(row.encrypted_refresh),  # type: ignore[arg-type]
         }
         resource = row.oauth_resource
         if resource is None:
@@ -599,7 +599,7 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
             form["resource"] = resource
     except ConnectorOAuthClientError:
         return None
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - boundary exception handling
         logger.warning("mcp_upstream_refresh_failed", error_type=type(error).__name__)
         if isinstance(error, connect.ConnectRefused) and error.code == microsoft.CODE:
             return None
@@ -618,16 +618,16 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
     terminal = False
     if response.status in (400, 401):
         try:
-            error = response.json().get("error")
+            error = response.json().get("error")  # type: ignore[misc]
         except (ValueError, TypeError, AttributeError):
-            error = None
+            error = None  # type: ignore[misc]
         # invalid_client to a public client's refresh is definitive: the
         # client resolved cleanly to none of ours with this id (the org
         # replaced or removed it, or it is a CIMD or DCR client the server
         # no longer takes). An unresolved client (its secret cannot be read
         # for now) and a confidential one that sent its secret stay retryable.
-        terminal = error == "invalid_grant" or (
-            error == "invalid_client" and client.kind == connect_clients.PUBLIC
+        terminal = error == "invalid_grant" or (  # type: ignore[misc]
+            error == "invalid_client" and client.kind == connect_clients.PUBLIC  # type: ignore[misc]
         )
     return RefreshResult(terminal=terminal)
 

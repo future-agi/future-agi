@@ -228,9 +228,9 @@ def poll_open_batches(
     )
     for job in open_jobs:
         if clock() >= deadline:
-            counts["stopped"] = "time_budget"
+            counts["stopped"] = "time_budget"  # type: ignore[assignment]
             break
-        counts["checked"] += 1
+        counts["checked"] += 1  # type: ignore[operator]
         _touch(job)
         try:
             result = client.get_batch(
@@ -238,8 +238,8 @@ def poll_open_batches(
             )
         except GatewayClientError as exc:
             if exc.status_code is None:
-                counts["errors"] += 1
-                counts["stopped"] = "unreachable"
+                counts["errors"] += 1  # type: ignore[operator]
+                counts["stopped"] = "unreachable"  # type: ignore[assignment]
                 logger.warning(
                     "agentcc_batch_poll_gateway_unreachable",
                     batch_id=job.gateway_batch_id,
@@ -248,10 +248,10 @@ def poll_open_batches(
                 break
             if exc.status_code == 404:
                 if finish_lost(job, client):
-                    counts["notified"] += 1
-                    counts["lost"] += 1
+                    counts["notified"] += 1  # type: ignore[operator]
+                    counts["lost"] += 1  # type: ignore[operator]
                 continue
-            counts["errors"] += 1
+            counts["errors"] += 1  # type: ignore[operator]
             logger.warning(
                 "agentcc_batch_poll_failed",
                 batch_id=job.gateway_batch_id,
@@ -260,14 +260,14 @@ def poll_open_batches(
             )
             continue
         except Exception:
-            counts["errors"] += 1
+            counts["errors"] += 1  # type: ignore[operator]
             logger.exception("agentcc_batch_poll_failed", batch_id=job.gateway_batch_id)
             continue
         try:
             if record_status(job, result, client):
-                counts["notified"] += 1
+                counts["notified"] += 1  # type: ignore[operator]
         except Exception:
-            counts["errors"] += 1
+            counts["errors"] += 1  # type: ignore[operator]
             logger.exception(
                 "agentcc_batch_finish_failed", batch_id=job.gateway_batch_id
             )
@@ -283,13 +283,13 @@ def poll_open_batches(
     )
     for job in pending:
         if counts["stopped"] is None and clock() >= deadline:
-            counts["stopped"] = "time_budget"
+            counts["stopped"] = "time_budget"  # type: ignore[assignment]
         revoked = _revoke_job_key(job, client, ask_gateway=counts["stopped"] is None)
         if revoked:
-            counts["keys_revoked"] += 1
+            counts["keys_revoked"] += 1  # type: ignore[operator]
             continue
         if revoked is None:
-            counts["stopped"] = "unreachable"
+            counts["stopped"] = "unreachable"  # type: ignore[assignment]
         _touch(job)
     return counts
 

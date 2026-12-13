@@ -252,7 +252,7 @@ def workspace_agent_keys(org, workspace, mint_idempotency_key=None) -> list[dict
     )
     if mint_idempotency_key is not None:
         keys = keys.filter(ee_agent_key__mint_idempotency_key=mint_idempotency_key)
-    keys = list(keys.order_by("-created_at"))
+    keys = list(keys.order_by("-created_at"))  # type: ignore[assignment]
     spend = {
         row["api_key_id"]: row
         for row in AgentccRequestLog.no_workspace_objects.filter(

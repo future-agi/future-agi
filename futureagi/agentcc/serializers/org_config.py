@@ -940,7 +940,7 @@ def _go_glob_class_char(pattern, i):
     return pattern[i], i + 1
 
 
-_ISSUED_VS_IDS = contextvars.ContextVar("agentcc_issued_vs_ids", default=frozenset())
+_ISSUED_VS_IDS = contextvars.ContextVar("agentcc_issued_vs_ids", default=frozenset())  # type: ignore[var-annotated]
 
 
 def _checked_mcp(value, stored):
@@ -1109,7 +1109,7 @@ def connector_server_removal():
     credentials in the same write). Its updater names each server it deletes
     with allow_server_removal(); refuse_connector_changes lets those go. The
     permission ends with the block, the write refused or not."""
-    token = _REMOVED_SERVER_IDS.set(set())
+    token = _REMOVED_SERVER_IDS.set(set())  # type: ignore[arg-type]
     try:
         yield
     finally:
@@ -1122,7 +1122,7 @@ def allow_server_removal(server_id):
     removed = _REMOVED_SERVER_IDS.get()
     if removed is None:
         raise RuntimeError("allow_server_removal runs inside connector_server_removal")
-    removed.add(server_id)
+    removed.add(server_id)  # type: ignore[unreachable]
 
 
 _EDITED_PART_VALUES = contextvars.ContextVar("agentcc_edited_part_values", default=None)
@@ -1135,7 +1135,7 @@ def connector_part_values_edit():
     probes the provider with the new values first). Its updater names each
     server with allow_part_values_edit(). The permission ends with the block,
     the write refused or not."""
-    token = _EDITED_PART_VALUES.set(set())
+    token = _EDITED_PART_VALUES.set(set())  # type: ignore[arg-type]
     try:
         yield
     finally:
@@ -1150,7 +1150,7 @@ def allow_part_values_edit(server_id):
         raise RuntimeError(
             "allow_part_values_edit runs inside connector_part_values_edit"
         )
-    edited.add(server_id)
+    edited.add(server_id)  # type: ignore[unreachable]
 
 
 def _part_values_of(entry):
@@ -1177,7 +1177,7 @@ def connector_server_addition():
     adds with allow_server_addition(); refuse_connector_changes lets exactly
     those through. The permission ends with the block, the write refused or
     not."""
-    token = _ADDED_SERVERS.set(set())
+    token = _ADDED_SERVERS.set(set())  # type: ignore[arg-type]
     try:
         yield
     finally:
@@ -1192,7 +1192,7 @@ def allow_server_addition(server_id, catalog_ref):
         raise RuntimeError(
             "allow_server_addition runs inside connector_server_addition"
         )
-    added.add((server_id, catalog_ref))
+    added.add((server_id, catalog_ref))  # type: ignore[unreachable]
 
 
 _BUNDLE_MEMBERS = contextvars.ContextVar("agentcc_bundle_members", default=None)
@@ -1203,7 +1203,7 @@ def connector_virtual_bundle():
     """Wrap a validated Virtual MCP bundle config write that composes multiple
     connected catalog connectors into one virtual server while preserving every
     member's tool exclusions and write-approval policy."""
-    token = _BUNDLE_MEMBERS.set(set())
+    token = _BUNDLE_MEMBERS.set(set())  # type: ignore[arg-type]
     try:
         yield
     finally:
@@ -1215,7 +1215,7 @@ def allow_bundle_members(slug, members):
     allowed = _BUNDLE_MEMBERS.get()
     if allowed is None:
         raise RuntimeError("allow_bundle_members runs inside connector_virtual_bundle")
-    for member in members:
+    for member in members:  # type: ignore[unreachable]
         allowed.add((slug, member))
 
 
@@ -1328,7 +1328,7 @@ def _member_pairs(mcp) -> list[tuple[str, str]]:
     virtual_servers = mcp.get("virtual_servers", mcp.get("virtualServers"))
     if not isinstance(virtual_servers, Mapping):
         return []
-    pairs = []
+    pairs = []  # type: ignore[var-annotated]
     for slug in sorted(virtual_servers, key=str):
         entry = virtual_servers[slug]
         members = entry.get("members") if isinstance(entry, Mapping) else None

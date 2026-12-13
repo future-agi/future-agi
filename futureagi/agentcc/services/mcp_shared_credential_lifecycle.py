@@ -66,7 +66,7 @@ def revoked_through(org_id, server_id) -> int:
         status=Credential.Status.ACTIVE, kind__in=STATIC_KINDS
     ).aggregate(top=Max("grant_revision"))["top"]
     if active:
-        return active - 1
+        return active - 1  # type: ignore[no-any-return]
     return slot.aggregate(top=Max("grant_revision"))["top"] or 0
 
 
@@ -270,7 +270,7 @@ def evict_after_commit(rows):
         "message": SHARED_CREDENTIAL_REVOCATION_MESSAGE,
     }
     warnings.append(pending)
-    slots_by_org = {}
+    slots_by_org = {}  # type: ignore[var-annotated]
     for row in rows:
         slots_by_org.setdefault(row.organization_id, set()).add(row.server_id)
 

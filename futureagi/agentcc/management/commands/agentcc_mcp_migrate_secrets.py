@@ -168,7 +168,7 @@ class Command(BaseCommand):
         rows = _kept_values()
         if org:
             rows = rows.filter(organization_id=org)
-        counts = {}
+        counts = {}  # type: ignore[var-annotated]
         for org_id in rows.order_by("organization_id").values_list(
             "organization_id", flat=True
         ):

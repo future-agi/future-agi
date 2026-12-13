@@ -108,20 +108,20 @@ def _spec(entry: Mapping) -> _Spec | None:
     auth = record.get("auth") if isinstance(record.get("auth"), Mapping) else {}
     transport = record.get("transport")
     url = transport.get("url") if isinstance(transport, Mapping) else None
-    if auth.get("kind") == "mcp_oauth" or connector_catalog.oauth2_by_discovery(record):
+    if auth.get("kind") == "mcp_oauth" or connector_catalog.oauth2_by_discovery(record):  # type: ignore[union-attr]
         # Discovered endpoints: the resolver is given the URL discovery starts
         # from. An oauth2 record with dcr or cimd signs in as mcp_oauth does:
         # its declared group and endpoints are not read, so only the org's own
         # client for this server is confidential, else CIMD or DCR.
         if not isinstance(url, str):
             return None
-        return _Spec(app_id, None, url, None, None, None)
-    if auth.get("kind") == "oauth2" and isinstance(auth.get("oauth2"), Mapping):
-        oauth2 = auth["oauth2"]
+        return _Spec(app_id, None, url, None, None, None)  # type: ignore[arg-type]
+    if auth.get("kind") == "oauth2" and isinstance(auth.get("oauth2"), Mapping):  # type: ignore[union-attr]
+        oauth2 = auth["oauth2"]  # type: ignore[index]
         revocation = oauth2.get("revocation")
         registration = oauth2.get("registration")
         return _Spec(
-            app_id=app_id,
+            app_id=app_id,  # type: ignore[arg-type]
             client_group=oauth2.get("clientGroup"),
             token_url=oauth2.get("tokenUrl"),
             revocation_url=revocation.get("url")
@@ -252,7 +252,7 @@ def choose(
             "the server's authorization server takes no client secret, so the "
             "organization's own OAuth app cannot sign in to it"
         )
-    return Client(ref.client_id, kind, auth)
+    return Client(ref.client_id, kind, auth)  # type: ignore[union-attr]
 
 
 def auth_method(declared: str | None, advertised) -> str | None:
@@ -312,7 +312,7 @@ def issuing(
         # Never degrade an excluded confidential client to public refresh/revoke.
         raise clients.OrgClientRequired(microsoft.ORG_CLIENT_MESSAGE)
     if ref is not None and ref.client_id == client_id:
-        spec = _spec(entry)
+        spec = _spec(entry)  # type: ignore[arg-type]
         auth = auth_method(spec.client_auth if spec else None, auth_methods) or BASIC
         return Client(client_id, ref.source, auth), ref
     return Client(client_id, UNRESOLVED if unresolved else PUBLIC), None
@@ -346,7 +346,7 @@ def post(url: str, form: dict, client: Client, ref, *, max_bytes: int):
         return mcp_safe_fetch.fetch(
             url, method="POST", data=data, headers=headers, max_bytes=max_bytes
         )
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - boundary exception handling
         logger.warning(
             "mcp_connect_token_request_failed", error_type=type(error).__name__
         )

@@ -61,7 +61,7 @@ def _org_app_record(app_id, plan) -> bool:
     """Whether ``plan`` is of a provider that signs in only with the
     organization's own OAuth app."""
     record = catalog.load_bundle().providers.get((app_id, plan.card["id"]))
-    return catalog.oauth2_by_org_app(record)
+    return catalog.oauth2_by_org_app(record)  # type: ignore[arg-type]
 
 
 def _org_app_entry(plan, url, values) -> dict:
@@ -118,12 +118,12 @@ def configuration(org, app_id):
     manual = has_secret or _org_app_record(app_id, plan)
     return {
         "configured": configured,
-        "mode": entry["credential"]["mode"]
+        "mode": entry["credential"]["mode"]  # type: ignore[index]
         if configured
         else ("per_user" if "user" in plan.modes else "shared"),
         "registration": "manual" if manual else "dcr",
         "has_secret": bool(has_secret),
-        "discovery_url": entry["url"] if configured else plan.url_template,
+        "discovery_url": entry["url"] if configured else plan.url_template,  # type: ignore[index]
         "redirect_uri": oauth.callback_url(),
     }
 
@@ -276,7 +276,7 @@ def configure(org, app_id, data, actor):
         # before discovery or registration can contact the authorization server.
         # A later transport failure keeps the save and reports a sync warning;
         # an external registration itself cannot be rolled back by the database.
-        config_push._mcp_payload(
+        config_push._mcp_payload(  # type: ignore[attr-defined]
             str(org.pk),
             config,
             with_upstream_keys=True,

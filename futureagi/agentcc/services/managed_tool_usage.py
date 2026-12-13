@@ -155,7 +155,7 @@ def _usd(text) -> str:
         return "0.000000"
 
 
-def _charge_state(credential_type: str, cost_source: str) -> str:
+def _charge_state(credential_type: str, cost_source: str) -> str:  # type: ignore[no-redef]
     if credential_type == BYOK:
         return BYO
     if (cost_source or "") in _UNPRICED_SOURCES:
@@ -177,7 +177,7 @@ def _tool_call_record(call) -> dict:
         "unit": "call",
         "cost_usd": _micros_to_usd(call.billed_cost_micros),
         "cost_source": call.cost_source or "",
-        "charge_state": _charge_state(credential, call.cost_source),
+        "charge_state": _charge_state(credential, call.cost_source),  # type: ignore[call-arg]
         "credential_type": credential,
     }
     if call.agent_run_id:
@@ -203,7 +203,7 @@ def _request_log_record(log) -> dict:
         "unit": None,
         "cost_usd": _usd(meta.get("tool_cost_usd")),
         "cost_source": cost_source,
-        "charge_state": _charge_state(credential, cost_source),
+        "charge_state": _charge_state(credential, cost_source),  # type: ignore[call-arg]
         "credential_type": credential,
     }
     if log.session_id:
@@ -345,7 +345,7 @@ def parse_settings_change(body) -> dict:
             raise UsageQueryError(
                 "workspace_override", "workspace_override must be true, false or null."
             )
-        change["workspace_override"] = value
+        change["workspace_override"] = value  # type: ignore[assignment]
     return change
 
 

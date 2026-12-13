@@ -108,7 +108,7 @@ def check_personal_authority(subject, expected_admission, requirements):
         }
     except AuthorityDenied:
         return {"result": "deny"}
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         # DB/parse/import/unavailable-model failures must never echo identities,
         # policy contents, credentials or exception details into errors/logs.
         return {"result": "unavailable"}

@@ -35,7 +35,7 @@ def load_adapter() -> GatewayRetirementAdapter:
             "L1b OFF-switch/manifest adapter is not installed; gateway retirement "
             "requires accounts.services.retirement_733.gateway_adapter()."
         ) from exc
-    return adapter
+    return adapter  # type: ignore[no-any-return]
 
 
 def selected_keys():
@@ -77,7 +77,7 @@ def retire_selected_keys(adapter: GatewayRetirementAdapter, *, dry_run=False):
     report = {"selected": 0, "revoked": [], "pending": []}
     # Stable IDs, then lock each row so prior_state and its manifest agree.
     for key_id in selected_keys().values_list("pk", flat=True).iterator():
-        report["selected"] += 1
+        report["selected"] += 1  # type: ignore[operator]
         if dry_run:
             continue
         with transaction.atomic():
@@ -88,6 +88,6 @@ def retire_selected_keys(adapter: GatewayRetirementAdapter, *, dry_run=False):
             }
             result = revoke_keys_with_readback([key])
             adapter.record(key=key, prior_state=prior, confirmed=not result["pending"])
-            report["revoked"].extend(result["revoked"])
-            report["pending"].extend(result["pending"])
+            report["revoked"].extend(result["revoked"])  # type: ignore[attr-defined]
+            report["pending"].extend(result["pending"])  # type: ignore[attr-defined]
     return report

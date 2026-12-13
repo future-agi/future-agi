@@ -665,7 +665,7 @@ class AgentccDecisionModelSerializer(serializers.Serializer):
 
 class AgentccDecisionModelListSerializer(serializers.Serializer):
     object = serializers.CharField()
-    data = AgentccDecisionModelSerializer(many=True)
+    data = AgentccDecisionModelSerializer(many=True)  # type: ignore[assignment]
 
 
 class AgentccDecisionModelListResponseSerializer(serializers.Serializer):

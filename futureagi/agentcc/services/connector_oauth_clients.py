@@ -228,7 +228,7 @@ def org_client_key(
     if server_id is not None:
         return _server_key(server_id)
     _check_name("client_group", client_group)
-    return GROUP_KEY_PREFIX + client_group
+    return GROUP_KEY_PREFIX + client_group  # type: ignore[operator]
 
 
 def resolve(
@@ -625,7 +625,7 @@ def _parse_clients_file(path: str) -> tuple[object, str | None]:
     """The file's JSON document, each ``client_secret`` sealed as it is parsed,
     or ``(None, reason)``. Fails closed and keeps an error by its type only:
     a traceback, or a JSONDecodeError's ``doc``, could quote the document."""
-    return identity.platform_file(path, _Sealed)
+    return identity.platform_file(path, _Sealed)  # type: ignore[no-any-return]
 
 
 def _sealed_object(repeated: list[str], pairs: list[tuple[str, object]]) -> dict:
@@ -740,7 +740,7 @@ def _unfixed(set_by_variable: tuple[str, str | None]) -> str:
 
 def _server_key(server_id) -> str:
     """``server:<server_id>``, the vault key of an org client for one server."""
-    max_chars = _SERVER_KEY_CHARS - len(SERVER_KEY_PREFIX)
+    max_chars = _SERVER_KEY_CHARS - len(SERVER_KEY_PREFIX)  # type: ignore[operator]
     if (
         not isinstance(server_id, str)
         or not server_id

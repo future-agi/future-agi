@@ -236,7 +236,7 @@ def _retrieve(session_id: str) -> tuple[CheckoutSessionState | None, str | None]
             http_client=http_client,
         )
         return _state(client.v1.checkout.sessions.retrieve(session_id)), None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - boundary exception handling
         return None, type(exc).__name__
     finally:
         if http_client is not None:

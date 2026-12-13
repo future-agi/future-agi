@@ -64,7 +64,7 @@ def fetch(base, path, *, method="GET", headers=None, body=None, form=None):
             timeout=5,
             allow_redirects=False,
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - boundary exception handling
         # Neither transport errors nor upstream response text leave this boundary.
         raise VendorUnavailable() from None
 

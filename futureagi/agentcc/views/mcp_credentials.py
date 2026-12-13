@@ -58,7 +58,7 @@ class _VaultView(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method in self.write_methods:
-            permissions.append(IsOrgGatewayAdmin())
+            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
         return permissions
 
     def _org(self, request):
@@ -127,7 +127,7 @@ class MCPCredentialListView(_VaultView):
         )
         paginator = _CredentialPagination()
         page = paginator.paginate_queryset(rows, request, view=self)
-        return paginator.get_paginated_response([vault.describe(row) for row in page])
+        return paginator.get_paginated_response([vault.describe(row) for row in page])  # type: ignore[union-attr]
 
     @validated_request(
         request_serializer=MCPCredentialCreateRequestSerializer,
