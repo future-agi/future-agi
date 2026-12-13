@@ -1216,6 +1216,8 @@ tool_policy:
 #       - "presidio.internal:5001"
 
 # Agent-to-Agent protocol: expose Agentcc as an agent and register remote agents.
+# The agents below dial through the MCP egress guard: list an in-cluster,
+# private or plaintext http:// agent in mcp.egress.private_allow.
 # a2a:
 #   enabled: true
 #   card:
