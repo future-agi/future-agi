@@ -86,6 +86,7 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_export import (
+    has_step_trajectories,
     rlds_jsonl_from_queryset,
     sft_jsonl_from_queryset,
 )
@@ -1996,6 +1997,14 @@ class RunExportV3View(APIView):
                 f'attachment; filename="simulation-run-{execution.id}.csv"'
             )
             return response
+
+        if not has_step_trajectories(queryset):
+            return GeneralMethods(request=request).custom_error_response(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "RLDS and SFT exports need step trajectories, which only browser "
+                "runs record. Export this run as CSV instead.",
+                code="run_export_needs_step_trajectories",
+            )
 
         include_unmeasured = bool(data.get("include_unmeasured", False))
         if export_format == "rlds_jsonl":
