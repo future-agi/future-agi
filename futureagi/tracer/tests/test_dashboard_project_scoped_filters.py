@@ -1239,6 +1239,7 @@ def _seed_http_project_scope_tables(
     client,
     *,
     org_id: str,
+    workspace_id: str,
     project_a: str,
     project_b: str,
 ) -> None:
@@ -1407,13 +1408,14 @@ def _seed_http_project_scope_tables(
     ]
     client.execute(
         "INSERT INTO usage_apicalllog "
-        "(id, source_id, organization_id, status, created_at, config, "
-        "_peerdb_version) VALUES",
+        "(id, source_id, organization_id, workspace_id, status, created_at, "
+        "config, _peerdb_version) VALUES",
         [
             (
                 row_id,
                 TEMPLATE_MAIN,
                 org_id,
+                workspace_id,
                 "success",
                 gap2_ts,
                 json.dumps(json.dumps({**payload, "output": {"output": 1}})),
@@ -1693,6 +1695,7 @@ def test_dashboard_widget_http_query_returns_scoped_values_from_clickhouse(
         _seed_http_project_scope_tables(
             ch_client,
             org_id=str(user.organization_id),
+            workspace_id=str(workspace.id),
             project_a=str(project_a.id),
             project_b=str(project_b.id),
         )
