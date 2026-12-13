@@ -1136,12 +1136,7 @@ class TorchCudaSkipTest(unittest.TestCase):
                 "PROFILE": "tuned",
             }
             for include_torch, expected_tail in (
-                (
-                    None,
-                    " --no-install-package cuda-toolkit"
-                    " --no-install-package nvidia-cublas"
-                    " --no-install-package torch",
-                ),
+                (None, ""),
                 (
                     "false",
                     " --no-install-package cuda-toolkit"
