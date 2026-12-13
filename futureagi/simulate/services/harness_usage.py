@@ -1182,6 +1182,39 @@ def emit_harness_usage(
     job = attempt.job
     for item in _billable_records(attempt, report, record_ids=record_ids):
         event_id = usage_event_id(attempt.id, str(item["id"]))
+        common_props = {
+            "source": "rl_environment",
+            "source_id": str(job.id),
+            "harness_job_id": str(job.id),
+            "attempt_id": str(attempt.id),
+            "scenario_key": item["scenario_key"],
+            "workspace_id": str(job.workspace_id or ""),
+            "test_execution_id": str(job.test_execution_id or ""),
+            "funding": item["funding"],
+            "outcome": item.get("outcome", "completed"),
+            "failure_domain": item.get("failure_domain"),
+        }
+        action = str(item.get("action") or "")
+        if action in ("rl_environment_model_usd", "rl_environment_model_micros"):
+            if str(item.get("funding") or "").lower() == "byok":
+                continue
+            raw_amount = Decimal(str(item["amount"]))
+            provider_cost_usd = (
+                raw_amount / Decimal("1000000")
+                if action == "rl_environment_model_micros"
+                else raw_amount
+            )
+            emit_rl_environment_model_usage(
+                org_id=job.organization_id,
+                provider_cost_usd=provider_cost_usd,
+                event_id=str(event_id),
+                workspace_id=job.workspace_id,
+                harness_job_id=job.id,
+                attempt_id=attempt.id,
+                properties=common_props,
+            )
+            continue
+
         emit(
             UsageEvent(
                 event_id=str(event_id),
@@ -1189,20 +1222,23 @@ def emit_harness_usage(
                 event_type=item["action"],
                 amount=item["amount"],
                 timestamp=_bounded_usage_timestamp(attempt, item["occurred_at"]),
-                properties={
-                    "source": "rl_environment",
-                    "source_id": str(job.id),
-                    "harness_job_id": str(job.id),
-                    "attempt_id": str(attempt.id),
-                    "scenario_key": item["scenario_key"],
-                    "workspace_id": str(job.workspace_id or ""),
-                    "test_execution_id": str(job.test_execution_id or ""),
-                    "funding": item["funding"],
-                    "outcome": item.get("outcome", "completed"),
-                    "failure_domain": item.get("failure_domain"),
-                },
+                properties=common_props,
             )
         )
+        raw_provider_cost = item.get("provider_cost_usd")
+        if (
+            raw_provider_cost is not None
+            and str(item.get("funding") or "").lower() != "byok"
+        ):
+            emit_rl_environment_model_usage(
+                org_id=job.organization_id,
+                provider_cost_usd=raw_provider_cost,
+                event_id=str(usage_event_id(attempt.id, f"rl-model:{item['id']}")),
+                workspace_id=job.workspace_id,
+                harness_job_id=job.id,
+                attempt_id=attempt.id,
+                properties=common_props,
+            )
 
 
 def _authoring_stage_record(item: dict) -> dict | None:
@@ -2657,6 +2693,7 @@ def record_sandbox_runtime(
         if final and _is_platform_infra_failure(current):
             billable_total = prev_scheduled
             observation["infra_failure_unbilled"] = True
+            observation["pending_billing_intervals"] = []
         else:
             billable_total = max(prev_scheduled, active_seconds)
 
