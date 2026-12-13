@@ -149,6 +149,8 @@ UPDATE_CI_PATHS = (
     "futureagi/scripts/property_catalog_oss/**",
     "futureagi/tracer/services/clickhouse/v2/observed_catalog/**",
     ".gitattributes",
+    "release/security/qualifications/omega-2.0-hosted-mcp-qualification.json",
+    "release/security/qualifications/omega-2.0-hosted-tools-qualification.json",
 )
 # What a pull request selects Update CI's ordinary jobs on: what those jobs
 # read. The push list without its whole-language and whole-product globs, plus
@@ -188,8 +190,6 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/tracer/models/project.py",
     "futureagi/tracer/models/trace.py",
     "futureagi/tracer/models/trace_session.py",
-    "release/security/qualifications/omega-2.0-hosted-mcp-qualification.json",
-    "release/security/qualifications/omega-2.0-hosted-tools-qualification.json",
 )
 
 
