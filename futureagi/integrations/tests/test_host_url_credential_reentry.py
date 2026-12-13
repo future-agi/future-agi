@@ -30,7 +30,6 @@ TEST_HOSTS = frozenset(
         "langfuse.example.com",
         "other.example.com",
         "new-langfuse.example.com",
-        "evil.example.com",
         "us.i.posthog.com",
         "eu.i.posthog.com",
         "posthog.com",
@@ -282,12 +281,12 @@ class TestIntegrationHostUrlCredentialReentry:
         "payload",
         [
             pytest.param(
-                {"host_url": "https://evil.example.com"},
+                {"host_url": "https://other.example.com"},
                 id="host_url_only",
             ),
             pytest.param(
                 {
-                    "host_url": "https://evil.example.com",
+                    "host_url": "https://other.example.com",
                     "public_key": "pk-dummy",
                     "secret_key": "sk-dummy",
                 },
