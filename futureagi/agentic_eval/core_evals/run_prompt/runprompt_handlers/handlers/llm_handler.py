@@ -173,7 +173,7 @@ class LLMHandler(BaseModelHandler):
             return None
         try:
             client = get_gateway_client()
-        except Exception as client_err:
+        except Exception as client_err:  # noqa: BLE001 - optional managed gateway fallback to direct LiteLLM
             logger.debug(
                 "run_prompt_gateway_client_unavailable",
                 error=str(client_err),
@@ -205,7 +205,7 @@ class LLMHandler(BaseModelHandler):
             return None
         try:
             client = get_async_gateway_client()
-        except Exception as client_err:
+        except Exception as client_err:  # noqa: BLE001 - optional managed gateway fallback to direct LiteLLM
             logger.debug(
                 "run_prompt_async_gateway_client_unavailable",
                 error=str(client_err),
