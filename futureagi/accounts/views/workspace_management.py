@@ -2037,6 +2037,18 @@ class DeleteUserAPIView(APIView):
                     if is_last_active_owner(target_user, organization):
                         return self._gm.bad_request("Cannot delete the last owner")
 
+                    from agentcc.services.auth_bridge import (
+                        active_user_key_ids,
+                        mark_keys_revoked,
+                        revoke_user_keys,
+                    )
+
+                    # The user's gateway keys are read while the user exists (a
+                    # deleted user's keys keep no link to the user) and marked
+                    # revoked with the delete; the gateway is told after commit.
+                    key_ids = active_user_key_ids(target_user_id, organization.id)
+                    mark_keys_revoked(key_ids)
+
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
@@ -2048,9 +2060,7 @@ class DeleteUserAPIView(APIView):
                     # Delete user
                     target_user.delete()
 
-                from agentcc.services.auth_bridge import revoke_user_keys
-
-                revoke_user_keys(target_user_id, organization.id)
+                revoke_user_keys(target_user_id, organization.id, key_ids=key_ids)
 
                 return self._gm.success_response(
                     {

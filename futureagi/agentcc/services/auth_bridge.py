@@ -307,19 +307,50 @@ def revoke_key(api_key):
     return api_key, gateway_failed
 
 
-def revoke_user_keys(user_id, organization_id):
+def active_user_key_ids(user_id, organization_id):
+    """Ids of the active gateway API keys owned by ``user_id`` in
+    ``organization_id``. Read them before the user row is deleted: a deleted
+    user's keys keep no link to the user."""
+    return list(
+        AgentccAPIKey.no_workspace_objects.filter(
+            user_id=user_id,
+            organization_id=organization_id,
+            status=AgentccAPIKey.ACTIVE,
+            deleted=False,
+        ).values_list("id", flat=True)
+    )
+
+
+def mark_keys_revoked(key_ids):
+    """Mark the keys revoked locally, in the caller's transaction, without the
+    gateway. A user delete marks the user's keys with the delete itself, so no
+    key outlives its user active; ``revoke_user_keys(..., key_ids=...)`` then
+    sends the gateway revokes after the commit."""
+    if key_ids:
+        AgentccAPIKey.no_workspace_objects.filter(id__in=key_ids).update(
+            status=AgentccAPIKey.REVOKED, updated_at=timezone.now()
+        )
+
+
+def revoke_user_keys(user_id, organization_id, *, key_ids=None):
     """Revoke all active gateway API keys owned by ``user_id`` in ``organization_id``.
 
     Marks keys locally as REVOKED immediately (security-first) and pushes each
     revocation to the Go gateway. Gateway errors are logged so member removal
     or deactivation never fails closed on a transient gateway outage.
+    With ``key_ids`` (from ``active_user_key_ids``, read while the user existed)
+    the keys are those ids instead, as for a user who has since been deleted,
+    and are sent to the gateway even if ``mark_keys_revoked`` already marked them.
     Returns ``(revoked_count, gateway_failures)``.
     """
+    if key_ids is None:
+        owned = Q(user_id=user_id, status=AgentccAPIKey.ACTIVE)
+    else:
+        owned = Q(id__in=key_ids)
     active_keys = list(
         AgentccAPIKey.no_workspace_objects.filter(
-            user_id=user_id,
+            owned,
             organization_id=organization_id,
-            status=AgentccAPIKey.ACTIVE,
             deleted=False,
         )
     )
