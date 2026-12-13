@@ -80,7 +80,7 @@ def _call(
 
 
 def _create_cred(organization, workspace, provider_name, display_name):
-    return AgentccProviderCredential.no_workspace_objects.create(
+    cred = AgentccProviderCredential.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
         provider_name=provider_name,
@@ -91,6 +91,14 @@ def _create_cred(organization, workspace, provider_name, display_name):
         base_url="https://api.openai.com/v1",
         api_format="openai",
     )
+    if workspace is None:
+        # BaseModel.save fills the workspace from the request context, so an
+        # organization-level (legacy) row is forced back to NULL.
+        AgentccProviderCredential.no_workspace_objects.filter(pk=cred.pk).update(
+            workspace=None
+        )
+        cred.refresh_from_db()
+    return cred
 
 
 @pytest.fixture
@@ -115,7 +123,7 @@ def workspace_pair(organization, user):
 @pytest.mark.integration
 @pytest.mark.api
 class TestProviderCredentialWorkspaceScope:
-    def test_non_default_workspace_lists_only_its_own_credentials(
+    def test_non_default_workspace_lists_its_own_and_org_level_credentials(
         self, organization, workspace, workspace_pair
     ):
         ws_a, ws_b = workspace_pair
@@ -137,8 +145,78 @@ class TestProviderCredentialWorkspaceScope:
         )
 
         assert response.status_code == status.HTTP_200_OK
-        names = [row["provider_name"] for row in response.data["result"]]
-        assert names == ["openai"]
+        names = {row["provider_name"] for row in response.data["result"]}
+        # Workspace B's row is hidden; the organization-level row is shared,
+        # as on the Gateway Providers page.
+        assert names == {"openai", "google"}
+
+    def test_non_default_workspace_fetch_models_uses_org_level_credential(
+        self, organization, workspace_pair
+    ):
+        ws_a, _ = workspace_pair
+        legacy = _create_cred(organization, None, "openai", "Org Legacy OpenAI")
+        assert legacy.workspace_id is None
+        member_a = _make_org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, (ws_a,)
+        )
+
+        with patch.object(
+            AgentccProviderCredentialViewSet,
+            "_fetch_models_from_provider",
+            return_value=["gpt-4o"],
+        ) as mock_fetch:
+            response = _call(
+                "post",
+                "fetch_models",
+                f"{BASE_URL}fetch_models/",
+                member_a,
+                organization=organization,
+                workspace=ws_a,
+                data={"provider_name": "openai"},
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["result"]["models"] == ["gpt-4o"]
+        mock_fetch.assert_called_once()
+        assert mock_fetch.call_args.args[2] == "sk-openai-fixture"
+
+    def test_create_with_name_held_by_other_workspace_is_name_taken(
+        self, organization, workspace_pair
+    ):
+        ws_a, ws_b = workspace_pair
+        cred_a = _create_cred(organization, ws_a, "openai", "Workspace A OpenAI")
+        member_b = _make_org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, (ws_b,)
+        )
+
+        with patch(_PUSH_TARGET, return_value=True) as mock_push:
+            response = _call(
+                "post",
+                "create",
+                BASE_URL,
+                member_b,
+                organization=organization,
+                workspace=ws_b,
+                data={
+                    "provider_name": "openai",
+                    "display_name": "Workspace B OpenAI",
+                    "credentials": {"api_key": "sk-other-fixture"},
+                },
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "already in use" in str(response.data)
+        assert "PATCH" not in str(response.data)
+        mock_push.assert_not_called()
+        cred_a.refresh_from_db()
+        assert cred_a.workspace_id == ws_a.id
+        assert cred_a.display_name == "Workspace A OpenAI"
+        assert (
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=organization, provider_name="openai", deleted=False
+            ).count()
+            == 1
+        )
 
     def test_other_workspace_cannot_retrieve_update_rotate_or_delete(
         self, organization, workspace_pair

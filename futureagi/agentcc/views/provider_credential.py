@@ -48,6 +48,7 @@ from agentcc.services.url_safety import (
     ensure_public_http_url,
     private_provider_urls_allowed,
 )
+from agentcc.views.gateway import _providers_in_scope
 from integrations.services.credentials import CredentialManager
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
@@ -191,7 +192,16 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         if getattr(self.request, "organization", None) is None:
             return AgentccProviderCredential.no_workspace_objects.none()
 
-        queryset = super().get_queryset()
+        # The same scope the Gateway Providers page lists and edits by name
+        # (gateway.py ``_providers_in_scope``): organization-level rows plus
+        # the request workspace's, or every row for an organization Admin or
+        # Owner with no workspace.
+        queryset = _providers_in_scope(
+            self.request,
+            AgentccProviderCredential.no_workspace_objects.filter(
+                organization=self.request.organization, deleted=False
+            ),
+        )
         provider = self.request.query_params.get("provider_name")
         if provider:
             queryset = queryset.filter(provider_name=provider)
@@ -235,6 +245,14 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 deleted=False,
             ).first()
             if existing:
+                # The name is unique in the organization. A row this request
+                # cannot reach (another workspace's) is not one PATCH could
+                # update, so it is answered as a name already taken.
+                if not self.get_queryset().filter(pk=existing.pk).exists():
+                    return self._gm.bad_request(
+                        f"Provider name '{data['provider_name']}' is already "
+                        f"in use in this organization."
+                    )
                 return self._gm.bad_request(
                     f"Provider '{data['provider_name']}' already has a credential. "
                     f"Use PATCH to update or rotate."
