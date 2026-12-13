@@ -489,6 +489,114 @@ func TestSpanEventsJSONChecksKeysNamedUnderAnOuterKey(t *testing.T) {
 	}
 }
 
+// JSON text under an ordinary key that names the namespace is checked in
+// resource and span attributes: cleaned when it reads as an object or a list,
+// dropped when it only looks like JSON, and kept as sent when it is prose. A
+// key holding the namespace after a prefix is dropped; a near miss is kept.
+func TestConvertChecksJSONTextUnderOrdinaryKeys(t *testing.T) {
+	const evidence = `{"fi.skill.files_read.path": "private-value", "load": "text-kept"}`
+	const cut = `{"fi.skill.files_read.path": "private-value`
+	const prose = "files_read = []"
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	resource := rs.Resource().Attributes()
+	resource.PutStr("x", `{"fi.skill.files_read.path":"private-value"}`)
+	resource.PutStr("custom.note", evidence)
+	resource.PutStr("custom.cut", cut)
+	resource.PutStr("custom.prose", prose)
+	resource.PutStr("x.fi.skill.files_read.path", "private-value")
+	resource.PutStr("x.fi.skill.files_reader", "resource-kept")
+
+	attrs := rs.ScopeSpans().At(0).Spans().At(0).Attributes()
+	attrs.PutStr("x", `{"fi.skill.files_read.path":"private-value"}`)
+	attrs.PutStr("custom.note", evidence)
+	attrs.PutStr("custom.cut", cut)
+	attrs.PutStr("custom.prose", prose)
+	attrs.PutStr("x.fi.skill.files_read", "private-value")
+
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(wire), "private-value") {
+		t.Fatalf("file evidence in JSON text under an ordinary key reached storage: %s", wire)
+	}
+
+	resourceAttrs := rows[0]["resource_attrs"].(map[string]any)
+	if got := resourceAttrs["custom.note"]; got != `{"load":"text-kept"}` {
+		t.Errorf("resource custom.note = %#v, want the cleaned text", got)
+	}
+	if got := resourceAttrs["custom.prose"]; got != prose {
+		t.Errorf("resource custom.prose = %#v, want it as sent", got)
+	}
+	if got := resourceAttrs["x.fi.skill.files_reader"]; got != "resource-kept" {
+		t.Errorf("resource x.fi.skill.files_reader = %#v, want it as sent", got)
+	}
+	for _, key := range []string{"x", "custom.cut", "x.fi.skill.files_read.path"} {
+		if value, ok := resourceAttrs[key]; ok {
+			t.Errorf("resource %s was stored: %#v", key, value)
+		}
+	}
+
+	extra := rows[0]["attributes_extra"].(map[string]any)
+	attrsString := rows[0]["attrs_string"].(map[string]string)
+	if got := extra["custom.note"]; got != `{"load":"text-kept"}` {
+		t.Errorf("attributes_extra[custom.note] = %#v, want the cleaned text", got)
+	}
+	if got := attrsString["custom.prose"]; got != prose {
+		t.Errorf("attrs_string[custom.prose] = %q, want it as sent", got)
+	}
+	for _, key := range []string{"x", "custom.cut", "x.fi.skill.files_read"} {
+		if value, ok := extra[key]; ok {
+			t.Errorf("attributes_extra[%s] was stored: %#v", key, value)
+		}
+		if value, ok := attrsString[key]; ok {
+			t.Errorf("attrs_string[%s] was stored: %q", key, value)
+		}
+	}
+}
+
+// Event attributes are checked the same way, list items included: a cleaned
+// item stays in its place as text, and an item that only looks like JSON
+// becomes null.
+func TestSpanEventsJSONChecksJSONTextUnderOrdinaryKeys(t *testing.T) {
+	events := ptrace.NewSpanEventSlice()
+	attrs := events.AppendEmpty().Attributes()
+	attrs.PutStr("x", `{"fi.skill.files_read.path":"private-value"}`)
+	attrs.PutStr("custom.note", `{"fi.skill.files_read.path": "private-value", "load": "event-kept"}`)
+	attrs.PutStr("custom.cut", `{"fi.skill.files_read.path": "private-value`)
+	attrs.PutStr("custom.prose", "files_read = []")
+	items := attrs.PutEmptySlice("custom.items")
+	items.AppendEmpty().SetStr(`{"fi.skill.files_read.path": "private-value", "name": "item-kept"}`)
+	items.AppendEmpty().SetStr(`["cut", {"fi.skill.files_read.path": "private-value"`)
+	items.AppendEmpty().SetStr("plain")
+	attrs.PutStr("x.fi.skill.files_read", "private-value")
+	attrs.PutStr("x.fi.skill.files_reader", "event-kept")
+
+	got := spanEventsJSON(events)
+	if strings.Contains(got, "private-value") {
+		t.Fatalf("file evidence in event JSON text was stored: %s", got)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal([]byte(got), &decoded); err != nil || len(decoded) != 1 {
+		t.Fatalf("span_events = %s (%v)", got, err)
+	}
+	stored, _ := decoded[0]["attributes"].(map[string]any)
+	want := map[string]any{
+		"custom.note":             `{"load":"event-kept"}`,
+		"custom.prose":            "files_read = []",
+		"custom.items":            []any{`{"name":"item-kept"}`, nil, "plain"},
+		"x.fi.skill.files_reader": "event-kept",
+	}
+	if !reflect.DeepEqual(stored, want) {
+		t.Fatalf("event attributes = %#v, want %#v", stored, want)
+	}
+}
+
 func TestConvertMinimalGenAISpan(t *testing.T) {
 	rows, err := Convert(buildOTLPSpan())
 	if err != nil {

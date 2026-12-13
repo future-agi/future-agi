@@ -535,3 +535,52 @@ def test_container_names_holding_scalars_are_kept_at_any_depth():
     }
     assert sanitize_skill_files_read(attributes) is attributes
     assert nonspan_attributes_as_sent(attributes) is attributes
+
+
+def test_json_text_under_an_ordinary_key_is_checked_by_every_writer():
+    # As the collector checks it (ordinaryText): text that names the namespace
+    # is cleaned when it reads as an object or a list, dropped when it only
+    # looks like JSON, and kept as sent when it is prose. In a list a cleaned
+    # item stays in its place as text, and a dropped one becomes None.
+    evidence = json.dumps({"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"})
+    cut = evidence[:-2]
+    prose = "files_read = []"
+    held = {
+        "x": json.dumps({"fi.skill.files_read.path": PRIVATE_PATH}),
+        "custom.note": evidence,
+        "custom.quoted": json.dumps(evidence),
+        "custom.cut": cut,
+        "custom.quoted_note": json.dumps("see files_read"),
+        "custom.items": [evidence, cut, prose],
+        "custom.prose": prose,
+        "kept": "yes",
+    }
+    cleaned = json.dumps({"load": "kept"})
+    expected = {
+        "custom.note": cleaned,
+        "custom.quoted": cleaned,
+        "custom.items": [cleaned, None, prose],
+        "custom.prose": prose,
+        "kept": "yes",
+    }
+    assert sanitize_skill_files_read(held) == expected
+    assert file_attributes_as_sent(held) == expected
+    assert nonspan_attributes_as_sent(held) == expected
+    assert events_as_sent([{"name": "read", "attributes": held}]) == [
+        {"name": "read", "attributes": expected}
+    ]
+
+    mentions = {
+        "custom.prose": prose,
+        "custom.items": [prose, {"note": "List the keys under fi.skill.files_read."}],
+    }
+    assert sanitize_skill_files_read(mentions) is mentions
+    assert file_attributes_as_sent(mentions) is mentions
+    assert nonspan_attributes_as_sent(mentions) is mentions
+
+    # The text reads as its last copy of "a", which holds nothing of the
+    # namespace; it is written again, so the earlier copy is not kept.
+    hidden = '{"a": {"fi.skill.files_read.path": "' + PRIVATE_PATH + '"}, "a": "kept"}'
+    assert nonspan_attributes_as_sent({"custom.note": hidden}) == {
+        "custom.note": '{"a": "kept"}'
+    }

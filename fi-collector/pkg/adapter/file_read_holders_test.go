@@ -847,6 +847,283 @@ func TestSplitDropsEvidenceNamedUnderAnOuterKey(t *testing.T) {
 	}
 }
 
+// JSON text under an ordinary key that names the namespace is read as
+// container text is and cleaned, at the top, below a map and in a list item.
+// A changed value is stored in the overflow.
+func TestSplitChecksJSONTextUnderAnOrdinaryKey(t *testing.T) {
+	evidence := `{"fi.skill.files_read.path": "` + privatePath + `", "load": "kept"}`
+	quoted, err := json.Marshal(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name         string
+		build        func(pcommon.Map)
+		wantString   map[string]string
+		wantOverflow map[string]any
+	}{
+		{
+			name: "the exact shape, holding nothing else",
+			build: func(m pcommon.Map) {
+				m.PutStr("x", `{"fi.skill.files_read.path":"`+privatePath+`"}`)
+				m.PutStr("kept", "yes")
+			},
+			wantString:   map[string]string{"kept": "yes"},
+			wantOverflow: map[string]any{},
+		},
+		{
+			name:         "beside a kept key",
+			build:        func(m pcommon.Map) { m.PutStr("custom.note", evidence) },
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.note": `{"load":"kept"}`},
+		},
+		{
+			name:         "doubly encoded",
+			build:        func(m pcommon.Map) { m.PutStr("custom.note", string(quoted)) },
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.note": `{"load":"kept"}`},
+		},
+		{
+			name: "with the mark written as a JSON escape",
+			build: func(m pcommon.Map) {
+				m.PutStr("custom.note", `{"fi.skill.files`+`\`+`u005fread.path": "`+privatePath+`", "load": "kept"}`)
+			},
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.note": `{"load":"kept"}`},
+		},
+		{
+			name: "a container key in the text",
+			build: func(m pcommon.Map) {
+				m.PutStr("custom.note", `{"fi": {"skill": {"files_read": {"path": "`+privatePath+`"}, "load": "kept"}}}`)
+			},
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.note": `{"fi":{"skill":{"load":"kept"}}}`},
+		},
+		{
+			name:         "text holding a list",
+			build:        func(m pcommon.Map) { m.PutStr("custom.list", `[`+evidence+`, "plain"]`) },
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.list": `[{"load":"kept"},"plain"]`},
+		},
+		{
+			name: "in a list item, cleaned in place",
+			build: func(m pcommon.Map) {
+				items := m.PutEmptySlice("custom.items")
+				items.AppendEmpty().SetStr(evidence)
+				items.AppendEmpty().SetStr("plain")
+			},
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.items": []any{`{"load":"kept"}`, "plain"}},
+		},
+		{
+			name:         "below a map key",
+			build:        func(m pcommon.Map) { m.PutEmptyMap("custom.meta").PutStr("note", evidence) },
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.meta": map[string]any{"note": `{"load":"kept"}`}},
+		},
+		{
+			// The text reads as its last copy of a, which holds nothing of the
+			// namespace; it is written again, so the earlier copy is not kept.
+			name: "a repeated key hiding the evidence",
+			build: func(m pcommon.Map) {
+				m.PutStr("custom.note", `{"a": {"fi.skill.files_read.path": "`+privatePath+`"}, "a": "kept"}`)
+			},
+			wantString:   map[string]string{},
+			wantOverflow: map[string]any{"custom.note": `{"a":"kept"}`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			attrsString, overflow := splitAttrs(tc.build)
+			assertNoPath(t, attrsString, overflow)
+			assertScaleJSON(t, attrsString, tc.wantString)
+			assertScaleJSON(t, overflow, tc.wantOverflow)
+		})
+	}
+}
+
+// Text under an ordinary key that names the namespace and does not read as a
+// JSON object or list is dropped when it looks like JSON: cut short, quoted,
+// or encoded more than twice. In a list it becomes null.
+func TestSplitDropsTextThatOnlyLooksLikeJSON(t *testing.T) {
+	evidence := `{"fi.skill.files_read.path":"` + privatePath + `"}`
+	cut := evidence[:len(evidence)-2]
+	for name, text := range map[string]string{
+		"cut short":                       cut,
+		"a list cut short":                "[" + evidence,
+		"after leading whitespace":        " \n\t" + cut,
+		"after a separator Python strips": "\x1c" + cut,
+		"after a NUL character":           "\x00" + cut,
+		"quoted prose":                    `"see files_read"`,
+		"encoded three times":             scaleEncodedText(evidence, 2),
+		"an escaped mark, cut short":      `{"fi.skill.files` + `\` + `u005fread.path": "` + privatePath,
+	} {
+		t.Run(name, func(t *testing.T) {
+			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+				m.PutStr("custom.note", text)
+				items := m.PutEmptySlice("custom.items")
+				items.AppendEmpty().SetStr(text)
+				items.AppendEmpty().SetStr("plain")
+				m.PutStr("kept", "yes")
+			})
+			assertNoPath(t, attrsString, overflow)
+			assertScaleJSON(t, attrsString, map[string]string{"kept": "yes"})
+			assertScaleJSON(t, overflow, map[string]any{"custom.items": []any{nil, "plain"}})
+		})
+	}
+}
+
+// Prose or code that only mentions the namespace is stored as it was sent, at
+// the top, below a map and in a list.
+func TestSplitKeepsProseThatMentionsTheNamespace(t *testing.T) {
+	for _, text := range []string{
+		"files_read = []",
+		"List the keys under fi.skill.files_read before you answer.",
+		`see files` + `\` + `u005fread`,
+		"[INFO] files_read: 3 files",
+	} {
+		t.Run(text, func(t *testing.T) {
+			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+				m.PutStr("custom.note", text)
+				m.PutEmptyMap("custom.meta").PutStr("note", text)
+				m.PutEmptySlice("custom.items").AppendEmpty().SetStr(text)
+			})
+			assertScaleJSON(t, attrsString, map[string]string{"custom.note": text})
+			assertScaleJSON(t, overflow, map[string]any{
+				"custom.meta":  map[string]any{"note": text},
+				"custom.items": []any{text},
+			})
+		})
+	}
+}
+
+// Text with a backslash that is too long to resolve counts as naming the
+// namespace (textNamesFileRead), so it is read as JSON: prose is kept as sent,
+// and JSON cut short is dropped though it never names the namespace.
+func TestSplitReadsLongEscapedTextAsNamingTheNamespace(t *testing.T) {
+	prose := "note " + strings.Repeat("x", maxEscapedLength) + `\n`
+	cut := `{"kept":"` + strings.Repeat("x", maxEscapedLength) + `\n`
+	attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("custom.prose", prose)
+		m.PutStr("custom.cut", cut)
+	})
+	if got := attrsString["custom.prose"]; got != prose {
+		t.Fatal("long prose with a backslash was not kept as sent")
+	}
+	if _, ok := attrsString["custom.cut"]; ok {
+		t.Fatal("long JSON cut short was kept")
+	}
+	if _, ok := overflow["custom.cut"]; ok {
+		t.Fatal("long JSON cut short reached overflow")
+	}
+}
+
+// Split's cheap check finds every value the walk can change: text that names
+// the namespace, a container key, and a key on any level whose name holds
+// the mark, so a key path into the namespace is found however it is split
+// into nested keys. A value that holds none of these is not walked.
+func TestNamesNestedFileReadFindsTextAndSplitKeyPaths(t *testing.T) {
+	value := func(build func(pcommon.Value)) pcommon.Value {
+		v := pcommon.NewValueEmpty()
+		build(v)
+		return v
+	}
+	found := map[string]pcommon.Value{
+		"text naming the namespace": value(func(v pcommon.Value) {
+			v.SetStr(`{"fi.skill.files_read.path":"x"}`)
+		}),
+		"text with an escaped mark": value(func(v pcommon.Value) {
+			v.SetStr(`files` + `\` + `u005fread`)
+		}),
+		"text in a list": value(func(v pcommon.Value) {
+			v.SetEmptySlice().AppendEmpty().SetStr("files_read")
+		}),
+		"text below a map": value(func(v pcommon.Value) {
+			v.SetEmptyMap().PutStr("note", "files_read")
+		}),
+		"a key path split at the mark": value(func(v pcommon.Value) {
+			v.SetEmptyMap().PutEmptyMap("skill").PutEmptyMap("files_read").PutStr("path", "x")
+		}),
+		"a key split by a NUL character": value(func(v pcommon.Value) {
+			v.SetEmptyMap().PutStr("files\x00_read", "x")
+		}),
+		"a container key": value(func(v pcommon.Value) {
+			v.SetEmptyMap().PutStr("fi", "x")
+		}),
+	}
+	for name, v := range found {
+		if !namesNestedFileRead(v) {
+			t.Errorf("%s was not found", name)
+		}
+	}
+	notFound := map[string]pcommon.Value{
+		"text without the mark": value(func(v pcommon.Value) {
+			v.SetStr(`{"note": "kept"}`)
+		}),
+		"a map of plain values": value(func(v pcommon.Value) {
+			m := v.SetEmptyMap()
+			m.PutStr("note", "kept")
+			m.PutEmptySlice("items").AppendEmpty().SetStr("kept")
+		}),
+		"a number": value(func(v pcommon.Value) { v.SetInt(1) }),
+	}
+	for name, v := range notFound {
+		if namesNestedFileRead(v) {
+			t.Errorf("%s was found", name)
+		}
+	}
+}
+
+// A key that holds the namespace after another prefix, as whole segments, is
+// in it; a key that only holds the letters is not.
+func TestIsFileReadKeyMatchesTheNamespaceAfterAPrefix(t *testing.T) {
+	for _, key := range []string{
+		"x.fi.skill.files_read.path",
+		"x.fi.skill.files_read",
+		"a.b.fi.skill.files_read.ordinal",
+		"x.fi.skill.files\x00_read.path",
+		"x.fi.skill.files_read\x00",
+		"x.\x00fi.skill.files_read",
+	} {
+		if !IsFileReadKey(key) {
+			t.Errorf("IsFileReadKey(%q) = false, want true", key)
+		}
+	}
+	for _, key := range []string{
+		"x.fi.skill.files_reader",
+		"x.fi.skill.files_reader.path",
+		"x.fi.skill.files_read_count",
+		"fi.x.skill.files_read",
+		"xfi.skill.files_read.path",
+		"x.fi.skills.files_read.path",
+		"other.files_read.path",
+		"files_read",
+	} {
+		if IsFileReadKey(key) {
+			t.Errorf("IsFileReadKey(%q) = true, want false", key)
+		}
+	}
+}
+
+// Split drops a key that holds the namespace after a prefix, whether it is
+// one flat key or split into nested keys; the near misses keep their values.
+func TestSplitDropsTheNamespaceAfterAPrefix(t *testing.T) {
+	attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("x.fi.skill.files_read.path", privatePath)
+		m.PutEmptySlice("x.fi.skill.files_read.ordinal").AppendEmpty().SetInt(1)
+		m.PutEmptyMap("x.fi.skill.files_read").PutStr("path", privatePath)
+		m.PutEmptyMap("x.fi").PutEmptyMap("skill").PutEmptyMap("files_read").PutStr("path", privatePath)
+		m.PutEmptyMap("custom.meta").PutStr("y.fi.skill.files_read.path", privatePath)
+		m.PutStr("x.fi.skill.files_reader", "kept-1")
+		m.PutEmptyMap("fi.x").PutEmptyMap("skill").PutStr("files_read", "kept-2")
+	})
+	assertNoPath(t, attrsString, overflow)
+	assertScaleJSON(t, attrsString, map[string]string{"x.fi.skill.files_reader": "kept-1"})
+	assertScaleJSON(t, overflow, map[string]any{
+		"fi.x": map[string]any{"skill": map[string]any{"files_read": "kept-2"}},
+	})
+}
+
 func TestSplitKeepsAnOrdinaryValueWithoutNestedNamesAsSent(t *testing.T) {
 	// Keys outside the namespace, and a container holding nothing of it,
 	// leave an ordinary value as it was sent.

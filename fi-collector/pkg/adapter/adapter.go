@@ -46,12 +46,19 @@ const (
 	minSafeInt = -9007199254740992
 )
 
-// IsFileReadKey identifies the span-only, ordinal/count file evidence namespace.
-// NUL characters are removed first: the Postgres copy drops them from jsonb
-// keys, so a key split by them is stored inside the namespace.
+// IsFileReadKey identifies the span-only, ordinal/count file evidence namespace:
+// fi.skill.files_read and the keys below it, also when the key holds them
+// after another prefix, as whole segments (x.fi.skill.files_read.path, or
+// x.fi.skill.files_read at the end). A flat store reads such a key as a path
+// into the namespace. x.fi.skill.files_reader and fi.x.skill.files_read are
+// outside it. NUL characters are removed first: the Postgres copy drops them
+// from jsonb keys, so a key split by them is stored inside the namespace.
 func IsFileReadKey(key string) bool {
 	key = strings.ReplaceAll(key, "\x00", "")
-	return key == "fi.skill.files_read" || strings.HasPrefix(key, "fi.skill.files_read.")
+	return key == "fi.skill.files_read" ||
+		strings.HasPrefix(key, "fi.skill.files_read.") ||
+		strings.Contains(key, ".fi.skill.files_read.") ||
+		strings.HasSuffix(key, ".fi.skill.files_read")
 }
 
 func validFileReadValue(key string, value pcommon.Value) bool {
@@ -112,9 +119,11 @@ func Split(
 				return true
 			}
 		} else if value, keep, changed := checkNestedFileRead(k, v); changed {
-			// Any other map or list loses the keys nested in it that name the
-			// namespace or a container by their own name. Only a map or a
-			// list changes, and both are stored in the overflow.
+			// Any other value loses what it holds of the namespace: the keys
+			// nested in a map or a list that name it or a container, and JSON
+			// text that names it, which is read and cleaned, or dropped when
+			// it only looks like JSON. A changed value, text included, is
+			// stored in the overflow.
 			if keep {
 				overflow[k] = value
 			}

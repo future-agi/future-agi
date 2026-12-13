@@ -62,7 +62,10 @@ def reserved_keys(keys: Iterable[Any]) -> tuple[str, ...]:
 
 
 def _nested_value(value, prefix):
-    """Clean evidence in maps and arrays below an ordinary attribute key."""
+    """Clean evidence in maps, arrays and JSON text below an ordinary
+    attribute key. A list item whose text is dropped becomes None."""
+    if isinstance(value, str):
+        return _nested_text(value, prefix)
     if isinstance(value, dict):
         cleaned = _without_file_evidence(value, prefix)
         return cleaned, cleaned is not value
@@ -80,13 +83,57 @@ def _nested_value(value, prefix):
     return cleaned, cleaned is not value
 
 
+def _looks_like_json(text):
+    """Whether *text* starts as JSON text holding an object, a list or a quoted
+    string does: text cut short, quoted, or encoded more than twice. A list
+    counts when it opens with an object, a list or text, so a log line such as
+    ``[INFO] ...`` does not. NUL characters are ignored."""
+    text = text.replace("\x00", "").lstrip()
+    if text[:1] in ("{", '"'):
+        return True
+    return text[:1] == "[" and text[1:].lstrip()[:1] in ("{", "[", '"')
+
+
+def _nested_text(text, prefix):
+    """Text below an ordinary attribute key, checked as the collector checks
+    it (ordinaryText in fi-collector/pkg/adapter/file_read_holders.go).
+
+    Text that does not name the namespace is kept as sent and is not decoded.
+    Text that does is read as container text is, two layers at most, as an
+    object or a list, and cleaned. It is written again as JSON text when
+    anything was taken out or the text repeats a key, so no earlier copy of a
+    value stays, and is kept as sent otherwise; an object left with nothing
+    else is dropped (None). Text that reads as neither is dropped when it looks
+    like JSON, since it cannot be shown free of evidence, and is kept as sent
+    when it does not: prose or code that only mentions the namespace."""
+    if not _text_names_namespace(text):
+        return text, False
+    decoded, repeated = _read_text_flagged(text)
+    if decoded is None:
+        if _looks_like_json(text):
+            return None, True
+        return text, False
+    try:
+        cleaned, changed = _nested_value(decoded, prefix)
+        if not changed and not repeated:
+            return text, False
+        if isinstance(cleaned, dict) and not cleaned:
+            return None, True
+        return _json_text(cleaned), True
+    except RecursionError:
+        # Nested too deeply to walk or write: it cannot be shown free of
+        # evidence.
+        return None, True
+
+
 def _without_file_evidence(attributes, prefix="", *, legacy_eval=False):
     """Remove reserved names at every decoded map or array depth.
 
     A ``fi`` or ``fi.skill`` value held as JSON text is decoded as a container
     is everywhere else; text that does not decode to an object cannot be shown
     free of evidence and is dropped. Text that repeats a key is written again
-    from what it reads as, so no earlier copy of a value stays. The key's own
+    from what it reads as, so no earlier copy of a value stays. Text under any
+    other key is checked by ``_nested_text``, at any depth. The key's own
     stored name is checked in addition to its flattened path: an outer dotted
     key must not hide a reserved evidence name.
 
@@ -352,6 +399,25 @@ def _read_flagged(value):
             return None, repeated
         repeated = repeated or again
     return (value if isinstance(value, dict) else None), repeated
+
+
+def _read_text_flagged(text):
+    """*text* read as ``_read_flagged`` reads container text, two layers of
+    JSON at most, but as an object or a list, and whether the text it read
+    repeats a key. None when it reads as neither."""
+    value, repeated = text, False
+    for _ in range(2):
+        if not isinstance(value, str):
+            break
+        stripped = value.strip()
+        if not stripped:
+            return None, repeated
+        try:
+            value, again = _loads_flagged(stripped)
+        except (ValueError, RecursionError):
+            return None, repeated
+        repeated = repeated or again
+    return (value if isinstance(value, dict | list) else None), repeated
 
 
 def _read_object(value):
