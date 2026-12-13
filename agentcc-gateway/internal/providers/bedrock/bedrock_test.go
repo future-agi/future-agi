@@ -2,8 +2,11 @@ package bedrock
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"hash/crc32"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -776,6 +779,53 @@ func TestIntegration_RequestBodyFormat(t *testing.T) {
 	// Verify stream is NOT in body
 	if _, ok := receivedBody["stream"]; ok {
 		t.Error("stream should not be in request body")
+	}
+}
+
+// ===========================================================================
+// Streaming exception test
+// ===========================================================================
+
+func TestIntegration_StreamExceptionLogOmitsPayload(t *testing.T) {
+	const marker = "bedrock-body-canary"
+	const payload = `{"message":"` + marker + `"}`
+	// Event stream string header: name length, name, type, value length, value.
+	const header = "\x0d:message-type\x07\x00\x09exception"
+	frame := binary.BigEndian.AppendUint32(nil, uint32(16+len(header)+len(payload)))
+	frame = binary.BigEndian.AppendUint32(frame, uint32(len(header)))
+	frame = binary.BigEndian.AppendUint32(frame, crc32.ChecksumIEEE(frame))
+	frame = append(frame, header...)
+	frame = append(frame, payload...)
+	frame = binary.BigEndian.AppendUint32(frame, crc32.ChecksumIEEE(frame))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		w.Write(frame)
+	}))
+	defer server.Close()
+	p := newTestProvider(t, server.URL)
+
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	req := &models.ChatCompletionRequest{Model: "anthropic.claude-3-sonnet"}
+	_, errs := p.StreamChatCompletion(t.Context(), req)
+	apiErr, ok := (<-errs).(*models.APIError)
+	if !ok || apiErr.Status != http.StatusBadGateway || apiErr.Code != "provider_0" {
+		t.Fatal("expected an upstream provider error on the error channel")
+	}
+	if apiErr.Message != "bedrock exception: "+payload {
+		t.Error("client-facing exception message changed")
+	}
+	if strings.Contains(logs.String(), marker) {
+		t.Error("provider exception payload appeared in the stream warning")
+	}
+	for _, want := range []string{"bedrock: error parsing stream event", "provider=" + p.id, "status=502", "code=provider_0"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("stream warning missing %q", want)
+		}
 	}
 }
 
