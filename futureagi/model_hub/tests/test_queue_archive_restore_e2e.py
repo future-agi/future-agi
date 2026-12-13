@@ -672,6 +672,10 @@ def test_workspace_viewer_remove_member_requires_manager_or_self(
             "accounts.authentication.APIKeyAuthentication._get_user_default_workspace",
             return_value=None,
         ),
+        patch(
+            "accounts.authentication.APIKeyAuthentication._seated_default_workspace",
+            return_value=None,
+        ),
     ):
         resp = client.post(
             _remove_member_url(qid), {"member_id": str(membership_a.pk)}, format="json"

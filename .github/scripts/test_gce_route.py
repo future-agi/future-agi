@@ -50,9 +50,11 @@ def iso(at):
 
 
 def gce_run(status="in_progress", conclusion=None, title=TITLE, run_id=GCE):
+    # GitHub's shape: a run with a run-name lists it as "name" too, not the
+    # workflow's name (read back from run 48050656168).
     return {
         "id": run_id,
-        "name": "Backend GCE shards",
+        "name": title,
         "path": ".github/workflows/backend-queue-gce.yml",
         "display_title": title,
         "run_attempt": 1,

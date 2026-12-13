@@ -413,7 +413,11 @@ class TestExportCollectorSpanContent:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 class TestExportCollectorTraceContent:
+    """The export also reads the recording verdict of each trace (the gate); the
+    evidence store holds rows that name no call."""
+
     def test_export_renders_trace_content_from_ch(
         self, auth_client, organization, workspace, user
     ):
@@ -594,7 +598,12 @@ def _eval_result(config, trace_id, span_id, score, eval_type_id="check"):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 class TestExportEvalMetricsOwnerFence:
+    """The export also reads the recording verdict of each trace (the gate); the
+    evidence store holds rows that name no call, so the fence is the only thing
+    deciding which eval results are exported."""
+
     def _export_evals(self, auth_client, queue, span):
         with mock.patch(CH_READER_PATH, return_value=_ReaderCM(span)):
             resp = auth_client.get(

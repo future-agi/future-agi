@@ -20,6 +20,12 @@ from typing import Any
 
 import structlog
 
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    NATIVE_AVAILABILITY,
+    READ_NAME,
+)
+
 logger = structlog.get_logger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -206,6 +212,11 @@ _CONTENT_KEYS_EXACT = frozenset(
         "gen_ai.evaluation.explanation",
         "gen_ai.guardrail.result",
         "gen_ai.guardrail.modified_output",
+        # A skill name taken from a tool call's arguments, which are content.
+        READ_NAME,
+        # Native skill availability under the key it is sent with, which is how
+        # the single-span path stores it; see ``_scrub_skill_metadata``.
+        NATIVE_AVAILABILITY,
         # Names other conventions use for the attributes above.
         "llm.tools",
         "audio.transcript",
@@ -957,6 +968,35 @@ def _scrub_nested(
     return scrubbed
 
 
+# Opaque source ids kept as sent inside the retained skill metadata.
+_SKILL_METADATA_KEPT_KEYS = frozenset(
+    {"langfuse.project.id", "langfuse.trace.id", "langfuse.observation.id"}
+)
+
+
+def _scrub_skill_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
+    """The retained external skill metadata, scrubbed as ``metadata`` is.
+
+    Native skill availability is content wherever it is stored. Batch ingestion
+    keeps it inside this object, and the single-span path stores the object as
+    sent; both scrub it through ``_scrub_attributes``, so they share this rule.
+    Every retained value is scrubbed whole, as the same values under
+    ``metadata`` are. Only the opaque source ids (``_SKILL_METADATA_KEPT_KEYS``)
+    are kept as sent. A value that is not an object is scanned whole:
+    conversion decodes text into the same stored object.
+    """
+    if not isinstance(value, dict):
+        return _scrub_value(value, strict, cache)
+    kept = {
+        key: item for key, item in value.items() if key in _SKILL_METADATA_KEPT_KEYS
+    }
+    rest = {
+        key: item for key, item in value.items() if key not in _SKILL_METADATA_KEPT_KEYS
+    }
+    # The whole-object scrub covers the keys too, as it does for metadata.
+    return {**_scrub_value(rest, strict, cache), **kept}
+
+
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
@@ -973,6 +1013,8 @@ def _scrub_attributes(
             and value
         ):
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
+        elif key == LANGFUSE_SKILLS:
+            scrubbed[key] = _scrub_skill_metadata(value, strict, cache)
         elif (
             _is_content_key(key)
             or str(key).lower() in _WHOLE_VALUE_KEYS

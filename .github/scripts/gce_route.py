@@ -866,12 +866,12 @@ def find_run(api, repo, sha, name):
     listing = api.get(
         f"/repos/{repo}/actions/workflows/{GCE_WORKFLOW}/runs?event=workflow_dispatch&head_sha={sha}&per_page=100"
     )
+    # No check of the run's "name": GitHub reports the run-name there (the
+    # same text as display_title), not the workflow's GCE_NAME.
     runs = [
         run
         for run in listing.get("workflow_runs") or []
-        if run.get("display_title") == name
-        and run.get("name") == GCE_NAME
-        and (run.get("path") or "").endswith("/" + GCE_WORKFLOW)
+        if run.get("display_title") == name and (run.get("path") or "").endswith("/" + GCE_WORKFLOW)
     ]
     if len(runs) > 1:
         raise Undecidable(f"{len(runs)} GCE runs carry {name!r}")

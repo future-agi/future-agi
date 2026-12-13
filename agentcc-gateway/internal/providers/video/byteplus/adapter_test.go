@@ -381,43 +381,8 @@ func TestFetch_StreamCapDeadlineAndDownloadLimit(t *testing.T) {
 			t.Fatal(len(b), err)
 		}
 	})
-	t.Run("body deadline", func(t *testing.T) {
-		a := testAdapter(t, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/warmup" {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			w.(http.Flusher).Flush()
-			<-r.Context().Done()
-		})
-		raw := strings.TrimSuffix(a.base.String(), "/api/v3")
-		// Establish TLS before testing the body deadline. Otherwise a busy race
-		// run can spend the entire 25 ms on the handshake and never read a body.
-		warmCtx, stopWarmup := context.WithTimeout(context.Background(), time.Second)
-		defer stopWarmup()
-		warmReq, err := http.NewRequestWithContext(warmCtx, http.MethodGet, raw+"/warmup", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		warm, err := a.download.Do(warmReq)
-		if err != nil {
-			t.Fatal(err)
-		}
-		warm.Body.Close()
-		if warm.StatusCode != http.StatusNoContent {
-			t.Fatal(warm.StatusCode)
-		}
-		a.cfg.FetchTimeout = 25 * time.Millisecond
-		r, _, err := a.Fetch(context.Background(), video.ProviderRef{ProviderJobID: "cgt-test", Outputs: []video.OutputRef{{URL: raw}}}, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r.Close()
-		_, err = io.ReadAll(r)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal(err)
-		}
-	})
+	// The body deadline case lives in fetch_body_deadline_test.go with a
+	// load-independent budget.
 	t.Run("download count", func(t *testing.T) {
 		var hits atomic.Int32
 		a := testAdapter(t, func(w http.ResponseWriter, r *http.Request) { hits.Add(1); w.WriteHeader(200) })

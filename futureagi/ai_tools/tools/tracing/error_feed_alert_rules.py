@@ -158,6 +158,8 @@ def _error_result(error: Exception) -> ToolResult:
 
     status = getattr(error, "status_code", None)
     if status == 404:
+        if getattr(error, "field", None) == "project_id":
+            return ToolResult.validation_error(str(error))
         return ToolResult.not_found("Error Feed alert rule", "requested ID")
     if status == 403:
         return ToolResult.permission_denied(str(error))
@@ -514,7 +516,10 @@ class ListSlackAlertChannelsTool(BaseTool):
 @register_tool
 class StartSlackAlertInstallTool(BaseTool):
     name = "start_slack_alert_install"
-    description = "Starts the Slack OAuth connection flow and returns a browser consent URL for Error Feed alerts."
+    description = (
+        "Points to the in-app integrations page where Slack is connected for "
+        "Error Feed alerts. It does not start the connection itself."
+    )
     category = "error_feed"
     input_model = StartSlackAlertInstallInput
 
@@ -524,21 +529,16 @@ class StartSlackAlertInstallTool(BaseTool):
         refusal = write_refusal(context)
         if refusal is not None:
             return refusal
-        from integrations.services.slack_oauth import start_slack_install
+        from django.conf import settings
 
-        try:
-            result = start_slack_install(
-                organization=context.organization,
-                workspace=context.workspace,
-                user=context.user,
-                connection_id=params.connection_id,
-            )
-        except ValueError as error:
-            return ToolResult.validation_error(str(error))
+        # The connection must be started from the browser that finishes it,
+        # so it is only offered on the integrations page.
+        base = (settings.APP_BASE_URL or settings.BASE_URL or "").rstrip("/")
+        url = f"{base}/dashboard/settings/integrations"
         return ToolResult(
             content=section(
                 "Connect Slack",
-                f"Open this URL to authorize Slack: {result['authorization_url']}",
+                f"Open {url} and connect Slack there.",
             ),
-            data={"authorization_url": result["authorization_url"]},
+            data={"integrations_url": url},
         )
