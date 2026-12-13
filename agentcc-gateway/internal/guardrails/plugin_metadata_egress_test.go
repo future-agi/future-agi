@@ -62,6 +62,7 @@ func egressRC(t *testing.T) *models.RequestContext {
 	} {
 		rc.Metadata[k] = v
 	}
+	rc.CustomMetadataKeys = []string{"session_token", "team"}
 	return rc
 }
 
@@ -76,7 +77,7 @@ func assertNoCredential(t *testing.T, where, got string) {
 	if strings.Contains(got, egressCallerTok) {
 		t.Errorf("%s holds the caller's session_token: %s", where, got)
 	}
-	for _, kept := range []string{"key_egress", "203.0.113.7", egressOrg, "research"} {
+	for _, kept := range []string{"key_egress", egressOrg, "research"} {
 		if !strings.Contains(got, kept) {
 			t.Errorf("%s lost %q, which is not a credential: %s", where, kept, got)
 		}

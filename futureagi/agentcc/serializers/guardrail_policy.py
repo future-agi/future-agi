@@ -30,7 +30,7 @@ _ORG_CONFIG_EDITOR_CONTEXT = object()
 def _extract_node_secrets(node, check_secrets, prefix=""):
     """Recursively extract secret-named fields from a check dict/list."""
     from agentcc.services.org_config_secrets import (
-        _is_guardrail_secret_key,
+        _is_plaintext_guardrail_credential,
         _is_plaintext_secret_value,
     )
 
@@ -38,7 +38,7 @@ def _extract_node_secrets(node, check_secrets, prefix=""):
         for key in list(node.keys()):
             val = node[key]
             path = f"{prefix}.{key}" if prefix else str(key)
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
+            if _is_plaintext_guardrail_credential(key, val):
                 if isinstance(val, dict):
                     nested = {}
                     for nk, nv in list(val.items()):
@@ -68,7 +68,7 @@ def _extract_secrets(checks):
         secrets_map: {check_name: {key_or_path: real_value, ...}}
     """
     from agentcc.services.org_config_secrets import (
-        _is_guardrail_secret_key,
+        _is_plaintext_guardrail_credential,
         _is_plaintext_secret_value,
     )
 
@@ -85,7 +85,7 @@ def _extract_secrets(checks):
         if isinstance(cfg, dict):
             for key in list(cfg.keys()):
                 val = cfg[key]
-                if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
+                if _is_plaintext_guardrail_credential(key, val):
                     if isinstance(val, dict):
                         nested = {}
                         for nk, nv in list(val.items()):
@@ -103,7 +103,7 @@ def _extract_secrets(checks):
             if key == "config":
                 continue
             val = check[key]
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(val):
+            if _is_plaintext_guardrail_credential(key, val):
                 if isinstance(val, dict):
                     nested = {}
                     for nk, nv in list(val.items()):

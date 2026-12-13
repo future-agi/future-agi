@@ -61,6 +61,10 @@ from agentcc.serializers.contracts import (
     GatewayHealthResponseSerializer,
     GatewayListResponseSerializer,
     GatewayMCPGuardrailsUpdateRequestSerializer,
+    GatewayMCPPromptGetRequestSerializer,
+    GatewayMCPPromptGetResponseSerializer,
+    GatewayMCPResourceReadRequestSerializer,
+    GatewayMCPResourceReadResponseSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
     GatewayMCPServerUpdateResponseSerializer,
@@ -622,6 +626,8 @@ class AgentccGatewayViewSet(ViewSet):
             "update_mcp_server",
             "remove_mcp_server",
             "update_mcp_guardrails",
+            "read_mcp_resource",
+            "get_mcp_prompt",
         }
     )
 
@@ -629,9 +635,9 @@ class AgentccGatewayViewSet(ViewSet):
         permission_classes = list(self.permission_classes)
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permission_classes.append(IsOrgGatewayAdmin)
-        if self.action == "test_playground":
-            # The playground mints a gateway key for the user, so a session
-            # support started for the user may not run it, as with key create.
+        if self.action in ("test_playground", "read_mcp_resource", "get_mcp_prompt"):
+            # Playground key minting and admin MCP execution must not run from
+            # a support session started on behalf of a user.
             permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
@@ -925,6 +931,7 @@ class AgentccGatewayViewSet(ViewSet):
             gateway_status = "unreachable"
             gateway_cache_enabled = None
             gateway_org_sections_enforced = None
+            gateway_org_sections_not_enforced = None
             try:
                 client = get_gateway_client()
                 health = client.health_check()
@@ -945,6 +952,10 @@ class AgentccGatewayViewSet(ViewSet):
                     ):
                         gateway_org_sections_enforced = list(enforced)
                     not_enforced = src.get("org_sections_not_enforced")
+                    if gateway_org_sections_not_enforced is None and isinstance(
+                        not_enforced, dict
+                    ):
+                        gateway_org_sections_not_enforced = dict(not_enforced)
                     if isinstance(not_enforced, dict) and "cache" in not_enforced:
                         gateway_cache_enabled = False
                         break
@@ -962,13 +973,28 @@ class AgentccGatewayViewSet(ViewSet):
             except GatewayClientError:
                 pass
 
+            from agentcc.services.log_ingestion import _gateway_log_storage_mode
+
+            storage_mode = _gateway_log_storage_mode(org.id) if org else "off"
+
             result = {**org_data}
             result["providers"] = providers_map
+            result["gateway_log_storage_mode"] = storage_mode
+            result["logging"] = {
+                "request_logging": storage_mode != "off",
+                "storage_mode": storage_mode,
+            }
             gateway_info: dict[str, Any] = {"status": gateway_status}
             if gateway_cache_enabled is not None:
                 gateway_info["cache_enabled"] = gateway_cache_enabled
             if gateway_org_sections_enforced is not None:
                 gateway_info["org_sections_enforced"] = gateway_org_sections_enforced
+                result["org_sections_enforced"] = gateway_org_sections_enforced
+            if gateway_org_sections_not_enforced is not None:
+                gateway_info["org_sections_not_enforced"] = (
+                    gateway_org_sections_not_enforced
+                )
+                result["org_sections_not_enforced"] = gateway_org_sections_not_enforced
             result["gateway"] = gateway_info
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
@@ -2611,6 +2637,71 @@ class AgentccGatewayViewSet(ViewSet):
     @action(detail=True, methods=["get"], url_path="mcp-prompts")
     def mcp_prompts(self, request, pk=None):
         return self._gm.success_response([])
+
+    @validated_request(
+        request_serializer=GatewayMCPResourceReadRequestSerializer,
+        responses={
+            200: GatewayMCPResourceReadResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="mcp-resources/read")
+    def read_mcp_resource(self, request, pk=None):
+        """Read an MCP resource through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can read MCP resources."
+            )
+        org = self._current_org(request)
+        if not org:
+            return self._gm.bad_request("Organization context is required.")
+        uri = request.validated_data["uri"].strip()
+        if not uri:
+            return self._gm.bad_request("Resource URI is required.")
+        try:
+            client = get_gateway_client()
+            result = client.mcp_read_resource(org.id, uri)
+            return self._gm.success_response(result)
+        except GatewayClientError as e:
+            return self._gm.bad_request(
+                str(e) or "Failed to read MCP resource from gateway."
+            )
+        except Exception as e:  # noqa: BLE001 - action boundary
+            return self._failed("read_mcp_resource_error", e)
+
+    @validated_request(
+        request_serializer=GatewayMCPPromptGetRequestSerializer,
+        responses={
+            200: GatewayMCPPromptGetResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="mcp-prompts/get")
+    def get_mcp_prompt(self, request, pk=None):
+        """Render an MCP prompt through the org-scoped gateway admin endpoint."""
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can render MCP prompts."
+            )
+        org = self._current_org(request)
+        if not org:
+            return self._gm.bad_request("Organization context is required.")
+        name = request.validated_data["name"].strip()
+        if not name:
+            return self._gm.bad_request("Prompt name is required.")
+        arguments = request.validated_data.get("arguments") or {}
+        try:
+            client = get_gateway_client()
+            result = client.mcp_get_prompt(org.id, name, arguments)
+            return self._gm.success_response(result)
+        except GatewayClientError as e:
+            return self._gm.bad_request(
+                str(e) or "Failed to render MCP prompt from gateway."
+            )
+        except Exception as e:  # noqa: BLE001 - action boundary
+            return self._failed("get_mcp_prompt_error", e)
 
     # --- Per-org config helpers ---
 

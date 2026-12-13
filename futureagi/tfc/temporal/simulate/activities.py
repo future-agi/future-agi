@@ -11,9 +11,8 @@ NOTE: Each activity should be idempotent where possible.
 
 import asyncio
 import json
-import traceback
 import types
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
 
 import json_repair
 import pandas as pd
@@ -23,8 +22,6 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from agentic_eval.core.utils.model_config import (
-    LiteLlmProvider,
-    ModelConfig,
     ModelConfigs,
 )
 
@@ -241,18 +238,27 @@ async def generate_synthetic_data_activity(
                 except ImportError:
                     emit = None
 
-                actual_cost = agent.llm.cost.get("total_cost", 0)
+                cost_dict = getattr(agent.llm, "cost", None) or {}
+                raw_cost = cost_dict.get("total_cost")
+                actual_cost = raw_cost or 0
+                cost_unknown = (
+                    raw_cost is None and cost_dict.get("pricing_source") == "unknown"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+                act_props = {
+                    "source": "simulate_scenario_generation",
+                    **token_usage_properties(agent.llm.token_usage),
+                }
+                if cost_unknown:
+                    act_props["pricing_source"] = "unknown"
+                else:
+                    act_props["raw_cost_usd"] = str(actual_cost)
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
-                        properties={
-                            "source": "simulate_scenario_generation",
-                            "raw_cost_usd": str(actual_cost),
-                            **token_usage_properties(agent.llm.token_usage),
-                        },
+                        properties=act_props,
                     )
                 )
             except Exception:
@@ -1601,8 +1607,8 @@ def _create_dataset_scenario_sync(
             from asgiref.sync import sync_to_async
 
             async def generate_branch(
-                branch_idx: int, row_indices: List[int]
-            ) -> Tuple[int, pd.DataFrame]:
+                branch_idx: int, row_indices: list[int]
+            ) -> tuple[int, pd.DataFrame]:
                 """Generate data for a branch and persist cells immediately for real-time updates."""
                 try:
                     # Build payload for this branch's rows only
@@ -2198,14 +2204,14 @@ async def create_script_scenario_activity(
 
 def propose_use_cases_covering_workflows(
     agent_definition: str,
-    branches: List[Dict[str, Any]],
+    branches: list[dict[str, Any]],
     llm,
     *,
     max_use_cases: int = 12,
     min_use_cases: int = 6,
-    seed: Optional[int] = None,
+    seed: int | None = None,
     skip_coverage_patch: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """
     Generate a *generic* list of use cases (test scenarios) such that every workflow edge/branch
     in the provided graph is covered by at least one use case.
@@ -2365,7 +2371,7 @@ def propose_use_cases_covering_workflows(
         patch_raw = _call_llm(patch_msgs)
         try:
             patch = json.loads(patch_raw)
-        except Exception as e:
+        except (json.JSONDecodeError, TypeError, ValueError):
             try:
                 patch = json_repair.loads(patch_raw)
             except Exception as e:
@@ -2406,7 +2412,6 @@ def _create_graph_scenario_sync(
             )
         return None
     from agentic_eval.core.llm.llm import LLM
-    from agentic_eval.core.utils.model_config import ModelConfigs
     from model_hub.models.choices import StatusType
     from simulate.models import (
         AgentDefinition,
@@ -2591,8 +2596,7 @@ def _create_graph_scenario_sync(
                 intent = response.strip()
                 # logger.debug(f"Generated user intent for transcript: {transcript}: {intent}")
                 return intent
-            except Exception as e:
-                # logger.warning(f"Error generating user intent for transcript: {transcript}: {e}")
+            except (OSError, RuntimeError, TypeError, ValueError):
                 return "miscellaneous"
 
         intent_dict = {}
@@ -3207,7 +3211,6 @@ def _extract_intents_sync(
             )
         return None
     from agentic_eval.core.llm.llm import LLM
-    from agentic_eval.core.utils.model_config import ModelConfigs
 
     try:
         close_old_connections()
@@ -3480,7 +3483,7 @@ async def process_branches_activity(
 def _process_branches_sync(
     graph_id: str,
     agent_definition_data: dict,
-    custom_instruction: Optional[str],
+    custom_instruction: str | None,
     no_of_rows: int,
     mode: str,
 ) -> dict:
@@ -3703,23 +3706,22 @@ async def generate_cases_for_intent_activity(
 def _generate_cases_for_intent_sync(
     intent_id: str,
     intent_value: str,
-    branches_metadata: List[Dict[str, Any]],
+    branches_metadata: list[dict[str, Any]],
     agent_definition_data: dict,
     batch_size: int,
-    property_list: Optional[List[Dict]],
-    custom_columns: Optional[List[Dict]],
+    property_list: list[dict] | None,
+    custom_columns: list[dict] | None,
     mode: str,
-    graph_id: Optional[str],
+    graph_id: str | None,
     *,
-    agent_context: Optional[Dict[str, Any]] = None,
-    custom_instruction: Optional[str] = None,
-    configuration_snapshot: Optional[Dict[str, Any]] = None,
+    agent_context: dict[str, Any] | None = None,
+    custom_instruction: str | None = None,
+    configuration_snapshot: dict[str, Any] | None = None,
 ) -> dict:
     """Synchronous implementation of case generation for a single intent.
 
     In v3 path, also categorizes branches after generation (ThreadPoolExecutor).
     """
-    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     from django.db import close_old_connections
 
@@ -3867,7 +3869,7 @@ def _generate_cases_for_intent_sync(
         close_old_connections()
 
 
-def _categorize_branches_for_cases(cases: List[Dict[str, Any]]) -> Dict[str, str]:
+def _categorize_branches_for_cases(cases: list[dict[str, Any]]) -> dict[str, str]:
     """Categorize unique branches found in generated cases.
 
     Uses a single batched LLM call for all branches (falls back to per-branch
@@ -3887,7 +3889,7 @@ def _categorize_branches_for_cases(cases: List[Dict[str, Any]]) -> Dict[str, str
         return None
 
     # Collect unique branches with their situations
-    branch_situations: Dict[str, List[str]] = {}
+    branch_situations: dict[str, list[str]] = {}
     for case in cases:
         branch_name = case.get("conversation_branch", "")
         if not branch_name:
@@ -3952,10 +3954,10 @@ async def categorize_and_validate_activity(
 
 
 def _categorize_and_validate_sync(
-    cases: List[Dict[str, Any]],
-    branch_metadata_lookup: Dict[str, Dict],
+    cases: list[dict[str, Any]],
+    branch_metadata_lookup: dict[str, dict],
     mode: str,
-    custom_columns: Optional[List[Dict]],
+    custom_columns: list[dict] | None,
 ) -> dict:
     """Synchronous implementation of case categorization and validation."""
     from django.db import close_old_connections
@@ -4085,13 +4087,13 @@ async def create_scenario_dataset_activity(
 
 def _create_scenario_dataset_sync(
     scenario_id: str,
-    cases: List[Dict[str, Any]],
+    cases: list[dict[str, Any]],
     name: str,
     description: str,
-    custom_columns: Optional[List[Dict]],
-    agent_definition_data: Optional[Dict[str, Any]],
+    custom_columns: list[dict] | None,
+    agent_definition_data: dict[str, Any] | None,
     *,
-    agent_context: Optional[Dict[str, Any]] = None,
+    agent_context: dict[str, Any] | None = None,
 ) -> dict:
     """Synchronous implementation of dataset creation."""
     from django.db import close_old_connections
@@ -4259,7 +4261,7 @@ async def finalize_graph_scenario_activity(
 def _finalize_graph_scenario_sync(
     scenario_id: str,
     dataset_id: str,
-    persona_ids: Optional[List[str]],
+    persona_ids: list[str] | None,
 ) -> dict:
     """Synchronous implementation of scenario finalization."""
     import json
@@ -4458,7 +4460,7 @@ async def generate_scenario_rows_activity(
 # =============================================================================
 
 
-def _build_agent_adapter(agent_context: Dict[str, Any]) -> types.SimpleNamespace:
+def _build_agent_adapter(agent_context: dict[str, Any]) -> types.SimpleNamespace:
     """Build a lightweight SimpleNamespace adapter from a flat agent_context dict.
 
     This avoids DB queries for Organization/Workspace that
@@ -4517,7 +4519,7 @@ async def get_branches_activity(
 
 def _get_branches_sync(
     graph_id: str,
-    agent_context: Dict[str, Any],
+    agent_context: dict[str, Any],
 ) -> dict:
     """Synchronous implementation: get raw branches from graph."""
     from django.db import close_old_connections
@@ -4609,9 +4611,9 @@ async def process_single_branch_activity(
 
 
 def _process_single_branch_sync(
-    branch: Dict[str, Any],
+    branch: dict[str, Any],
     graph_id: str,
-    agent_context: Dict[str, Any],
+    agent_context: dict[str, Any],
     mode: str,
 ) -> dict:
     """Synchronous implementation: process one branch with LLM."""
@@ -4776,9 +4778,9 @@ async def select_branches_activity(
 
 
 def _select_branches_sync(
-    branches_metadata: List[Dict[str, Any]],
+    branches_metadata: list[dict[str, Any]],
     needed: int,
-    custom_instruction: Optional[str],
+    custom_instruction: str | None,
 ) -> dict:
     """Synchronous implementation: select/filter branches."""
     from django.db import close_old_connections
@@ -4869,7 +4871,7 @@ async def categorize_branch_activity(
 
 def _categorize_branch_sync(
     branch_name: str,
-    situations: List[str],
+    situations: list[str],
 ) -> dict:
     """Synchronous implementation: categorize one branch via LLM."""
     from django.db import close_old_connections
@@ -4996,11 +4998,11 @@ async def validate_and_enrich_cases_activity(
 
 
 def _validate_and_enrich_cases_sync(
-    cases: List[Dict[str, Any]],
-    categorized_branches: Dict[str, str],
-    branch_metadata_lookup: Dict[str, Dict[str, Any]],
+    cases: list[dict[str, Any]],
+    categorized_branches: dict[str, str],
+    branch_metadata_lookup: dict[str, dict[str, Any]],
     mode: str,
-    custom_columns: Optional[List[Dict[str, Any]]],
+    custom_columns: list[dict[str, Any]] | None,
 ) -> dict:
     """Synchronous implementation: validate personas and enrich cases."""
     import math

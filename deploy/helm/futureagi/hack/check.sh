@@ -79,6 +79,8 @@ value_sets=(
   "tls-https-only|examples/bundled.yaml ci/tls.yaml ci/tls-https-only.yaml"
   # No rendered fsGroup: the TLS keys keep the Secret default mode.
   "tls-openshift|examples/bundled.yaml ci/tls.yaml ci/openshift.yaml"
+  # The code sandbox with codeExecutor.allowNetwork and the cluster's CIDRs.
+  "code-executor-network|examples/bundled.yaml ci/code-executor-network.yaml"
 )
 
 echo "== chart defaults: refuse to render, with guidance"
@@ -153,6 +155,11 @@ refused=(
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
   "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
   "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
+  "code sandbox network without the cluster's CIDRs|codeExecutor.allowNetwork=true needs networkPolicy.clusterCIDRs|--set codeExecutor.enabled=true --set codeExecutor.allowNetwork=true"
+  "code sandbox network without the cluster's CIDRs or NetworkPolicies|codeExecutor.allowNetwork=true needs networkPolicy.clusterCIDRs|--set codeExecutor.enabled=true --set codeExecutor.allowNetwork=true --set networkPolicy.enabled=false"
+  "the deprecated sandbox internet switch alone|codeExecutor.allowInternetEgress=true needs codeExecutor.allowNetwork=true|--set codeExecutor.enabled=true --set codeExecutor.allowInternetEgress=true"
+  "the sandbox network flag in extraEnv|codeExecutor.extraEnv.CODE_EXECUTOR_ALLOW_NETWORK: set codeExecutor.allowNetwork|--set codeExecutor.enabled=true --set-string codeExecutor.extraEnv.CODE_EXECUTOR_ALLOW_NETWORK=true"
+  "a sandbox cluster CIDR that is not a CIDR|re:clusterCIDRs.*oes not match pattern|--set codeExecutor.enabled=true --set networkPolicy.clusterCIDRs[0]=cluster"
 )
 for case in "${refused[@]}"; do
   IFS='|' read -r name expected args <<<"$case"

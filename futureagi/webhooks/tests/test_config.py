@@ -78,3 +78,13 @@ def test_hosted_refuses_to_send_until_its_gates_are_met(monkeypatch):
     assert config.send_blockers(hosted=True) == []
     monkeypatch.setenv("FI_WEBHOOKS_ENABLED", "false")
     assert config.send_blockers(hosted=False) == ["FI_WEBHOOKS_ENABLED=false"]
+
+
+def test_schedules_enabled_defaults_off_on_hosted_and_on_self_hosted(monkeypatch):
+    monkeypatch.delenv("WEBHOOKS_SCHEDULES_ENABLED", raising=False)
+    assert config.schedules_enabled(hosted=False) is True
+    assert config.schedules_enabled(hosted=True) is False
+    monkeypatch.setenv("WEBHOOKS_SCHEDULES_ENABLED", "false")
+    assert config.schedules_enabled(hosted=True) is False
+    monkeypatch.setenv("WEBHOOKS_SCHEDULES_ENABLED", "true")
+    assert config.schedules_enabled(hosted=True) is True

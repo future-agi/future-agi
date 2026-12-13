@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from django.conf import UserSettingsHolder, settings
@@ -168,33 +169,75 @@ class CredentialManager:
                 ordered.append(key_bytes)
         return ordered
 
-    @classmethod
-    def _build_fernets(cls) -> list[Fernet]:
-        raw_keys = cls._resolve_raw_keys()
-        total = len(raw_keys)
-        result = _build_fernet_list(raw_keys)
-        del raw_keys
+    @staticmethod
+    @lru_cache(maxsize=16)
+    def _cached_fernet_bundle(
+        raw_keys: tuple[bytes, ...],
+    ) -> tuple[tuple[Fernet, ...], MultiFernet, MultiFernet | None] | int:
+        result = _build_fernet_list(list(raw_keys))
         if isinstance(result, int):
+            return result
+        fernets = tuple(result)
+        multi = MultiFernet(list(fernets))
+        fallback = MultiFernet(list(fernets[1:])) if len(fernets) > 1 else None
+        return fernets, multi, fallback
+
+    @classmethod
+    def _get_fernet_bundle(
+        cls,
+    ) -> tuple[tuple[Fernet, ...], MultiFernet, MultiFernet | None]:
+        raw_keys = tuple(cls._resolve_raw_keys())
+        total = len(raw_keys)
+        bundle = cls._cached_fernet_bundle(raw_keys)
+        del raw_keys
+        if isinstance(bundle, int):
             if total == 1:
                 raise EncryptionKeyNotConfigured(
                     "INTEGRATION_ENCRYPTION_KEY is not a valid Fernet key "
                     "(32 url-safe base64-encoded bytes)."
                 ) from None
             raise EncryptionKeyNotConfigured(
-                f"INTEGRATION_ENCRYPTION_KEY entry {result} (0-based) is not a valid Fernet key "
+                f"INTEGRATION_ENCRYPTION_KEY entry {bundle} (0-based) is not a valid Fernet key "
                 "(32 url-safe base64-encoded bytes)."
             ) from None
-        return result
+        return bundle
+
+    @classmethod
+    def _build_fernets(cls) -> list[Fernet]:
+        fernets, _, _ = cls._get_fernet_bundle()
+        return list(fernets)
 
     @classmethod
     def _get_fernet(cls) -> MultiFernet:
         """Return a MultiFernet across all configured keys (newest key first)."""
-        return MultiFernet(cls._build_fernets())
+        _, multi, _ = cls._get_fernet_bundle()
+        return multi
 
     @classmethod
     def _get_primary_fernet(cls) -> Fernet:
         """Return the Fernet for the newest (primary) key alone."""
-        return cls._build_fernets()[0]
+        fernets, _, _ = cls._get_fernet_bundle()
+        return fernets[0]
+
+    @classmethod
+    def classify_blob(cls, encrypted_blob: bytes) -> str:
+        """Classify ``encrypted_blob`` in a single pass as 'newest', 'rotatable', or 'undecryptable'."""
+        fernets, _, fallback = cls._get_fernet_bundle()
+        token = _to_token_bytes(encrypted_blob)
+        if not token:
+            return "undecryptable"
+        try:
+            fernets[0].decrypt(token)
+            return "newest"
+        except InvalidToken:
+            pass
+        if fallback is None:
+            return "undecryptable"
+        try:
+            fallback.decrypt(token)
+            return "rotatable"
+        except InvalidToken:
+            return "undecryptable"
 
     @classmethod
     def encrypt(cls, credentials: dict) -> bytes:
@@ -241,22 +284,7 @@ class CredentialManager:
         is empty, or cannot be decrypted by any configured key (use
         ``unreadable()`` to distinguish undecryptable blobs).
         """
-        fernets = cls._build_fernets()
-        token = _to_token_bytes(encrypted_blob)
-        if not token:
-            return False
-        try:
-            fernets[0].decrypt(token)
-            return False
-        except InvalidToken:
-            pass
-        if len(fernets) <= 1:
-            return False
-        try:
-            MultiFernet(fernets[1:]).decrypt(token)
-            return True
-        except InvalidToken:
-            return False
+        return cls.classify_blob(encrypted_blob) == "rotatable"
 
     @classmethod
     def rotate_credentials(cls, encrypted_blob: bytes) -> bytes:

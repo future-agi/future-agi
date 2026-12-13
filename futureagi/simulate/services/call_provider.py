@@ -2,7 +2,7 @@
 
 from typing import Any, cast
 
-from django.db.models import Case, F, Func, JSONField, TextField, Value, When
+from django.db.models import Case, F, Func, JSONField, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce, NullIf
 
@@ -17,7 +17,9 @@ _PAYLOAD_PROVIDER_ORDER = (
     ProviderChoices.LIVEKIT.value,
     ProviderChoices.ELEVEN_LABS.value,
     ProviderChoices.OTHERS.value,
+    ProviderChoices.TWILIO.value,
 )
+_GENUINE_LIVEKIT_KEYS = ("room_name", "egress_id", "usage", "tool_calls")
 
 
 def record_hosted_voice_target(calls, version, provider: str) -> None:
@@ -83,9 +85,18 @@ def _configured_provider(
     return getattr(execution.agent_definition, "provider", None) or None
 
 
+def _is_legacy_refiled_twilio_payload(data: dict) -> bool:
+    livekit = data.get(ProviderChoices.LIVEKIT.value)
+    if not isinstance(livekit, dict) or ProviderChoices.TWILIO.value not in livekit:
+        return False
+    return not any(key in livekit for key in _GENUINE_LIVEKIT_KEYS)
+
+
 def _payload_provider(data: object) -> str | None:
     if not isinstance(data, dict):
         return None
+    if _is_legacy_refiled_twilio_payload(data):
+        return ProviderChoices.TWILIO.value
     for provider in _PAYLOAD_PROVIDER_ORDER:
         payload = data.get(provider)
         if isinstance(payload, dict) and payload:
@@ -205,6 +216,17 @@ def _resolved_provider(empty: Value) -> Coalesce:
     return Coalesce(
         _configured_provider_expression(empty),
         Case(
+            # Legacy v1.65/v1.66 Twilio ingests were re-filed under {"livekit": {"twilio": ...}}.
+            # Genuine LiveKit payloads carry room_name/egress_id/usage/tool_calls.
+            When(
+                Q(provider_call_data__livekit__has_key=ProviderChoices.TWILIO.value)
+                & ~Q(
+                    provider_call_data__livekit__has_any_keys=list(
+                        _GENUINE_LIVEKIT_KEYS
+                    )
+                ),
+                then=Value(ProviderChoices.TWILIO.value),
+            ),
             *(
                 # PostgreSQL sorts all non-objects below objects, and an empty
                 # object below every non-empty object: > {} matches exactly the

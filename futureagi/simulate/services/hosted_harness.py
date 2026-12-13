@@ -1013,6 +1013,14 @@ def create_selected_harness_run(
         child_payload.pop("job_id", None)
         child_payload.pop("run_id", None)
 
+        from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
+            refuse_excessive_dial_calls,
+        )
+
+        refuse_disallowed_destination(child_payload)
+        refuse_excessive_dial_calls(child_payload)
+
         child, created = create_hosted_job(
             environment.organization,
             child_payload,
@@ -4267,6 +4275,7 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RUN_CREDIT_LIMIT_CANCEL_REASON = "credit_limit"
 RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
 RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
 RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
@@ -4482,6 +4491,7 @@ def validate_cancellation_reason(reason: str) -> None:
         RL_POLICY_NOT_ROUTED_REASON,
         RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
+        RUN_CREDIT_LIMIT_CANCEL_REASON,
     }:
         raise HostedHarnessError(
             "invalid_cancellation_reason",

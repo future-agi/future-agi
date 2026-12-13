@@ -27,9 +27,11 @@ from django.utils import timezone
 from minio.error import S3Error
 
 from simulate.models import (
+    HostedHarnessArtifact,
     HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessManifest,
     HostedHarnessReceipt,
     HostedHarnessScenario,
     TestExecution,
@@ -1516,6 +1518,64 @@ def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 
     assert frozen == [b"early-authoring", b"final-authoring"]
+
+
+@pytest.mark.django_db
+def test_rl_serve_written_after_the_certificate_is_frozen_again(
+    organization, monkeypatch
+):
+    """The build writes rl-serve.json last, after the certificate a snapshot was already
+    frozen with: the snapshot follows it once, so the lock knows what a sandbox serves."""
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="freeze-late-rl-serve"
+    )
+    attempt = SimpleNamespace(id="attempt-1", job_id=job.id, attempt_number=1)
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
+        "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/authoring/generic-harness/certification.json": b'{"certified":true}',
+        "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
+        "/tmp/authoring-rerun.tar.gz": b"certified-authoring",
+    }
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
+        process=SimpleNamespace(
+            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime",
+        lambda *args, **kwargs: None,
+    )
+
+    def store(stored_job, body, **kwargs):
+        key = f"harness-authoring/{stored_job.organization_id}/{stored_job.id}.tar.gz"
+        payload = dict(stored_job.payload)
+        payload["metadata"] = {**payload["metadata"], "authoring_object_key": key}
+        type(stored_job).no_workspace_objects.filter(id=stored_job.id).update(
+            payload=payload
+        )
+        frozen.append(body)
+        return key
+
+    frozen: list[bytes] = []
+    with patch(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        side_effect=store,
+    ):
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        assert frozen == [b"certified-authoring"]
+
+        files["/work/authoring/rl-serve.json"] = (
+            b'{"version":1,"unserved":{"one":"kept as written for policy_conflict"}}'
+        )
+        files["/tmp/authoring-rerun.tar.gz"] = b"served-authoring"
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+
+    assert frozen == [b"certified-authoring", b"served-authoring"]
 
 
 @pytest.mark.django_db
@@ -3042,6 +3102,26 @@ def test_guest_job_document_drops_server_only_chat_state():
     assert "evidence_adds" in payload["metadata"]
 
 
+def test_guest_job_document_tells_the_guest_its_protected_evidence_bytes():
+    budget = 5_368_709_120
+    payload = {
+        "schema_version": "futureagi.harness-job.v1",
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": budget,
+        },
+        "metadata": {},
+    }
+
+    document = guest_job_document(payload)
+
+    assert document["artifacts"]["protected_evidence_bytes"] == budget // 10
+    assert document["artifacts"]["max_artifact_bytes"] == budget
+    assert "protected_evidence_bytes" not in payload["artifacts"]
+
+
 def test_dispatch_and_certify_jobs_pass_alk_secret_check_with_chat_state():
     from simulate.services.harness_versioning.assembly import certify_job_payload
 
@@ -3630,6 +3710,83 @@ def test_offline_delivery_rejects_a_damaged_gzip_stream_before_replay(
 
     with pytest.raises(expected):
         gateway._recover_offline_delivery(attempt)
+
+
+@pytest.mark.django_db
+def test_offline_spool_replay_accepts_manifest_with_already_acked_artifacts_omitted(
+    organization,
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="offline-spool-acked-omitted",
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    attempt = capability.attempt
+    attempt.terminal_event_received = True
+    attempt.terminal_stage = "completed"
+    attempt.save(
+        update_fields=["terminal_event_received", "terminal_stage", "updated_at"]
+    )
+
+    entries = []
+    for kind, content_type, body in (
+        ("build", "application/json", b'{"build":true}'),
+        ("result", "application/json", b'{"result":true}'),
+        ("log", "text/plain", b"done\n"),
+        ("recording", "audio/wav", b"RIFF0000WAVE"),
+    ):
+        digest = hashlib.sha256(body).hexdigest()
+        HostedHarnessArtifact.no_workspace_objects.create(
+            job=job,
+            sha256=digest,
+            kind=kind,
+            size=len(body),
+            content_type=content_type,
+            object_key=f"harness/{job.id}/artifacts/{digest}",
+            scenario_key="one" if kind == "recording" else None,
+        )
+        entries.append(
+            {
+                "artifact_id": f"sha256:{digest}",
+                "kind": kind,
+                "size": len(body),
+                "content_type": content_type,
+            }
+        )
+
+    manifest = {
+        "schema_version": "futureagi.harness-manifest.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "entries": entries,
+        "complete": True,
+    }
+    manifest["digest"] = canonical_digest(manifest)
+    manifest_bytes = json.dumps(manifest).encode("utf-8")
+
+    # ALK removes spool .json/.bin mirrors once the platform acks an upload, while
+    # manifest.json still lists every acked artifact for the attempt.
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as archive:
+        member = tarfile.TarInfo("outbound-spool/manifest.json")
+        member.size = len(manifest_bytes)
+        archive.addfile(member, io.BytesIO(manifest_bytes))
+    raw.seek(0)
+
+    gateway = object.__new__(HostedHarnessGateway)
+    with tarfile.open(fileobj=raw, mode="r:") as archive:
+        replayed = gateway._replay_offline_spool(
+            attempt, archive, max_bytes=16 * 1024 * 1024
+        )
+
+    assert replayed is True
+    attempt.refresh_from_db()
+    assert attempt.manifest_acked is True
+    assert HostedHarnessManifest.no_workspace_objects.filter(
+        attempt=attempt, digest=manifest["digest"]
+    ).exists()
 
 
 def test_offline_control_processes_scenario_registration(monkeypatch):

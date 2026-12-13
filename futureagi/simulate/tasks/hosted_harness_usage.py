@@ -28,13 +28,16 @@ def seal_hosted_harness_usage(attempt_id: str) -> dict:
     )
 
     attempt = HostedHarnessAttempt.no_workspace_objects.get(id=attempt_id)
+    # Verify the cleanup receipt exists before replaying outside any DB row lock
+    # so Redis stream emission never runs inside transaction.atomic().
+    HostedHarnessCleanupReceipt.no_workspace_objects.get(attempt_id=attempt.id)
+    replay_harness_usage(attempt)
     with transaction.atomic():
         receipt = (
             HostedHarnessCleanupReceipt.no_workspace_objects.select_for_update().get(
                 attempt_id=attempt.id
             )
         )
-        replay_harness_usage(attempt)
         details = dict(receipt.details)
         details["usage_sealed_at"] = timezone.now().isoformat()
         receipt.details = details

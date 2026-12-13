@@ -1,9 +1,9 @@
 """Link tokens in request paths are logged as "[token]".
 
 Activation, password-reset and invitation links carry a one-time token in the
-URL path, as do public shared trace links and hosted harness ingress. Every
-request logger the application controls, and the request span, records that
-segment as "[token]"; other paths are logged unchanged.
+URL path, as do public shared trace links, hosted harness ingress and Falcon
+file downloads. Every request logger the application controls, and the request
+span, records that segment as "[token]"; other paths are logged unchanged.
 """
 
 import importlib
@@ -41,6 +41,8 @@ RESET_TOKEN = TOKENS["password-reset-confirm"]
 SHARE_TOKEN = "q7Vb2kXo9TzR4mWn8sLc1yHd6pEa3uJf0gKi5tNw"
 INGRESS_TOKEN = "hx_3fK9aQ2mZ7rT1vB8nL4cW6yE0pD5sG"
 TRACE_ID = "6f1c2a9e-4b7d-4e2f-9a1b-0c3d5e7f9a1b"
+# Synthetic signed-object download token ("<payload>:<timestamp>:<signature>").
+DOWNLOAD_TOKEN = "eyJmaWxlX2lkIjoiMSJ9:1tQx2a:Zk3pR8vN1sW4yB7cE0hJ5mT9uX2aD6g"
 # Each capability route and its logged form; the segments after the token stay.
 CAPABILITY_PATHS = [
     (f"/tracer/shared/{SHARE_TOKEN}/", "/tracer/shared/[token]/"),
@@ -56,6 +58,14 @@ CAPABILITY_PATHS = [
     (
         f"/simulate/api/harness/ingress/{INGRESS_TOKEN}/v1/chat/completions",
         "/simulate/api/harness/ingress/[token]/v1/chat/completions",
+    ),
+    (
+        f"/falcon-ai/files/download/{DOWNLOAD_TOKEN}/",
+        "/falcon-ai/files/download/[token]/",
+    ),
+    (
+        f"/accounts/organization/invite/join/{TRACE_ID}/{TOKENS['activate']}/",
+        f"/accounts/organization/invite/join/{TRACE_ID}/[token]/",
     ),
 ]
 
@@ -125,6 +135,8 @@ def test_capability_link_redaction_inside_a_url_or_request_line():
         "/simulate/api/harness/github/webhook/",
         "/simulate/api/harness/conversations/",
         f"/simulate/api/harness-environments/{TRACE_ID}/sources/",
+        "/falcon-ai/files/download/",
+        "/falcon-ai/files/upload/",
     ],
 )
 def test_ordinary_paths_are_unchanged(path):
@@ -170,6 +182,36 @@ def test_app_startup_attaches_the_filter_to_django_request_loggers():
     # Attached by TfcConfig.ready(), before this test calls anything.
     for name in REQUEST_LOGGERS:
         assert TOKEN_PATH_FILTER in logging.getLogger(name).filters
+
+
+def test_granian_access_lines_show_the_placeholder():
+    # Granian's access logger formats each request from a mapping argument.
+    assert TOKEN_PATH_FILTER in logging.getLogger("granian.access").filters
+    path = f"/accounts/organization/invite/join/{TRACE_ID}/{TOKENS['activate']}/"
+    record = logging.LogRecord(
+        "granian.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%(addr)s - "%(method)s %(path)s %(protocol)s" %(status)d',
+        (
+            {
+                "addr": "127.0.0.1",
+                "method": "POST",
+                "path": path,
+                "protocol": "HTTP/1.1",
+                "status": 200,
+            },
+        ),
+        None,
+    )
+
+    for log_filter in logging.getLogger("granian.access").filters:
+        log_filter.filter(record)
+
+    message = record.getMessage()
+    assert TOKENS["activate"] not in message
+    assert f"/accounts/organization/invite/join/{TRACE_ID}/[token]/" in message
 
 
 def test_installing_again_keeps_one_filter_per_logger():

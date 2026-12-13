@@ -9,6 +9,7 @@ from rest_framework.test import APIClient
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.services.handoff_exchange import KIND_SAML
 from saml2_auth.models import (
     SamlLoginAttempt,
     SAMLMetadataModel,
@@ -16,8 +17,12 @@ from saml2_auth.models import (
 )
 from saml2_auth.services import claim_attempt, resolve_login_idp, store_candidate
 from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
+from saml2_auth.tests.oauth_helpers import assert_no_handoff, redeem_login_handoff
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
+
+# The member these logins are for (``a2`` in conftest.py).
+SIGNED_IN_EMAIL = "a2@saml-a.test"
 
 
 def test_unsolicited_response_denied(
@@ -55,6 +60,7 @@ def test_mismatched_in_response_to_denied(
     response = complete(api_client, candidate_key)
 
     assert "sso_token" not in response["Location"]
+    assert_no_handoff(response)
     assert not AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).exists()
 
 
@@ -77,7 +83,11 @@ def test_replay_of_consumed_attempt_denied(
     )
 
     assert first.status_code == 303
-    assert "sso_token" in completion["Location"]
+    fragment, _, signed_in = redeem_login_handoff(
+        completion, kind=KIND_SAML, client=api_client
+    )
+    assert fragment["auth"] == ["saml"]
+    assert signed_in.email == SIGNED_IN_EMAIL
     assert replay.status_code == 302
     assert AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).count() == 1
 
@@ -104,7 +114,10 @@ def test_initiating_jar_bound_two_jars(
     attacker_completion = complete(attacker, candidate_key)
     assert "sso_token" not in attacker_completion["Location"]
     initiator_completion = complete(initiator, candidate_key)
-    assert "sso_token" in initiator_completion["Location"]
+    _, _, signed_in = redeem_login_handoff(
+        initiator_completion, kind=KIND_SAML, client=initiator
+    )
+    assert signed_in.email == SIGNED_IN_EMAIL
     assert AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).count() == 1
 
 
@@ -128,6 +141,7 @@ def test_losing_duplicate_completion_leaves_the_claimed_attempt_alone(
     denied = complete(api_client, loser)
 
     assert "sso_token" not in denied["Location"]
+    assert_no_handoff(denied)
     assert SamlLoginAttempt.objects.get(relay_key=attempt.relay).state == "claimed"
 
 

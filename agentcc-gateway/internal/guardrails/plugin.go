@@ -179,8 +179,9 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	// 1. Run static engine rules (self-hosted / config.yaml rules).
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		input := &CheckInput{
-			Request:  requestForChecks(ctx, rc),
-			Metadata: checkMetadata(rc),
+			Request:            requestForChecks(ctx, rc),
+			Metadata:           checkMetadata(rc),
+			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
 
 		result := p.engine.RunPre(ctx, input, keyPolicy, reqPolicy)
@@ -634,9 +635,10 @@ func (p *GuardrailPlugin) ProcessResponse(ctx context.Context, rc *models.Reques
 		}
 
 		input := &CheckInput{
-			Request:  requestForAnswerChecks(ctx, rc),
-			Response: view.resp,
-			Metadata: checkMetadata(rc),
+			Request:            requestForAnswerChecks(ctx, rc),
+			Response:           view.resp,
+			Metadata:           checkMetadata(rc),
+			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
 
 		var result *PipelineResult
@@ -862,8 +864,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 // judges the answer's shape does not apply to a model's refusal).
 func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, stage Stage, metadata map[string]string) *CheckInput {
 	input := &CheckInput{
-		Request:  requestForChecks(ctx, rc),
-		Metadata: metadata,
+		Request:            requestForChecks(ctx, rc),
+		Metadata:           metadata,
+		CallerMetadataKeys: rc.CustomMetadataKeys,
 	}
 	if stage == StagePost {
 		input.Request = requestForAnswerChecks(ctx, rc)

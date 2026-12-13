@@ -303,11 +303,18 @@ export default function JwtLoginView() {
       // trackEvent(Events.loginCompleted);
 
       if (response.status === 200) {
-        // User was removed from their org — redirect to org-removed page
+        // User was removed from their org — redirect to org-removed page,
+        // unless they signed in to follow an invite link: joining from it is
+        // how they get an organization again.
         if (response.data.requires_org_setup) {
           setSession(response.data.access, null);
           if (response.data.refresh) setRefreshToken(response.data.refresh);
-          navigateAfterSignIn(paths.auth.jwt.org_removed);
+          if (returnTo?.startsWith(paths.inviteJoinPrefix)) {
+            localStorage.removeItem("redirectUrl");
+            navigateAfterSignIn(returnTo);
+          } else {
+            navigateAfterSignIn(paths.auth.jwt.org_removed);
+          }
           return;
         }
         // User has 2FA enabled — redirect to 2FA verification

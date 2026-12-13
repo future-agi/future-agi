@@ -486,3 +486,108 @@ describe("index.html third-party requests", () => {
     expect(googleUrls({ VITE_GOOGLE_SITE_KEY: "site-key" })).toEqual([]);
   });
 });
+
+// Google, GitHub, Microsoft and SAML sign-in land with a one-time code in the
+// fragment; src/auth/handoff-redeem.js exchanges it for the session.
+const HANDOFF_CODE = "C".repeat(43);
+
+describe("index.html sign-in handoff intake", () => {
+  it("runs before the analytics policy, the URL guards, Tag Manager and the app", () => {
+    const at = (marker) => indexHtmlSource.indexOf(marker);
+    const intake = at('<script id="auth-handoff-intake">');
+    expect(intake).toBeGreaterThan(at("<script data-omega-connect-intake>"));
+    expect(intake).toBeLessThan(at('<script id="analytics-url-policy">'));
+    expect(intake).toBeLessThan(at('<script id="saml-initial-marker-guard">'));
+    expect(intake).toBeLessThan(at('<script id="google-tag-manager">'));
+    expect(intake).toBeLessThan(at('src="/src/entry.js"'));
+  });
+
+  it.each([
+    ["sso", "next=%2Fdashboard%2Fruns&is_new_user=true", "/dashboard/runs"],
+    ["saml", "next=%2Fdashboard%2Fobserve&auth=saml", "/dashboard/observe"],
+  ])(
+    "removes a %s handoff before the analytics policy reads the address",
+    (kind, rest, next) => {
+      const { window } = runHead(
+        `/dashboard/develop#handoff=${HANDOFF_CODE}&kind=${kind}&${rest}`,
+      );
+      expect(window.location.href).toBe(`${origin}/dashboard/develop`);
+      // The arrival decision saw the address without the code.
+      expect(window.__analyticsAllowedAtLoad).toBe(true);
+      expect(Object.keys(window)).not.toContain("__authHandoff");
+      expect(window.__authHandoff).toMatchObject({
+        code: HANDOFF_CODE,
+        kind,
+        next,
+      });
+      expect(window.__authHandoff).toBeNull();
+      expect(window.location.replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    `${origin}/dashboard#handoff=${HANDOFF_CODE}&kind=sso`,
+    `${origin}/dashboard?handoff=${HANDOFF_CODE}`,
+  ])("treats %s as a sign-in address for analytics", (url) => {
+    const { window } = runHead("/dashboard");
+    expect(window.__analyticsUrlAllowed(url)).toBe(false);
+  });
+
+  it("holds no code and keeps tags off when the address cannot be replaced", () => {
+    const { window, document } = runHead(
+      `/dashboard/develop?tab=1#handoff=${HANDOFF_CODE}&kind=saml&auth=saml`,
+      undefined,
+      taggedBuild,
+      ({ history }) => {
+        history.replaceState = () => {
+          throw new Error("History unavailable");
+        };
+      },
+    );
+    expect(window.__authHandoffScrubFailed).toBe(true);
+    expect(window.location.replace).toHaveBeenCalledWith(
+      `${origin}/dashboard/develop?tab=1`,
+    );
+    expect(window.__authHandoff).toBeUndefined();
+    expect(window.__analyticsAllowedAtLoad).toBe(false);
+    expect(window.dataLayer).toBeUndefined();
+    expect(googleUrlsIn(document)).toEqual([]);
+  });
+
+  // A path that starts with // must stay on this origin: as a relative
+  // address it would name another host.
+  const doubleSlashPath = `${origin}//other.example.test/x`;
+
+  it("keeps a //host path on this origin when it removes the code", () => {
+    const { window } = runHead(
+      `${doubleSlashPath}?tab=1#handoff=${HANDOFF_CODE}&kind=sso&keep=1`,
+    );
+    expect(window.location.href).toBe(`${doubleSlashPath}?tab=1#keep=1`);
+    expect(window.__authHandoff).toMatchObject({ code: HANDOFF_CODE });
+    expect(window.location.replace).not.toHaveBeenCalled();
+  });
+
+  it("reloads a //host path on this origin when the address cannot be replaced", () => {
+    const { window } = runHead(
+      `${doubleSlashPath}?tab=1#handoff=${HANDOFF_CODE}&kind=sso`,
+      undefined,
+      taggedBuild,
+      ({ history }) => {
+        history.replaceState = () => {
+          throw new Error("History unavailable");
+        };
+      },
+    );
+    expect(window.__authHandoffScrubFailed).toBe(true);
+    expect(window.location.replace).toHaveBeenCalledWith(
+      `${doubleSlashPath}?tab=1`,
+    );
+  });
+
+  it("holds new_org with the handoff instead of leaving it in the address", () => {
+    const { window } = runHead(
+      `/dashboard/develop#handoff=${HANDOFF_CODE}&kind=sso&new_org=true`,
+    );
+    expect(window.location.href).toBe(`${origin}/dashboard/develop`);
+  });
+});

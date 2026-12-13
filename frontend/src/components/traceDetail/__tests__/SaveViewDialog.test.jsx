@@ -87,4 +87,31 @@ describe("SaveViewPopover — duplicate-name guard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save view" }));
     expect(onSave).toHaveBeenCalledWith("Anything");
   });
+
+  it("supports custom display template with live preview and raw trace fallback", () => {
+    renderPopover({
+      sampleTrace: { name: "qa_span", status: "OK", output: "All green" },
+    });
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Custom Trace View" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Custom display template/i }),
+    );
+    expect(screen.getByTestId("custom-renderer-preview")).toHaveTextContent(
+      /raw trace fallback/i,
+    );
+
+    fireEvent.change(screen.getByTestId("custom-renderer-template-input"), {
+      target: { value: "{{name}} [{{status}}]: {{output}}" },
+    });
+    expect(screen.getByTestId("custom-renderer-preview")).toHaveTextContent(
+      "qa_span [OK]: All green",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Save view" }));
+    expect(onSave).toHaveBeenCalledWith("Custom Trace View", {
+      customRendererTemplate: "{{name}} [{{status}}]: {{output}}",
+    });
+  });
 });

@@ -134,15 +134,29 @@ class TestSerializerValidationFixes:
             active_version=SimpleNamespace(credentials=legacy_lk_creds),
             latest_version=None,
         )
-        # Re-sending unchanged legacy ws:// URL and renaming succeeds, and LiveKit skips phone check.
+        # Re-sending unchanged legacy ws:// URL and unchanged contact_number (or blank) succeeds.
         validate_agent_edit_changes(
             legacy_lk_agent,
             {
                 "agent_name": "Renamed LK",
                 "livekit_url": "ws://self-hosted.example.com:7880",
-                "contact_number": "not-e164",
+                "contact_number": "4155550199",
             },
         )
+        validate_agent_edit_changes(
+            legacy_lk_agent,
+            {
+                "agent_name": "Cleared LK",
+                "contact_number": "",
+            },
+        )
+        # Changing contact_number on LiveKit to a new invalid value fails (no LiveKit exemption).
+        with pytest.raises(drf_serializers.ValidationError) as lk_phone_err:
+            validate_agent_edit_changes(
+                legacy_lk_agent,
+                {"contact_number": "not-e164"},
+            )
+        assert "contact_number" in lk_phone_err.value.detail
         # Changing livekit_url to a new ws:// or http:// fails.
         with pytest.raises(drf_serializers.ValidationError) as lk_err:
             validate_agent_edit_changes(

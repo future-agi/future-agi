@@ -916,3 +916,194 @@ func (cp *seqControlPlane) pull(t *testing.T, ks *KeyStore, body map[string]inte
 		t.Fatalf("key sync: %v", err)
 	}
 }
+
+// Test733CreateFollowsPre733ControlPlaneAndLatch pins KeyStore.Create across
+// mixed-version rollout states in control-plane and standalone modes:
+//   - before any key list sync, control-plane mode requires org_id and user_id;
+//   - after a pre-733 key list (no snapshot) and before the 733 latch, org-only
+//     keys created via Create succeed and authenticate;
+//   - once any 733 answer (full, fresh-empty, or incomplete-empty) latches 733
+//     semantics, previously created unowned keys are dropped immediately and
+//     subsequent unowned Create calls are refused even if a later answer lacks
+//     the snapshot;
+//   - concurrent Create calls racing a pre-733 -> 733 transition are free of
+//     data races and leave zero unowned keys authenticated after the latch.
+func Test733CreateFollowsPre733ControlPlaneAndLatch(t *testing.T) {
+	if deployOrderGateway != deployOrder733 {
+		t.Skip("pre-733 create gating is pinned in the 733 tree")
+	}
+	seqQuietLogs(t)
+
+	orgOnly := map[string]string{"org_id": "org-deploy-order"}
+	playgroundOrgOnly := map[string]string{
+		"org_id":                "org-deploy-order",
+		"purpose":               "playground-testing",
+		"allow_policy_override": "true",
+	}
+	personOwned := map[string]string{
+		"org_id":  "org-deploy-order",
+		"user_id": "user-deploy-order",
+	}
+
+	t.Run("standalone allows unowned create before and after any sync", func(t *testing.T) {
+		w := newSeqWorld(false, false, true)
+		ks := deployOrderStore(w.config(), false)
+		cp := newSeqControlPlane(t)
+
+		if k, raw := ks.Create("pre-sync-org", "owner", nil, nil, orgOnly); k == nil || ks.Authenticate(raw) == nil {
+			t.Fatal("standalone mode refused unowned create before sync")
+		}
+		cp.pull(t, ks, w.answer(seqPre733))
+		if k, raw := ks.Create("pre733-org", "owner", nil, nil, orgOnly); k == nil || ks.Authenticate(raw) == nil {
+			t.Fatal("standalone mode refused unowned create after pre-733 sync")
+		}
+		cp.pull(t, ks, w.answer(seq733))
+		if k, raw := ks.Create("post733-org", "owner", nil, nil, orgOnly); k == nil || ks.Authenticate(raw) == nil {
+			t.Fatal("standalone mode refused unowned create after 733 sync")
+		}
+	})
+
+	t.Run("control-plane pre-sync refuses unowned create and allows person create", func(t *testing.T) {
+		w := newSeqWorld(true, true, true)
+		ks := deployOrderStore(w.config(), true)
+
+		if k, raw := ks.Create("pre-sync-org", "owner", nil, nil, orgOnly); k != nil || raw != "" {
+			t.Fatal("control-plane mode allowed org-only create before first key list")
+		}
+		if k, raw := ks.Create("pre-sync-empty", "owner", nil, nil, nil); k != nil || raw != "" {
+			t.Fatal("control-plane mode allowed empty-metadata create before first key list")
+		}
+		if k, raw := ks.Create("pre-sync-person", "owner", nil, nil, personOwned); k == nil || ks.Authenticate(raw) == nil {
+			t.Fatal("control-plane mode refused person-owned create before first key list")
+		}
+	})
+
+	t.Run("control-plane pre-733 empty list enables org-only create", func(t *testing.T) {
+		w := newSeqWorld(true, false, true)
+		ks := deployOrderStore(w.config(), true)
+		cp := newSeqControlPlane(t)
+
+		cp.pull(t, ks, map[string]interface{}{"status": true, "result": []interface{}{}})
+		if !ks.ControlPlanePre733() {
+			t.Fatal("expected ControlPlanePre733 after empty pre-733 list")
+		}
+		k, raw := ks.Create("empty-pre733-org", "owner", nil, nil, orgOnly)
+		if k == nil || ks.Authenticate(raw) == nil {
+			t.Fatal("control-plane mode refused org-only create after empty pre-733 list")
+		}
+	})
+
+	for _, latchStep := range []string{seq733, seq733FreshEmpty, seq733Incomplete} {
+		t.Run("pre733_create_then_"+latchStep+"_then_stale_pre733", func(t *testing.T) {
+			w := newSeqWorld(true, true, true)
+			ks := deployOrderStore(w.config(), true)
+			clock := &fakeClock{t: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)}
+			ks.now = clock.Now
+			cp := newSeqControlPlane(t)
+
+			// 1. Pre-733 control plane sync: org-only and playground creates succeed.
+			cp.pull(t, ks, w.answer(seqPre733))
+			orgKey, orgRaw := ks.Create("org-key", "owner", nil, nil, orgOnly)
+			if orgKey == nil || ks.Authenticate(orgRaw) == nil {
+				t.Fatal("pre-733 control plane refused org-only create")
+			}
+			pgKey, pgRaw := ks.Create("playground-key", "playground", nil, nil, playgroundOrgOnly)
+			if pgKey == nil || ks.Authenticate(pgRaw) == nil {
+				t.Fatal("pre-733 control plane refused playground org-only create")
+			}
+			personKey, personRaw := ks.Create("person-key", "owner", nil, nil, personOwned)
+			if personKey == nil || ks.Authenticate(personRaw) == nil {
+				t.Fatal("pre-733 control plane refused person-owned create")
+			}
+
+			// Inside sync grace, another pre-733 sync omitting the new key keeps it.
+			clock.Advance(time.Second)
+			cp.pull(t, ks, w.answer(seqPre733))
+			if ks.Authenticate(orgRaw) == nil || ks.Authenticate(pgRaw) == nil {
+				t.Fatal("pre-733 sync inside grace dropped newly created org-only key")
+			}
+
+			// 2. First 733 sync latches semantics immediately (even inside grace),
+			// dropping previously created unowned keys and refusing new ones.
+			clock.Advance(time.Second)
+			cp.pull(t, ks, w.answer(latchStep))
+			if ks.Authenticate(orgRaw) != nil {
+				t.Fatalf("after %s latch, pre-733 org-only created key still authenticates", latchStep)
+			}
+			if ks.Authenticate(pgRaw) != nil {
+				t.Fatalf("after %s latch, pre-733 playground created key still authenticates", latchStep)
+			}
+			if ks.Authenticate(personRaw) == nil {
+				t.Fatalf("after %s latch, person-owned created key stopped authenticating inside grace", latchStep)
+			}
+			if k, raw := ks.Create("post-latch-org", "owner", nil, nil, orgOnly); k != nil || raw != "" {
+				t.Fatalf("after %s latch, control-plane mode allowed org-only create", latchStep)
+			}
+			if k, raw := ks.Create("post-latch-person", "owner", nil, nil, personOwned); k == nil || ks.Authenticate(raw) == nil {
+				t.Fatalf("after %s latch, control-plane mode refused person-owned create", latchStep)
+			}
+
+			// 3. Latch never reverts on a later answer without the snapshot.
+			clock.Advance(time.Second)
+			cp.pull(t, ks, w.answer(seqPre733))
+			if k, raw := ks.Create("stale-pre733-org", "owner", nil, nil, orgOnly); k != nil || raw != "" {
+				t.Fatalf("after %s latch + stale pre-733 list, control-plane mode allowed org-only create", latchStep)
+			}
+			if k, raw := ks.Create("stale-pre733-person", "owner", nil, nil, personOwned); k == nil || ks.Authenticate(raw) == nil {
+				t.Fatalf("after %s latch + stale pre-733 list, control-plane mode refused person-owned create", latchStep)
+			}
+		})
+	}
+
+	t.Run("concurrent create racing pre733 to 733 latch leaves no unowned keys", func(t *testing.T) {
+		for iter := 0; iter < 15; iter++ {
+			w := newSeqWorld(true, false, true)
+			ks := deployOrderStore(w.config(), true)
+			cp := newSeqControlPlane(t)
+			cp.pull(t, ks, w.answer(seqPre733))
+
+			var mu sync.Mutex
+			var mintedUnowned []string
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+
+			for g := 0; g < 6; g++ {
+				wg.Add(1)
+				go func(id int) {
+					defer wg.Done()
+					<-start
+					for i := 0; i < 40; i++ {
+						if k, raw := ks.Create(fmt.Sprintf("race-org-%d-%d", id, i), "owner", nil, nil, orgOnly); k != nil {
+							mu.Lock()
+							mintedUnowned = append(mintedUnowned, raw)
+							mu.Unlock()
+						}
+						if k, _ := ks.Create(fmt.Sprintf("race-person-%d-%d", id, i), "owner", nil, nil, personOwned); k == nil {
+							t.Errorf("person-owned create failed during latch race")
+						}
+					}
+				}(g)
+			}
+
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				cp.pull(t, ks, w.answer(seq733))
+				cp.pull(t, ks, w.answer(seqPre733))
+			}()
+
+			close(start)
+			wg.Wait()
+
+			for _, raw := range mintedUnowned {
+				if ks.Authenticate(raw) != nil {
+					t.Fatalf("iter %d: unowned key created concurrently survived 733 latch", iter)
+				}
+			}
+			if k, raw := ks.Create("after-race-org", "owner", nil, nil, orgOnly); k != nil || raw != "" {
+				t.Fatalf("iter %d: org-only create succeeded after 733 latch", iter)
+			}
+		}
+	})
+}

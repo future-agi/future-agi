@@ -10,6 +10,7 @@ const CAPABILITY_KEYS = new Set([
   "sso_token",
   "access_token",
   "refresh_token",
+  "handoff",
   "samlresponse",
   "samlrequest",
   "relaystate",
@@ -36,7 +37,7 @@ const URL_FIELDS = [
   "code.filepath",
 ];
 const MARKER =
-  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|samlresponse|samlrequest|relaystate)=/i;
+  /[?#&](?:saml_code|oauth_code|sso_token|access_token|refresh_token|handoff|samlresponse|samlrequest|relaystate)=/i;
 // Capability parameter names are recognized on any path. Error text can carry
 // them percent-encoded (`?%73aml_code=`), so also scan one decoding level, the
 // same level URLSearchParams applies to structured URL fields. Ordinary

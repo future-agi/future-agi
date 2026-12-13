@@ -373,6 +373,55 @@ def test_response_context_keeps_only_http_status_alongside_trace(status):
         assert MARKER.encode() not in envelope.serialize()
 
 
+@pytest.mark.parametrize("code", [200, 404, 503])
+def test_http_status_reaches_the_transaction_and_its_spans(code):
+    with sentry_capture(
+        before_send_transaction=sentry._before_send_transaction,
+        traces_sample_rate=1.0,
+    ) as transport:
+        with sentry_sdk.start_transaction(name="process job", op="http.server") as txn:
+            assert isinstance(txn, Transaction)
+            with sentry_sdk.start_span(op="http.client", description=MARKER) as span:
+                span.set_http_status(code)
+                span.set_data("url", MARKER)
+                span.set_tag("url", MARKER)
+            txn.set_http_status(code)
+            txn.set_data("http.query", MARKER)
+            txn.set_tag("query", MARKER)
+
+        [envelope] = transport.envelopes
+        [item] = envelope.items
+        event = item.payload.json
+        assert event["tags"]["http.status_code"] == str(code)
+        assert "query" not in event["tags"]
+        trace = event["contexts"]["trace"]
+        assert trace["data"] == {"http.response.status_code": code}
+        assert event["contexts"]["response"] == {"status_code": code}
+        [child] = event["spans"]
+        assert child["tags"]["http.status_code"] == str(code)
+        assert "url" not in child["tags"]
+        assert child["data"] == {"http.response.status_code": code}
+        assert MARKER.encode() not in envelope.serialize()
+
+
+@pytest.mark.parametrize(
+    "tag, value",
+    [(MARKER, MARKER), ("600", True), ("099", "200"), ("2000", 99), (" 200", 600)],
+)
+def test_malformed_http_status_is_not_forwarded(tag, value):
+    span = sentry._span_structure(
+        {
+            "span_id": "b" * 16,
+            "tags": {"http.status_code": tag},
+            "data": {"http.response.status_code": value},
+        }
+    )
+    assert span == {"span_id": "b" * 16}
+    event = {"tags": {"http.status_code": tag, "component": "api"}}
+    sentry._scrub_trace_and_tags(event)
+    assert event["tags"] == {"component": "api"}
+
+
 def test_over_budget_span_list_keeps_a_bounded_prefix(monkeypatch):
     monkeypatch.setattr(sentry, "_MAX_ITEMS", 2)
     with sentry_capture(

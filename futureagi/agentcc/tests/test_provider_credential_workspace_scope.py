@@ -5,6 +5,8 @@ organization reads it from any workspace. A credential tagged with a
 workspace is read only from that workspace. A request with no workspace reads
 every credential of the organization for an organization Admin or Owner, and
 none for anyone else. Credentials of another organization are never read.
+Creating, editing, rotating and deleting a credential need an organization
+Admin or Owner, and reach only the credentials the request's workspace reads.
 
 The no-workspace rule is the base viewset mixin's
 (``_no_workspace_read_allowed``). Each user here has a membership at the level
@@ -131,6 +133,15 @@ def member_of_a(organization, two_workspaces):
     return _org_user(
         organization, Level.MEMBER, OrganizationRoles.MEMBER, (workspace_a,)
     )
+
+
+@pytest.fixture
+def admin_of_a(organization, two_workspaces):
+    """An organization Admin working in workspace A: creates and writes need
+    the Admin level, and the request's workspace still decides which
+    credentials they reach."""
+    workspace_a, _ = two_workspaces
+    return _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN, (workspace_a,))
 
 
 @pytest.fixture
@@ -405,11 +416,11 @@ class TestWritesOutsideTheWorkspace:
             ("delete", "destroy", "", None),
         ],
     )
-    def test_member_in_workspace_a_gets_404_writing_a_credential_of_b(
+    def test_admin_in_workspace_a_gets_404_writing_a_credential_of_b(
         self,
         organization,
         two_workspaces,
-        member_of_a,
+        admin_of_a,
         credentials,
         method,
         action,
@@ -425,7 +436,7 @@ class TestWritesOutsideTheWorkspace:
                 method,
                 action,
                 f"{CREDENTIALS}{row.id}/{suffix}",
-                member_of_a,
+                admin_of_a,
                 organization=organization,
                 workspace=workspace_a,
                 data=data,
@@ -434,6 +445,78 @@ class TestWritesOutsideTheWorkspace:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
         assert _credential_state(row) == before
+        push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestWritesNeedAnAdmin:
+    @pytest.mark.parametrize(
+        "method,action,suffix,data",
+        [
+            ("patch", "partial_update", "", {"display_name": "renamed"}),
+            (
+                "post",
+                "rotate",
+                "rotate/",
+                {"credentials": {"api_key": "sk-cred-scope-replacement"}},
+            ),
+            ("delete", "destroy", "", None),
+        ],
+    )
+    def test_member_in_workspace_a_gets_403_writing_a_credential_of_a(
+        self,
+        organization,
+        two_workspaces,
+        member_of_a,
+        credentials,
+        method,
+        action,
+        suffix,
+        data,
+    ):
+        workspace_a, _ = two_workspaces
+        row, _ = credentials["cred-a"]
+        before = _credential_state(row)
+
+        with patch(_PUSH) as push:
+            response = _call(
+                method,
+                action,
+                f"{CREDENTIALS}{row.id}/{suffix}",
+                member_of_a,
+                organization=organization,
+                workspace=workspace_a,
+                data=data,
+                pk=str(row.id),
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert _credential_state(row) == before
+        push.assert_not_called()
+
+    def test_member_in_workspace_a_gets_403_creating_a_credential(
+        self, organization, two_workspaces, member_of_a, credentials
+    ):
+        workspace_a, _ = two_workspaces
+        rows_before = AgentccProviderCredential.no_workspace_objects.count()
+
+        with patch(_PUSH) as push:
+            response = _call(
+                "post",
+                "create",
+                CREDENTIALS,
+                member_of_a,
+                organization=organization,
+                workspace=workspace_a,
+                data={
+                    "provider_name": "fireworks",
+                    "credentials": {"api_key": "sk-cred-scope-new"},
+                },
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert AgentccProviderCredential.no_workspace_objects.count() == rows_before
         push.assert_not_called()
 
 
@@ -448,7 +531,7 @@ class TestCreateWithANameInUse:
         self,
         organization,
         two_workspaces,
-        member_of_a,
+        admin_of_a,
         credentials,
         label,
         offers_update,
@@ -462,7 +545,7 @@ class TestCreateWithANameInUse:
                 "post",
                 "create",
                 CREDENTIALS,
-                member_of_a,
+                admin_of_a,
                 organization=organization,
                 workspace=workspace_a,
                 data={

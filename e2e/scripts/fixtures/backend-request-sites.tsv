@@ -215,6 +215,9 @@ harness/decision-mock.spec.ts	send request.post url	2	reviewed first-hop express
 harness/kb-upload.spec.ts	binding actor,request	1	backendRequestContext
 harness/legacy-eval-fixture.spec.ts	binding scopeActors:scopes,scopeProbe:probe,request	1	backendRequestContext
 harness/legacy-eval-fixture.spec.ts	send request.post `${E2E.apiUrl}${FIXTURE}`	1	reviewed first-hop expression
+harness/link-executor-egress.spec.ts	factory req=request	1	spec-owned executor on a loopback ephemeral port
+harness/link-executor-egress.spec.ts	send req.get `${stack.url}/health`	1	spec-owned executor only
+harness/link-executor-egress.spec.ts	send req.post `${stack.url}/execute`	1	spec-owned executor only
 harness/link-executor.spec.ts	factory req=request	1	link canaries :28082/:28083 + collector
 harness/link-executor.spec.ts	send req.get `${url}/requests`	2	reviewed first-hop expression
 harness/link-isolation.spec.ts	binding request	1	raw; app

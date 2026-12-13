@@ -1367,6 +1367,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/organization/2fa-policy/affected-keys/": {
+      get: {
+        operationId: "accounts_organization_2fa-policy_affected-keys_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/OrgTwoFactorAffectedKeysResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/organization/invite/": {
       post: {
         operationId: "accounts_organization_invite_create",
@@ -1413,6 +1445,70 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/RBACMessageResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/organization/invite/join/{invite_id}/{token}/": {
+      get: {
+        operationId: "accounts_organization_invite_join_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InviteJoinPreviewResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "accounts_organization_invite_join_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccountsEmptyRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/InviteJoinResponse",
           },
           400: {
             $ref: "#/definitions/AccountsErrorResponse",
@@ -6402,6 +6498,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/gateways/{id}/mcp-prompts/get/": {
+      post: {
+        operationId: "agentcc_gateways_mcp-prompts_get_mcp_prompt",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayMCPPromptGetRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMCPPromptGetResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/gateways/{id}/mcp-resources/": {
       get: {
         operationId: "agentcc_gateways_mcp_resources",
@@ -6412,6 +6530,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/AgentccListResultResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/gateways/{id}/mcp-resources/read/": {
+      post: {
+        operationId: "agentcc_gateways_mcp-resources_read_mcp_resource",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayMCPResourceReadRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMCPResourceReadResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -97301,6 +97441,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPPromptGetRequest: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 512,
+          minLength: 1,
+        },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+          default: {},
+        },
+      },
+    },
+    GatewayMCPPromptGetResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayMCPPromptGetResult",
+        },
+      },
+    },
+    GatewayMCPResourceReadRequest: {
+      required: ["uri"],
+      type: "object",
+      properties: {
+        uri: {
+          title: "Uri",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+      },
+    },
+    GatewayMCPResourceReadResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayMCPResourceReadResult",
+        },
+      },
+    },
     GatewayMCPServerRemoveRequest: {
       required: ["server_id"],
       type: "object",
@@ -109959,6 +110157,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    InviteJoinPreviewResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/InviteJoinPreviewResult",
+        },
+      },
+    },
+    InviteJoinResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/InviteJoinResult",
+        },
+      },
+    },
     InviteResend: {
       required: ["invite_id"],
       type: "object",
@@ -114837,6 +115061,33 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             type: "string",
             minLength: 1,
+          },
+        },
+      },
+    },
+    OrgTwoFactorAffectedKeysResponse: {
+      required: ["require_2fa", "status", "grace_ends_at", "keys"],
+      type: "object",
+      properties: {
+        require_2fa: {
+          title: "Require 2fa",
+          type: "boolean",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["off", "grace", "enforced"],
+        },
+        grace_ends_at: {
+          title: "Grace ends at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/OrgTwoFactorAffectedKey",
           },
         },
       },
@@ -138188,6 +138439,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        allowed_ips: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         metadata: {
           title: "Metadata",
           type: "object",
@@ -155334,6 +155592,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPPromptGetResult: {
+      type: "object",
+      properties: {
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        messages: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/GatewayMCPPromptMessage",
+          },
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+        },
+      },
+    },
+    GatewayMCPResourceReadResult: {
+      type: "object",
+      properties: {
+        contents: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/GatewayMCPResourceContent",
+          },
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+        },
+      },
+    },
     GatewayMCPServerUpdateResult: {
       required: ["gateway_synced", "config_saved", "connection_state"],
       type: "object",
@@ -161860,7 +162176,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max_artifact_bytes: {
           title: "Max artifact bytes",
           type: "integer",
-          default: 1073741824,
+          default: 5368709120,
           minimum: 0,
         },
       },
@@ -165770,7 +166086,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         action: {
           title: "Action",
           type: "string",
-          enum: ["text_call", "voice_call"],
+          enum: [
+            "text_call",
+            "voice_call",
+            "rl_environment_model_usd",
+            "rl_environment_model_micros",
+          ],
         },
         scenario_key: {
           title: "Scenario key",
@@ -165791,7 +166112,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         funding: {
           title: "Funding",
           type: "string",
-          enum: ["platform", "customer"],
+          enum: ["platform", "customer", "byok"],
         },
         outcome: {
           title: "Outcome",
@@ -165814,6 +166135,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "policy",
             "trainer",
           ],
+          "x-nullable": true,
+        },
+        provider_cost_usd: {
+          title: "Provider cost usd",
+          type: "string",
+          format: "decimal",
           "x-nullable": true,
         },
       },
@@ -167154,6 +167481,46 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/InviteLink",
           },
+        },
+      },
+    },
+    InviteJoinPreviewResult: {
+      required: ["organization_name", "org_level", "org_role", "invited_by"],
+      type: "object",
+      properties: {
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+          minLength: 1,
+        },
+        org_level: {
+          title: "Org level",
+          type: "integer",
+        },
+        org_role: {
+          title: "Org role",
+          type: "string",
+          minLength: 1,
+        },
+        invited_by: {
+          title: "Invited by",
+          type: "string",
+        },
+      },
+    },
+    InviteJoinResult: {
+      required: ["organization_id", "organization_name"],
+      type: "object",
+      properties: {
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -170787,6 +171154,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         model_map: {
           title: "Model map",
           type: "object",
+        },
+      },
+    },
+    OrgTwoFactorAffectedKey: {
+      required: [
+        "id",
+        "name",
+        "type",
+        "api_key",
+        "workspace_id",
+        "workspace_name",
+        "created_at",
+        "expires_at",
+        "user_id",
+        "user_name",
+        "user_email",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        api_key: {
+          title: "Api key",
+          description: "The key's public part, masked.",
+          type: "string",
+          minLength: 1,
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        workspace_name: {
+          title: "Workspace name",
+          type: "string",
+          "x-nullable": true,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        expires_at: {
+          title: "Expires at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+        user_id: {
+          title: "User id",
+          type: "string",
+          format: "uuid",
+        },
+        user_name: {
+          title: "User name",
+          type: "string",
+        },
+        user_email: {
+          title: "User email",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -198819,6 +199260,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPPromptMessage: {
+      required: ["role", "content"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+        },
+        content: {
+          $ref: "#/definitions/GatewayMCPPromptContentPart",
+        },
+      },
+    },
+    GatewayMCPResourceContent: {
+      required: ["uri"],
+      type: "object",
+      properties: {
+        uri: {
+          title: "Uri",
+          type: "string",
+          minLength: 1,
+        },
+        mimeType: {
+          title: "Mimetype",
+          type: "string",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        blob: {
+          title: "Blob",
+          type: "string",
+        },
+      },
+    },
     GatewayMCPToolTestContent: {
       required: ["type"],
       type: "object",
@@ -199719,13 +200197,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseChecks: {
       description:
-        "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
       required: ["status", "checks"],
       type: "object",
       properties: {
         status: {
           title: "Status",
-          description: "checks_pending until every release check has passed.",
+          description:
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
           type: "string",
           enum: ["ready", "checks_pending", "failed"],
         },
@@ -220652,6 +221131,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPPromptContentPart: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        data: {
+          title: "Data",
+          type: "string",
+        },
+        mimeType: {
+          title: "Mimetype",
+          type: "string",
+        },
+        uri: {
+          title: "Uri",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        size: {
+          title: "Size",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        resource: {
+          title: "Resource",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        annotations: {
+          title: "Annotations",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        icons: {
+          title: "Icons",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+      },
+    },
     HarnessActorResponseTiming: {
       required: ["kind"],
       type: "object",
@@ -220685,8 +221231,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         resets: {
           title: "Resets",
+          description:
+            "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
           type: "string",
-          enum: ["passed", "failed", "pending"],
+          enum: ["passed", "failed", "pending", "not_applicable"],
         },
         reference_passes: {
           title: "Reference passes",

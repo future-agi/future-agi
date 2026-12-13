@@ -165,7 +165,13 @@ from tfc.utils.api_serializers import (
     ApiTooLargeErrorSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+    reads_no_workspace_rows,
+    withholds_workspace_rows,
+    workspace_q,
+)
 from tfc.utils.email import email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -5759,15 +5765,20 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             )
 
         added, new_status = _finalize_bulk_add(queue, items_to_create)
+        payload = {
+            "added": added,
+            "duplicates": duplicates,
+            "errors": errors,
+            "queue_status": new_status,
+        }
+        if added == 0 and duplicates == 0 and errors:
+            error_body = self._gm._error_response_body(
+                errors[0], status_code=status.HTTP_400_BAD_REQUEST
+            )
+            error_body["result"] = payload
+            return Response(error_body, status=status.HTTP_400_BAD_REQUEST)
 
-        return self._gm.success_response(
-            {
-                "added": added,
-                "duplicates": duplicates,
-                "errors": errors,
-                "queue_status": new_status,
-            }
-        )
+        return self._gm.success_response(payload)
 
     def _add_items_filter_mode(self, request, queue, selection, *, deadline=None):
         """Add QueueItems for every source row matching ``selection.filter``
@@ -8748,14 +8759,39 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
     queryset = AutomationRule.objects.all()
     _gm = GeneralMethods()
 
+    def _scoped_queues(self, request):
+        """Queues visible in ``request``'s organization and workspace."""
+        queryset = AnnotationQueue.no_workspace_objects.filter(deleted=False)
+        if (
+            request is None
+            or withholds_workspace_rows(request)
+            or reads_no_workspace_rows(request)
+        ):
+            return queryset.none()
+        queryset = for_request_organization(queryset, request)
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            org = getattr(request, "organization", None)
+            if org is not None and workspace.organization_id != org.pk:
+                return queryset.none()
+            scope_q = workspace_q(workspace, "workspace", AnnotationQueue)
+            queryset = queryset.filter(organization_id=workspace.organization_id)
+            return queryset.filter(scope_q)
+        if not self._no_workspace_read_allowed(request):
+            return queryset.none()
+        org = getattr(request, "organization", None)
+        user = getattr(request, "user", None)
+        if org is not None:
+            if user is None or not user.can_access_organization(org):
+                return queryset.none()
+        return queryset
+
     def _queue_manager_error(self, request, queue_id=None):
-        org = getattr(request, "organization", None) or request.user.organization
+        target_queue_id = queue_id or self.kwargs.get("queue_id")
+        if not target_queue_id:
+            return self._gm.not_found("Queue not found.")
         try:
-            queue = AnnotationQueue.objects.get(
-                pk=queue_id or self.kwargs.get("queue_id"),
-                organization=org,
-                deleted=False,
-            )
+            queue = self._scoped_queues(request).get(pk=target_queue_id)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found.")
 
@@ -8768,6 +8804,8 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
 
     def get_queryset(self):
         queryset = super().get_queryset().select_related("created_by")
+        request = getattr(self, "request", None)
+        queryset = queryset.filter(queue__in=self._scoped_queues(request))
         queue_id = self.kwargs.get("queue_id")
         if queue_id:
             queryset = queryset.filter(queue_id=queue_id)
@@ -8828,18 +8866,10 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
 
     def perform_create(self, serializer):
         queue_id = self.kwargs.get("queue_id")
-        org = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
-        queue = AnnotationQueue.objects.get(
-            pk=queue_id,
-            organization=org,
-            deleted=False,
-        )
+        queue = self._scoped_queues(self.request).get(pk=queue_id)
         serializer.save(
             queue=queue,
-            organization=org,
+            organization=queue.organization,
             created_by=self.request.user,
         )
 
@@ -8870,13 +8900,11 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         if manager_error:
             return manager_error
 
+        rules = self.get_queryset()
+        if queue_id is not None:
+            rules = rules.filter(queue_id=queue_id)
         try:
-            rule = AutomationRule.objects.get(
-                pk=pk,
-                queue_id=queue_id,
-                organization=request.organization,
-                deleted=False,
-            )
+            rule = rules.get(pk=pk)
         except AutomationRule.DoesNotExist:
             return self._gm.not_found("Rule not found.")
 
@@ -8982,7 +9010,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 error=str(exc),
             )
             return self._gm.internal_server_error_response(
-                f"Failed to schedule rule run: {exc}"
+                "Failed to schedule rule run. Please retry."
             )
 
         return Response(
@@ -9008,13 +9036,11 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         if manager_error:
             return manager_error
 
+        rules = self.get_queryset()
+        if queue_id is not None:
+            rules = rules.filter(queue_id=queue_id)
         try:
-            rule = AutomationRule.objects.get(
-                pk=pk,
-                queue_id=queue_id,
-                organization=request.organization,
-                deleted=False,
-            )
+            rule = rules.get(pk=pk)
         except AutomationRule.DoesNotExist:
             return self._gm.not_found("Rule not found.")
 
