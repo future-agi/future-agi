@@ -280,6 +280,21 @@ describe("PricingPage", () => {
     });
   });
 
+  it("states that storage is billed monthly on the data ingested", async () => {
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    // The amount pattern accepts the real "$2" and this file's mocked "$2.0000".
+    expect(
+      await screen.findByText(
+        /^Storage is billed monthly on the data ingested\. The first 50 GB each month are included; above that, tiered rates start at \$2(\.0+)? per GB\.$/,
+      ),
+    ).toBeInTheDocument();
+    // Each of the three storage tiers shows its rate per GB ingested per month.
+    expect(screen.getAllByText("per GB/mo")).toHaveLength(3);
+    expect(screen.queryByText("per GB")).not.toBeInTheDocument();
+  });
+
   it("renders custom pricing from the v2 camelCase contract", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -315,6 +330,10 @@ describe("PricingPage", () => {
     expect(screen.getByText("Your plan features")).toBeInTheDocument();
     expect(screen.getByText("Your pricing tiers")).toBeInTheDocument();
     expect(screen.queryByText("Choose your tier")).not.toBeInTheDocument();
+    // As above: the real "$1.25" or this file's mocked "$1.2500".
+    expect(screen.getByText(/per GB\/mo/)).toHaveTextContent(
+      /^\$1\.25(0+)? per GB\/mo$/,
+    );
   });
 
   it("renders RL Environments & Simulate pricing without markup multipliers and keeps 0.0% markup scoped to AI Gateway", async () => {
@@ -448,7 +467,7 @@ describe("PricingPage", () => {
     renderWithQuery(<PricingPage />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /Switch to Free/i }),
+      await screen.findByRole("button", { name: /Switch to Developer/i }),
     );
     const details = await screen.findByTestId("downgrade-preview-details");
     expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
@@ -802,5 +821,119 @@ describe("PricingPage", () => {
     expect(screen.queryByText("Included in your plan")).not.toBeInTheDocument();
     expect(screen.queryByText("Remove add-on")).not.toBeInTheDocument();
     expect(screen.queryByText(/Current: Enterprise/i)).not.toBeInTheDocument();
+  });
+
+  it("disables Confirm upgrade when proration preview fails", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject(new Error("Stripe preview unavailable"));
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const errAlert = await screen.findByTestId("upgrade-preview-error");
+    expect(errAlert).toHaveTextContent("Stripe preview unavailable");
+    expect(
+      screen.getByRole("button", { name: /Confirm upgrade/i }),
+    ).toBeDisabled();
+  });
+
+  it("uses Switch to Developer label and disables Downgrade Plan when preview fails", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "payg",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject(new Error("Preview service unavailable"));
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    expect(
+      screen.queryByRole("button", { name: /Switch to Free/i }),
+    ).not.toBeInTheDocument();
+    const switchBtn = await screen.findByRole("button", {
+      name: /Switch to Developer/i,
+    });
+    fireEvent.click(switchBtn);
+
+    const errAlert = await screen.findByTestId("downgrade-preview-error");
+    expect(errAlert).toHaveTextContent("Preview service unavailable");
+    expect(
+      screen.getByRole("button", { name: /Downgrade Plan/i }),
+    ).toBeDisabled();
+  });
+
+  it("displays remove-addon preview dates and disables Remove when preview fails", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "boost",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.resolve({
+          data: {
+            result: {
+              current_plan: "boost",
+              target_plan: "payg",
+              estimated_charge_today_usd: 0.0,
+              effective_date: "2027-01-01",
+              next_renewal_date: "2027-01-01",
+              proration_note: "No charge today ($0.00).",
+              removed_addons: [
+                {
+                  addon: "boost",
+                  display_name: "Boost",
+                  effective_date: "2027-01-01",
+                  reason: "Scheduled for removal at period end",
+                },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    await waitFor(() => screen.getByText("Remove add-on"));
+    fireEvent.click(screen.getByText("Remove add-on"));
+
+    const removePreview = await screen.findByTestId("addon-remove-preview");
+    expect(removePreview).toHaveTextContent("2027-01-01");
+    expect(screen.getByTestId("addon-remove-preview-items")).toHaveTextContent(
+      "Boost — ends 2027-01-01",
+    );
+    expect(screen.getByRole("button", { name: /^Remove$/i })).not.toBeDisabled();
   });
 });

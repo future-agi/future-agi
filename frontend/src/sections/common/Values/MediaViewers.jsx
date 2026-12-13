@@ -3,13 +3,12 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
-  IconButton,
   Link,
   Skeleton,
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { dataUriBytes, fileNameOf } from "./sniff";
@@ -76,7 +75,7 @@ const Broken = ({ url, what = "image" }) => (
       color: "text.secondary",
     }}
   >
-    <Iconify icon="mdi:image-broken-variant" width={16} />
+    <Iconify icon="solar:gallery-remove-linear" width={16} />
     <Typography typography="s2">{`Couldn't load this ${what}`}</Typography>
     {url && !url.startsWith("data:") && (
       <>
@@ -153,7 +152,7 @@ export const ImageGallery = ({ urls }) => {
           />
         ))}
       </Stack>
-      <Dialog
+      <ClosableDialog
         open={open !== null}
         onClose={() => setOpen(null)}
         maxWidth="lg"
@@ -166,7 +165,12 @@ export const ImageGallery = ({ urls }) => {
       >
         {open !== null && (
           <Box sx={{ p: 1.5, position: "relative" }}>
-            <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1 }}>
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1}
+              sx={{ mb: 1, pr: 4 }}
+            >
               <Typography
                 typography="s2"
                 color="text.secondary"
@@ -187,13 +191,6 @@ export const ImageGallery = ({ urls }) => {
                   Open ↗
                 </Link>
               )}
-              <IconButton
-                size="small"
-                aria-label="Close"
-                onClick={() => setOpen(null)}
-              >
-                <Iconify icon="mdi:close" width={16} />
-              </IconButton>
             </Stack>
             <Box
               component="img"
@@ -208,7 +205,7 @@ export const ImageGallery = ({ urls }) => {
             />
           </Box>
         )}
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 };
@@ -374,7 +371,11 @@ export const PdfPreview = ({ url, width = 360 }) => {
       )}
       {state === "error" && <Broken url={url} what="document" />}
       <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-        <Iconify icon="mdi:file-pdf-box" width={16} sx={{ color: "red.600" }} />
+        <Iconify
+          icon="solar:document-text-linear"
+          width={16}
+          sx={{ color: "status.error.fg" }}
+        />
         <Typography
           typography="s2"
           color="text.primary"

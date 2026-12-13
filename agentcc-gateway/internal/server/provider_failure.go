@@ -104,19 +104,24 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	if status == 0 {
 		status = e.UpstreamStatus
 	}
-	providerMessage := models.RedactCredentials(e.Message)
+	// The provider's text reaches the caller here, in the message, the type,
+	// the code and the metadata, so it loses every value registered with
+	// models.AddConfigSecrets as well as its URL credentials here, where it is
+	// first copied, rather than only in the writer that sends it: a dialect's
+	// writer may not be the only one to redact it.
+	providerMessage := models.RedactForCaller(e.Message)
 	// UpstreamStatus can be the gateway's synthetic 502 (for example an
 	// empty stream). Only ProviderStatus proves an HTTP error from upstream.
 	meta := copyErrorMetadata(e.Metadata)
 	meta["provider"], meta["provider_status"], meta["provider_message"] = name, e.ProviderStatus, providerMessage
 	if e.ProviderStatus > 0 {
-		if e.Type != "" {
-			meta["provider_type"] = e.Type
+		if e.Type != "" && !e.SynthesizedType {
+			meta["provider_type"] = models.RedactForCaller(e.Type)
 		}
 		// An adapter that answered provider_error for a code of the
 		// gateway's (models.ReserveGatewayCode) kept the provider's own.
-		if _, kept := meta["provider_code"]; !kept && wellFormedProviderCode(e.Code) {
-			meta["provider_code"] = e.Code
+		if _, kept := meta["provider_code"]; !kept && wellFormedProviderCode(e.Code) && !e.SynthesizedCode {
+			meta["provider_code"] = models.RedactForCaller(e.Code)
 		}
 	}
 	if e.ProviderStatus > 0 {
@@ -124,12 +129,15 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 			meta["error_class"] = class
 		}
 	}
+	// The type and the code are the provider's text too, written as error.type
+	// and error.code, or as a dialect's code or reason.
 	out := &models.APIError{
 		Status:        e.Status,
-		Type:          e.Type,
-		Code:          e.Code,
+		Type:          models.RedactForCaller(e.Type),
+		Code:          models.RedactForCaller(e.Code),
 		Param:         e.Param,
 		Metadata:      meta,
+		RetryAfter:    e.RetryAfter,
 		RetryAfterSec: e.RetryAfterSec,
 	}
 	// A provider's answer never reaches the client with one of the gateway's
@@ -155,10 +163,10 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		return out
 	}
 
-	if out.Status >= http.StatusInternalServerError || out.Type == "" {
+	if out.Status >= http.StatusInternalServerError || out.Type == "" || e.SynthesizedType {
 		out.Type = models.ErrTypeUpstream
 	}
-	if !wellFormedProviderCode(out.Code) {
+	if !wellFormedProviderCode(out.Code) || e.SynthesizedCode {
 		out.Code = fmt.Sprintf("provider_%d", status)
 	}
 	// A 404 from the org's own provider is most often its base_url or

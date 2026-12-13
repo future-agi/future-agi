@@ -41,6 +41,7 @@ from model_hub.utils.custom_model_credentials import (
     AWS_CREDENTIALS_REQUIRED,
     PROVIDER_UNKNOWN,
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
     aws_credential_kwargs,
@@ -53,6 +54,7 @@ from model_hub.utils.custom_model_credentials import (
     log_dropped_credential_fields,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
 )
 
 logger = structlog.get_logger(__name__)
@@ -391,7 +393,7 @@ class LLM:
                 anthropic_key = (
                     raw_anthropic_key if isinstance(raw_anthropic_key, str) else None
                 )
-            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore
+            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
             self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
         elif self.provider == "openrouter":
             openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
@@ -566,6 +568,36 @@ class LLM:
             return False
         return DeploymentMode.is_ee() and is_managed_model(model or self.model_name)
 
+    def _should_route_byok_through_gateway(self) -> bool:
+        """Return True when this call uses an org's Gateway BYOK provider key."""
+        org_id = getattr(self, "org_id", None)
+        provider = getattr(self, "provider", None)
+        if not org_id or not provider:
+            return False
+        try:
+            from model_hub.services.gateway_provider_keys import (
+                lookup_gateway_provider_credential,
+            )
+
+            gw_key, gw_cfg = lookup_gateway_provider_credential(
+                org_id,
+                provider,
+                workspace_id=getattr(self, "workspace_id", None),
+            )
+            return bool(gw_key or gw_cfg)
+        except Exception as exc:  # noqa: BLE001 - best-effort BYOK lookup falls back to direct provider
+            logger.warning("gateway_byok_lookup_failed", error=str(exc))
+            return False
+
+    @staticmethod
+    def _is_gateway_policy_refusal(err: Exception) -> bool:
+        """Return True when the gateway enforced a guardrail (403) or budget (429)."""
+        status = getattr(err, "status_code", None)
+        if status is None:
+            resp = getattr(err, "response", None)
+            status = getattr(resp, "status_code", None)
+        return status in (403, 429)
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -588,7 +620,10 @@ class LLM:
 
         if not getattr(self, "_gateway_client", None):
             return None
-        if getattr(self, "api_key", None):
+        if (
+            getattr(self, "api_key", None)
+            and not self._should_route_byok_through_gateway()
+        ):
             return None
 
         extra_headers = {}
@@ -620,6 +655,8 @@ class LLM:
                         kwargs["timeout"] = remaining
                 return gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
+                if self._is_gateway_policy_refusal(gw_err):
+                    raise
                 logger.warning(
                     "gateway_attempt_failed",
                     error=str(gw_err),
@@ -697,7 +734,10 @@ class LLM:
 
         if not getattr(self, "_async_gateway_client", None):
             return None
-        if getattr(self, "api_key", None):
+        if (
+            getattr(self, "api_key", None)
+            and not self._should_route_byok_through_gateway()
+        ):
             return None
 
         extra_headers = {}
@@ -716,6 +756,8 @@ class LLM:
                     **kwargs
                 )
             except Exception as gw_err:
+                if self._is_gateway_policy_refusal(gw_err):
+                    raise
                 logger.warning(
                     "async_gateway_attempt_failed",
                     error=str(gw_err),
@@ -2620,6 +2662,17 @@ class LLM:
         except EmptyCompletionError:
             raise
         except Exception as e:
+            if vertex_sign_in_failed(e):
+                # A fixed message; Google's token endpoint reply is not shown.
+                logger.error(
+                    "llm_call_failed",
+                    model=self.model_name,
+                    provider=provider,
+                    error_type=type(e).__name__,
+                )
+                raise ValueError(
+                    f"LLM call failed ({self.model_name}): {VERTEX_SIGN_IN_FAILED}"
+                ) from e
             # Walk the exception chain to find the provider error.
             # traceai_litellm can crash with TypeError/json errors that
             # mask the real provider error underneath.

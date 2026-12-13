@@ -114,8 +114,8 @@ const StartReviewButton = ({
         variant="outlined"
         size="medium"
         onClick={() => setMenuOpen(true)}
-        startIcon={<Iconify icon="mdi:account-check-outline" width={16} />}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        startIcon={<Iconify icon="solar:user-check-linear" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         sx={{ padding: "8px 12px" }}
         disabled={!runA}
         aria-haspopup="menu"
@@ -155,8 +155,8 @@ const StartReviewButton = ({
               <Iconify
                 icon={
                   startHere.busy
-                    ? "mdi:loading"
-                    : "mdi:arrow-down-bold-circle-outline"
+                    ? "solar:refresh-linear"
+                    : "solar:download-square-linear"
                 }
                 width={18}
                 sx={{ color: "primary.main" }}
@@ -190,7 +190,7 @@ const StartReviewButton = ({
         {pairwiseOk ? (
           <MenuItem onClick={() => open("pairwise")}>
             <ListItemIcon>
-              <Iconify icon="mdi:compare-horizontal" width={18} />
+              <Iconify icon="solar:transfer-horizontal-linear" width={18} />
             </ListItemIcon>
             <ListItemText
               primary="Pairwise…"
@@ -207,7 +207,7 @@ const StartReviewButton = ({
         {rubricOk ? (
           <MenuItem onClick={() => open("rubric")}>
             <ListItemIcon>
-              <Iconify icon="mdi:star-outline" width={18} />
+              <Iconify icon="solar:star-linear" width={18} />
             </ListItemIcon>
             <ListItemText
               primary="Rubric…"
@@ -228,7 +228,7 @@ const StartReviewButton = ({
           >
             <ListItemIcon sx={{ mt: 0.25 }}>
               <Iconify
-                icon="mdi:account-check-outline"
+                icon="solar:user-check-linear"
                 width={18}
                 sx={{ color: "text.disabled" }}
               />
@@ -260,7 +260,7 @@ const StartReviewButton = ({
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:play-circle-outline" width={18} />
+              <Iconify icon="solar:play-circle-linear" width={18} />
             </ListItemIcon>
             <ListItemText
               primary="Continue my review"

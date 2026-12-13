@@ -86,7 +86,7 @@ const KeyExpiryStatus = ({ row }) => {
       noWrap
       sx={{
         fontSize: 13,
-        color: !expiresAt || isKeyExpired(row) ? "text.disabled" : undefined,
+        color: !expiresAt || isKeyExpired(row) ? "text.secondary" : undefined,
       }}
     >
       {expiresAt ? fDate(expiresAt) : "Never"}

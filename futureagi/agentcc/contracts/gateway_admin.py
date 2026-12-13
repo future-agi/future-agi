@@ -1272,6 +1272,8 @@ class CreateKeyRequest(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class UpdateKeyRequest(GatewayAdminContractModel):
@@ -1281,6 +1283,7 @@ class UpdateKeyRequest(GatewayAdminContractModel):
     models: list[str] | None = None
     providers: list[str] | None = None
     metadata: dict[str, str] | None = None
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class KeyResponse(GatewayAdminContractModel):
@@ -1300,6 +1303,8 @@ class KeyResponse(GatewayAdminContractModel):
     updated_at: str | None = Field(None, validation_alias=AliasChoices('updated_at', 'updatedAt'))
     last_used_at: str | None = Field(None, validation_alias=AliasChoices('last_used_at', 'lastUsedAt'))
     credit_balance: float | None = Field(None, validation_alias=AliasChoices('credit_balance', 'creditBalance'))
+    expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class KeyListResponse(GatewayAdminContractModel):
@@ -1319,6 +1324,7 @@ class SyncedKey(GatewayAdminContractModel):
     metadata: dict[str, str] | None = None
     created_at: str | None = Field(None, validation_alias=AliasChoices('created_at', 'createdAt'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    allowed_ips: list[str] | None = Field(None, validation_alias=AliasChoices('allowed_ips', 'allowedIps'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):

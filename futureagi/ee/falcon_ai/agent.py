@@ -16,6 +16,7 @@ from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
+    drop_unentitled_tools,
     filter_tools_for_message,
     load_tools_for_mode,
 )
@@ -48,6 +49,41 @@ def _extract_primary_entity_id(result_text: str) -> str | None:
                 return top_level
     match = _JSON_ID_FIELD.search(result_text) or _UUID_IN_BACKTICKS.search(result_text)
     return match.group(1) if match else None
+
+
+class _MalformedToolArgumentsError(ValueError):
+    """Streamed tool-call arguments did not decode to a JSON object."""
+
+
+def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
+    """Parse streamed tool-call arguments into a JSON object.
+
+    Empty arguments (for parameterless tools) return ``{}``. Any malformed
+    JSON or non-object JSON value raises ``_MalformedToolArgumentsError``
+    instead of coercing to ``{}`` so defaulted parameters cannot run
+    unintended actions.
+    """
+    if raw_arguments is None or raw_arguments == "":
+        return {}
+    if not isinstance(raw_arguments, str):
+        raise _MalformedToolArgumentsError(
+            "Invalid tool arguments: expected a JSON object. "
+            "Please resend the complete JSON object."
+        )
+    try:
+        parsed = json.loads(raw_arguments)
+    except json.JSONDecodeError as e:
+        raise _MalformedToolArgumentsError(
+            f"Invalid JSON in tool arguments ({e.msg} at position {e.pos}). "
+            "Please resend the complete JSON object."
+        ) from e
+    if not isinstance(parsed, dict):
+        raise _MalformedToolArgumentsError(
+            "Invalid tool arguments: expected a JSON object, "
+            f"got {type(parsed).__name__}. "
+            "Please resend the complete JSON object."
+        )
+    return parsed
 
 
 class AgentLoop:
@@ -248,6 +284,7 @@ class AgentLoop:
         )
         if background_guard is not None:
             self.tool_context = await background_guard.checkpoint()
+        self.tool_context.require_foreground_execution()
 
         # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
         # first turn, hand off to the dedicated cluster-analysis agent: it streams
@@ -283,6 +320,8 @@ class AgentLoop:
 
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
+        # Plan verdicts for tools the model calls by name, kept for this run only.
+        self._entitlement_verdicts: dict[str, bool] = {}
         if background_guard is not None:
             from ee.falcon_ai._compat import background_tools
 
@@ -291,7 +330,11 @@ class AgentLoop:
         elif tools_override is not None:
             self.tools = tools_override
         else:
-            self.tools = load_tools_for_mode(self.mode, active_skill=skill)
+            # Entitlement checks may query the database, so run them off the loop.
+            self.tools = await database_sync_to_async(drop_unentitled_tools)(
+                load_tools_for_mode(self.mode, active_skill=skill),
+                self.tool_context.organization,
+            )
 
         # Background analysis never discovers connectors or acquires OAuth state.
         if tools_override is None and background_guard is None:
@@ -612,13 +655,28 @@ class AgentLoop:
             # Execute tool calls in parallel
             tool_call_items = list(tool_calls_accumulator.items())
             tool_executions = []
+            malformed_calls: list[dict[str, Any]] = []
 
             for idx, tc in tool_call_items:
                 tool_name = tc["name"]
                 try:
-                    args = json.loads(tc["arguments"]) if tc["arguments"] else {}
-                except json.JSONDecodeError:
-                    args = {}
+                    args = _parse_tool_arguments(tc["arguments"])
+                except _MalformedToolArgumentsError as e:
+                    error_text = str(e)
+                    logger.warning(
+                        "falcon_malformed_tool_arguments",
+                        tool=tool_name,
+                        error=error_text,
+                    )
+                    malformed_calls.append(
+                        {
+                            "idx": idx,
+                            "tc": tc,
+                            "tool_name": tool_name,
+                            "error": error_text,
+                        }
+                    )
+                    continue
 
                 if tools_override is not None:
                     # With an override, both active and deferred tools come from
@@ -643,6 +701,7 @@ class AgentLoop:
                             (t for t in self.tools if t.name == tool_name), None
                         )
                     # Deferred tool loading: if not in active tools, check full list
+                    deferred = False
                     if (
                         background_guard is None
                         and not tool
@@ -651,10 +710,15 @@ class AgentLoop:
                         tool = next(
                             (t for t in self._all_tools if t.name == tool_name), None
                         )
-                        if tool:
-                            # Auto-load the deferred tool into active list
-                            self.tools.append(tool)
-                            self._cached_openai_tools = None
+                        deferred = tool is not None
+                    # The registry holds the whole catalog, so the model can name a
+                    # tool the plan check dropped at load. A denial here is final.
+                    if tool and not await self._entitled(tool):
+                        tool = None
+                    if tool and deferred:
+                        # Auto-load the deferred tool into active list
+                        self.tools.append(tool)
+                        self._cached_openai_tools = None
                 tool_executions.append(
                     {
                         "idx": idx,
@@ -662,6 +726,53 @@ class AgentLoop:
                         "tool_name": tool_name,
                         "tool": tool,
                         "args": args,
+                    }
+                )
+
+            # Reject malformed tool calls before queuing or dispatching tools
+            iteration_errors = 0
+            for bad_call in malformed_calls:
+                tool_call_counter += 1
+                call_id = f"tc_{tool_call_counter}"
+                step = tool_call_counter
+                error_text = bad_call["error"]
+                iteration_errors += 1
+                result_summary = self._build_result_summary(
+                    bad_call["tool_name"], error_text, True
+                )
+                await send_callback(
+                    {
+                        "type": "tool_call_result",
+                        "data": {
+                            "message_id": assistant_message_id,
+                            "call_id": call_id,
+                            "tool_name": bad_call["tool_name"],
+                            "status": "error",
+                            "result_summary": result_summary,
+                            "result_full": error_text[:2000],
+                            "step": step,
+                        },
+                    }
+                )
+                all_tool_calls_log.append(
+                    {
+                        "call_id": call_id,
+                        "tool_name": bad_call["tool_name"],
+                        "tool_description": f"Execute {bad_call['tool_name']}",
+                        "params": {},
+                        "status": "error",
+                        "result_summary": result_summary,
+                        "result_full": error_text[:2000],
+                        "step": step,
+                    }
+                )
+                content_for_llm = self._clean_error_message(error_text)
+                truncated_result = self.context_manager.truncate_result(content_for_llm)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": bad_call["tc"]["id"],
+                        "content": truncated_result,
                     }
                 )
 
@@ -764,7 +875,6 @@ class AgentLoop:
                 )
 
             # Process results and send tool_call_result events
-            iteration_errors = 0
             for exec_info, result in zip(tool_executions, results, strict=False):
                 if isinstance(result, Exception):
                     logger.error(
@@ -891,7 +1001,7 @@ class AgentLoop:
                 break
 
             # Self-correction: track consecutive errors
-            if iteration_errors == len(tool_executions):
+            if iteration_errors == len(tool_call_items):
                 consecutive_errors += 1
             else:
                 consecutive_errors = 0
@@ -1134,6 +1244,19 @@ class AgentLoop:
             "Access denied to this workspace", error_code="PERMISSION_DENIED"
         )
 
+    async def _entitled(self, tool) -> bool:
+        """Whether the plan covers a tool the model called by name.
+
+        The load step's check on this one tool, off the event loop as there.
+        The verdict is kept by tool name for the rest of the run.
+        """
+        if tool.name not in self._entitlement_verdicts:
+            kept = await database_sync_to_async(drop_unentitled_tools)(
+                [tool], self.tool_context.organization
+            )
+            self._entitlement_verdicts[tool.name] = bool(kept)
+        return self._entitlement_verdicts[tool.name]
+
     @database_sync_to_async
     def _execute_tool(self, tool, params):
         """Execute a tool synchronously (tools use Django ORM)."""
@@ -1152,32 +1275,46 @@ class AgentLoop:
         if denial is not None:
             return denial
         try:
-            with authenticated_tool_scope(context):
+            dispatch_context = context
+            if (
+                not getattr(context, "interactive_falcon_socket", False)
+                and not isinstance(tool, MCPToolWrapper)
+                and context.workspace is not None
+                and not workspace_access_allowed(context, context.workspace)
+            ):
+                from dataclasses import replace
+
+                dispatch_context = replace(context, workspace=None)
+            with authenticated_tool_scope(dispatch_context):
                 # Cached socket contexts are not proof of current access. MCP
                 # wrappers retain their own live connector gate and error shape.
                 # Background jobs can carry a user without acting as that user.
                 if getattr(
-                    context, "interactive_falcon_socket", False
+                    dispatch_context, "interactive_falcon_socket", False
                 ) and not isinstance(tool, MCPToolWrapper):
                     # Recheck after turn admission: a tool can deactivate the
                     # cached user while leaving their memberships active.
                     active_user = (
-                        context.user is not None
+                        dispatch_context.user is not None
                         and User.objects.filter(
-                            pk=context.user.pk, is_active=True
+                            pk=dispatch_context.user.pk, is_active=True
                         ).exists()
                     )
                     allowed = active_user and (
-                        workspace_access_allowed(context, context.workspace)
-                        if context.workspace is not None
-                        else acts_in_organization(context.user, context.organization)
+                        workspace_access_allowed(
+                            dispatch_context, dispatch_context.workspace
+                        )
+                        if dispatch_context.workspace is not None
+                        else acts_in_organization(
+                            dispatch_context.user, dispatch_context.organization
+                        )
                     )
                     if not allowed:
                         return ToolResult.error(
                             "Access to this workspace has been revoked.",
                             error_code="workspace_access_revoked",
                         )
-                return tool.run(params, context)
+                return tool.run(params, dispatch_context)
         except Exception as e:
             if background_guard is not None:
                 background_guard.check()
@@ -1188,9 +1325,10 @@ class AgentLoop:
                 error_type=type(e).__name__,
                 exc_info=True,
             )
-            return self._sanitize_tool_exception(e)
+            return AgentLoop._sanitize_tool_exception(e)
 
-    def _sanitize_tool_exception(self, exc: Exception) -> ToolResult:
+    @staticmethod
+    def _sanitize_tool_exception(exc: Exception) -> ToolResult:
         """Return a safe, user-facing ToolResult for unhandled tool exceptions.
 
         Full exception details are logged server-side; raw DB/SQL errors,
@@ -1242,7 +1380,7 @@ class AgentLoop:
             and not _internal_leak_pattern.search(raw_message)
         ):
             return ToolResult.error(
-                self._clean_error_message(raw_message),
+                AgentLoop._clean_error_message(raw_message),
                 error_code="VALIDATION_ERROR",
             )
 
@@ -1251,7 +1389,8 @@ class AgentLoop:
             error_code="TOOL_EXECUTION_ERROR",
         )
 
-    def _clean_error_message(self, error_text):
+    @staticmethod
+    def _clean_error_message(error_text):
         """Simplify verbose error messages while keeping actionable info."""
         import re
 

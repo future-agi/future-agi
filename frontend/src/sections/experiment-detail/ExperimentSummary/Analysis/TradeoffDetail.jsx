@@ -181,10 +181,10 @@ export function TradeoffDetail({
                   <Iconify
                     icon={
                       c.kind === "errors"
-                        ? "mdi:alert-circle-outline"
+                        ? "solar:danger-circle-linear"
                         : c.kind === "low_sample"
-                          ? "mdi:sigma"
-                          : "mdi:alert-outline"
+                          ? "solar:chart-2-linear"
+                          : "solar:danger-triangle-linear"
                     }
                     width={14}
                   />

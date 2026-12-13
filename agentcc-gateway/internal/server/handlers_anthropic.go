@@ -409,10 +409,12 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			}
 			return callErr
 		}); err != nil {
-			writeAnthropicErrorFromError(w, providerFailure(rc, err))
+			// An error quoting a credential goes out with the fixed message
+			// (see withheldProviderError), named for its provider as any other.
+			writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 			return
 		}
-		if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+		if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 			h.setAgentccHeaders(w, rc)
 			writeAnthropicErrorFromError(w, failure)
 			return
@@ -424,7 +426,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		h.setAgentccHeaders(w, rc)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(statusCode)
-		w.Write(redactAnthropicPassedThroughBody(respBody, false))
+		w.Write(redactAnthropicPassedThroughBody(respBody, false, rc.ProviderSecrets()...))
 		return
 	}
 
@@ -503,11 +505,13 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	// block, and respBody is never served.
 	if err = pipelineErr(rc, err); err != nil {
 		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
-		writeAnthropicErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		writeAnthropicErrorFromError(w, providerFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
 
-	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolStatusOutcome(rc, statusCode, failure)
 		h.setAgentccHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
@@ -524,7 +528,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 	h.setAgentccHeaders(w, rc)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	w.Write(redactAnthropicPassedThroughBody(respBody, true))
+	w.Write(redactAnthropicPassedThroughBody(respBody, true, rc.ProviderSecrets()...))
 }
 
 // redactAnthropicPassedThroughBody is a native 2xx answer as the client gets
@@ -536,11 +540,13 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 // carries no model text, an error object, a body whose type a decoder could
 // read another way, plain text) is upstream or proxy text, redacted whole as
 // a stream's error event is. A body with no credential comes back unchanged.
-func redactAnthropicPassedThroughBody(body []byte, message bool) []byte {
+// An error object also loses secrets, the request's own provider
+// credentials, and every registered value (streaming.RedactErrorEvent).
+func redactAnthropicPassedThroughBody(body []byte, message bool, secrets ...string) []byte {
 	lead := len(body) - len(bytes.TrimLeft(body, " \t\r\n"))
 	trimmed := bytes.TrimRight(body[lead:], " \t\r\n")
 	if anthropicErrorBody(trimmed) {
-		return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+		return streaming.RedactErrorEvent(streaming.Event{Raw: body}, secrets...).Raw
 	}
 	whole := streaming.RedactEvent(streaming.Event{Raw: body}).Raw
 	if !message || bytes.Equal(whole, body) {
@@ -573,23 +579,34 @@ func anthropicErrorBody(trimmed []byte) bool {
 
 // nativeErrorMessage is the message of a provider's native error answer,
 // {"error":{"message":...}} as Anthropic and OpenAI write it, else the body
-// itself, cut to 500 bytes.
-func nativeErrorMessage(body []byte) string {
+// itself, kept to its first 500 bytes. secrets, the request's own provider
+// credentials, are removed from it exactly, then every value registered with
+// models.AddConfigSecrets, then the shared credential patterns.
+func nativeErrorMessage(body []byte, secrets ...string) string {
 	var answer struct {
 		Error struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if json.Unmarshal(body, &answer) == nil && answer.Error.Message != "" {
-		return privacy.RedactCredentials(answer.Error.Message, common.ProviderRedacted)
+		return redactNativeErrorText(answer.Error.Message, secrets)
 	}
 	// Redact before the cut: a cut inside a URL or token can leave part of a
 	// credential that no longer reads as one.
-	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
+	msg := redactNativeErrorText(string(body), secrets)
 	if len(msg) > 500 {
 		msg = msg[:500] + "..."
 	}
 	return msg
+}
+
+// redactNativeErrorText is s, an upstream's error text, with secrets removed
+// exactly, as supplied and as JSON escapes them, then every value registered
+// with models.AddConfigSecrets, then the shared credential patterns: the
+// order streaming.RedactErrorEvent removes them in.
+func redactNativeErrorText(s string, secrets []string) string {
+	s = models.RemoveRegisteredValues(models.RemoveNamedSecrets(s, secrets...))
+	return privacy.RedactCredentials(s, common.ProviderRedacted)
 }
 
 // applyAnthropicUsage lifts the usage block onto rc. rc.Response is populated
@@ -709,7 +726,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	if err = pipelineErr(rc, err); err != nil {
 		postComplete = true
 		h.recordAccountPoolStatusOutcome(rc, statusCode, err)
-		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		writeAnthropicErrorFromError(w, nativeStreamProviderFailure(rc, withheldProviderError(rc, 0, err)))
 		return
 	}
 
@@ -751,13 +770,16 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 	}
 
-	// If upstream returned an error status, read and forward. Still finalised:
-	// the non-streaming path records a 4xx through Process, and a streamed one
-	// that skipped it would be missing from the log and the trace.
-	if statusCode >= 400 {
+	// If upstream answered with a status of 300 or above, an error status or a
+	// redirect the provider did not follow, read the body and answer it as the
+	// provider's failure with that status (nativeStreamOpenFailure); no stream
+	// is started. Still finalised: the non-streaming path records a 4xx through
+	// Process, and a streamed one that skipped it would be missing from the log
+	// and the trace.
+	if statusCode >= http.StatusMultipleChoices {
 		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
 		h.setAgentccHeaders(w, rc)
-		writeAnthropicErrorFromError(w, nativeProviderFailure(rc, statusCode, errBody))
+		writeAnthropicErrorFromError(w, nativeStreamOpenFailure(rc, statusCode, errBody))
 		finalize(false)
 		return
 	}
@@ -784,6 +806,9 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// boundaries let the relay act on message_stop and on an error event the
 	// upstream sends, and keep an event a cut split from the client.
 	events := streaming.NewEventReader(stream)
+	// The request's own provider credentials, removed exactly from every
+	// upstream error text the relay passes on.
+	providerSecrets := rc.ProviderSecrets()
 	for {
 		ev, readErr := events.Next()
 		usage.Write(ev.Raw)
@@ -791,9 +816,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// event, it would hide that event from the client's parser.
-			// The upstream's read error can name the URL it read from, so
-			// the log records it the way every request error is recorded.
-			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", models.LoggedError(rc.EndpointType, readErr))
+			// The operator log records the read error the way every request
+			// error is recorded, with its credentials removed. The event the
+			// client gets names the kind of failure only: a read error's own
+			// text names the connection's addresses.
+			relayErr := relayStreamReadError(readErr, "anthropic stream")
+			slog.Warn("error reading anthropic stream", "request_id", rc.RequestID, "error", rc.LoggedError(operatorReadError(readErr)))
 			nativeReason = capbudget.NativeProviderDisconnected
 			// A stream the request's deadline cut ends with the gateway
 			// timeout's error event, never as a stream that finished; one
@@ -801,7 +829,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			// client left: nobody is reading.
 			cut := streamCutError(streamCallCtx, rc)
 			if cut == nil {
-				cut = anthropicStreamEndError(ctx, readErr)
+				cut = anthropicStreamEndError(ctx, relayErr)
 			}
 			if cut != nil {
 				rc.AddError(cut)
@@ -816,7 +844,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		}
 		if ev.Name == "message_stop" && (readErr == nil || json.Valid(ev.Data())) {
 			nativeReason = capbudget.NativeCompleted
-			ev = redactAnthropicRelayedEvent(ev)
+			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
 			answer.Write(ev.Raw)
 			ttft.Write(ev.Raw)
 			closeUpstream := closeStream
@@ -833,17 +861,17 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 		if ev.Name == "error" {
 			// Relayed as the upstream sent it, its credentials removed, and
 			// recorded, so the request is logged as the failure it was.
-			ev = streaming.RedactErrorEvent(ev)
+			ev = streaming.RedactErrorEvent(ev, providerSecrets...)
 			rc.AddError(anthropicUpstreamStreamError(ev.Data()))
 		} else if anthropicUnnamedErrorFrame(ev) {
 			// An error frame with no event: line is relayed as sent too,
 			// its credentials removed.
-			ev = streaming.RedactErrorEvent(ev)
+			ev = streaming.RedactErrorEvent(ev, providerSecrets...)
 		} else {
 			// Bytes that are not SSE framing (a raw JSON error body, plain
 			// text), and a frame that is not one of the stream's events, are
 			// relayed as sent too, their credentials removed.
-			ev = redactAnthropicRelayedEvent(ev)
+			ev = redactAnthropicRelayedEvent(ev, providerSecrets...)
 		}
 		if len(ev.Raw) > 0 {
 			answer.Write(ev.Raw)
@@ -1290,7 +1318,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		upstreamErr = apiErr
 		terminalEvidence = apiErr.BillingEvidence
 		wireErr := *apiErr
-		wireErr.Message = models.RedactCredentials(wireErr.Message)
+		wireErr.Message = models.RedactForCaller(wireErr.Message)
 		providerErr = &wireErr
 		streamFailure = providerErr
 	}

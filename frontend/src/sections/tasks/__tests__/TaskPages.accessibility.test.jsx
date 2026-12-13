@@ -131,20 +131,14 @@ describe.each(["light", "dark"])(
         expect(summary).toBeVisible();
         expect(summary).toHaveTextContent("Historical data");
         expect(summary).toHaveTextContent(
-          new Intl.DateTimeFormat(undefined, {
-            year: "numeric",
-            month: "short",
-            day: "numeric",
-            hour: "numeric",
-            minute: "2-digit",
-            timeZoneName: "short",
-          }).format(new Date(window.start)),
+          "Fixed window: Oct 01, 2026 12:34 – Oct 02, 2026 12:34 (UTC)",
         );
         const utc = summary.querySelector("details");
         expect(utc).not.toHaveAttribute("open");
         await userEvent.click(utc.querySelector("summary"));
-        expect(utc).toHaveTextContent(window.start);
-        expect(utc).toHaveTextContent(window.end);
+        expect(utc).toHaveTextContent(
+          "From Oct 1, 2026, 12:34:56.123456 UTC to Oct 2, 2026, 12:34:56.654321 UTC",
+        );
         if (advanced) {
           expect(summary).toHaveTextContent(
             "Custom identity: Metadata: account.id",

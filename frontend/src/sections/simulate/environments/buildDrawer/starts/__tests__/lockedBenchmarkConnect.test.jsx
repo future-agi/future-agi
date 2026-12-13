@@ -593,7 +593,7 @@ describe("Locked public benchmark connect-agent flow", () => {
 
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
-        paths.dashboard.simulate.environments.detail("comp-bench-review-1"),
+        paths.dashboard.simulate.environments.detail("adapt-job-1"),
       ),
     );
     expect(createHarnessAdaptationMock).toHaveBeenLastCalledWith(
@@ -637,11 +637,7 @@ describe("Locked public benchmark connect-agent flow", () => {
 
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith(
-        paths.dashboard.simulate.environments.execution(
-          "comp-bench-run-1",
-          "rt-bench-9",
-          "te-bench-9",
-        ),
+        paths.dashboard.simulate.environments.workspaceTab("adapt-job-2", "runs"),
       ),
     );
     expect(createHarnessAdaptationMock).toHaveBeenLastCalledWith(

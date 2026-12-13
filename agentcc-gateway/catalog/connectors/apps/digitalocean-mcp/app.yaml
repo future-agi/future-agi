@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "digitalocean-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "DigitalOcean MCP Server"
 description: "Remote MCP server for DigitalOcean App Platform deployments, Droplets, DOKS, and Spaces."
 vendor:
@@ -21,7 +21,9 @@ tags:
 docsUrl: "https://docs.digitalocean.com/reference/mcp/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-12"
+  replacedBy: "digitalocean"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.digitalocean.com/reference/mcp/"

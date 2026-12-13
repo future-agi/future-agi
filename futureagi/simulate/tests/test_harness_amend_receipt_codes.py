@@ -66,6 +66,90 @@ def test_an_applied_field_names_itself(user, workspace):
     ]
 
 
+def test_equal_sources_skip_store_and_return_unchanged(user, workspace):
+    from simulate.serializers.harness_job import HarnessScenarioAmendResponseSerializer
+
+    sources = [{"kind": "file", "ref": "rules.txt", "quote": "Hold the line"}]
+    job = _job(user, workspace, [{**SUITE[0], "sources": sources}])
+    with (
+        patch("simulate.services.harness_provider._store_edited_sources") as store,
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios"
+        ) as rewrite,
+    ):
+        response = _post(user, job, [_set("sources", sources)])
+
+    assert response.status_code == 200, response.content
+    store.assert_not_called()
+    rewrite.assert_not_called()
+    body = response.json()
+    checked = HarnessScenarioAmendResponseSerializer(data=body)
+    assert checked.is_valid(), checked.errors
+    (receipt,) = body["receipts"]
+    assert (receipt["outcome"], receipt["code"], receipt["field"]) == (
+        "applied",
+        "unchanged",
+        "sources",
+    )
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [(True, ("queued", "applied")), (False, ("refused", "not_saved"))],
+)
+def test_unchanged_receipt_survives_a_mixed_batch(user, workspace, saved, expected):
+    from simulate.services.hosted_harness_gateway import AuthoringArchiveKept
+
+    job = _job(user, workspace, SUITE)
+    changes = [_set("max_turns", 10), {"op": "drop", "scenario": "two"}]
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
+            return_value=True,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",
+            side_effect=None if saved else AuthoringArchiveKept("cannot save"),
+        ),
+    ):
+        response = _post(user, job, changes)
+
+    assert response.status_code == 200, response.content
+    unchanged, edited = response.json()["receipts"]
+    assert (unchanged["outcome"], unchanged["code"]) == ("applied", "unchanged")
+    assert (edited["outcome"], edited["code"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("saved", "expected"),
+    [(True, ("queued", "applied")), (False, ("refused", "not_saved"))],
+)
+def test_a_value_set_twice_in_one_batch_is_not_unchanged(
+    user, workspace, saved, expected
+):
+    from simulate.services.hosted_harness_gateway import AuthoringArchiveKept
+
+    job = _job(user, workspace, SUITE)
+    changes = [_set("tests", "reworded"), _set("tests", "reworded")]
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
+            return_value=True,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",
+            side_effect=None if saved else AuthoringArchiveKept("cannot save"),
+        ),
+    ):
+        response = _post(user, job, changes)
+
+    assert response.status_code == 200, response.content
+    assert [(one["outcome"], one["code"]) for one in response.json()["receipts"]] == [
+        expected,
+        expected,
+    ]
+
+
 def test_a_valid_test_condition_is_applied_on_faults(user, workspace):
     value = [{"action": "orders.refund", "mode": "unavailable"}]
 

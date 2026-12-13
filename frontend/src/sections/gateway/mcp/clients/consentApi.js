@@ -1,10 +1,14 @@
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 export const consentRequestPath = (requestId) =>
-  `/agentcc/mcp-oauth/consent/${encodeURIComponent(requestId)}/`;
-export const consentListPath = () => "/agentcc/mcp-oauth/consents/";
+  uncontractedApiPath("/agentcc/mcp-oauth/consent/{request_id}/", {
+    request_id: requestId,
+  });
+export const consentListPath = () =>
+  uncontractedApiPath("/agentcc/mcp-oauth/consents/");
 export const consentDetailPath = (id) =>
-  `/agentcc/mcp-oauth/consents/${encodeURIComponent(id)}/`;
+  uncontractedApiPath("/agentcc/mcp-oauth/consents/{id}/", { id });
 
 function result(data) {
   if (!data?.status || data.result == null) {

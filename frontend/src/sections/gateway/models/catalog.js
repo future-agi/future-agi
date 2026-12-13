@@ -17,14 +17,14 @@ export const CAPABILITIES = [
     key: "tools",
     label: "Tools",
     description: "Function and tool calling",
-    icon: "mdi:wrench-outline",
+    icon: "solar:tuning-2-linear",
     test: (m) => hasParam(m, "tools"),
   },
   {
     key: "structured",
     label: "Structured output",
     description: "JSON schema or JSON mode responses",
-    icon: "mdi:code-json",
+    icon: "solar:code-square-linear",
     test: (m) =>
       hasParam(m, "structured_outputs") || hasParam(m, "response_format"),
   },
@@ -32,14 +32,14 @@ export const CAPABILITIES = [
     key: "vision",
     label: "Image input",
     description: "Accepts images in messages",
-    icon: "mdi:image-outline",
+    icon: "solar:gallery-linear",
     test: (m) => listOf(m?.input_modalities).includes("image"),
   },
   {
     key: "reasoning",
     label: "Reasoning",
     description: "Exposes a reasoning or thinking budget",
-    icon: "mdi:head-lightbulb-outline",
+    icon: "solar:lightbulb-bolt-linear",
     test: (m) => hasParam(m, "reasoning") || hasParam(m, "include_reasoning"),
   },
 ];

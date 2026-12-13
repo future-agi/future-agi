@@ -63,7 +63,15 @@ _OAUTH_TOKEN_KEYS = ("access_token", "refresh_token")
 
 
 def _pool_error(http_status, code, message):
-    return Response({"error": {"code": code, "message": message}}, status=http_status)
+    return Response(
+        {
+            "type": "api_error",
+            "code": code,
+            "detail": message,
+            "error": {"code": code, "message": message},
+        },
+        status=http_status,
+    )
 
 
 def _verified_caller_context(request):
@@ -102,6 +110,8 @@ def _proxy_headers(org_id, user_id, role):
         "X-Org-ID": str(org_id),
         "X-User-ID": str(user_id),
         "X-User-Role": str(role),
+        "X-Account-Pool-User-Id": str(user_id),
+        "X-Account-Pool-Role": str(role),
     }
 
 

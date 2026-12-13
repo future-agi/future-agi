@@ -13,6 +13,7 @@ Pattern:
 # Config (no temporalio)
 import importlib.util
 
+from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES, get_ee_cloud_schedules
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
@@ -32,6 +33,7 @@ from tfc.temporal.schedules.saml import SAML_SCHEDULES
 from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
+from tfc.temporal.schedules.webhooks import WEBHOOKS_SCHEDULES
 
 # All schedules to be registered
 ALL_SCHEDULES = [
@@ -41,6 +43,7 @@ ALL_SCHEDULES = [
     *SIMULATE_SCHEDULES,
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
+    *AGENTCC_MANAGED_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *RETENTION_SCHEDULES,
     *DEPLOYMENT_TELEMETRY_SCHEDULES,
@@ -49,6 +52,9 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
+    # Workflow schedules on the ``webhooks`` queue, which the embedded and
+    # all-queues workers poll; on hosted, only its own deployment does.
+    *WEBHOOKS_SCHEDULES,
     *(
         HUB_SCHEDULES
         if importlib.util.find_spec("omega_rollout.hub_gate") is not None
@@ -113,6 +119,7 @@ __all__ = [
     "SIMULATE_SCHEDULES",
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
+    "AGENTCC_MANAGED_SCHEDULES",
     "get_ee_cloud_schedules",
     "get_all_schedules",
     "MARKETPLACE_SCHEDULES",

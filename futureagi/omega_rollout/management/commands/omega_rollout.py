@@ -36,6 +36,7 @@ ACTIONS = (
     "restore",
     "grant-operator",
     "revoke-operator",
+    "seed-selfhost",
 )
 
 
@@ -65,6 +66,12 @@ class Command(BaseCommand):
         action = options["action"]
         if action == "status":
             return self._status()
+        if action == "seed-selfhost":
+            from omega_rollout.service import seed_selfhost_defaults
+
+            seeded = seed_selfhost_defaults()
+            self.stdout.write(json.dumps({"seeded": seeded}, sort_keys=True))
+            return None
         if action in ("grant-operator", "revoke-operator"):
             return self._operator_change(action, options)
         actor = self._actor(options["actor"])
@@ -233,6 +240,14 @@ class Command(BaseCommand):
                     product=product, effect=p.EFFECT_DENY
                 ).count(),
             }
+        from accounts.models import Organization
+
+        out["organizations"] = [
+            {"id": str(org["id"]), "name": org["name"]}
+            for org in Organization.objects.order_by("created_at").values("id", "name")[
+                :500
+            ]
+        ]
         self.stdout.write(json.dumps(out, indent=2))
 
     def _actor(self, email):
