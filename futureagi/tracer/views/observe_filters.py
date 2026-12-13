@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from datetime import UTC
+from datetime import UTC, datetime
 
 import structlog
 from django.conf import settings
@@ -99,7 +99,7 @@ def _now() -> float:
     return time.monotonic()
 
 
-def _iso(value) -> str:
+def _iso(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
@@ -165,6 +165,7 @@ def _value_filter(prop: dict, value: str) -> dict:
     col_type = prop.get("col_type") or ("SPAN_ATTRIBUTE" if key else "SYSTEM_METRIC")
     filter_type = prop.get("filter_type") or _FILTER_TYPE.get(kind, "text")
     filter_op = prop.get("filter_op") or _FILTER_OP.get(kind, "in")
+    filter_value: list[str] | float | bool | str
     if filter_op in ("in", "contains"):
         filter_value = [value]
     elif kind == "number" or filter_type == "number":
@@ -190,6 +191,7 @@ def _value_filter(prop: dict, value: str) -> dict:
 def _checked_item(prop: dict, value: str, unit: str) -> dict | None:
     """The value's filter after the list contract's own checks, or None when
     the value can't be read as one."""
+    checked: dict
     try:
         item = _value_filter(prop, value)
         [checked] = SessionFilterListField().run_validation([item])

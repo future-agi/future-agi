@@ -16,6 +16,7 @@ quietly when any is off. No model calls and no billing.
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import cast
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -106,8 +107,8 @@ def run_layout(input: dict) -> dict:
     if map_job is None:
         return _skipped("not_in_build")
     if input.get("place_only"):
-        return map_job.place_lens(project_id, lens)
-    return map_job.layout_lens(project_id, lens)
+        return cast(dict, map_job.place_lens(project_id, lens))
+    return cast(dict, map_job.layout_lens(project_id, lens))
 
 
 def place_targets(limit: int = MAX_TARGETS) -> list[dict]:
@@ -162,7 +163,7 @@ async def topics_layout_lens(input: dict) -> dict:
     from tfc.temporal.topics.activities import _in_thread
 
     try:
-        return await _in_thread(run_layout, input)
+        return cast(dict, await _in_thread(run_layout, input))
     except ApplicationError:
         raise
     except Exception as exc:
@@ -180,7 +181,7 @@ async def topics_layout_lens(input: dict) -> dict:
 async def topics_layout_place_targets(input: dict | None = None) -> list[dict]:
     from tfc.temporal.topics.activities import _in_thread
 
-    return await _in_thread(place_targets)
+    return cast(list[dict], await _in_thread(place_targets))
 
 
 @workflow.defn
@@ -193,13 +194,14 @@ class TopicLayoutWorkflow:
             "lens": input.get("lens"),
             "place_only": bool(input.get("place_only", False)),
         }
-        return await workflow.execute_activity(
+        result: dict = await workflow.execute_activity(
             "topics_layout_lens",
             body,
             start_to_close_timeout=LAYOUT_TIMEOUT,
             heartbeat_timeout=HEARTBEAT_TIMEOUT,
             retry_policy=LAYOUT_RETRY,
         )
+        return result
 
 
 @workflow.defn

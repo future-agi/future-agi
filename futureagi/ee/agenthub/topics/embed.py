@@ -64,7 +64,8 @@ def _normalised(raw, count: int) -> np.ndarray:
     if vectors.ndim != 2 or len(vectors) != count or not np.isfinite(vectors).all():
         raise _Unavailable("wrong shape")
     norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-    return vectors / np.where(norms == 0, 1, norms)
+    normalised: np.ndarray = vectors / np.where(norms == 0, 1, norms)
+    return normalised
 
 
 @lru_cache(maxsize=1)
@@ -170,7 +171,8 @@ def hash_vectors(texts: list[str]) -> np.ndarray:
         norm="l2",
         lowercase=True,
     )
-    return vectorizer.transform([str(t or "") for t in texts]).toarray()
+    dense: np.ndarray = vectorizer.transform([str(t or "") for t in texts]).toarray()
+    return dense
 
 
 def _paths(model: str | None, local_only: bool = False):

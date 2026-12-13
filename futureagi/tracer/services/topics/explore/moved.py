@@ -29,6 +29,7 @@ import hashlib
 import json
 import math
 import re
+from typing import Any, cast
 
 import structlog
 from django.core.cache import cache
@@ -150,7 +151,7 @@ def round_to(value: float | None, decimals: int) -> float | int | None:
         return None
     if decimals == 0:
         return math.floor(value + 0.5)
-    scale = 10**decimals
+    scale: float = 10**decimals
     return math.floor(value * scale + 0.5) / scale
 
 
@@ -207,7 +208,7 @@ def cache_key(prefix: str, project, **parts) -> str:
 
 
 def envelope(**fields) -> dict:
-    out = {
+    out: dict[str, Any] = {
         "answer": {"text": "", "value": None, "tone": "neutral"},
         "title": TITLE,
         "scope_tag": "",
@@ -547,7 +548,8 @@ def fold(steps: list[dict], delta: float, *, pct: bool, cap: int = CAP):
     CAP_ALL). Unlisted: what the Others step holds without an item.
     """
     threshold = FOLD_POINTS if pct else abs(delta) * 0.03
-    named, rest = [], []
+    named: list[dict] = []
+    rest: list[dict] = []
     for step in sorted(steps, key=lambda s: -abs(s["d"])):
         if (
             _nameable(step)
@@ -697,8 +699,8 @@ def _display(value, pct: bool):
     return None if value is None else (value * 100 if pct else value)
 
 
-def _topic_item(step: dict, value: float, *, pct: bool, decimals: int) -> dict:
-    item = {
+def _topic_item(step: dict, value: float | None, *, pct: bool, decimals: int) -> dict:
+    item: dict[str, Any] = {
         "kind": "topic",
         "topic_id": step.get("topic_id"),
         "name": step.get("name"),
@@ -748,7 +750,9 @@ def assemble(
         raw.append(_display(others, pct))
     printed = round_steps(raw, _display(a_start, pct), _display(a_end, pct), decimals)
 
-    items = [{"kind": "start", "topic_id": None, "name": start_label, "value": a_start}]
+    items: list[dict] = [
+        {"kind": "start", "topic_id": None, "name": start_label, "value": a_start}
+    ]
     named_items = [
         _topic_item(s, v, pct=pct, decimals=decimals)
         for s, v in zip(named, printed[: len(named)], strict=True)
@@ -847,20 +851,24 @@ def compute(
         filters=params.get("filters") or [],
         source=source,
     )
-    return cache.get_or_set(
-        key,
-        lambda: _compute(
-            project,
-            lens=lens,
-            window=window,
-            compare=compare,
-            measure_id=measure_id,
-            unit_ids=unit_ids,
-            topic_id=topic_id,
-            params=params,
-            source=source,
+    # _compute always returns a dict, and the cache hands back what it stored.
+    return cast(
+        dict,
+        cache.get_or_set(
+            key,
+            lambda: _compute(
+                project,
+                lens=lens,
+                window=window,
+                compare=compare,
+                measure_id=measure_id,
+                unit_ids=unit_ids,
+                topic_id=topic_id,
+                params=params,
+                source=source,
+            ),
+            CACHE_S,
         ),
-        CACHE_S,
     )
 
 
@@ -910,6 +918,7 @@ def _compute(
             "higher_is_better": fallback != "ended_badly",
         }
         forced = measure_id != fallback
+    assert meta is not None
     m = meta["id"]
     hib = meta["higher_is_better"]
     scope_tag = f"{lens_name(config, row_lens)} · {meta['label']}"
@@ -930,6 +939,8 @@ def _compute(
             note = NO_BEFORE_NOTE
         if cw and cw.get("start") and cw.get("end"):
             prior_window = (cw["start"], cw["end"])
+            # None, a set of unit ids, or the _NO_PRIOR marker.
+            prior_ids: object
             if unit_ids is None:
                 prior_ids = None
             elif params.get("filters"):
@@ -1008,6 +1019,7 @@ def _compute(
                 scope_tag=scope_tag,
             )
 
+    assert res is not None
     decimals = DECIMALS[step_unit]
     items, named_items, numbers = assemble(
         res,

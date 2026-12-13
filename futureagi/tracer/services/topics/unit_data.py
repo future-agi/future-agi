@@ -13,6 +13,7 @@ import json
 import statistics
 from collections import Counter, defaultdict
 from datetime import datetime
+from typing import Any
 
 import structlog
 
@@ -459,7 +460,8 @@ def _eval_rows(
     result = V2AnalyticsQueryService().execute_ch_query(
         sql, params, timeout_ms=deadline.remaining_ms(), settings={}
     )
-    return list(getattr(result, "data", result) or [])
+    rows: Any = getattr(result, "data", result)
+    return list(rows or [])
 
 
 def _eval_value(row: dict) -> dict:

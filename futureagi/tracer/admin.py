@@ -18,7 +18,7 @@ class _TopicsAdmin(admin.ModelAdmin):
     project."""
 
     def get_readonly_fields(self, request, obj=None):
-        fixed = ("deleted", "deleted_at")
+        fixed: tuple[str, ...] = ("deleted", "deleted_at")
         if obj is not None:
             fixed = ("project", *fixed)
         return (*super().get_readonly_fields(request, obj), *fixed)

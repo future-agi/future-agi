@@ -18,7 +18,7 @@ Reverting needs eval configs that can be pinned to a version
 """
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
@@ -125,11 +125,11 @@ class _Refusal(Exception):
 def _when(value) -> datetime | None:
     """A kept time (ISO text in UTC, or a datetime) as aware UTC."""
     if isinstance(value, datetime):
-        return lanes.utc(value)
+        return cast(datetime, lanes.utc(value))
     if not isinstance(value, str):
         return None
     try:
-        return lanes.utc(datetime.fromisoformat(value))
+        return cast(datetime, lanes.utc(datetime.fromisoformat(value)))
     except ValueError:
         return None
 
@@ -172,7 +172,8 @@ def _scoped(asked: dict) -> bool:
     scope = (asked or {}).get("scope") or {}
     if not isinstance(scope, dict):
         return False
-    topic = scope.get("topic") if isinstance(scope.get("topic"), dict) else scope
+    nested = scope.get("topic")
+    topic = nested if isinstance(nested, dict) else scope
     return bool(topic.get("topic_id"))
 
 

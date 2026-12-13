@@ -29,12 +29,15 @@ the workspace. GET only reads, so Viewers may use it.
 import re
 import uuid
 from collections import Counter
+from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
+from types import ModuleType
+from typing import Any
 
 from django.core.exceptions import FieldDoesNotExist
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -75,12 +78,14 @@ from tracer.views.topics._common import (
 
 # The Topics store (facts, assignments, merges). A build without it still
 # tracks; it only can't tell which topic already counts a source.
+topic_store: ModuleType | None
 try:
     from tracer.services.topics import store as topic_store
 except ImportError:
     topic_store = None
 
 # Starts sorting the last 30 days into a new topic.
+start_resort: Callable[[str, str, str, list[str], str], str] | None
 try:
     from tfc.temporal.topics.starters import start_resort
 except ImportError:
@@ -212,7 +217,8 @@ def _canonical(unit_id) -> str:
 def _resolve(topic: Topic) -> Topic:
     """The live topic: a merged topic is followed into the one it went into."""
     if topic_store is not None:
-        return topic_store.resolve_topic(topic)
+        resolved: Topic = topic_store.resolve_topic(topic)
+        return resolved
     seen = set()
     while topic.merged_into_id and topic.pk not in seen:
         seen.add(topic.pk)
@@ -246,7 +252,7 @@ def _unit_ids(project, source: dict) -> list[str]:
     answer."""
     if source["kind"] == "insights":
         category_id = str(source["category_id"])
-        rows = (
+        rows: QuerySet[Any, str] = (
             InsightUnit.objects.filter(
                 run_id=source["run_id"],
                 run__project=project,
@@ -272,7 +278,7 @@ def _dominant_topic(project, lens: str, unit_ids: list[str]) -> Topic | None:
         return None
     by_unit = topic_store.topics_for_units(project, unit_ids, [lens]) or {}
     sorted_units = 0
-    counts = Counter()
+    counts: Counter[str] = Counter()
     for entries in by_unit.values():
         mine = [
             entry
@@ -325,13 +331,14 @@ def _sessions_week(project, lens: str, topic_id) -> int | None:
     if topic_store is None:
         return None
     now = timezone.now()
-    return topic_store.assignments(
+    count: int = topic_store.assignments(
         project,
         lens,
         window=(now - SORTING_WINDOW, now),
         topic_ids=[str(topic_id)],
         include_other=False,
     ).count()
+    return count
 
 
 def _matching_topic(project, lens: str, source: dict, name: str) -> dict | None:

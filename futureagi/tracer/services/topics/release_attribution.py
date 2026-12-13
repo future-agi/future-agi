@@ -216,7 +216,7 @@ def attribute(
         return []
     start, end = _bounds(window)
     key = _attribution_key(project, lens, str(topic_id), measure_id, start, end, found)
-    cached = cache.get(key)
+    cached: list[dict] | None = cache.get(key)
     if cached is not None:
         return cached
     population = _Population(project, lens, (start, end))
@@ -318,13 +318,14 @@ class _Population:
     def previous_count(self, topic_id: str) -> int:
         start, end = self.window
         before = (start - (end - start), start)
-        return store.assignments(
+        count: int = store.assignments(
             self.project,
             self.lens,
             window=before,
             topic_ids=[topic_id],
             include_other=False,
         ).count()
+        return count
 
     def sides(self, marker: dict) -> tuple[Q, Q]:
         """(units on the release, units off it): by version when any fact in
@@ -393,7 +394,8 @@ def _grew(population: _Population, topic, topic_id: str) -> bool:
     previous = population.previous_count(topic_id)
     if previous <= 0:
         return False
-    return topic.count() >= GROWTH_RATIO * previous - EPSILON
+    count: int = topic.count()
+    return count >= GROWTH_RATIO * previous - EPSILON
 
 
 def _over_index(facts, topic, on: Q, off: Q, grew: bool) -> str | None:

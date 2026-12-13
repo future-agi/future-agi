@@ -35,7 +35,7 @@ class TopicsOrgFilterValueSerializer(serializers.Serializer):
 
 class TopicsOrgFilterFieldSerializer(serializers.Serializer):
     column_id = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     type = serializers.ChoiceField(choices=["string", "number"])
     # Projects that sent the field in the window.
     projects = serializers.IntegerField()

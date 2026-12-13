@@ -27,7 +27,7 @@ class TopicGridAxisSerializer(StrictInputSerializer):
     value_type = serializers.ChoiceField(
         choices=VALUE_TYPES, required=False, default="string"
     )
-    label = serializers.CharField(
+    label = serializers.CharField(  # type: ignore[assignment]  # the API field is named label, as Field's own
         max_length=512, required=False, allow_blank=True, default=""
     )
 
@@ -64,7 +64,7 @@ class TopicGridCutSerializer(serializers.Serializer):
 
 class TopicGridBucketSerializer(serializers.Serializer):
     v = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     is_other = serializers.BooleanField()
     is_unset = serializers.BooleanField()
     cut = TopicGridCutSerializer(allow_null=True)
@@ -73,7 +73,7 @@ class TopicGridBucketSerializer(serializers.Serializer):
 
 class TopicGridAxisResultSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
     values = serializers.ListField(child=serializers.CharField())
     buckets = TopicGridBucketSerializer(many=True)
 

@@ -16,6 +16,9 @@ sample (the bridge) the kinds are new, always low or high volume only.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+
 import structlog
 
 from tracer.models.insights import InsightRun
@@ -112,7 +115,8 @@ def item_for(row: dict, kind: str, *, unit_many: str) -> dict:
         chips.append("silent_failure")
         action = {"id": "ask", "label": f"Ask these {unit_many}"}
     lost, unresolved, escalated = lost_of(row)
-    since = row.get("first_seen_at") if kind == "new" else None
+    # Any: mypy's hasattr() narrowing below keeps None in the union.
+    since: Any = row.get("first_seen_at") if kind == "new" else None
     return {
         "topic_id": str(row["id"]),
         "name": row.get("name") or "Topic",
@@ -180,7 +184,8 @@ def answer_for(ranked: list[dict], total: int, row_lens: str) -> dict:
         return {"text": NOTHING, "value": total or 0, "tone": "neutral"}
 
     def share(k: int) -> int:
-        return round(sum(i["lost"] for i in ranked[:k]) / total * 100)
+        lost: int = sum(i["lost"] for i in ranked[:k])
+        return round(lost / total * 100)
 
     p1 = share(1)
     if p1 >= ALONE_PCT:
@@ -224,7 +229,7 @@ def gather_live(project, config, row_lens, window, compare, unit_ids) -> dict:
         )
     }
     for r in rows:
-        t = info.get(str(r["id"])) or {}
+        t: Mapping[str, Any] = info.get(str(r["id"])) or {}
         r["expected_handoff"] = bool(t.get("expected_handoff"))
         r["first_seen_at"] = t.get("first_seen_at")
     unit = getattr(config, "unit", None) or "sessions"

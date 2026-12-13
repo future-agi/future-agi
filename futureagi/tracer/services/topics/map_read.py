@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import Counter, defaultdict
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -209,7 +210,7 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
-def _resolver(topics: dict[str, object]):
+def _resolver(topics: Mapping[str, object]):
     """A function from a topic id to the top-level live topic it counts
     under: merges are followed to their target, subtopics to their parent."""
 
@@ -285,7 +286,7 @@ def points(project, lens: str, *, layout, window=None) -> list[dict]:
     topic_of = TopicAssignment.no_workspace_objects.filter(
         project=project, lens=lens, fact_id=OuterRef("fact_id")
     ).values("topic_id")[:1]
-    rows = rows.annotate(topic=Subquery(topic_of)).values(
+    point_rows = rows.annotate(topic=Subquery(topic_of)).values(
         "fact_id", "unit_id", "x", "y", "z", "placed", "topic"
     )
     return [
@@ -299,7 +300,7 @@ def points(project, lens: str, *, layout, window=None) -> list[dict]:
             "placed": bool(row["placed"]),
             "topic_id": str(row["topic"]) if row["topic"] else None,
         }
-        for row in rows
+        for row in point_rows
     ]
 
 
@@ -397,6 +398,7 @@ def _queue_layout(project, lens: str, unit: str, window) -> bool:
     key = f"topics-map-kick:{project.id}:{lens}"
     if not cache.add(key, 1, timeout=KICK_SECONDS):
         return True
+    start_layout: Callable[..., str] | None
     try:
         from tfc.temporal.topics.starters import start_layout
     except ImportError:
@@ -733,10 +735,10 @@ def map_model(
         max_points,
         compare,
     )
-    cached = cache.get(key)
+    cached: dict | None = cache.get(key)
     if cached is not None:
         return cached
-    result = _build(
+    result: dict = _build(
         project,
         config,
         lens,
@@ -978,7 +980,7 @@ def _build(
     meta["answer"] = answer(lens, clusters, meta["unit_label"])
 
     if pts:
-        bounds = {
+        bounds: dict | None = {
             "min": [min(p[a] for p in pts) for a in ("x", "y", "z")],
             "max": [max(p[a] for p in pts) for a in ("x", "y", "z")],
         }
@@ -1061,7 +1063,7 @@ def _cluster(cid, kind, topic, name, size, prev, total, mix, no_tool, this_start
             "merged": status == "merged",
             "sorting": sorting,
         },
-        "since": _day(first_seen) if new else None,
+        "since": _day(first_seen) if new and first_seen is not None else None,
         "emerging": None,
         "lobes": [],
         "neighbors": [],
@@ -1238,10 +1240,12 @@ def _cluster_links(project, lens, base, clusters, members, resolve, this_start, 
             continue
         table[own][target or OTHER] += row["n"]
     ids = {tid for counter in table.values() for tid in counter if tid != OTHER}
-    names = dict(
-        Topic.no_workspace_objects.filter(id__in=list(ids)).values_list("id", "name")
-    )
-    names = {str(k): v for k, v in names.items()}
+    names = {
+        str(k): v
+        for k, v in Topic.no_workspace_objects.filter(id__in=list(ids)).values_list(
+            "id", "name"
+        )
+    }
     for cluster in clusters:
         counter = table.get(cluster["id"])
         if not counter or not cluster["size"]:
@@ -1266,7 +1270,7 @@ def _feel_parts(project, clusters, pts) -> None:
         if point["day"] >= WEEK:
             by_cluster[point["cluster_id"]].append(point)
     wanted: dict[str, list[tuple[str, list[dict]]]] = {}
-    ids = set()
+    ids: set[str] = set()
     for cluster in clusters:
         groups: dict[str, list[dict]] = defaultdict(list)
         for point in by_cluster.get(cluster["id"], []):
@@ -1333,6 +1337,7 @@ def _subtopics(base, by_id, clusters, members, topic_id, this_start, end) -> Non
 
 
 def _hook_lobes(project, lens, clusters, pts, days=None) -> None:
+    lobes_for: Callable[..., dict[str, list[dict]]] | None
     try:
         from tracer.services.topics.map_lobes import lobes_for
     except ImportError:
@@ -1374,6 +1379,7 @@ def _hook_regions(clusters, private) -> None:
         cluster["_silent_share"] = round(entry["silent"] / n, 4)
         cluster["_failure_share"] = round(entry["failure"] / n, 4)
         cluster["_no_tool_share"] = round(entry["no_tool"] / n, 4)
+    regions_for: Callable[[list[dict]], dict[str, str]] | None
     try:
         from tracer.services.topics.map_lobes import regions_for
     except ImportError:
@@ -1396,6 +1402,7 @@ def _hook_regions(clusters, private) -> None:
 
 
 def _releases(project, day0, end) -> list[dict]:
+    markers_in: Callable[..., list[dict]] | None
     try:
         from tracer.services.topics.release_attribution import markers_in
     except ImportError:
@@ -1422,6 +1429,7 @@ def _releases(project, day0, end) -> list[dict]:
 
 
 def _hook_highlights(model: dict) -> list[dict]:
+    highlights: Callable[[dict], list[dict]] | None
     try:
         from tracer.services.topics.map_lobes import highlights
     except ImportError:

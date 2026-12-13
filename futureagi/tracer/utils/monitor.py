@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional
 
@@ -385,6 +386,7 @@ def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
     """Processes a single monitor."""
     if monitor.metric_type in TOPIC_METRIC_TYPES:
         # Topic alerts read the Topics store, never a ClickHouse builder.
+        process_topic_monitor: Callable[[UserAlertMonitor, datetime], None] | None
         try:
             from tracer.services.topics.alerts import process_topic_monitor
         except ImportError:

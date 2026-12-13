@@ -18,6 +18,7 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from datetime import datetime
+from typing import cast
 
 import structlog
 from django.db.models import Case, Count, IntegerField, OuterRef, Subquery, Value, When
@@ -103,11 +104,13 @@ def _live_target(topic_id, by_id: dict) -> str | None:
 
 
 def _topic_rows(project, lens: str) -> list[dict]:
-    return list(
+    rows = (
         Topic.objects.filter(project=project, lens=lens)
         .order_by()
         .values("id", "name", "status", "parent_id", "merged_into_id")
     )
+    # values() yields plain dicts; the stubs type each row as a TypedDict.
+    return cast(list[dict], list(rows))
 
 
 def live_targets(project, lens: str, *, rows: list[dict] | None = None) -> dict:
@@ -233,10 +236,10 @@ def cross(project, *, rows_lens: str, cols_lens: str, window: Window, unit_ids) 
         .annotate(n=Count("id"))
     )
     for item in paired:
-        col = _target(targets_c, item["topic_id"])
-        if col is None:
+        col_id = _target(targets_c, item["topic_id"])
+        if col_id is None:
             continue
-        pairs[(_target(targets_r, item["row_topic"]), col)] += int(item["n"])
+        pairs[(_target(targets_r, item["row_topic"]), col_id)] += int(item["n"])
 
     rows = [
         {"topic_id": topic_id, "name": names_r.get(topic_id, ""), "sessions": n}

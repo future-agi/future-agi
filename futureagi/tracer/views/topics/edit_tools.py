@@ -100,7 +100,7 @@ def _outcomes(project, unit_ids) -> dict:
     """The units' outcomes in the API's buckets."""
     from tracer.services.topics import store
 
-    counts = Counter()
+    counts: Counter[str] = Counter()
     if unit_ids:
         for fact in store.facts(project, unit_ids=set(unit_ids)):
             outcome = getattr(fact, "outcome", "") or ""

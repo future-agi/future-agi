@@ -138,7 +138,7 @@ class TopicConfigUpdateSerializer(serializers.Serializer):
     # Accepted only to refuse a change: Topics is not turned on here.
     enabled = serializers.BooleanField(required=False)
     status = serializers.ChoiceField(choices=TopicConfigStatus.choices, required=False)
-    lenses = TopicLensInputSerializer(
+    lenses = TopicLensInputSerializer(  # type: ignore[call-arg]  # DRF passes min_length and max_length to the list a many serializer makes; the stubs omit them
         many=True, required=False, min_length=1, max_length=MAX_LENSES
     )
     coverage_rate = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
@@ -562,7 +562,7 @@ class TopicLensPreviewRequestSerializer(serializers.Serializer):
 class TopicLensPreviewRowSerializer(serializers.Serializer):
     session_id = serializers.CharField()
     excerpt = serializers.CharField(allow_blank=True)
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
 
 
 class TopicLensPreviewSerializer(serializers.Serializer):

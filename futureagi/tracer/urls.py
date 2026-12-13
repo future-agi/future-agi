@@ -1,4 +1,4 @@
-from django.urls import include, path  # type: ignore
+from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from tracer.views.alerts import (

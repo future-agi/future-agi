@@ -24,6 +24,7 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from datetime import timedelta
+from typing import Any, cast
 
 from django.utils import timezone
 
@@ -178,7 +179,7 @@ def day_label(iso) -> str:
     return f"{MONTHS[month - 1]} {day}"
 
 
-def attr_label(key: str) -> str:
+def attr_label(key: str | None) -> str:
     """The name a person reads for an attribute key."""
     key = str(key or "")
     if key in SYSTEM_LABELS:
@@ -379,7 +380,7 @@ def keywords(
         parts = term.split(" ")
         if any(part in banned for part in parts):
             continue
-        if n_outside > 0:
+        if n_outside > 0 and lens_df is not None:
             outside = max(0, lens_df.get(term, 0) - df)
             if outside / n_outside > LENS_COMMON_MAX:
                 continue
@@ -393,7 +394,7 @@ def keywords(
         candidates.append((score, term, here, rest))
     candidates.sort(key=lambda item: (-item[0], item[1]))
     used: set[str] = set()
-    found = []
+    found: list[dict] = []
     for _, term, here, rest in candidates:
         if len(found) >= k:
             break
@@ -536,10 +537,11 @@ class _Context:
                 project=self.project, id__in=sorted(missing)
             ).values("id", "name", "description", "lens")
             for row in rows:
-                self._topics[str(row["id"])] = row
+                # values() yields plain dicts; the stubs type them as TypedDicts.
+                self._topics[str(row["id"])] = cast("dict[str, Any]", row)
             for topic_id in missing:
                 self._topics.setdefault(topic_id, None)
-        return {i: self._topics[i] for i in wanted if self._topics.get(i)}
+        return {i: topic for i in wanted if (topic := self._topics.get(i))}
 
     def names(self, ids) -> dict[str, str]:
         return {i: str(row.get("name") or "") for i, row in self.topics(ids).items()}
@@ -652,7 +654,7 @@ def stands_out(
     n_in, n_cmp = len(in_pts), len(cmp_pts)
     bad_n_all = sum(1 for p in in_pts if p.get("outcome") in BAD)
     bad_w_all = sum(_weight(p) for p in in_pts if p.get("outcome") in BAD)
-    rows = []
+    rows: list[dict[str, Any]] = []
     for key in keys:
         here: dict[str, dict] = {}
         for point in in_pts:
@@ -1343,7 +1345,7 @@ def _explain_cluster(ctx: _Context, cluster_id: str) -> dict:
     words = ctx.keywords(in_pts, compare, [name])
     standing = stands_out(in_pts, rest_lens, ctx.attr_keys)
     non_whole = _non_whole(ctx, cluster, lobes)
-    quotes = ()
+    quotes: list[Any] | tuple[()] = ()
     if kind == "emerging":
         item = ctx.review_item((cluster.get("emerging") or {}).get("review_id"))
         quotes = list(getattr(item, "quotes", None) or []) if item is not None else ()
@@ -1405,7 +1407,7 @@ def _explain_lobe(ctx: _Context, lobe_id: str) -> dict:
                 break
         if host is not None:
             break
-    if host is None:
+    if host is None or lobe is None:
         raise TargetGone(lobe_id)
     host_id = str(host["id"])
     host_name = str(host.get("name") or "")
@@ -1494,7 +1496,7 @@ def _explain_selection(ctx: _Context, unit_ids: list[str]) -> dict:
     for point in in_pts:
         by_cluster[str(point.get("cluster_id"))] += _weight(point)
     ranked = sorted(by_cluster.items(), key=lambda item: (-item[1], item[0]))
-    rows = []
+    rows: list[dict[str, Any]] = []
     for cluster_id, weight in ranked:
         cluster = ctx.cluster_by_id.get(cluster_id) or {}
         rows.append(

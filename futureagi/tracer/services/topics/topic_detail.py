@@ -21,6 +21,7 @@ import importlib
 import math
 from datetime import datetime, timedelta
 from functools import cached_property
+from typing import Any
 
 import structlog
 from django.db.models import Avg, Count, FloatField, Q, Sum
@@ -391,7 +392,7 @@ def delta_of(value, previous, unit: str):
     return value / previous - 1
 
 
-def _rate_change(v1, n1, v0, n0) -> bool:
+def _rate_change(v1: float, n1: int, v0: float, n0: int) -> bool:
     k1, k0 = round(v1 * n1), round(v0 * n0)
     stats = _optional("stats")
     if stats is not None:
@@ -559,7 +560,8 @@ class _Context:
 
     @cached_property
     def n_now(self) -> int:
-        return self.facts_now.count()
+        n: int = self.facts_now.count()
+        return n
 
     @cached_property
     def n_prev(self):
@@ -584,7 +586,8 @@ def _outcomes(qs) -> dict:
 
 
 def _users(qs) -> int:
-    return qs.exclude(user_id="").order_by().values("user_id").distinct().count()
+    n: int = qs.exclude(user_id="").order_by().values("user_id").distinct().count()
+    return n
 
 
 def _sorting(topic):
@@ -893,7 +896,9 @@ def _metrics(ctx, row: dict) -> list[dict]:
         ctx.facts_prev.filter(outcome="escalated").count() if compare_on else None
     )
     rate_now = escalated_now / n_now if n_now else None
-    rate_prev = escalated_prev / n_prev if compare_on and n_prev else None
+    rate_prev = (
+        escalated_prev / n_prev if escalated_prev is not None and n_prev else None
+    )
     cells.append(
         _cell(
             "escalated",
@@ -1000,7 +1005,9 @@ def _alert(ctx):
 
 
 # ─── Sub-topics and the other lens ───────────────────────────────────────────
-def _sub_worse(n: int, value, topic_value, unit: str, higher: bool) -> bool:
+def _sub_worse(
+    n: int, value: float | None, topic_value: float | None, unit: str, higher: bool
+) -> bool:
     if n < MIN_N or value is None or topic_value is None:
         return False
     gap = (topic_value - value) if higher else (value - topic_value)
@@ -1167,7 +1174,7 @@ def _prop_out(prop: dict) -> dict:
 
 
 def _card(kind: str, prop: dict, **fields) -> dict:
-    card = {
+    card: dict[str, Any] = {
         "kind": kind,
         "property": _prop_out(prop),
         "answer": "No values",
@@ -1289,7 +1296,7 @@ def _value_expr(prop: dict):
 
 def _counts(qs, expr) -> dict:
     rows = qs.annotate(cv=expr).order_by().values("cv").annotate(n=Count("id"))
-    out = {}
+    out: dict[str | None, int] = {}
     for row in rows:
         value = row["cv"]
         value = None if value in (None, "") else str(value)
@@ -1333,13 +1340,14 @@ def _number_groups(ctx, expr):
         scope_hist[bisect.bisect_right(cuts, x)] += 1
     for x in topic_numbers:
         topic_hist[bisect.bisect_right(cuts, x)] += 1
-    groups = []
+    groups: list[tuple[str, str, int, int, bool, bool, dict[str, Any] | None]] = []
     for index in range(bucket_count):
         lo = cuts[index - 1] if index > 0 else None
         hi = cuts[index] if index < len(cuts) else None
         if lo is None and hi is None:
             label = "All values"
         elif lo is None:
+            assert hi is not None
             label = f"< {_fmt_cut(hi)}"
         elif hi is None:
             label = f"≥ {_fmt_cut(lo)}"

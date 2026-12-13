@@ -22,8 +22,10 @@ organization and workspace. Changes need write access to the workspace.
 """
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Any, cast
 
 import structlog
 from django.db import IntegrityError, transaction
@@ -66,6 +68,7 @@ from tracer.views.topics._common import (
     topics_off,
 )
 
+start_resort: Callable[[str, str, str, list[str], str], str] | None
 try:
     from tfc.temporal.topics.starters import start_resort
 except ImportError:
@@ -165,7 +168,8 @@ def _names(topics) -> dict[str, str]:
 
 def _count(rows) -> int:
     if hasattr(rows, "filter") and hasattr(rows, "count"):
-        return rows.count()
+        count: int = rows.count()
+        return count
     return len(list(rows))
 
 
@@ -234,7 +238,9 @@ class _Change:
         return topics
 
     def open_target(self, topic_id, message: str) -> Topic:
-        target = self._lens_topics().filter(id=topic_id, status__in=OPEN_TOPICS).first()
+        target: Topic | None = (
+            self._lens_topics().filter(id=topic_id, status__in=OPEN_TOPICS).first()
+        )
         if target is None:
             raise _Refused(self.gm.bad_request(message))
         return target
@@ -318,7 +324,7 @@ class _Change:
         # A topic still sorting in was never filled: hiding removes it, and
         # its sessions go back to their topics.
         removed = [str(t.id) for t in topics if _sorting(t)]
-        payload = {
+        payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
             "from_status": {str(t.id): t.status for t in topics},
@@ -344,7 +350,7 @@ class _Change:
             topic.status = TopicStatus.ACTIVE
             topic.origin_ref = ref
             self._save(topic, "status", "origin_ref")
-        payload = {
+        payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
             "removed": removed,
@@ -384,7 +390,7 @@ class _Change:
         before = (merge.payload.get("from_status") or {}) if merge else {}
         status_before = before.get(topic_id)
         if status_before in (*OPEN_TOPICS, TopicStatus.HIDDEN):
-            return status_before
+            return cast(str, status_before)
         return TopicStatus.ACTIVE
 
     def unmerge(self) -> _Done:
@@ -398,7 +404,7 @@ class _Change:
             topic.status = self._status_before_merge(str(topic.id))
             topic.merged_into = None
             self._save(topic, "status", "merged_into")
-        payload = {
+        payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
             "into": first,
@@ -483,7 +489,7 @@ class _Change:
                 sub_topic_id = children[_casefold(name)].id
             units = _unique(_canonical(u) for u in part.get("unit_ids") or [])
             units = units[:MAX_UNIT_IDS]
-            seed = (
+            seed: dict[str, object] = (
                 {"sub_topic_id": str(sub_topic_id)}
                 if sub_topic_id
                 else {"unit_ids": units}
@@ -540,7 +546,7 @@ class _Change:
         }
         version = self.current_version()
         self.place(facts, target.id if target else None, version)
-        payload = {
+        payload: dict[str, Any] = {
             "unit_ids": found,
             "into": str(target.id) if target else None,
             "into_name": target.name if target else None,
@@ -585,7 +591,7 @@ class _Change:
         topics = self.lock(self.data["topic_ids"])
         if any(topic.status not in OPEN_TOPICS for topic in topics):
             raise _Refused(self.gm.bad_request("Only shown topics can be marked."))
-        payload = {
+        payload: dict[str, Any] = {
             "topic_ids": [str(t.id) for t in topics],
             "names": _names(topics),
             "from": {str(t.id): bool(t.expected_handoff) for t in topics},
@@ -846,6 +852,8 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         except IntegrityError:
             return edit_conflict(self._gm)
         if done.resort_ids:
+            # Refused above when the build has no starter.
+            assert start_resort is not None
             # After the commit, so the workflow reads the change. A start
             # that fails leaves the topics sorting until the next re-sort of
             # the lens picks them up.

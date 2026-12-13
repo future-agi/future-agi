@@ -577,7 +577,7 @@ function AssistantButton() {
         size="small"
         sx={{ flexShrink: 0, color: "text.secondary" }}
       >
-        <FalconIcon sx={{ fontSize: 18 }} />
+        <FalconIcon sx={{ fontSize: 20 }} />
       </IconButton>
     </CustomTooltip>
   );

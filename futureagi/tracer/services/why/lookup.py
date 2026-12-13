@@ -514,8 +514,8 @@ def _series(project, queries: list[dict], plans: list[dict], topics: dict) -> li
         if topic is None:
             continue
         lens = query["lens"] or getattr(topic, "lens", "") or ""
-        key = (lens, metric_id, plan["start"], plan["end"])
-        batches.setdefault(key, []).append(index)
+        batch_key = (lens, metric_id, plan["start"], plan["end"])
+        batches.setdefault(batch_key, []).append(index)
     remaining = MAX_SERIES
     for (metric_id, _, _), indexes in overall.items():
         if not remaining:
@@ -664,7 +664,7 @@ def _by_timing(
 
 
 # ─── lookup (E46) ────────────────────────────────────────────────────────────
-def _query(raw: dict) -> dict | None:
+def _query(raw: object) -> dict | None:
     """A query with aware times and a canonical topic id, its window clamped
     to six weeks; None when it can't be read."""
     if not isinstance(raw, dict):

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import math
-import uuid
 from datetime import timedelta
 from importlib import import_module
 
@@ -257,7 +256,9 @@ def test_a_topic_narrows_to_its_sessions_and_a_merged_topic_reads_its_target(
     assert followed == narrowed
 
 
-@pytest.mark.parametrize("topic_id", ["not-a-uuid", str(uuid.uuid4())])
+@pytest.mark.parametrize(
+    "topic_id", ["not-a-uuid", "00000000-0000-4000-8000-000000000000"]
+)
 def test_an_unknown_topic_is_not_found_on_live_topics(
     auth_client, observe_project, topic_id
 ):

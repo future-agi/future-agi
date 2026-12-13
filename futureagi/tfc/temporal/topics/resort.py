@@ -70,13 +70,14 @@ class TopicResortWorkflow:
     @workflow.run
     async def run(self, input: dict) -> dict:
         payload = {key: input.get(key) for key in ACTIVITY_KEYS}
-        return await workflow.execute_activity(
+        moved: dict = await workflow.execute_activity(
             "topics_resort_lens",
             payload,
             start_to_close_timeout=RESORT_TIMEOUT,
             heartbeat_timeout=HEARTBEAT_TIMEOUT,
             retry_policy=RESORT_RETRY,
         )
+        return moved
 
 
 # ─── Activity ────────────────────────────────────────────────────────────────
@@ -147,7 +148,8 @@ def run_resort_input(input: dict) -> dict:
 
 @activity.defn
 async def topics_resort_lens(input: dict) -> dict:
-    return await _in_thread(run_resort_input, input)
+    moved: dict = await _in_thread(run_resort_input, input)
+    return moved
 
 
 # ─── The re-sort itself ──────────────────────────────────────────────────────
@@ -204,7 +206,8 @@ def _fact_vector(fact, lens: str):
 
 def _count(facts) -> int:
     if hasattr(facts, "filter") and hasattr(facts, "count"):
-        return facts.count()
+        counted: int = facts.count()
+        return counted
     return len(list(facts))
 
 
@@ -501,7 +504,9 @@ def _one_pass(store, assign, embed, project, config, lens, requested, version, n
                 topic_id,
                 sub_topic_id=(
                     str(current.sub_topic_id)
-                    if unchanged and getattr(current, "sub_topic_id", None)
+                    if unchanged
+                    and current is not None
+                    and getattr(current, "sub_topic_id", None)
                     else None
                 ),
                 distance=distance,

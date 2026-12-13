@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import zlib
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Any
+from typing import Any, cast
 
 import structlog
 
@@ -130,7 +130,8 @@ def iso(value: Any) -> str | None:
     if value is None:
         return None
     if isinstance(value, datetime):
-        return as_utc(value).isoformat()
+        # as_utc of a datetime is never None.
+        return cast(datetime, as_utc(value)).isoformat()
     if isinstance(value, date):
         return value.isoformat()
     return str(value)
@@ -139,7 +140,8 @@ def iso(value: Any) -> str | None:
 def series_days(window) -> list[date]:
     """The 14 UTC dates ending at the date of the window's end (the window
     is [start, end), so an end at midnight closes the day before)."""
-    end = as_utc(window[1])
+    # A window's end is a date or datetime, so this is never None.
+    end = cast(datetime, as_utc(window[1]))
     last = (end - timedelta(microseconds=1)).date()
     return [last - timedelta(days=DAYS - 1 - i) for i in range(DAYS)]
 
@@ -150,7 +152,8 @@ def day_start(day: date) -> datetime:
 
 def previous_window(window) -> tuple[datetime, datetime]:
     """The window of the same length just before ``window``."""
-    start, end = as_utc(window[0]), as_utc(window[1])
+    # A window's bounds are dates or datetimes, so neither is None.
+    start, end = cast(datetime, as_utc(window[0])), cast(datetime, as_utc(window[1]))
     return start - (end - start), start
 
 
@@ -182,7 +185,7 @@ def live_id(index: dict[str, dict], topic_id: Any) -> str | None:
     seen: set[str] = set()
     for _ in range(LINK_HOPS):
         row = index.get(current) if current else None
-        if row is None or current in seen:
+        if current is None or row is None or current in seen:
             return None
         seen.add(current)
         if row["status"] == "merged" and row["merged_into_id"]:
@@ -382,7 +385,7 @@ def shape_trends(
     there is no last week to compare, so no topic is called new or moving."""
     short = row_lens_id == SHORT
     has_before = any(sum((d or [])[:WEEK]) for d in per_topic_daily.values())
-    items = []
+    items: list[dict[str, Any]] = []
     for tid, topic in topics.items():
         daily = [int(v or 0) for v in (per_topic_daily.get(tid) or [])][:DAYS]
         daily += [0] * (DAYS - len(daily))
@@ -507,7 +510,8 @@ def daily_by_topic(
             continue
         day = row.get("day")
         if isinstance(day, datetime):
-            day = as_utc(day).date()
+            # as_utc of a datetime is never None.
+            day = cast(datetime, as_utc(day)).date()
         i = position.get(day)
         if i is None:
             continue
@@ -525,8 +529,8 @@ def _bridge_trends(project, rl: str, lens_label: str, params, unit_ids) -> dict:
             state="cannot_draw",
         )
     names = bridge_names(run)
-    dated = [(as_utc(f.get("started_at")), f) for f in facts]
-    dated = [(at, f) for at, f in dated if at is not None]
+    stamped = [(as_utc(f.get("started_at")), f) for f in facts]
+    dated = [(at, f) for at, f in stamped if at is not None]
     if not dated:
         return shape_trends({}, {}, [], rl, lens_label)
     latest = max(at for at, _ in dated)
@@ -574,7 +578,8 @@ def compute(
     from tracer.services.topics import store
 
     days = series_days(window)
-    end = as_utc(window[1])
+    # series_days has already read window[1] as a date or datetime.
+    end = cast(datetime, as_utc(window[1]))
     rows = (
         store.assignments(
             project,

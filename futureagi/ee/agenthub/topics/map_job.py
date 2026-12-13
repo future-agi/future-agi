@@ -102,7 +102,8 @@ def _embed_model(config, lens: str, since) -> str:
     from tracer.services.topics import store
 
     if getattr(config, "embed_model", ""):
-        return config.embed_model
+        configured: str = config.embed_model
+        return configured
     newest = (
         store.facts(config.project, window=(since, _now()))
         .filter(embeddings__has_key=lens)
@@ -122,7 +123,8 @@ def _now():
 
 def _normalise(rows: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(rows, axis=1, keepdims=True)
-    return rows / np.where(norms > 0, norms, 1.0)
+    normalised: np.ndarray = rows / np.where(norms > 0, norms, 1.0)
+    return normalised
 
 
 def _vectors(config, lens: str, fact_ids: list, width: int | None = None):
@@ -180,7 +182,8 @@ def _pca(sample: np.ndarray):
 
 
 def _reduce(rows: np.ndarray, mean: np.ndarray, components: np.ndarray) -> np.ndarray:
-    return (rows - mean) @ components.T
+    reduced: np.ndarray = (rows - mean) @ components.T
+    return reduced
 
 
 def write_points(
@@ -195,10 +198,10 @@ def write_points(
     existing = {}
     for start in range(0, len(rows), LOOKUP_BATCH):
         chunk = [fact_id for fact_id, _, _ in rows[start : start + LOOKUP_BATCH]]
-        for point in TopicMapPoint.no_workspace_objects.filter(
+        for found in TopicMapPoint.no_workspace_objects.filter(
             project_id=project_id, lens=lens, fact_id__in=chunk
         ):
-            existing[str(point.fact_id)] = point
+            existing[str(found.fact_id)] = found
     updates, creates = [], []
     for fact_id, unit_id, (x, y, z) in rows:
         point = existing.get(str(fact_id))

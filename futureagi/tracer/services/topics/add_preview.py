@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 
 import numpy as np
 from django.db.models import Count
@@ -65,10 +66,11 @@ def _unit(vector: np.ndarray) -> np.ndarray:
 
 def _unit_rows(matrix: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(matrix, axis=1, keepdims=True)
-    return matrix / np.where(norms == 0, 1, norms)
+    rows: np.ndarray = matrix / np.where(norms == 0, 1, norms)
+    return rows
 
 
-def _day(value) -> date:
+def _day(value: date) -> date:
     if isinstance(value, datetime):
         if timezone.is_naive(value):
             value = value.replace(tzinfo=UTC)
@@ -251,7 +253,8 @@ def best_existing(project, lens: str, sample: Sample) -> np.ndarray:
     if not rows or not len(sample.unit_ids):
         return np.full(len(sample.unit_ids), -1.0)
     matrix = np.asarray(rows, dtype=float)
-    return (sample.vectors @ matrix.T).max(axis=1)
+    best: np.ndarray = (sample.vectors @ matrix.T).max(axis=1)
+    return best
 
 
 def matches(sample: Sample, seed: np.ndarray, existing: np.ndarray, min_sim: float):
@@ -323,7 +326,7 @@ def preview(project, config, lens: str, *, name, description, examples, now=None
     hits = [i for i in range(len(sample.unit_ids)) if matched[i]]
 
     per_day: dict[date, int] = Counter(_day(sample.started_at[i]) for i in hits)
-    daily = [
+    daily: list[dict[str, Any]] = [
         {"date": day, "sessions": int(round(per_day.get(day, 0) * _scale(sample, day)))}
         for day in days
     ]
@@ -341,9 +344,11 @@ def preview(project, config, lens: str, *, name, description, examples, now=None
         topic_id, topic_name = current.get(sample.unit_ids[i], (None, OTHER))
         counts[topic_id] += _scale(sample, _day(sample.started_at[i]))
         names[topic_id] = topic_name
-    ranked = sorted(
-        (key for key in counts if key is not None), key=lambda key: -counts[key]
-    )[:TOPICS_SHOWN]
+    ranked: list[str | None] = list(
+        sorted(
+            (key for key in counts if key is not None), key=lambda key: -counts[key]
+        )[:TOPICS_SHOWN]
+    )
     if None in counts:
         ranked.append(None)
     sorted_today = [

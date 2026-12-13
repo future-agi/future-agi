@@ -20,6 +20,7 @@ import inspect
 import json
 from datetime import UTC, datetime, time, timedelta
 from types import SimpleNamespace
+from typing import Any
 
 import structlog
 from django.core.cache import cache
@@ -360,7 +361,12 @@ def _live_row(
             "suggested": suggested,
         }
     )
-    extra = {"want": [], "short": [], "matching": matching, "unit": unit}
+    extra: dict[str, Any] = {
+        "want": [],
+        "short": [],
+        "matching": matching,
+        "unit": unit,
+    }
     if mods is None:
         return row, extra
     # The filters narrow the compared window too: hand over its units, read
@@ -698,7 +704,7 @@ def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
     if not projects:
         return empty()
     key = _cache_key(projects, window, compare, filters)
-    hit = _cache_get(key)
+    hit: dict | None = _cache_get(key)
     if hit is not None:
         return hit
     result = _compute(projects, window=window, compare=compare, filters=filters)

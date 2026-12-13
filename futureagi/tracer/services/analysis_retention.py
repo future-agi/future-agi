@@ -563,11 +563,11 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
             ids, organization_id=organization_id
         )
     counts["why_explanations"] = _expire_why_explanations(organization_id, cutoff)
-    expired = _expire_topic_facts(organization_id, cutoff)
+    facts_expired = _expire_topic_facts(organization_id, cutoff)
     logger.info(
         "analysis_retention_topics_expired",
         organization_id=str(organization_id),
-        rows=expired,
+        rows=facts_expired,
     )
     return counts
 

@@ -10,6 +10,8 @@ calls a model.
 
 from __future__ import annotations
 
+from typing import Any
+
 from tracer.services.topics.explore.trends import (
     BRIDGE,
     answer,
@@ -107,7 +109,7 @@ def shape_spend(
             extra=base_extra,
         )
 
-    items = []
+    items: list[dict[str, Any]] = []
     for tid, row in per_topic.items():
         topic = topics.get(tid)
         n = row.get("n") or 0
@@ -279,7 +281,7 @@ def _bridge(project, rl, lens_label, unit_ids, params, units) -> dict:
     topics = {
         tid: {"name": name, "expected_handoff": False} for tid, name in names.items()
     }
-    totals = dict.fromkeys(FIELDS, 0)
+    totals: dict[str, float] = dict.fromkeys(FIELDS, 0)
     per_topic: dict[str, dict] = {}
     for fact in facts:
         cost = _number((fact.get("metrics") or {}).get("cost_usd"))

@@ -99,7 +99,7 @@ class TopicScopeQueryMixin(serializers.Serializer):
 
 class TopicOverviewQuerySerializer(TopicScopeQueryMixin):
     sort = serializers.ChoiceField(choices=SORTS, required=False)
-    source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")
+    source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")  # type: ignore[assignment]  # the API field is named source, as Field's own
     run_id = serializers.UUIDField(required=False)
     with_why = serializers.BooleanField(required=False, default=False)
 
@@ -125,12 +125,12 @@ class TopicUnitLabelSerializer(serializers.Serializer):
         ref_name = "OverviewTopicUnitLabel"
 
     one = serializers.CharField()
-    many = serializers.CharField()
+    many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
 class TopicMeasureHeaderSerializer(serializers.Serializer):
     id = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     unit = serializers.ChoiceField(choices=UNITS)
     higher_is_better = serializers.BooleanField()
 
@@ -146,7 +146,7 @@ class TopicMarkerSerializer(serializers.Serializer):
 
 class TopicCompareSerializer(serializers.Serializer):
     mode = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     start = serializers.DateTimeField(allow_null=True)
     end = serializers.DateTimeField(allow_null=True)
     marker = TopicMarkerSerializer(allow_null=True)
@@ -160,7 +160,7 @@ class TopicWhyRefSerializer(serializers.Serializer):
     cause = serializers.CharField(allow_null=True, allow_blank=True)
     confidence = serializers.CharField(allow_null=True)
     clickable = serializers.BooleanField()
-    create = JsonObjectField(allow_null=True, required=False)
+    create = JsonObjectField(allow_null=True, required=False)  # type: ignore[assignment]  # the API field is named create, as BaseSerializer's own method
 
 
 class TopicOutcomesSerializer(serializers.Serializer):
@@ -168,7 +168,7 @@ class TopicOutcomesSerializer(serializers.Serializer):
         ref_name = "OverviewTopicOutcomes"
 
     resolved = serializers.IntegerField()
-    partial = serializers.IntegerField()
+    partial = serializers.IntegerField()  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
     escalated = serializers.IntegerField()
     unresolved = serializers.IntegerField()
     unclear = serializers.IntegerField(required=False)
@@ -245,7 +245,7 @@ class TopicSampleSerializer(serializers.Serializer):
 
 class TopicOtherSerializer(serializers.Serializer):
     sessions = serializers.IntegerField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
 
 
 class TopicNoProblemSerializer(serializers.Serializer):
@@ -268,7 +268,7 @@ class TopicTotalsSerializer(serializers.Serializer):
 class TopicOverviewSerializer(serializers.Serializer):
     lens = serializers.CharField()
     taxonomy_version = serializers.IntegerField(allow_null=True)
-    source = serializers.ChoiceField(choices=SOURCES)
+    source = serializers.ChoiceField(choices=SOURCES)  # type: ignore[assignment]  # the API field is named source, as Field's own
     sample = TopicSampleSerializer(allow_null=True)
     unit = serializers.CharField()
     unit_label = TopicUnitLabelSerializer()
@@ -292,7 +292,7 @@ class TopicOverviewResponseSerializer(serializers.Serializer):
 # ── E08 ─────────────────────────────────────────────────────────────────────
 class TopicMeasureItemSerializer(serializers.Serializer):
     id = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     unit = serializers.ChoiceField(choices=UNITS)
     higher_is_better = serializers.BooleanField()
     hint = serializers.CharField(allow_null=True, allow_blank=True)
@@ -303,7 +303,7 @@ class TopicMeasureGroupSerializer(serializers.Serializer):
     id = serializers.ChoiceField(
         choices=[group["id"] for group in topic_measures.MEASURE_GROUPS]
     )
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     items = TopicMeasureItemSerializer(many=True)
 
 
@@ -334,7 +334,7 @@ class TopicCardPointSerializer(serializers.Serializer):
 
 class TopicCardActionSerializer(serializers.Serializer):
     id = serializers.ChoiceField(choices=CARD_ACTIONS)
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
 
 
 class TopicChangeCardSerializer(serializers.Serializer):

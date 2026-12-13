@@ -15,6 +15,7 @@ sample (``source=insights_report&run_id=…``) answers what the sample can draw.
 With hub filters, every view counts only the units that match them.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from rest_framework import status
@@ -71,6 +72,7 @@ def _run_window(run) -> tuple[datetime, datetime] | None:
 
 def _live_topic(topic: Topic) -> Topic:
     """A merged topic answers as the topic it was merged into."""
+    resolve_topic: Callable[[Topic], Topic] | None
     try:
         from tracer.services.topics.store import resolve_topic
     except ImportError:
@@ -86,6 +88,7 @@ class _FiltersUnavailable(Exception):
 
 def _matching_unit_ids(project, unit: str, filters: list[dict], window):
     """The units matching the hub filters, from the filters' single reader."""
+    matching_unit_ids: Callable[..., set[str] | None] | None
     try:
         from tracer.services.topics.scope import matching_unit_ids
     except ImportError:

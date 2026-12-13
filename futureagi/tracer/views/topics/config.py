@@ -297,7 +297,7 @@ def _map_enabled(organization, user) -> bool:
 def _unit(config: TopicConfig, project, saved: bool) -> str:
     if str(getattr(project, "source", "") or "") == "simulator":
         return setup_preview.TRACES
-    unit = getattr(config, "unit", None) if saved else None
+    unit: str | None = getattr(config, "unit", None) if saved else None
     if unit in (setup_preview.SESSIONS, setup_preview.TRACES):
         return unit
     return setup_preview.default_unit(project)

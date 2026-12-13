@@ -120,7 +120,7 @@ class TopicAlertsView(TopicsLicenseRequired, APIView):
         topic = None
         if data.get("topic_id"):
             topic = Topic.objects.filter(project=project, id=data["topic_id"]).first()
-            if _closed(topic) or topic.lens != data["lens"]:
+            if topic is None or _closed(topic) or topic.lens != data["lens"]:
                 return _unavailable(self._gm)
         try:
             monitor = alerts.save_alert(

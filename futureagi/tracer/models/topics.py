@@ -121,8 +121,9 @@ class Feeling(models.TextChoices):
     FRUSTRATED = "frustrated", "Frustrated"
 
 
-# A reading's outcome as the API's outcome bucket (CONTRACT §2.2).
-OUTCOME_BUCKET = {
+# A reading's outcome as the API's outcome bucket (CONTRACT §2.2). Keyed by
+# str: it is also read with plain outcome strings, which equal the members.
+OUTCOME_BUCKET: dict[str, str] = {
     FactOutcome.RESOLVED: "resolved",
     FactOutcome.PARTIALLY_RESOLVED: "partial",
     FactOutcome.ESCALATED: "escalated",
@@ -609,11 +610,17 @@ class TopicEdit(BaseModel):
         kwargs["force_insert"] = True
         super().save(**kwargs)
 
-    def delete(self, using: Any = None, keep_parents: bool = False) -> None:
+    def delete(
+        self, using: Any = None, keep_parents: bool = False
+    ) -> tuple[int, dict[str, int]]:
         raise AppendOnly("Topic edits are append-only.")
 
 
 class TopicReviewItemQuerySet(models.QuerySet):
+    # Set by QuerySet.__init__; django-stubs does not declare them.
+    _db: str | None
+    _hints: dict[str, Any]
+
     def _write_db(self) -> str:
         # Not self.db: until Django's own method marks this queryset for
         # writing, that names the database reads go to.

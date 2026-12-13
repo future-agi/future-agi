@@ -171,7 +171,7 @@ def run_sweep_projects(input: dict | None = None) -> dict:
             projects.append(
                 {"project_id": str(config.project_id), "organization_id": key}
             )
-    result = {"projects": projects}
+    result: dict = {"projects": projects}
     if len(page) > PROJECT_PAGE:
         result["after"] = str(page[PROJECT_PAGE - 1].project_id)
     return result
@@ -205,7 +205,10 @@ def run_sweep_candidates(input: dict) -> dict:
     now = _now()
     hi = now - timedelta(seconds=int(config.readiness_s or 0))
     unit_ids, complete = sweep.scan(config, now)
-    result = {"unit_ids": unit_ids, "watermark": hi.isoformat() if complete else None}
+    result: dict = {
+        "unit_ids": unit_ids,
+        "watermark": hi.isoformat() if complete else None,
+    }
     if unit_ids:
         from tracer.models.topics import TopicTaxonomyVersion
 
@@ -272,24 +275,24 @@ def run_mark_paused(input: dict) -> dict:
     try:
         from ee.agenthub.topics import billing
     except ImportError:
-        billing = None
-    if billing is not None:
-        billing.pause_for_credits(config)
-    else:
         TopicConfig._base_manager.filter(pk=config.pk).exclude(status="off").update(
             status=PAUSED, paused_reason=CREDITS
         )
+    else:
+        billing.pause_for_credits(config)
     return {"paused": True}
 
 
 # ─── Activities ──────────────────────────────────────────────────────────────
-async def _in_thread(fn, *args):
+async def _in_thread(fn, *args) -> dict:
     from tfc.temporal.topics.activities import _in_thread as frozen_in_thread
 
-    return await frozen_in_thread(fn, *args)
+    # Every run_* function this module hands over returns a dict.
+    result: dict = await frozen_in_thread(fn, *args)
+    return result
 
 
-async def _guarded(name: str, fn, *args):
+async def _guarded(name: str, fn, *args) -> dict:
     try:
         return await _in_thread(fn, *args)
     except ApplicationError:

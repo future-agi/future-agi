@@ -52,7 +52,7 @@ class TopicsRateSerializer(serializers.Serializer):
     value = serializers.FloatField(allow_null=True)
     n = serializers.IntegerField(min_value=0)
     margin95 = serializers.FloatField(allow_null=True)
-    source = serializers.ChoiceField(choices=RATE_SOURCES, allow_null=True)
+    source = serializers.ChoiceField(choices=RATE_SOURCES, allow_null=True)  # type: ignore[assignment]  # the API field is named source, as Field's own
 
 
 class TopicsRateResponseSerializer(serializers.Serializer):

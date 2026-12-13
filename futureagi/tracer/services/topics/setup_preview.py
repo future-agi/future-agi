@@ -20,6 +20,7 @@ import math
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 import structlog
 from django.conf import settings
@@ -59,8 +60,8 @@ OUTCOME_BUCKETS = {
 }
 # Why a preview failed, as the setup page shows it. The worker records one of
 # these codes, never an error's own text.
-FAILURES = {
-    "license": "Topics isn't available to this organization.",
+FAILURES: dict[str | None, str] = {
+    "license":"Topics isn't available to this organization.",
     "project_missing": "This project no longer exists.",
     "embeddings_unavailable": "Topics can't be found right now. Try again shortly.",
     "model_unavailable": "The sessions couldn't be read right now. Try again shortly.",
@@ -165,7 +166,7 @@ def default_unit(project) -> str:
     cache_key = f"topics-default-unit:{project.id}"
     cached = cache.get(cache_key)
     if cached in (SESSIONS, TRACES):
-        return cached
+        return cast(str, cached)
     from tracer.services import instant_eval_rows as rows
 
     end = _now()
@@ -195,7 +196,7 @@ def unit_for(project) -> str:
     config = TopicConfig.no_workspace_objects.filter(project_id=project.id).first()
     unit = getattr(config, "unit", None) if config is not None else None
     if unit in (SESSIONS, TRACES):
-        return unit
+        return cast(str, unit)
     return default_unit(project)
 
 
@@ -408,7 +409,7 @@ def ensure_daily(preview_id) -> dict | None:
 
 
 # ─── What the setup page shows (E04 V2) ──────────────────────────────────────
-def outcome_buckets(outcomes) -> dict:
+def outcome_buckets(outcomes) -> dict[str, int]:
     """Fact outcomes summed into the API's buckets; empty buckets left out."""
     buckets: dict[str, int] = {}
     for key, count in (outcomes or {}).items():

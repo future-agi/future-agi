@@ -64,20 +64,18 @@ def _matching(project, config, filters: list[dict], end):
     be resolved). No filters narrow nothing."""
     if not filters:
         return None, None
+    from tracer.services.instant_eval_rows import PopulationUnavailable
+
+    note = f"Filter on {_first_label(filters)} isn't drawn on the map yet"
     try:
         from tracer.services.topics import scope
     except ImportError:
-        scope = None
-    from tracer.services.instant_eval_rows import PopulationUnavailable
-
+        return None, note
     unavailable = tuple(
         error
         for error in (PopulationUnavailable, getattr(scope, "ScopeUnavailable", None))
-        if isinstance(error, type)
+        if isinstance(error, type) and issubclass(error, BaseException)
     )
-    note = f"Filter on {_first_label(filters)} isn't drawn on the map yet"
-    if scope is None:
-        return None, note
     unit = getattr(config, "unit", "") or "sessions"
     try:
         unit_ids = scope.matching_unit_ids(

@@ -255,7 +255,8 @@ def bound_filters(request, filters: list[dict]) -> list[dict]:
         bind_request_my_annotations_principal,
     )
 
-    return bind_request_my_annotations_principal(request, filters)
+    bound: list[dict] = bind_request_my_annotations_principal(request, filters)
+    return bound
 
 
 def unavailable_response(gm, exc: Exception):

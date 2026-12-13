@@ -43,12 +43,12 @@ class TopicsOrgOverviewQuerySerializer(serializers.Serializer):
 
 class OrgUnitLabelSerializer(serializers.Serializer):
     one = serializers.CharField()
-    many = serializers.CharField()
+    many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
 class OrgOutcomesSerializer(serializers.Serializer):
     resolved = serializers.IntegerField()
-    partial = serializers.IntegerField()
+    partial = serializers.IntegerField()  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
     escalated = serializers.IntegerField()
     unresolved = serializers.IntegerField()
     unclear = serializers.IntegerField()
@@ -56,7 +56,7 @@ class OrgOutcomesSerializer(serializers.Serializer):
 
 class OrgMeasureSerializer(serializers.Serializer):
     id = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     value = serializers.FloatField(allow_null=True)
     previous = serializers.FloatField(allow_null=True)
     delta = serializers.FloatField(allow_null=True)
@@ -77,7 +77,7 @@ class OrgWorthSerializer(serializers.Serializer):
 class OrgProjectRowSerializer(serializers.Serializer):
     project_id = serializers.UUIDField()
     name = serializers.CharField()
-    source = serializers.CharField(allow_blank=True)
+    source = serializers.CharField(allow_blank=True)  # type: ignore[assignment]  # the API field is named source, as Field's own
     unit_label = OrgUnitLabelSerializer()
     status = serializers.ChoiceField(choices=STATUSES)
     # Live or paused for credits.

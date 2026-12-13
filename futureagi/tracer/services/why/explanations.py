@@ -277,9 +277,10 @@ def _series(explanation: WhyExplanation, metric, start, end, bucket, now) -> dic
     """The metric's series over the explanation's scope. A whole-project
     question reads exactly as before scopes existed."""
     if metric["type"] == topic_series.TYPE:
-        return topic_series.build(
+        built: dict = topic_series.build(
             explanation.project, _topic_metric(explanation, metric), start, end, bucket
         )
+        return built
     filters = scope_filters(explanation.request)
     scoped: dict[str, Any] = {"filters": filters} if filters else {}
     found: dict = series.build(

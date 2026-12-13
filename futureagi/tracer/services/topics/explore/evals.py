@@ -9,7 +9,7 @@ read through ``unit_data.evals_for_units``. Nothing calls a model.
 
 from __future__ import annotations
 
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 
 import structlog
 
@@ -58,10 +58,10 @@ def norm_score(value) -> float | None:
     if value is None:
         return None
     try:
-        value = float(value)
+        score = float(value)
     except (TypeError, ValueError):
         return None
-    return value / 100 if value > 1 else value
+    return score / 100 if score > 1 else score
 
 
 def eval_options(project) -> list[dict]:
@@ -269,7 +269,7 @@ def _eval_counts(prefix: str, option: dict | None) -> dict:
     score sum. ``prefix`` is "fact__" on assignments, "" on facts."""
     from django.db.models import Count, Q, Sum
 
-    out = {
+    out: dict[str, Count | Sum] = {
         "n": Count("id"),
         "resolved": Count("id", filter=Q(**{f"{prefix}outcome": "resolved"})),
     }
@@ -359,7 +359,9 @@ def eval_changed_for(project, start, end, eval_id) -> dict | None:
     ]
     if not mine:
         return None
-    latest = max(mine, key=lambda e: as_utc(e.get("at")) or as_utc("1970-01-01"))
+    latest = max(
+        mine, key=lambda e: as_utc(e.get("at")) or datetime(1970, 1, 1, tzinfo=UTC)
+    )
     return {
         "label": str(latest.get("label") or ""),
         "at": iso(as_utc(latest.get("at"))),
@@ -485,7 +487,7 @@ def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
 # --------------------------------------------------------------------------
 
 
-def _fact_eval(evals: dict, eval_id: str) -> tuple[bool | None, float | None]:
+def _fact_eval(evals: dict | None, eval_id: str) -> tuple[bool | None, float | None]:
     entry = (evals or {}).get(eval_id) or {}
     if not isinstance(entry, dict):
         return None, None
@@ -506,8 +508,8 @@ def _bridge(project, rl, lens_label, unit_ids, topic_id, params) -> dict:
         )
     options = eval_options(project)
     names = bridge_names(run)
-    dated = [(as_utc(f.get("started_at")), f) for f in facts]
-    dated = [(at, f) for at, f in dated if at is not None]
+    pairs = [(as_utc(f.get("started_at")), f) for f in facts]
+    dated: list[tuple[datetime, dict]] = [(at, f) for at, f in pairs if at is not None]
     evals_by_unit: dict[str, dict] = {}
     if options and dated:
         from tracer.services.topics import unit_data
@@ -524,14 +526,14 @@ def _bridge(project, rl, lens_label, unit_ids, topic_id, params) -> dict:
             evals_by_unit.update({canon(k): v for k, v in (found or {}).items()})
 
     scored_counts: dict[str, int] = {}
-    for option in options:
-        scored_counts[option["id"]] = sum(
+    for candidate in options:
+        scored_counts[candidate["id"]] = sum(
             1
             for _, f in dated
             if any(
                 v is not None
                 for v in _fact_eval(
-                    evals_by_unit.get(canon(f.get("unit_id"))), option["id"]
+                    evals_by_unit.get(canon(f.get("unit_id"))), candidate["id"]
                 )
             )
         )
@@ -561,7 +563,7 @@ def _bridge(project, rl, lens_label, unit_ids, topic_id, params) -> dict:
         passed, score = (None, None)
         if option is not None:
             passed, score = _fact_eval(
-                evals_by_unit.get(canon(fact.get("unit_id"))), eval_id
+                evals_by_unit.get(canon(fact.get("unit_id"))), option["id"]
             )
         slots = [totals]
         if tid in topics:

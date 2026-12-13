@@ -19,6 +19,8 @@ the model gate, a place in the organization's hourly bound (shared with the
 grouping preview) and the credit check, and write access to the workspace.
 """
 
+from typing import cast
+
 import structlog
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -167,7 +169,9 @@ class TopicSetupPreviewDetailView(TopicsLicenseRequired, APIView):
         ):
             return self._gm.not_found("Preview not found")
         entry = setup_preview.ensure_daily(preview_id) or entry
-        config = TopicConfig.objects.filter(project_id=entry.get("project_id")).first()
+        # The preview keeps str(project.id), checked by scoped_project above.
+        project_id = cast(str, entry.get("project_id"))
+        config = TopicConfig.objects.filter(project_id=project_id).first()
         return self._gm.success_response(
             setup_preview.shown_v2(
                 entry,

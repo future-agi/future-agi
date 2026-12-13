@@ -25,6 +25,7 @@ and workspace, and needs write access to the workspace (Viewers get 403).
 """
 
 import inspect
+from collections.abc import Callable
 
 import structlog
 from django.db import transaction
@@ -88,13 +89,16 @@ def settled(started):
 def _start_enable(project_id: str, organization_id: str, preview_id) -> str:
     from tfc.temporal.topics.starters import start_enable
 
-    return settled(start_enable(project_id, organization_id, preview_id))
+    workflow_id: str = settled(start_enable(project_id, organization_id, preview_id))
+    return workflow_id
 
 
 def _stop_project(project_id: str) -> None:
     from tfc.temporal.topics.starters import stop_project
 
-    settled(stop_project(project_id))
+    # settled() also awaits a starter written as a coroutine.
+    stop: Callable[[str], object] = stop_project
+    settled(stop(project_id))
 
 
 def _start_lens_groups_preview(input) -> str:
@@ -121,8 +125,8 @@ def _advance_watermark(config: TopicConfig, now) -> None:
     try:
         from tracer.services.topics.sweep import advance_watermark
     except ImportError:
-        advance_watermark = None
-    if advance_watermark is not None:
+        pass
+    else:
         advance_watermark(config, now)
     config.last_swept_at = now
 

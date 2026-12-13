@@ -19,7 +19,8 @@ organization and workspace. Decisions need write access to the workspace.
 """
 
 import inspect
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import cast
 
 import structlog
 from django.db import IntegrityError, transaction
@@ -114,8 +115,8 @@ def _resolve(topic):
     try:
         from tracer.services.topics.store import resolve_topic
     except ImportError:
-        resolve_topic = None
-    if resolve_topic is not None:
+        pass
+    else:
         return resolve_topic(topic)
     seen = 0
     while topic.merged_into_id and seen < MAX_MERGE_HOPS:
@@ -144,7 +145,8 @@ def _daily_end(item: TopicReviewItem, daily: list[int]):
     nightly run last wrote the item. None for any other length."""
     if len(daily) != DAILY_DAYS:
         return None
-    written = item.updated_at or item.created_at
+    # A row not yet saved has no timestamps.
+    written = cast(datetime | None, item.updated_at or item.created_at)
     if written is None:
         return None
     return written.date() - timedelta(days=1)
@@ -387,6 +389,7 @@ class TopicReviewDecisionView(TopicsLicenseRequired, APIView):
                     UNDO_EXPIRED,
                 )
             )
+        payload: dict[str, object]
         if item.state == TopicReviewState.IGNORED:
             version = current_version(project, lens)
             payload = {"review_id": str(item.id), "undo_of": "ignore"}

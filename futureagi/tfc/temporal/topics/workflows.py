@@ -34,17 +34,18 @@ class TopicSetupWorkflow:
     @workflow.run
     async def run(self, input: TopicSetupInput) -> dict:
         try:
-            return await workflow.execute_activity(
+            result: dict = await workflow.execute_activity(
                 "topics_setup_preview",
                 input,
                 start_to_close_timeout=PREVIEW_TIMEOUT,
                 heartbeat_timeout=HEARTBEAT_TIMEOUT,
                 retry_policy=PREVIEW_RETRY,
             )
+            return result
         except ActivityError as exc:
             cause = getattr(exc, "cause", None)
             shown = isinstance(cause, ApplicationError) and cause.type in SHOWN_ERRORS
-            details = cause.details if shown else ()
+            details = cause.details if shown and cause is not None else ()
             await workflow.execute_activity(
                 "topics_setup_preview_fail",
                 TopicSetupFailInput(

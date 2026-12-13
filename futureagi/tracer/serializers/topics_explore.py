@@ -40,7 +40,7 @@ class TopicExploreQuerySerializer(serializers.Serializer):
     # The hub filters, in the Observe wire format (URL-encoded JSON).
     filters = SessionFilterListQueryParamField(required=False)
     topic_id = serializers.UUIDField(required=False)
-    source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")
+    source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")  # type: ignore[assignment]  # the API field is named source, as Field's own
     run_id = serializers.UUIDField(required=False)
     # What users did, for "Struggles with no error".
     signal = serializers.ChoiceField(choices=SIGNALS, required=False)

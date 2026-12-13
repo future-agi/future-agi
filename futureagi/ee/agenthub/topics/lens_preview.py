@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 from ee.agenthub.insights.llm import InsightModelError, InsightModelSetupError, Spend
+from ee.agenthub.insights.units import UnitText
 from ee.agenthub.topics import discover, summarise
 from tracer.services import instant_eval_rows as rows
 
@@ -81,11 +82,11 @@ def preview(
         discover.load_units(str(project_id), unit, session_ids) if session_ids else {}
     )
     # In the sample's order, which the loader doesn't keep.
-    sessions = []
+    sessions: list[UnitText] = []
     for session_id in session_ids:
-        unit = loaded.get(session_id)
-        if unit is not None and unit.content.strip() and len(sessions) < size:
-            sessions.append(unit)
+        unit_text = loaded.get(session_id)
+        if unit_text is not None and unit_text.content.strip() and len(sessions) < size:
+            sessions.append(unit_text)
     stopped: list[InsightModelSetupError] = []
 
     def one(unit):
@@ -111,13 +112,15 @@ def preview(
     if stopped:
         raise stopped[0]
     out = []
-    for unit, reading in zip(sessions, readings, strict=True):
+    for unit_text, reading in zip(sessions, readings, strict=True):
         if reading is None:
             continue
-        excerpt = summarise._redacted(unit.excerpt) if redact_pii else unit.excerpt
+        excerpt = (
+            summarise._redacted(unit_text.excerpt) if redact_pii else unit_text.excerpt
+        )
         out.append(
             {
-                "session_id": unit.unit_id,
+                "session_id": unit_text.unit_id,
                 "excerpt": excerpt,
                 "label": reading["lenses"][LENS_ID]["label"],
             }

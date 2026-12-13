@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import math
 from datetime import timedelta
+from typing import cast
 
 from django.core.cache import cache
 from django.utils import timezone
@@ -87,7 +88,8 @@ def _percentile(values: list[float], pct: float) -> float:
 
 def ring(points: list[dict]) -> dict:
     """A group's 2D centre and the radius holding most of it."""
-    xy = [_xy(p) for p in points]
+    # Callers pass only points that _xy accepted (``build`` keeps no others).
+    xy = [cast(tuple[float, float], _xy(p)) for p in points]
     cx = sum(x for x, _ in xy) / len(xy)
     cy = sum(y for _, y in xy) / len(xy)
     distances = [math.hypot(x - cx, y - cy) for x, y in xy]
@@ -166,12 +168,12 @@ def _nearest(project, island_centre, by_topic: dict[str, list[dict]]):
     big = {tid: pts for tid, pts in by_topic.items() if len(pts) >= MIN_NEAREST_POINTS}
     if not big:
         return None
-    names = dict(
+    rows = (
         Topic.no_workspace_objects.filter(project=project, id__in=list(big))
         .exclude(status__in=("hidden", "merged"))
         .values_list("id", "name")
     )
-    names = {str(k): v for k, v in names.items()}
+    names = {str(k): v for k, v in rows}
     best = None
     for tid, pts in big.items():
         if tid not in names:
@@ -251,7 +253,8 @@ def build(project, item, layout) -> dict:
 
 
 def _point(point: dict, cls: str) -> dict:
-    x, y = _xy(point)
+    # Only points that _xy accepted reach here (see ``build``).
+    x, y = cast(tuple[float, float], _xy(point))
     return {"x": x, "y": y, "cls": cls}
 
 
@@ -269,7 +272,7 @@ def mini(project, review_item) -> dict:
     if layout is None or not (review_item.centroid or []):
         return empty()
     key = cache_key(review_item, layout)
-    cached = cache.get(key)
+    cached: dict | None = cache.get(key)
     if cached is not None:
         return cached
     result = build(project, review_item, layout)

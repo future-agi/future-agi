@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import math
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import cast
 
 from tracer.services.topics import measures, split, store
 
@@ -156,7 +158,7 @@ def axis_label(axis: dict) -> str:
     if label:
         return label
     key = str(axis.get("key") or "")
-    return getattr(split, "SYSTEM_LABELS", {}).get(key, key)
+    return cast(str, getattr(split, "SYSTEM_LABELS", {}).get(key, key))
 
 
 def _unit_many(project, config) -> str:
@@ -222,7 +224,7 @@ def _segment_of(segments: list[dict], number: float) -> str | None:
     for segment in segments:
         lo, hi = segment["lo"], segment["hi"]
         if (lo is None or number >= lo) and (hi is None or number < hi):
-            return segment["v"]
+            return cast(str, segment["v"])
     return None
 
 
@@ -254,7 +256,7 @@ def _bool_axis(normed: dict, present: list):
 def _number_axis(normed: dict, present: list):
     segments = _segments(_quartile_cuts([float(value) for value in present]))
     counts: Counter = Counter()
-    unit_to: dict[str, str] = {}
+    unit_to: dict[str, str | None] = {}
     for uid, value in normed.items():
         if value is None:
             continue
@@ -459,7 +461,7 @@ def answer_for(
 
 
 # ── The grid ────────────────────────────────────────────────────────────────
-def _is_worse(gap, topic_value, rate: bool) -> bool:
+def _is_worse(gap: float | None, topic_value, rate: bool) -> bool:
     if gap is None or gap <= 0:
         return False
     if rate:
@@ -486,8 +488,8 @@ class _Crossing:
     ids: list[str]
     xb: list[dict]
     yb: list[dict]
-    xfit: object
-    yfit: object
+    xfit: Callable[[object], str | None]
+    yfit: Callable[[object], str | None]
     groups: dict = field(default_factory=lambda: defaultdict(list))
     rows: dict = field(default_factory=lambda: defaultdict(list))
     cols: dict = field(default_factory=lambda: defaultdict(list))

@@ -18,6 +18,7 @@ bound.
 
 import re
 from datetime import timedelta
+from typing import cast
 
 import structlog
 from django.db import transaction
@@ -68,7 +69,9 @@ def _start_lens_backfill(project_id: str, organization_id: str, lens_id: str) ->
     from tfc.temporal.topics.starters import start_lens_backfill
     from tracer.views.topics.enable import settled
 
-    return settled(start_lens_backfill(project_id, organization_id, lens_id))
+    started = settled(start_lens_backfill(project_id, organization_id, lens_id))
+    # settled() hands back the starter's own result, a str.
+    return cast(str, started)
 
 
 def _estimate(project, config: TopicConfig, organization) -> dict:
@@ -163,6 +166,8 @@ class TopicLensCreateView(TopicsLicenseRequired, APIView):
             off = topics_off(self._gm, config)
             if off:
                 return off
+            # topics_off answers 409 when the project has no config.
+            assert config is not None
             lenses = list(config.lenses or BUILTIN_LENSES)
             if len(lenses) >= MAX_LENSES:
                 return self._gm.bad_request(

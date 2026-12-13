@@ -23,6 +23,7 @@ import math
 import re
 import time
 from collections import Counter
+from typing import cast
 
 import structlog
 from django.core.cache import cache
@@ -354,7 +355,7 @@ def wire_filter(prop: dict, v, cut: dict | None = None, unset: bool = False) -> 
         else key
     )
     value_type = prop.get("value_type") or "string"
-    config = {
+    config: dict = {
         "filter_type": {"number": "number", "bool": "boolean"}.get(value_type, "text"),
         "col_type": COL_TYPE.get(kind, "SPAN_ATTRIBUTE"),
     }
@@ -692,9 +693,10 @@ def build_catalog(project, config, row_lens, window, unit_ids) -> list[dict]:
 
 
 def count_units(project, config, window, unit_ids) -> int:
-    return store.facts(
+    count: int = store.facts(
         project, unit=_unit(config), window=window, unit_ids=unit_ids
     ).count()
+    return count
 
 
 def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, int]:
@@ -735,7 +737,7 @@ def value_totals(project, config, window, unit_ids, prop, res) -> tuple[dict, in
                 group = group.filter(hurt_num__lt=cut["hi"])
             totals[vkey(val.get("v"))] = group.count()
     else:
-        counts = {}
+        counts: dict[str | None, int] = {}
         rows = (
             facts.order_by()
             .annotate(hurt_val=KeyTextTransform(key, "attrs"))
@@ -762,8 +764,8 @@ def call_grid(project, *, lens, window, unit_ids, attributes, measure_id):
     try:
         from tracer.services.topics.explore.hurt_grid import grid_for
     except ImportError:
-        grid_for = None
-    if grid_for is None or not attributes:
+        return None
+    if not attributes:
         return None
     kwargs = {
         "lens": lens,
@@ -827,7 +829,7 @@ def compute(
         filters=params.get("filters") or [],
         source=source,
     )
-    return cache.get_or_set(
+    result = cache.get_or_set(
         key,
         lambda: _compute(
             project,
@@ -841,6 +843,8 @@ def compute(
         ),
         CACHE_S,
     )
+    # _compute always answers a dict, so get_or_set never gives None here.
+    return cast(dict, result)
 
 
 def _compute(
@@ -877,12 +881,16 @@ def _compute(
     else:
         props = [prop_for(k, catalog_by) for k in defaults]
     locked = locked_prop is not None
-    title = f"Who is hit · by {cut_text(locked_prop['label'], 24)}" if locked else TITLE
+    title = (
+        f"Who is hit · by {cut_text(locked_prop['label'], 24)}"
+        if locked_prop is not None
+        else TITLE
+    )
 
-    extra = {
+    extra: dict = {
         "attributes": [c["key"] for c in catalog],
         "default_attributes": defaults,
-        "locked_to": locked_prop["key"] if locked else None,
+        "locked_to": locked_prop["key"] if locked_prop is not None else None,
         "grid": None,
         "attribute_catalog": catalog,
         "groups_checked": 0,

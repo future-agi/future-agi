@@ -54,7 +54,7 @@ def nearest(
         return [(None, None)] * count
     matrix = np.asarray([vector for _, vector in kept], dtype=float)
     sims = rows @ matrix.T
-    out = []
+    out: list[tuple[str | None, float | None]] = []
     for row in sims:
         best = int(np.argmax(row))
         sim = float(row[best])

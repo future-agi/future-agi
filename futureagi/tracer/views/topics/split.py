@@ -29,6 +29,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.insights import InsightRun
+from tracer.models.project import Project
 from tracer.models.topics import TopicConfig
 from tracer.serializers.topics_split import (
     TopicSplitRequestSerializer,
@@ -52,8 +53,8 @@ RESPONSES_503 = {503: ApiErrorResponseSerializer}
 
 @dataclass
 class _Scope:
-    project: object
-    run: object
+    project: Project
+    run: InsightRun | None
     lens: str
     measure: str
     window: tuple

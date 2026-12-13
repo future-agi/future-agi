@@ -47,7 +47,7 @@ class TopicMapQuerySerializer(serializers.Serializer):
 # ─── Response ────────────────────────────────────────────────────────────────
 class TopicMapUnitLabelSerializer(serializers.Serializer):
     one = serializers.CharField()
-    many = serializers.CharField()
+    many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
 class TopicMapPointSerializer(serializers.Serializer):
@@ -161,7 +161,7 @@ class TopicMapHighlightSerializer(serializers.Serializer):
     # Highlights come from map_lobes (map-4).
     id = serializers.CharField()
     kind = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     cluster_id = serializers.CharField(allow_null=True, required=False)
     lobe_id = serializers.CharField(allow_null=True, required=False)
     # Additive (map-4).

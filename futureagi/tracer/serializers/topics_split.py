@@ -28,7 +28,7 @@ class SplitPropertySerializer(StrictInputSerializer):
     value_type = serializers.ChoiceField(
         choices=VALUE_TYPES, required=False, default="string"
     )
-    label = serializers.CharField(
+    label = serializers.CharField(  # type: ignore[assignment]  # the API field is named label, as Field's own
         max_length=512, required=False, allow_blank=True, default=""
     )
 
@@ -48,7 +48,7 @@ class _SplitScopeSerializer(StrictInputSerializer):
     start = serializers.DateTimeField(required=False, allow_null=True)
     end = serializers.DateTimeField(required=False, allow_null=True)
     filters = SessionFilterListField(required=False, default=list)
-    source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")
+    source = serializers.ChoiceField(choices=SOURCES, required=False, default="live")  # type: ignore[assignment]  # the API field is named source, as Field's own
     run_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate(self, attrs):
@@ -86,7 +86,7 @@ class SplitCutSerializer(serializers.Serializer):
 
 class SplitValueSerializer(serializers.Serializer):
     v = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     sessions = serializers.IntegerField()
     is_other = serializers.BooleanField()
     is_unset = serializers.BooleanField()
@@ -114,7 +114,7 @@ class SplitRowSerializer(serializers.Serializer):
 
 class SplitPropertyOutSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
     type = serializers.ChoiceField(choices=PROPERTY_TYPES)
     value_type = serializers.CharField()
     kind = serializers.ChoiceField(choices=SPLIT_KINDS)
@@ -123,7 +123,7 @@ class SplitPropertyOutSerializer(serializers.Serializer):
 
 class SplitSuggestionRefSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
 
 
 class SplitBlockedSerializer(serializers.Serializer):
@@ -154,7 +154,7 @@ class TopicSplitSuggestionSerializer(serializers.Serializer):
         ref_name = "SplitTopicSplitSuggestion"
 
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     type = serializers.ChoiceField(choices=("system", "attribute"))
     value_type = serializers.CharField()
     gap = serializers.FloatField(allow_null=True)

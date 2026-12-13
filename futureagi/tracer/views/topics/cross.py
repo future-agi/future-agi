@@ -12,6 +12,9 @@ filters narrow the units through the Observe filter compiler first. No model
 calls and no billing.
 """
 
+from collections.abc import Callable
+from types import ModuleType
+
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -34,6 +37,7 @@ from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import ERROR_RESPONSES, scoped_project, topics_off
 
+matching_unit_ids: Callable[..., set[str] | None] | None
 try:
     from tracer.services.topics.scope import matching_unit_ids
 except ImportError:
@@ -76,10 +80,13 @@ def _narrowed(gm, request, project, unit: str, filters: list, window):
     filter), or ``(None, response)`` refusing filters that can't be read."""
     if not filters or matching_unit_ids is None:
         return None, None
+    topic_scope: ModuleType | None
     try:
-        from tracer.services.topics import scope as topic_scope
+        from tracer.services.topics import scope as scope_module
     except ImportError:
         topic_scope = None
+    else:
+        topic_scope = scope_module
     refused = getattr(topic_scope, "ScopeUnavailable", _NoScopeError)
     bind = getattr(topic_scope, "bound_filters", None)
     try:

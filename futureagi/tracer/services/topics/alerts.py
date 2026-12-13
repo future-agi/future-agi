@@ -250,7 +250,8 @@ def _rows(project, topic_id, lens, window):
 
 def unit_count(project, topic_id: str | None, lens: str, window) -> int:
     """Units sorted into the topic (or any topic of the lens) in ``window``."""
-    return _rows(project, topic_id, lens, window).count()
+    count: int = _rows(project, topic_id, lens, window).count()
+    return count
 
 
 def current_value(
@@ -326,7 +327,7 @@ def _live_value(monitor, kind, now) -> float | None:
     return None
 
 
-def fires_now(kind, value, threshold) -> bool:
+def fires_now(kind, value: float | None, threshold: float | None) -> bool:
     if value is None or threshold is None:
         return False
     if kind == "measure_below":
@@ -588,7 +589,8 @@ def update_alert(monitor, data: dict, *, topic=None) -> UserAlertMonitor:
             exclude_id=monitor.id,
         )
     monitor.save()
-    return monitor
+    updated: UserAlertMonitor = monitor
+    return updated
 
 
 def _log_event(logs, entry) -> list:
@@ -674,7 +676,9 @@ def _cursor(monitor):
 def _topic_url(project_id, lens, topic_id=None) -> str:
     base = (getattr(settings, "APP_URL", "") or "").rstrip("/")
     if topic_id:
-        return f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"
+        return (
+            f"{base}/dashboard/topics/{project_id}/topic/{lens}/{topic_id}?source=live"
+        )
     return f"{base}/dashboard/topics/{project_id}?lens={lens}"
 
 
@@ -718,6 +722,8 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     if config is None or config.status != TopicConfigStatus.LIVE:
         return
     project = monitor.project
+    # project_id is set (checked above), so the project loads.
+    assert project is not None
     filters = monitor.filters or {}
     lens = filters.get("lens") or "want"
     measure_id = filters.get("measure") or DEFAULT_MEASURE

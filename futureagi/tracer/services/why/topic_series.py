@@ -317,6 +317,8 @@ def _saved(project, metric, start, end):
     if len(rows) > MAX_REPORT:
         raise ValueError("The saved topic exceeds the report sample limit.")
     for time, facets, numbers in rows:
+        # time__gte above leaves out units without a time.
+        assert time is not None
         facets, numbers = facets or {}, numbers or {}
         yield {
             "time": time.astimezone(UTC),

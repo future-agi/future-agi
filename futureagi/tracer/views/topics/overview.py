@@ -94,7 +94,7 @@ def _unit_ids(gm, request, project, unit: str, filters: list, window):
         from tracer.services.topics import scope
     except ImportError:
         return None, gm.bad_request(FILTERS_UNAVAILABLE)
-    refused = getattr(scope, "ScopeUnavailable", None)
+    refused: type[BaseException] | None = getattr(scope, "ScopeUnavailable", None)
     errors = (refused,) if isinstance(refused, type) else ()
     try:
         bind = getattr(scope, "bound_filters", None)

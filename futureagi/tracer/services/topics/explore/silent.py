@@ -9,6 +9,8 @@ assignments and facts; nothing calls a model.
 
 from __future__ import annotations
 
+from typing import Any
+
 from tracer.services.topics.explore.trends import (
     BRIDGE,
     SHORT,
@@ -133,12 +135,13 @@ def shape_silent(
                 if sig == chosen or not hits:
                     continue
                 in_lens = stats[lens]
-                best = max(
-                    hits,
-                    key=lambda t, rows=in_lens, s=sig: _rate(
-                        rows[t].get(s), rows[t]["n"]
-                    ),
-                )
+
+                def hit_rate(
+                    t: str, rows: dict[str, dict] = in_lens, s: str = sig
+                ) -> float:
+                    return _rate(rows[t].get(s), rows[t]["n"])
+
+                best = max(hits, key=hit_rate)
                 row = in_lens[best]
                 see_topic = {
                     "lens": lens,
@@ -155,7 +158,7 @@ def shape_silent(
 
     avg_err = _rate(averages.get("err"), averages.get("n"))
     avg_sig = _rate(averages.get(chosen), averages.get("n"))
-    rows = []
+    rows: list[dict[str, Any]] = []
     for tid, row in stats.get(used, {}).items():
         topic = topics.get(used, {}).get(tid)
         n = row.get("n") or 0
@@ -190,10 +193,10 @@ def shape_silent(
         (r for r in rows if not r["expected"]),
         key=lambda r: (not r["silent"], -lift(r), r["name"].lower()),
     )
-    expected = sorted(
+    expected_rows = sorted(
         (r for r in rows if r["expected"]), key=lambda r: (-lift(r), r["name"].lower())
     )
-    items = normal + expected
+    items = normal + expected_rows
 
     used_name = lens_names.get(used, used)
     lead = next((r for r in normal if r["silent"]), None)

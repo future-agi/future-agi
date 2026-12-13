@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
+from datetime import datetime
 
 from tracer.services.clickhouse.query_builders.base import _unix_microseconds
 from tracer.services.clickhouse.v2.query_builders.columns import json_path_string
@@ -124,7 +125,7 @@ def canonical_dimensions(mapping):
     """Normalize flat attributes of a single span or saved session."""
     if not isinstance(mapping, Mapping):
         return {}
-    values = {}
+    values: dict[str, set[str]] = {}
     for key, raw in mapping.items():
         dim = _BY_KEY.get(key)
         if dim and (value := _value(dim, raw)):
@@ -215,7 +216,7 @@ def deployment_query(project_id, start, end, limit, *, filters=(), trace_ids=Non
     return sql, params
 
 
-def trace_batch(project_id, ids, window, deadline):
+def trace_batch(project_id, ids, window: tuple[datetime, datetime], deadline):
     """One projection per trace batch. Never return a prefix of a trace."""
     from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 
@@ -228,7 +229,7 @@ def trace_batch(project_id, ids, window, deadline):
     ).data
     if len(rows) >= MAX_RESULT_ROWS:
         return None
-    found = {}
+    found: dict[str, dict[str, str | None]] = {}
     allowed = set(ids)
     for row in rows:
         tid = row.get("trace_key")
@@ -239,7 +240,7 @@ def trace_batch(project_id, ids, window, deadline):
 
 def combine(roots, by_trace):
     """Resolve span and resource versions across all roots in one unit."""
-    found = {}
+    found: dict[str, str | None] = {}
     for root in roots:
         _merge(found, root)
     for attrs in by_trace:

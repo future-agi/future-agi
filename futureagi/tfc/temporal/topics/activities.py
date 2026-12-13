@@ -213,7 +213,8 @@ async def _in_thread(fn, *args):
 async def topics_setup_preview(input: TopicSetupInput) -> dict:
     discover = _discover()
     try:
-        return await _in_thread(run_preview, input, discover)
+        summary: dict = await _in_thread(run_preview, input, discover)
+        return summary
     except ApplicationError:
         raise
     except Exception as exc:

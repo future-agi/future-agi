@@ -22,6 +22,7 @@ import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date
+from typing import cast
 
 # ─── Constants ───────────────────────────────────────────────────────────────
 THIS_WEEK = range(7, 14)
@@ -311,7 +312,8 @@ def lobes_for(
     lens_bad = 0
     lens_sessions = 0.0
     lens_value_dots: Counter = Counter()
-    lens_value_sessions: Counter = Counter()
+    # Summed session weights are floats; the Counter keeps its missing-key 0.
+    lens_value_sessions = cast(dict[tuple, float], Counter())
     for points in cluster_points.values():
         for point in points:
             if not _this_week(point):
@@ -485,7 +487,7 @@ def _lobe(
     lens_dots: int,
     lens_sessions: float,
     lens_value_dots: Counter,
-    lens_value_sessions: Counter,
+    lens_value_sessions: dict[tuple, float],
 ) -> dict:
     source, key, value = found.cand
 
@@ -549,7 +551,7 @@ def _lobe(
     # "since" only when the part started after the first day this group's
     # dots were received for, so a caller that sends one week never makes
     # every part look new.
-    group_days = [p.get("day") for p in points if isinstance(p.get("day"), int)]
+    group_days: list[int] = [p["day"] for p in points if isinstance(p.get("day"), int)]
     first_day = min(group_days) if group_days else 0
     bits = [
         f"{v_label} {_pct(first['share'])} here vs {_pct(overall)} overall",

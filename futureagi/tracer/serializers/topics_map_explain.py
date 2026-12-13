@@ -60,7 +60,7 @@ class MapKeywordSerializer(serializers.Serializer):
 
 class MapStandsOutSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     v = serializers.CharField()
     v_label = serializers.CharField()
     share = serializers.FloatField()
@@ -73,20 +73,20 @@ class MapStandsOutSerializer(serializers.Serializer):
 
 class MapOutcomeMixSerializer(serializers.Serializer):
     resolved = serializers.IntegerField()
-    partial = serializers.IntegerField()
+    partial = serializers.IntegerField()  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
     escalated = serializers.IntegerField()
     unresolved = serializers.IntegerField()
     unclear = serializers.IntegerField()
 
 
 class MapChangeSerializer(serializers.Serializer):
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     dir = serializers.ChoiceField(choices=("up", "down", "new"), allow_null=True)
 
 
 class MapWhenSerializer(serializers.Serializer):
     first_day = serializers.IntegerField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
 
 
 class MapExampleSerializer(serializers.Serializer):
@@ -109,7 +109,7 @@ class MapEdgeSerializer(MapExampleSerializer):
 
 
 class MapDiffSerializer(serializers.Serializer):
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     here = serializers.CharField()
     there = serializers.CharField()
 

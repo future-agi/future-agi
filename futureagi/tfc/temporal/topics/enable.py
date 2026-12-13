@@ -41,6 +41,7 @@ import asyncio
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from types import ModuleType
 
 from temporalio import activity, workflow
 from temporalio.common import RetryPolicy
@@ -235,7 +236,7 @@ def _unit(config, project) -> str:
 
     if str(getattr(project, "source", "") or "") == "simulator":
         return setup_preview.TRACES
-    unit = getattr(config, "unit", None)
+    unit: str | None = getattr(config, "unit", None)
     if unit in (setup_preview.SESSIONS, setup_preview.TRACES):
         return unit
     return setup_preview.default_unit(project)
@@ -411,7 +412,7 @@ def _write_lens(project, lens_id: str, topics: list[dict], vectors: dict, embed_
     now = _now()
     named = _has_field(Topic, "named_by")
     sorted_into: dict[str, tuple] = {}
-    centroids = []
+    centroids: list[TopicCentroid] = []
 
     def centroid_of(unit_ids):
         return unit_norm_mean([vectors[u] for u in unit_ids if u in vectors])
@@ -785,10 +786,13 @@ def run_backfill_ids(input: dict) -> dict:
     unit = _unit(config, project)
     if lens:
         return _lens_page(project, unit, lens, window, input.get("after"), limit)
+    store: ModuleType | None
     try:
-        from tracer.services.topics import store
+        from tracer.services.topics import store as facts_store
     except ImportError:
         store = None
+    else:
+        store = facts_store
     cap = max(0, int(input.get("cap", BACKFILL_MAX_UNITS)))
     room = max(0, cap - int(input.get("queued") or 0))
     rate = float(config.coverage_rate if config.coverage_rate is not None else 1.0)
@@ -1088,13 +1092,15 @@ def start_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> str:
 
 
 # ─── Activities ──────────────────────────────────────────────────────────────
-async def _in_thread(fn, *args):
+async def _in_thread(fn, *args) -> dict:
     from tfc.temporal.topics.activities import _in_thread as frozen_in_thread
 
-    return await frozen_in_thread(fn, *args)
+    # Every run_* function this module hands over returns a dict.
+    result: dict = await frozen_in_thread(fn, *args)
+    return result
 
 
-async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR):
+async def _guarded(name: str, fn, *args, kind: str = ENABLE_ERROR) -> dict:
     try:
         return await _in_thread(fn, *args)
     except ApplicationError:
@@ -1263,17 +1269,18 @@ class TopicLensGroupsPreviewWorkflow:
     @workflow.run
     async def run(self, input: TopicLensGroupsPreviewInput) -> dict:
         try:
-            return await workflow.execute_activity(
+            result: dict = await workflow.execute_activity(
                 "topics_lens_groups_preview",
                 input,
                 start_to_close_timeout=PREVIEW_TIMEOUT,
                 heartbeat_timeout=HEARTBEAT_TIMEOUT,
                 retry_policy=PREVIEW_RETRY,
             )
+            return result
         except ActivityError as exc:
             cause = getattr(exc, "cause", None)
             shown = isinstance(cause, ApplicationError) and cause.type in SHOWN_ERRORS
-            details = cause.details if shown else ()
+            details = cause.details if shown and cause is not None else ()
             await workflow.execute_activity(
                 "topics_setup_preview_fail",
                 TopicSetupFailInput(

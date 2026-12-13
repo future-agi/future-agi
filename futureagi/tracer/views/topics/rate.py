@@ -20,15 +20,21 @@ so Viewers can read it.
 
 import math
 import uuid
+from typing import cast
 
-from django.db.models import F
+from django.db.models import F, QuerySet
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.insights import InsightRun, InsightUnit
-from tracer.models.topics import Topic, TopicConfig, TopicConfigStatus
+from tracer.models.topics import (
+    Topic,
+    TopicConfig,
+    TopicConfigStatus,
+    TopicSessionFact,
+)
 from tracer.serializers.topics_rate import (
     DEFAULT_LENS,
     DEFAULT_MEASURE,
@@ -85,8 +91,8 @@ def _wilson(k: int, n: int) -> tuple[float, float]:
     try:
         from tracer.services.topics import stats
     except ImportError:
-        stats = None
-    if stats is not None:
+        pass
+    else:
         return stats.wilson(k, n)
     p = k / n
     z2 = Z95 * Z95
@@ -101,18 +107,21 @@ def _measure_unit(measure: str) -> str | None:
     if measures is None:
         return PCT if measure in RATE_OUTCOMES else None
     try:
-        return measures.unit_of(measure)
+        # _measures() is an optional import, so its calls read as Any.
+        return cast(str, measures.unit_of(measure))
     except (KeyError, ValueError):
         return None
 
 
-def _measure_value(measure: str, facts, n: int) -> float | None:
+def _measure_value(
+    measure: str, facts: QuerySet[TopicSessionFact], n: int
+) -> float | None:
     if n == 0:
         return None
     measures = _measures()
     if measures is not None:
         try:
-            return measures.value(measure, facts)
+            return cast(float | None, measures.value(measure, facts))
         except (KeyError, ValueError):
             return None
     outcomes = RATE_OUTCOMES.get(measure)

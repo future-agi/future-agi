@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import math
 from datetime import timedelta
+from typing import Any
 
 import structlog
 from django.db.models import Count, F, Q, Sum
@@ -158,7 +159,8 @@ def rate_goal(value, previous, average, higher_is_better: bool) -> float | None:
     else:
         goal = floor5(v - 0.05)
     goal = max(0.05, min(0.95, goal))
-    return round(flip(goal), 4)
+    rounded: float = round(flip(goal), 4)
+    return rounded
 
 
 def count_goal(per_day, prev_per_day) -> int:
@@ -167,7 +169,7 @@ def count_goal(per_day, prev_per_day) -> int:
     return nice_down(per_day * 0.7)
 
 
-def worse_than(value, goal, higher_is_better: bool) -> bool:
+def worse_than(value: float | None, goal: float | None, higher_is_better: bool) -> bool:
     if value is None or goal is None:
         return False
     return value < goal if higher_is_better else value > goal
@@ -343,7 +345,8 @@ def _relative_change(change: dict) -> bool:
     previous = change["previous"]
     if change["n"] < MIN_N or change["n0"] < MIN_N or not previous:
         return False
-    return abs(change["delta"]) / abs(previous) >= analytics.REL_CHANGE
+    ratio: float = abs(change["delta"]) / abs(previous)
+    return ratio >= analytics.REL_CHANGE
 
 
 def _effective_compare(compare: str, window) -> str:
@@ -379,7 +382,7 @@ def cards(
     this_period, period_before = _period_words(window)
     store = _store()
 
-    context = {"config": config}
+    context: dict[str, Any] = {"config": config}
     rows = analytics.topic_rows(
         project,
         lens,
@@ -421,7 +424,7 @@ def cards(
         unit_ids=_series_ids(project, unit, filters, span),
     )
 
-    unfiltered_before: dict = {}
+    unfiltered_before: dict[str, dict] = {}
 
     def prev_all() -> dict:
         """The compare window over every unit (no filters), read once."""
@@ -454,7 +457,7 @@ def cards(
         if lens == "short":
             per = n_of(tid) / days
             prev_per = n_of(tid, prev) / prev_days if prev else None
-            goal = count_goal(per, prev_per)
+            goal: float | None = count_goal(per, prev_per)
             return {
                 "goal": goal,
                 "bad": per > goal,
@@ -791,7 +794,7 @@ def cards(
                 volume=False,
             )
 
-    def card_for(candidate) -> dict:
+    def card_for(candidate) -> dict | None:
         tid = candidate["topic_id"]
         row = by_id[tid]
         kind = candidate.get("card_kind") or candidate["kind"]

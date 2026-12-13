@@ -69,7 +69,7 @@ class TopicUnitLabelSerializer(serializers.Serializer):
         ref_name = "SetupTopicUnitLabel"
 
     one = serializers.CharField()
-    many = serializers.CharField()
+    many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
 class TopicBackfillSerializer(serializers.Serializer):
@@ -122,7 +122,7 @@ class TopicLensInputV2Serializer(TopicLensInputSerializer):
 
 class TopicConfigUpdateV2Serializer(TopicConfigUpdateSerializer):
     # One more than MAX_LENSES: the map-only lens GET may list comes back.
-    lenses = TopicLensInputV2Serializer(
+    lenses = TopicLensInputV2Serializer(  # type: ignore[call-arg]  # forwarded to ListSerializer; stubs omit it
         many=True, required=False, min_length=1, max_length=MAX_LENSES + 1
     )
     # Only while Topics is off.

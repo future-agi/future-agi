@@ -22,6 +22,7 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from typing import Any
 
 import structlog
 from django.db import transaction
@@ -79,7 +80,7 @@ def lens_specs(stored, lens_ids) -> list:
     """The stored spec of each named lens (a bare id for a built-in or the
     map-only lens); unknown ids are left out."""
     by_id = {lens_id_of(entry): entry for entry in stored or []}
-    specs = []
+    specs: list[str | dict] = []
     for lens_id in lens_ids or []:
         lens_id = str(lens_id)
         if lens_id in BUILTIN_LENS_IDS or lens_id == MAP_ONLY_LENS:
@@ -190,7 +191,7 @@ class _Reader:
         return reading, mode
 
 
-def _answer_text(answer: dict) -> str:
+def _answer_text(answer: dict | None) -> str:
     label = str((answer or {}).get("label") or "").strip()
     text = str((answer or {}).get("answer") or "").strip()
     return f"{label}. {text}" if label and text else (label or text)
@@ -215,7 +216,7 @@ def _embed_all(
                 texts.append(text)
     if not texts:
         return {}, ""
-    options = {"local_only": True} if local_only else {}
+    options: dict[str, Any] = {"local_only": True} if local_only else {}
     try:
         vectors, embed_model = embed.embed_texts(texts, model=pinned or None, **options)
     except EmbeddingsUnavailable:
@@ -487,7 +488,7 @@ def _drain_batch(
             config.embed_model = embed_model
         lens_ids = {lens["id"] for lens in lenses}
         model_reads = 0
-        frozen_centroids = {}
+        frozen_centroids: dict[str, tuple[int, list]] = {}
         for unit_id, (reading, mode) in readings.items():
             unit_text = texts.get(unit_id) or next(
                 (t for t in ready if store.canonical_unit_id(t.unit_id) == unit_id),
@@ -571,7 +572,7 @@ def drain_units(
     from tracer.models.topics import TopicConfig
     from tracer.services.topics import store
 
-    totals = {
+    totals: dict[str, Any] = {
         "read": 0,
         "summarised": 0,
         "basic": 0,
@@ -611,8 +612,12 @@ def drain_units(
     billed = billing is not None and billing.applies(organization)
     totals["_billing"] = billing if billed else None
     for start in range(0, len(ids), BATCH):
-        if billed and billing.cap_reached(
-            organization, project, n_units=min(BATCH, len(ids) - start)
+        if (
+            billed
+            and billing is not None
+            and billing.cap_reached(
+                organization, project, n_units=min(BATCH, len(ids) - start)
+            )
         ):
             billing.pause_for_credits(config)
             totals["paused"] = True

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 from datetime import timedelta
+from typing import Any
 
 import numpy as np
 import structlog
@@ -124,7 +125,8 @@ def _rebuilt_vector(
     seed = not texts
     if seed:
         texts = [" ".join(f"{topic.name}. {topic.description or ''}".split())]
-    vectors, _ = embed.embed_texts(texts, **({"local_only": True} if basic else {}))
+    options: dict[str, Any] = {"local_only": True} if basic else {}
+    vectors, _ = embed.embed_texts(texts, **options)
     centre = _unit(np.asarray(vectors, dtype=float).mean(axis=0))
     return centre, 0 if seed else len(texts)
 
@@ -184,7 +186,8 @@ def refit(project_id, lens: str) -> dict:
     version, centroids = store.active_centroids(project, lens)
     config = TopicConfig.no_workspace_objects.filter(project=project).first()
     basic = bool(getattr(config, "basic_only", False))
-    _, model = embed.embed_texts([PROBE], **({"local_only": True} if basic else {}))
+    options: dict[str, Any] = {"local_only": True} if basic else {}
+    _, model = embed.embed_texts([PROBE], **options)
     open_centroids = [
         row
         for row in centroids
@@ -291,6 +294,8 @@ def absorb_merged(project, lens: str, now, model: str) -> int:
         if merge is None or not merge.taxonomy_version:
             continue
         topic_id = (merge.payload or {}).get("topic_id")
+        if topic_id is None:
+            continue
         target = Topic.no_workspace_objects.filter(
             id=topic_id, project=project, lens=lens
         ).first()

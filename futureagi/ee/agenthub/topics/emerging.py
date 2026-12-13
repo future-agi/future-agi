@@ -23,7 +23,9 @@ import hashlib
 import math
 import re
 from collections import Counter
+from collections.abc import Callable
 from datetime import timedelta
+from typing import Any
 
 import numpy as np
 import structlog
@@ -132,6 +134,7 @@ def binomial_p(k1: int, k0: int) -> float:
 
 
 def _bh(pvalues: list[float]) -> list[float]:
+    bh: Callable[[list[float]], list[float]] | None
     try:
         from tracer.services.topics.stats import bh
     except ImportError:
@@ -172,7 +175,7 @@ def keyword_name(inside: list[str], outside: list[str]) -> str:
         odds_rest = (other + 0.5) / (n_rest - other + 0.5)
         scored.append((math.log(odds_here) - math.log(odds_rest), count, term))
     scored.sort(key=lambda s: (-s[0], -s[1], s[2]))
-    chosen = []
+    chosen: list[str] = []
     for _, _, term in scored:
         # A bigram and its own words say the same thing once.
         words = set(term.split())
@@ -254,7 +257,7 @@ def merge_close(matrix: np.ndarray, groups: list) -> list[dict]:
     groups whose centres sit within cosine 0.9 of each other (the same
     group, as the suppression rule reads it) are joined again. Returns
     [{"members", "centre"}]."""
-    found = []
+    found: list[dict[str, Any]] = []
     for members in groups:
         centre = _unit(matrix[members].mean(axis=0)) if len(members) else None
         if centre is not None:
@@ -337,9 +340,8 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     model_allowed = model_allowed and not basic
     model = getattr(config, "embed_model", "")
     if not model:
-        _, model = embed.embed_texts(
-            ["topics emerging probe"], **({"local_only": True} if basic else {})
-        )
+        probe_options: dict[str, Any] = {"local_only": True} if basic else {}
+        _, model = embed.embed_texts(["topics emerging probe"], **probe_options)
 
     pool, scale = _pool(project, lens, week, model)
     if len(pool) * scale < threshold:

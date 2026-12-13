@@ -95,7 +95,7 @@ class TopicCrossRefSerializer(serializers.Serializer):
 
 class TopicCrossOutcomesSerializer(serializers.Serializer):
     resolved = serializers.IntegerField()
-    partial = serializers.IntegerField()
+    partial = serializers.IntegerField()  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
     escalated = serializers.IntegerField()
     unresolved = serializers.IntegerField()
     unclear = serializers.IntegerField()
@@ -103,7 +103,7 @@ class TopicCrossOutcomesSerializer(serializers.Serializer):
 
 class TopicCrossExampleChipSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     value = serializers.CharField(allow_blank=True)
 
 

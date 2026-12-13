@@ -71,7 +71,7 @@ MEASURE_LABELS = {
 }
 
 
-def _builtin_lenses() -> dict:
+def _builtin_lenses() -> dict[str, str]:
     from tracer.serializers.topics import BUILTIN_LENSES
 
     return BUILTIN_LENSES
@@ -92,8 +92,8 @@ def measure_label(project, lens: str, measure_id: str) -> str:
     try:
         from tracer.services.topics import measures
     except ImportError:
-        measures = None
-    if measures is not None:
+        pass
+    else:
         try:
             catalog = measures.catalog(project, lens) or {}
         except Exception:  # noqa: BLE001 - a label must never fail the read
@@ -250,7 +250,8 @@ def normalize(base: dict, result, *, filtered: bool) -> dict:
     out["items"] = items
     extra = result.get("extra")
     out["extra"] = extra if isinstance(extra, dict) else {}
-    return _finite(out)
+    finite: dict = _finite(out)
+    return finite
 
 
 def _cannot_draw(base: dict) -> dict:

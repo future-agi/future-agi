@@ -37,8 +37,10 @@ on, which stores them as facts and centroids).
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from typing import Any, cast
 
 import numpy as np
 import structlog
@@ -130,17 +132,21 @@ def _vectors(
     """(unit-normalised embeddings of ``texts``, the embedding model). Any
     failure, or a result of the wrong shape or with non-finite values, is
     EmbeddingsUnavailable: an embedding is never replaced by another kind."""
+    # The fallback takes no options, so it can't share embed_texts' signature.
+    embed: Callable[..., tuple[Any, str]]
     try:
         from ee.agenthub.topics.embed import embed_texts
+
+        embed = embed_texts
     except ImportError:
-        embed_texts = _serving_vectors
+        embed = _serving_vectors
     try:
-        options = {}
+        options: dict[str, Any] = {}
         if local_only:
             options["local_only"] = True
         if pinned:
             options["model"] = pinned
-        raw, embed_model = embed_texts(texts, **options)
+        raw, embed_model = embed(texts, **options)
         vectors = np.asarray(raw, dtype=float)
     except EmbeddingsUnavailable:
         raise
@@ -243,7 +249,8 @@ def _retention_cutoff(project_id: str) -> datetime | None:
     organization_id = _organization_id(project_id)
     if organization_id is None:
         raise ValueError("no such project")
-    return trace_retention_cutoff(organization_id)
+    cutoff: datetime | None = trace_retention_cutoff(organization_id)
+    return cutoff
 
 
 def _retained(unit, cutoff: datetime | None) -> bool:
@@ -261,7 +268,7 @@ def _reader():
     try:
         from ee.agenthub.topics.read import read_unit
     except ImportError:
-        read_unit = None
+        return None
     return read_unit
 
 
@@ -353,7 +360,7 @@ def _summarise_all(
 
 def _question(lens: dict) -> str:
     if lens.get("question"):
-        return lens["question"]
+        return cast(str, lens["question"])
     if lens["id"] in summarise.BUILT_IN:
         return facets.LENSES[summarise.BUILT_IN[lens["id"]]].title
     # A map-only lens (CONTRACT C4) reads its instruction.
@@ -398,8 +405,8 @@ def _namer():
     try:
         from ee.agenthub.topics.naming import name_group
     except ImportError:
-        name_group = None
-    if name_group is not None:
+        pass
+    else:
         return name_group
 
     def by_model(inside, outside, *, context, spend):
@@ -426,7 +433,7 @@ def _name_groups(
             chosen = sorted(int(i) for i in drawn)
         centroid = vectors[members].mean(axis=0)
         others = [i for g, group in enumerate(groups) if g != index for i in group]
-        others.sort(key=lambda i, c=centroid: -float(vectors[i] @ c))
+        others.sort(key=lambda i: -float(vectors[i] @ centroid))
         inside = [items[i].text for i in chosen]
         outside = [items[i].text for i in others[: clustering.NAMING_OUTSIDE]]
         asks.append((inside, outside))
@@ -478,7 +485,7 @@ def _cluster(items, context: str, spend: Spend, *, basic_only=False, pinned=None
         named_by[node.id] = namer or MODEL
         subs.append(node)
     by_key = {item.key: vectors[index] for index, item in enumerate(items)}
-    flat = [(sub, []) for sub in subs]
+    flat: list[tuple[clustering.Node, list]] = [(sub, []) for sub in subs]
     if len(subs) <= 3 or any(namer == KEYWORDS for namer in named_by.values()):
         return flat, by_key, embed_model, named_by
     try:
@@ -498,7 +505,7 @@ def _by_label(lens: dict, readings: dict) -> list[tuple[clustering.Node, list]]:
     for session_id, reading in readings.items():
         label = reading["lenses"].get(lens["id"], {}).get("label") or summarise.OTHER
         members.setdefault(label, []).append(session_id)
-    nodes = []
+    nodes: list[tuple[clustering.Node, list]] = []
     for label in [*lens["labels"], summarise.OTHER]:
         if members.get(label):
             node = clustering.Node(id=label, name=label, description="", level=1)

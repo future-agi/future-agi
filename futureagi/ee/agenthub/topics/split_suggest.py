@@ -210,7 +210,13 @@ def _from_clusters(project, topic, window, spend) -> list[dict]:
             drawn = rng.choice(members, clustering.NAMING_INSIDE, replace=False)
             chosen = sorted(int(i) for i in drawn)
         others = [i for g, group in enumerate(groups) if g != index for i in group]
-        others.sort(key=lambda i, c=centroid: (-float(vectors[i] @ c), i))
+
+        # A def, not a lambda: mypy cannot infer a lambda with a default
+        # argument, and the default binds this loop's centroid.
+        def nearest_first(i: int, c: np.ndarray = centroid) -> tuple[float, int]:
+            return (-float(vectors[i] @ c), i)
+
+        others.sort(key=nearest_first)
         inside = [texts[i] for i in chosen]
         outside = [texts[i] for i in others[: clustering.NAMING_OUTSIDE]]
         name, _, _ = naming.name_group(inside, outside, context=context, spend=spend)

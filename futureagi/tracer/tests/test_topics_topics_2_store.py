@@ -476,7 +476,9 @@ def test_report_facts_read_a_runs_kept_units(observe_project, organization, work
     assert row["feeling"] == "" and row["signals"] == {} and row["attrs"] == {}
 
 
-def test_coverage_refreshes_after_a_sweep_and_never_understates_total(observe_project, monkeypatch):
+def test_coverage_refreshes_after_a_sweep_and_never_understates_total(
+    observe_project, monkeypatch
+):
     from types import SimpleNamespace
 
     from tracer.services import instant_eval_rows

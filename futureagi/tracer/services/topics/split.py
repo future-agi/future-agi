@@ -25,6 +25,7 @@ import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Any
 
 import structlog
 from django.core.exceptions import ValidationError
@@ -188,7 +189,7 @@ class _Measure:
     unit: str
     hib: bool
     agg: str = "mean"  # mean | p50 | p95 | eval
-    per_unit: object = None
+    per_unit: Any = None  # fact -> reading; _measure() always passes one
     needs: tuple | None = None  # ("attrs" | "evals", key) read per unit
     fallback: bool = False  # only measures.value() can compute it
 
@@ -592,15 +593,15 @@ def _segment_of(segments: list[dict], number: float) -> str:
     for segment in segments:
         if segment["point"]:
             if number == segment["lo"]:
-                return segment["v"]
+                return str(segment["v"])
             continue
         lo, hi = segment["lo"], segment["hi"]
         if lo is not None and number < lo:
             continue
         if hi is not None and not segment["last"] and number >= hi:
             continue
-        return segment["v"]
-    return segments[-1]["v"]
+        return str(segment["v"])
+    return str(segments[-1]["v"])
 
 
 def _observe(raws: list) -> tuple[str, str]:
@@ -756,6 +757,8 @@ def _matches(flt: dict, value: dict, named: set) -> bool:
     lo = -math.inf if cut.get("lo") is None else cut["lo"]
     hi = math.inf if cut.get("hi") is None else cut["hi"]
     if op == "equals":
+        # The equals branch above already returned when first is None.
+        assert first is not None
         return lo <= first <= hi
     if op in ("greater_than", "greater_than_or_equal"):
         return first is None or hi >= first
@@ -765,7 +768,8 @@ def _matches(flt: dict, value: dict, named: set) -> bool:
         bounds = [_number(x) for x in flt["raw"][:2]]
         if len(bounds) < 2 or None in bounds:
             return True
-        a, b = min(bounds), max(bounds)
+        numbers = [x for x in bounds if x is not None]
+        a, b = min(numbers), max(numbers)
         if op == "between":
             return hi >= a and lo <= b
         return lo < a or hi > b
@@ -800,7 +804,9 @@ def _r4(value):
     return None if value is None else round(float(value), 4)
 
 
-def _oriented(value, rest, measure: _Measure) -> float | None:
+def _oriented(
+    value: float | None, rest: float | None, measure: _Measure
+) -> float | None:
     """How far a value sits from the rest of its topic, negative = worse:
     points for rates, a relative change otherwise."""
     if value is None or rest is None:
@@ -1437,7 +1443,7 @@ def suggest(
 
 # ── The split (E14) ─────────────────────────────────────────────────────────
 def _result(prop_out: dict, rule: str, **fields) -> dict:
-    result = {
+    result: dict[str, Any] = {
         "property": prop_out,
         "rule": rule,
         "note": None,
@@ -1493,6 +1499,8 @@ def split(
 
     ok, reason = eligible(prop)
     if not ok:
+        # eligible() gives a reason whenever it refuses.
+        assert reason is not None
         return _result(prop_out, read.rule, blocked=_blocked("ineligible", reason))
 
     measure = _measure(measure_id, source)
@@ -1639,8 +1647,8 @@ def unit_values(project, unit: str, unit_ids: list[str], key: str) -> dict[str, 
         try:
             from tracer.services.topics import unit_data
         except ImportError:
-            unit_data = None
-        if unit_data is not None:
+            pass
+        else:
             now = timezone.now()
             window = (now - timedelta(days=UNIT_VALUES_DAYS), now)
             reader = (

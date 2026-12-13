@@ -484,8 +484,6 @@ def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> d
     try:
         from tracer.services.why.lookup import lookup
     except ImportError:
-        lookup = None
-    if lookup is None:
         return {}
     start, end = window
     queries = [
@@ -511,11 +509,12 @@ def why_refs(project, lens: str, rows: list[dict], window, measure_id: str) -> d
 
 
 def _matched_total(project, config, window, unit_ids) -> int:
-    return (
+    total: int = (
         _store()
         .facts(project, unit=_unit(config), window=window, unit_ids=unit_ids)
         .count()
     )
+    return total
 
 
 def topic_rows(
@@ -543,14 +542,14 @@ def topic_rows(
     agg_measure = resolved_measure(project, measure_id, window)
     hib = measures.higher_is_better(measure_id)
 
-    topics = Topic.objects.filter(
+    query = Topic.objects.filter(
         project=project, lens=lens, status__in=("active", "candidate")
     )
     if topic_ids:
-        topics = topics.filter(id__in=[str(t) for t in topic_ids])
+        query = query.filter(id__in=[str(t) for t in topic_ids])
     else:
-        topics = topics.filter(parent__isnull=True)
-    topics = list(topics)
+        query = query.filter(parent__isnull=True)
+    topics = list(query)
     ids = [str(t.id) for t in topics]
 
     now = topic_aggregates(
@@ -594,11 +593,8 @@ def topic_rows(
 
     p_values = [_p_value(agg_measure, now.get(i), prev.get(i)) for i in ids]
     tested = [i for i, p in enumerate(p_values) if p is not None]
-    q_values = (
-        dict(zip(tested, stats.bh([p_values[i] for i in tested]), strict=True))
-        if tested
-        else {}
-    )
+    known = [p for p in p_values if p is not None]
+    q_values = dict(zip(tested, stats.bh(known), strict=True)) if tested else {}
 
     # The sparkline spans 14 days: the filters are read over that span, not
     # the window's units alone, so its first days don't read as zero.
@@ -820,7 +816,7 @@ def overview(
         last_sorted_at,
     )
     try:
-        cached = cache.get(key)
+        cached: dict | None = cache.get(key)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         cached = None
     if cached is not None:
@@ -1052,7 +1048,7 @@ def bridge_overview(
         key = str(topic_id) if topic_id is not None and str(topic_id) in names else None
         grouped.setdefault(key, []).append(fact)
     matched = len(kept)
-    rows = []
+    rows: list[dict] = []
     for topic_id, name in names.items():
         members = grouped.get(topic_id, [])
         outcomes = dict.fromkeys(measures.OUTCOME_BUCKETS, 0)

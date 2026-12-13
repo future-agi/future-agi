@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import inspect
 from datetime import timedelta
+from types import ModuleType
 
 import structlog
 from temporalio import activity, workflow
@@ -161,6 +162,7 @@ def plan(project_id, organization_id) -> dict:
 def _ee(module: str):
     """``ee.agenthub.topics.<module>``. A missing optional package on an
     OSS build is a refusal; any other import failure is a fault."""
+    loaded: ModuleType
     try:
         if module == "refit":
             from ee.agenthub.topics import refit as loaded
@@ -185,14 +187,14 @@ def recheck(project_id) -> tuple[str | None, str | None]:
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
 
-    organization_id = (
+    found = (
         Project.no_workspace_objects.filter(id=project_id)
         .values_list("organization_id", flat=True)
         .first()
     )
-    if organization_id is None:
+    if found is None:
         return None, MISSING_SKIP
-    organization_id = str(organization_id)
+    organization_id = str(found)
     refused = gates(organization_id)
     if refused:
         return organization_id, refused
@@ -215,7 +217,8 @@ def run_refit_lens(project_id, lens: str) -> dict:
     _, skip = recheck(project_id)
     if skip:
         return {"skipped": skip}
-    return _ee("refit").refit(project_id, lens)
+    refitted: dict = _ee("refit").refit(project_id, lens)
+    return refitted
 
 
 def run_emerging_lens(project_id, lens: str) -> dict:
@@ -247,7 +250,7 @@ def finish(project_id, organization_id, layout_lenses) -> dict:
 
     from tracer.models.topics import TopicConfig
 
-    started = []
+    started: list[str] = []
     checked_org, skip = recheck(project_id)
     if skip or str(checked_org) != str(organization_id):
         return {"layouts": started, "skipped": skip or MISSING_SKIP}
@@ -277,10 +280,12 @@ def finish(project_id, organization_id, layout_lenses) -> dict:
 
 
 # ─── Activities ──────────────────────────────────────────────────────────────
-async def _in_thread(fn, *args):
+async def _in_thread(fn, *args) -> dict:
     from tfc.temporal.topics.activities import _in_thread as frozen_in_thread
 
-    return await frozen_in_thread(fn, *args)
+    # Every step run here (plan, the lens steps, finish) returns a dict.
+    done: dict = await frozen_in_thread(fn, *args)
+    return done
 
 
 @activity.defn

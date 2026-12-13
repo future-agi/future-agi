@@ -1313,7 +1313,7 @@ class ProjectSeed:
         # What the explanation of the release reads: per day, the release
         # topic's units and resolved units, on and off the release; per
         # channel, the units and values before and after it.
-        self.story_days = [Counter() for _ in range(DAYS)]
+        self.story_days: list[Counter[str]] = [Counter() for _ in range(DAYS)]
         self.story_channels: dict[str, list[float]] = {}
         # This week's units the report reads.
         self.sample: list[dict] = []
@@ -1594,7 +1594,7 @@ class ProjectSeed:
                 signals=signals,
                 no_tool=no_tool,
                 silent_failure=bool(topic.silent and signals["reasked"]),
-                language=LANGUAGE_CODES.get(attrs.get("language"), "en"),
+                language=LANGUAGE_CODES.get(attrs.get("language") or "", "en"),
                 quotes=quotes,
                 broke_turn=broke_turn,
                 metrics=metrics,
@@ -1691,8 +1691,7 @@ class ProjectSeed:
     def _keep_sample(self, topic, bucket, on_release, entry) -> None:
         self.week_seen += 1
         sampled = (
-            self.week_seen % self.sample_every == 0
-            and len(self.sample) < REPORT_SAMPLE
+            self.week_seen % self.sample_every == 0 and len(self.sample) < REPORT_SAMPLE
         )
         pick = None
         for name, key, wanted, needs_release, count in REPORT_PICKS:
@@ -2008,7 +2007,7 @@ def _report_unit(entry: dict) -> dict:
 def _resolved(entries) -> float | None:
     if not entries:
         return None
-    return sum(entry["bucket"] == "resolved" for entry in entries) / len(entries)
+    return sum(1 for entry in entries if entry["bucket"] == "resolved") / len(entries)
 
 
 def _report_summary(seed: ProjectSeed) -> dict:
@@ -2167,7 +2166,8 @@ def seed_report(seed: ProjectSeed) -> InsightRun:
     from ee.agenthub.insights.stats import measure
 
     spec, project, timeline = seed.spec, seed.project, seed.timeline
-    tops, subs = [], []
+    tops: list[dict] = []
+    subs: list[dict] = []
     for topic in spec.want:
         children = [f"{topic.key}-{j + 1}" for j in range(len(topic.subtopics))]
         tops.append(
@@ -2263,10 +2263,7 @@ def seed_report(seed: ProjectSeed) -> InsightRun:
         source_created_at=week_start,
     )
     InsightUnit.objects.bulk_create(
-        [
-            InsightUnit(run=run, status="done", included=True, **unit)
-            for unit in units
-        ],
+        [InsightUnit(run=run, status="done", included=True, **unit) for unit in units],
         batch_size=500,
     )
     return run
@@ -2408,9 +2405,10 @@ def _end(value) -> datetime:
     if isinstance(value, datetime):
         end = value
     else:
-        end = parse_datetime(str(value))
-        if end is None:
+        parsed = parse_datetime(str(value))
+        if parsed is None:
             raise CommandError("--end must be an ISO date and time.")
+        end = parsed
     if end.tzinfo is None:
         end = end.replace(tzinfo=UTC)
     return end

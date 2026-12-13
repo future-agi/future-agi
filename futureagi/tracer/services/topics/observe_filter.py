@@ -16,10 +16,14 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime, timedelta
 from functools import wraps
+from typing import TYPE_CHECKING
 
 import structlog
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
+
+if TYPE_CHECKING:
+    from tracer.models.topics import Topic
 
 logger = structlog.get_logger(__name__)
 
@@ -54,7 +58,7 @@ def parse_topic_param(param) -> tuple[str, str] | None:
 
 def _parse_time(value, *, end: bool = False) -> datetime | None:
     if isinstance(value, datetime):
-        moment = value
+        moment: datetime | None = value
     else:
         text = str(value or "").strip()
         if not text:
@@ -121,7 +125,7 @@ def _unit_label(project_id: str, unit: str) -> dict:
     return {"one": "run", "many": "runs"}
 
 
-def _name(topic) -> str:
+def _name(topic: Topic) -> str:
     """A topic's name; a subtopic's as "<parent> › <subtopic>"."""
     from tracer.models.topics import Topic
 

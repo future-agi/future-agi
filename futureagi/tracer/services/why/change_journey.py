@@ -12,6 +12,7 @@ import math
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from statistics import fmean
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import structlog
@@ -94,7 +95,8 @@ def _symptom_keys(metric, row, failed):
     keys = []
     if failed and metric["id"].startswith(measures.EVAL_PREFIX):
         keys.append("evaluation_failed")
-    errors = (row.get("metrics") or {}).get("error_count")
+    # Any: mypy can't narrow the exact type check below, which keeps bool out.
+    errors: Any = (row.get("metrics") or {}).get("error_count")
     if type(errors) in (int, float) and math.isfinite(errors) and errors > 0:
         keys.append("span_error")
     for key in ("no_tool", "silent_failure"):
@@ -205,7 +207,7 @@ def _overlap(rows, key, old, new, bucket):
     # The tool called can itself be a consequence of the deployment.
     if key == "tool_name":
         return None
-    cells = defaultdict(lambda: [[], []])
+    cells: defaultdict[tuple, list[list[Any]]] = defaultdict(lambda: [[], []])
     controls = [k for k in CHANGE_KEYS if k not in (key, "tool_name")]
     for row in rows:
         attrs = row["attrs"]
@@ -332,7 +334,7 @@ def build(explanation, points, recovered_at=None, *, follow_up=False):
         cut = None
     if follow_up and not cut:
         return None
-    blocks = [[], [], []]
+    blocks: list[list[dict[str, Any]]] = [[], [], []]
     for point in sorted(points, key=lambda p: _utc(p["t"])):
         t = _utc(point["t"])
         if not isinstance(point.get("value"), (int, float)) or not math.isfinite(
@@ -433,7 +435,8 @@ def context(explanation, transitions):
             valid = [i for i, t in enumerate(instants) if t - window <= at < t + pad]
             if min(valid, key=lambda i: abs(instants[i] - at)) != index:
                 continue
-            meta = row.pop("metadata") or {}
+            # A values() row is a plain dict; its metadata is not sent on.
+            meta = cast(dict[str, Any], row).pop("metadata") or {}
             fields = {
                 key: meta[key][:240]
                 for key in ("component", "previous", "current", "summary", "kind_note")

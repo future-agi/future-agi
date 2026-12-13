@@ -86,7 +86,7 @@ class TraceListTopicQuerySerializer(TraceListQuerySerializer):
 
 class TopicFilterUnitLabelSerializer(serializers.Serializer):
     one = serializers.CharField()
-    many = serializers.CharField()
+    many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
 class TopicFilterMetaSerializer(serializers.Serializer):

@@ -428,14 +428,14 @@ def topics_for_units(
     canonical = _canonical_ids(unit_ids)
     if not canonical:
         return {}
-    rows = TopicAssignment.no_workspace_objects.filter(
+    queryset = TopicAssignment.no_workspace_objects.filter(
         project_id=_pid(project), unit_id__in=canonical
     ).select_related("topic")
     if lenses:
-        rows = rows.filter(lens__in=list(lenses))
+        queryset = queryset.filter(lens__in=list(lenses))
     else:
-        rows = rows.exclude(lens=MAP_ONLY_LENS)
-    rows = list(rows.order_by("lens"))
+        queryset = queryset.exclude(lens=MAP_ONLY_LENS)
+    rows = list(queryset.order_by("lens"))
     merged = merge_map(project)
     targets = {
         str(topic.pk): topic
@@ -468,14 +468,20 @@ def topics_for_units(
     return found
 
 
-def _coverage_total(project, config, unit: str, window: Window, sorted_count: int) -> int | None:
+def _coverage_total(
+    project, config, unit: str, window: Window, sorted_count: int
+) -> int | None:
     """Count only the matching scope and refresh when the sorted count moves.
 
     The source and the worker are independent. A stale or incomplete count
     cannot serve as a denominator for the later worker snapshot.
     """
     identity = json.dumps(
-        [unit, getattr(config, "scope_filters", None), getattr(config, "environment", None)],
+        [
+            unit,
+            getattr(config, "scope_filters", None),
+            getattr(config, "environment", None),
+        ],
         sort_keys=True,
         default=str,
     )
@@ -644,8 +650,8 @@ def erase_units(project_id: str, unit_ids: list[str]) -> int:
         try:
             from tracer.services.topics.erasure import scrub_quotes
         except ImportError:
-            scrub_quotes = None
-        if scrub_quotes is not None:
+            pass
+        else:
             scrub_quotes(project_id, ids)
     return int(per_model.get(TopicSessionFact._meta.label, 0))
 

@@ -112,7 +112,7 @@ class TopicSessionsQuerySerializer(serializers.Serializer):
 
 class TopicExampleChipSerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     value = serializers.CharField()
 
 
@@ -197,7 +197,7 @@ class TopicUnitLabelSerializer(serializers.Serializer):
         ref_name = "SessionsTopicUnitLabel"
 
     one = serializers.CharField()
-    many = serializers.CharField()
+    many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
 class TopicTranscriptSerializer(serializers.Serializer):
@@ -239,7 +239,7 @@ class TopicWhyRefSerializer(serializers.Serializer):
     cause = serializers.CharField(allow_null=True)
     confidence = serializers.CharField(allow_null=True)
     clickable = serializers.BooleanField()
-    create = serializers.JSONField(allow_null=True, required=False)
+    create = serializers.JSONField(allow_null=True, required=False)  # type: ignore[assignment]  # the API field is named create, as Serializer's own method
 
 
 class TopicRootCauseSerializer(serializers.Serializer):

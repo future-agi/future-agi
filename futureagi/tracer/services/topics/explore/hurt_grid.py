@@ -179,7 +179,7 @@ def measure_label(measure_id: str) -> str:
     return key_label(measure_id[len("attr:") :])
 
 
-def hit_of(measure_id: str, outcome, metrics, evals, attrs) -> bool | None:
+def hit_of(measure_id: str, outcome: object, metrics, evals, attrs) -> bool | None:
     """Whether the fact counts for the measure (resolved, escalated, …), or
     None when the fact is not scored for it (no eval result, no bool)."""
     outcome = str(outcome or "")
@@ -225,7 +225,7 @@ def value_kind(values, declared: str | None = None) -> str:
     """number | bool | string, from the declared type or the values seen."""
     if declared in ("number", "bool", "string"):
         return declared
-    seen = Counter()
+    seen: Counter[str] = Counter()
     for value in values:
         if value is None:
             continue
@@ -333,7 +333,9 @@ def cells_gap(
         "group_total": None,
         "rest_rate": None,
         "extra": n * gap if gap is not None else 0.0,
-        "sev": _clamp((gap - worse_points) / SEV_GAP_SPAN) if worse else None,
+        "sev": _clamp((gap - worse_points) / SEV_GAP_SPAN)
+        if worse and gap is not None
+        else None,
     }
 
 
@@ -361,7 +363,9 @@ def cells_ratio(
         "group_total": group_total,
         "rest_rate": rest_rate,
         "extra": (n - group_total * topic_n / all_n) if all_n else 0.0,
-        "sev": _clamp((ratio - RATIO_CLEAR) / SEV_RATIO_SPAN) if worse else None,
+        "sev": _clamp((ratio - RATIO_CLEAR) / SEV_RATIO_SPAN)
+        if worse and ratio is not None
+        else None,
     }
 
 
@@ -548,7 +552,8 @@ def prune(attr_grids, topics, *, mode, max_attributes, max_columns):
     scored = [(score(g), i, g) for i, g in enumerate(attr_grids)]
     scored = [s for s in scored if s[0] is not None]
     scored.sort(key=lambda s: (-s[0], s[1]))
-    kept, used = [], 0
+    kept: list[tuple[dict, list[int]]] = []
+    used = 0
     for _, _, grid in scored:
         if len(kept) >= max_attributes:
             break

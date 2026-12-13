@@ -283,7 +283,8 @@ def kind_of(measure_id: str) -> str:
     """rate | mean | pctl | eval."""
     measure_id = ALIASES.get(measure_id, measure_id)
     if measure_id in BUILTIN:
-        return BUILTIN[measure_id]["kind"]
+        kind: str = BUILTIN[measure_id]["kind"]
+        return kind
     if measure_id.startswith(EVAL_PREFIX):
         return EVAL
     if measure_id.startswith(ATTR_PREFIX):
@@ -296,7 +297,8 @@ def unit_of(measure_id: str) -> str:
     attribute reads as a rate until the catalog knows it is a number."""
     measure_id = ALIASES.get(measure_id, measure_id)
     if measure_id in BUILTIN:
-        return BUILTIN[measure_id]["unit"]
+        unit: str = BUILTIN[measure_id]["unit"]
+        return unit
     if measure_id.startswith(EVAL_PREFIX) or measure_id.startswith(ATTR_PREFIX):
         return PCT
     raise ValueError("Choose a measure of this project.")
@@ -537,7 +539,7 @@ def rate_counts(measure_id: str, row: dict) -> tuple[int, int] | None:
 def thumbs_key(attrs_rows) -> str | None:
     """The attribute key that holds thumbs-down votes (yes/no values), from a
     sample of facts' ``attrs``; None when the project sends none."""
-    seen: Counter = Counter()
+    seen: Counter[str] = Counter()
     for attrs in attrs_rows or []:
         if not isinstance(attrs, dict):
             continue
@@ -692,7 +694,7 @@ def humanise(key: str) -> str:
     return text[:1].upper() + text[1:] if text else ""
 
 
-def _item(measure_id: str, label: str, unit: str, hib: bool, hint, default_id):
+def _item(measure_id: str, label: str, unit: str, hib: bool, hint, default_id) -> dict:
     return {
         "id": measure_id,
         "label": label,
@@ -878,7 +880,7 @@ def catalog(project, lens: str) -> dict:
     menu's caption. Cached 5 minutes per project and lens."""
     key = f"{CACHE_PREFIX}:{project.id}:{lens}"
     try:
-        cached = cache.get(key)
+        cached: dict | None = cache.get(key)
     except Exception:  # noqa: BLE001 - a cache outage only costs a read
         logger.warning("topics_measures_cache_unreadable", exc_info=True)
         cached = None

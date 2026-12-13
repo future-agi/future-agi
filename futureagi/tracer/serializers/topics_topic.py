@@ -106,7 +106,7 @@ class TopicOutcomesSerializer(serializers.Serializer):
         ref_name = "TopicTopicOutcomes"
 
     resolved = serializers.IntegerField()
-    partial = serializers.IntegerField()
+    partial = serializers.IntegerField()  # type: ignore[assignment]  # the API field is named partial, as BaseSerializer's own
     escalated = serializers.IntegerField()
     unresolved = serializers.IntegerField()
     unclear = serializers.IntegerField()
@@ -194,7 +194,7 @@ class TopicUnitLabelSerializer(serializers.Serializer):
         ref_name = "TopicTopicUnitLabel"
 
     one = serializers.CharField()
-    many = serializers.CharField()
+    many = serializers.CharField()  # type: ignore[assignment]  # the API field is named many, as BaseSerializer's own
 
 
 class TopicMetricSerializer(serializers.Serializer):
@@ -208,7 +208,7 @@ class TopicMetricSerializer(serializers.Serializer):
             "cost_per_session",
         )
     )
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     value = serializers.FloatField(allow_null=True)
     previous = serializers.FloatField(allow_null=True)
     # pct: fraction points; count, usd, ms, score: relative change.
@@ -280,7 +280,7 @@ class TopicSignalSerializer(serializers.Serializer):
 
 class ConcentrationPropertySerializer(serializers.Serializer):
     key = serializers.CharField()
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     type = serializers.CharField()
     value_type = serializers.CharField()
 
@@ -292,7 +292,7 @@ class ConcentrationCutSerializer(serializers.Serializer):
 
 class ConcentrationValueSerializer(serializers.Serializer):
     v = serializers.CharField()
-    label = serializers.CharField(allow_blank=True)
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]  # the API field is named label, as Field's own
     sessions = serializers.IntegerField()
     # A rate or the measure (measure cards); the share of the value's units
     # that are in this topic (incidence cards).
@@ -307,7 +307,7 @@ class ConcentrationValueSerializer(serializers.Serializer):
 
 
 class ConcentrationWorstSerializer(serializers.Serializer):
-    label = serializers.CharField()
+    label = serializers.CharField()  # type: ignore[assignment]  # the API field is named label, as Field's own
     value = serializers.FloatField(allow_null=True)
     rest = serializers.FloatField(allow_null=True)
     sessions = serializers.IntegerField()
@@ -330,7 +330,7 @@ class TopicDetailResultSerializer(serializers.Serializer):
     lens = TopicLensSerializer()
     unit = serializers.ChoiceField(choices=("sessions", "traces"))
     unit_label = TopicUnitLabelSerializer()
-    source = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]  # the API field is named source, as Field's own
     metrics = TopicMetricSerializer(many=True)
     series = TopicSeriesPointSerializer(many=True)
     markers = TopicMarkerSerializer(many=True)

@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
+  ButtonBase,
   IconButton,
   MenuItem,
   Select,
@@ -108,9 +109,7 @@ function MapTimeline({ days, versions, index, onIndex }) {
                   title={`${item.label} · first seen ${formatDay(item.date)}`}
                   describeChild
                 >
-                  <Button
-                    size="small"
-                    color="inherit"
+                  <ButtonBase
                     sx={{
                       position: "absolute",
                       left: `${(100 * i) / end}%`,
@@ -131,7 +130,7 @@ function MapTimeline({ days, versions, index, onIndex }) {
                     <Typography variant="s1" noWrap>
                       {item.label}
                     </Typography>
-                  </Button>
+                  </ButtonBase>
                 </Tooltip>
               );
             })}
@@ -235,7 +234,6 @@ function ClusterPanel({
         borderRadius: 1,
         bgcolor: "background.paper",
         m: { md: 1 },
-        boxShadow: 2,
         borderColor: { xs: "divider", md: "divider" },
         overflowY: "auto",
         "& > *": { flexShrink: 0 },

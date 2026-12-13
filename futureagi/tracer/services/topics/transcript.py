@@ -360,6 +360,7 @@ def links(
     """Where the unit opens in Observe: ``session_url`` (sessions only) and
     ``trace_url`` (the trace, or the session's last trace; null without
     one)."""
+    trace_id: str | None
     if unit == "traces":
         trace_id = unit_id
         session = None
