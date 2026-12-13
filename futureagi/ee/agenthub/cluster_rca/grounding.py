@@ -1196,6 +1196,8 @@ def check_submission_grounding(
             val_unquoted = _strip_quotes(raw_v)
             val_typed: Any = val_unquoted
             if raw_v == val_unquoted:
+                val_unquoted = val_unquoted.rstrip(".,;:)")
+                val_typed = val_unquoted
                 low = val_unquoted.casefold()
                 if low == "true":
                     val_typed = True
