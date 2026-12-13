@@ -101,7 +101,9 @@ def test_unvalidated_rest_provider_rejects_docs_root_and_doubled_words():
         "id": "futureagi-rest",
         "kind": "rest",
         "quality": {"tier": "listed"},
-        "upstream": {"spec": {"url": "https://developers.abacum.io/", "format": "openapi-3"}},
+        "upstream": {
+            "spec": {"url": "https://developers.abacum.io/", "format": "openapi-3"}
+        },
         "tools": [
             {"name": "list_abacum_datasets", "title": "List Abacum abacum datasets"},
         ],
@@ -112,7 +114,12 @@ def test_unvalidated_rest_provider_rejects_docs_root_and_doubled_words():
         "id": "futureagi-rest",
         "kind": "rest",
         "quality": {"tier": "listed"},
-        "upstream": {"spec": {"url": "https://docs.vendor.io/api/index.html", "format": "openapi-3"}},
+        "upstream": {
+            "spec": {
+                "url": "https://docs.vendor.io/api/index.html",
+                "format": "openapi-3",
+            }
+        },
         "tools": [{"name": "list_items", "title": "List items"}],
     }
     assert is_unvalidated_rest_provider(html_docs_provider) is True
@@ -121,7 +128,9 @@ def test_unvalidated_rest_provider_rejects_docs_root_and_doubled_words():
         "id": "futureagi-rest",
         "kind": "rest",
         "quality": {"tier": "verified"},
-        "upstream": {"spec": {"url": "https://api.vendor.io/openapi.json", "format": "openapi-3"}},
+        "upstream": {
+            "spec": {"url": "https://api.vendor.io/openapi.json", "format": "openapi-3"}
+        },
         "tools": [{"name": "list_items", "title": "List items"}],
     }
     assert is_unvalidated_rest_provider(verified_provider) is False
