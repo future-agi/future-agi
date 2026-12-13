@@ -24,10 +24,13 @@ UPDATE_SAFETY = {
         "postgres:falcon_ai_mcpconnector",
     ],
     "mitigation": (
-        "Before reading any row, even on an empty table, it checks that "
-        "INTEGRATION_ENCRYPTION_KEY is a valid Fernet key and not one made up for "
-        "this process; if not, it stops the update with a static error and changes "
-        "nothing. Then, in one transaction, it reads every falcon_ai_mcpconnector "
+        "It first asks whether any falcon_ai_mcpconnector row, soft-deleted ones "
+        "included, holds a credential; if none does, it changes nothing and needs "
+        "no key, so a keyless install migrates. Otherwise, before locking or "
+        "rewriting any row, it checks that INTEGRATION_ENCRYPTION_KEY is a valid "
+        "Fernet key and not one made up for this process; if not, it stops the "
+        "update with a static error and changes nothing. Then, in one transaction, "
+        "it reads every falcon_ai_mcpconnector "
         "row, soft-deleted ones included, with SELECT ... FOR UPDATE in chunks of "
         "500 and writes one UPDATE per row that has a value to convert: the OAuth "
         "client secret, access token and refresh token are decoded as 1.58.0 "

@@ -123,6 +123,40 @@ def test_key_preflight_migration_refuses_before_any_rewrite(
 
 
 @pytest.mark.parametrize("problem", ["ephemeral", "missing", "malformed"])
+def test_keyless_migration_without_credentials_changes_nothing(
+    connector, settings, problem
+):
+    # No row, deleted ones included, holds a credential: the key is not needed.
+    deleted = MCPConnector._base_manager.create(
+        organization_id=connector.organization_id,
+        workspace_id=connector.workspace_id,
+        name="keyless-" + secrets.token_hex(8),
+        server_url=connector.server_url,
+        deleted=True,
+    )
+    before = (snapshot(connector), snapshot(deleted))
+    if problem == "ephemeral":
+        settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = True
+    else:
+        settings.INTEGRATION_ENCRYPTION_KEY = (
+            "" if problem == "missing" else "invalid-test-key"
+        )
+    updates = []
+
+    def observe(execute, sql, params, many, context):
+        if sql.lstrip().upper().startswith("UPDATE"):
+            updates.append(True)
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(observe):
+        convert()
+    check(not updates, "migration rewrote a row with no credential")
+    check((snapshot(connector), snapshot(deleted)) == before, "rows changed")
+    mitigation = importlib.import_module(MIGRATION).UPDATE_SAFETY["mitigation"]
+    check("even on an empty table" not in mitigation, "mitigation text is stale")
+
+
+@pytest.mark.parametrize("problem", ["ephemeral", "missing", "malformed"])
 @pytest.mark.parametrize("operation", ["read", "write", "read_empty", "write_empty"])
 def test_key_preflight_runtime_refuses(settings, problem, operation):
     plaintext = secrets.token_urlsafe(32)
