@@ -117,9 +117,10 @@ var anthropicStreamEventNames = map[string]bool{
 // (redactEventOutsideOutput). Anything else (an event name the protocol does
 // not have, a data-only frame of another type, data that is not one line of
 // JSON, a frame with no data) is upstream or proxy text, not the model's
-// output, and is redacted whole as an error event is. An event with no
-// credential comes back unchanged. An error event also loses secrets, the
-// request's own provider credentials, and every registered value
+// output, and has its URL credentials removed (streaming.RedactEvent). An
+// event with no credential comes back unchanged. An error event is redacted
+// whole: it loses secrets, the request's own provider credentials, every
+// registered value and the shared credential patterns
 // (streaming.RedactErrorEvent).
 func redactAnthropicRelayedEvent(ev streaming.Event, secrets ...string) streaming.Event {
 	name := ev.Name

@@ -115,6 +115,16 @@ func TestNativeGenAIStreamErrorChunkOmitsProviderKeyAndRegisteredValue(t *testin
 		t.Errorf("the stream does not relay the upstream's error chunk:\n%s", body)
 	}
 	assertRelayedWithoutSecrets(t, body)
+	// The error recorded for the chunk is the one a held stream sends when it
+	// settles, so it has the provider key removed as well.
+	if len(rc.Errors) == 0 {
+		t.Fatal("the upstream's error chunk was not recorded on the request")
+	}
+	for _, err := range rc.Errors {
+		if strings.Contains(err.Error(), relayProviderKey) {
+			t.Errorf("a recorded error quotes the request's provider key: %v", err)
+		}
+	}
 }
 
 // /v1/messages without a stream, whose upstream answers 200 with an Anthropic

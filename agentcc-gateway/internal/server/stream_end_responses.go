@@ -143,19 +143,21 @@ func responsesUntypedErrorFrame(ev streaming.Event) bool {
 // failure text in it; failure is responsesStreamEvent's verdict on it.
 //
 // An error event, response.failed and an untyped error frame are redacted
-// whole. So is anything that is not a Responses API event carrying model
-// output (responsesAPIEvent: a known output event type, under its own event:
-// name or none, with no upstream text beside its output): bytes that are not
-// SSE (a proxy's error page, a JSON error body), a data-only frame with no
-// type (plain text, {"message"}, {"detail"}), a typeless frame under a
-// response.* name, a made-up response.* type, or a typed frame under another
-// event: name. A Responses API event carries the model's output, which is relayed
-// as generated: only its error and last_error values (a failed MCP call's
-// item, say) and any line in it that is not SSE are redacted. Every other
-// byte, the framing included, stays as the upstream sent it, and an event
-// with no credential comes back unchanged. secrets, the request's own
-// provider credentials, and every registered value are removed exactly from
-// whatever is redacted as failure text (streaming.RedactErrorEvent).
+// whole as failure text: secrets, the request's own provider credentials,
+// every registered value and the shared credential patterns are removed
+// (streaming.RedactErrorEvent). Anything else that is not a Responses API
+// event carrying model output (responsesAPIEvent: a known output event type,
+// under its own event: name or none, with no upstream text beside its
+// output) has its URL credentials removed when it may hold one
+// (streaming.RedactEvent): bytes that are not SSE (a proxy's error page, a
+// JSON error body), a data-only frame with no type (plain text, {"message"},
+// {"detail"}), a typeless frame under a response.* name, a made-up
+// response.* type, or a typed frame under another event: name. A Responses
+// API event carries the model's output, which is relayed as generated: only
+// its error and last_error values (a failed MCP call's item, say) and any
+// line in it that is not SSE are redacted. Every other byte, the framing
+// included, stays as the upstream sent it, and an event with no credential
+// comes back unchanged.
 func redactResponsesStreamEvent(ev streaming.Event, failure bool, secrets ...string) streaming.Event {
 	if failure || responsesUntypedErrorFrame(ev) {
 		return streaming.RedactErrorEvent(ev, secrets...)
@@ -318,12 +320,14 @@ func redactResponsesEventErrors(ev streaming.Event, secrets ...string) streaming
 
 // redactResponsesBody is body, a non-stream or stored /v1/responses answer as
 // the upstream sent it, with credentials removed from its error values
-// (redactAnswerErrors), so its output is served as generated; a body that is
-// not a response (an upstream's {"object":"error"} or {"detail"} answered with
-// 200) is redacted whole. secrets, the request's own provider credentials,
-// and every registered value are removed exactly from that failure text; a
-// stored response read back with no request credentials still loses the
-// registered values.
+// (redactAnswerErrors), so its output is served as generated. An upstream's
+// {"object":"error"} answered with 200 is redacted whole as failure text:
+// secrets, the request's own provider credentials, every registered value
+// and the shared credential patterns are removed (streaming.RedactErrorEvent);
+// a stored response read back with no request credentials still loses the
+// registered values. Any other body that is not a response (a {"detail"}
+// answered with 200, say) has its URL credentials removed when it may hold
+// one (streaming.RedactEvent).
 func redactResponsesBody(body []byte, secrets ...string) []byte {
 	hasURL := mayHoldURLCredential(body)
 	if !hasURL && !containsASCIIFold(body, "error") {

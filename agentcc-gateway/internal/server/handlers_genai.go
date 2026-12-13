@@ -633,7 +633,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			return
 		}
 		if len(ev.Raw) > 0 {
-			upstreamErr := genaiUpstreamStreamError(ev.Raw)
+			upstreamErr := genaiUpstreamStreamError(ev.Raw, providerSecrets...)
 			if upstreamErr != nil {
 				ev = streaming.RedactErrorEvent(ev, providerSecrets...)
 			} else {
@@ -1078,7 +1078,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				eventCh = nil
 				break
 			}
-			if upstreamErr := genaiUpstreamStreamError(event); upstreamErr != nil {
+			if upstreamErr := genaiUpstreamStreamError(event, rc.ProviderSecrets()...); upstreamErr != nil {
 				// The translator's error chunk goes out as it was sent, after
 				// what the holder holds back.
 				rc.AddError(upstreamErr)
