@@ -16,12 +16,17 @@ from agentcc.guardrail_settings import (
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
 )
+from agentcc.mcp_settings import masked_mcp_settings
 from agentcc.models import AgentccOrgConfig
 from agentcc.org_config_defaults import (
     default_cache_config,
     default_cost_tracking_config,
     normalize_cache_config,
     normalize_cost_tracking_config,
+)
+from agentcc.services.org_config_secrets import (
+    MASKED_SECTIONS,
+    mask_org_config_secrets,
 )
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
@@ -229,11 +234,20 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
             data.get("cost_tracking")
         )
         data["cache"] = normalize_cache_config(data.get("cache"))
+        # Saved MCP server credentials read as the placeholder, for every role.
+        data["mcp"] = masked_mcp_settings(data.get("mcp"))
         # Legacy aliases must not survive hydration: UI edits use canonical keys.
         # Saved versions are read, never refused, so every version stays loadable.
         data["guardrails"] = normalize_saved_guardrail_settings(
             data.get("guardrails") or {}
         )
+        # The credentials in MCP server URLs and their header values, and those
+        # in the A2A, cache, alerting and audit sections, read as the same
+        # placeholder, after the normalising above; a save that sends it back
+        # keeps the stored value.
+        data["mcp"] = mask_org_config_secrets("mcp", data["mcp"])
+        for section in MASKED_SECTIONS:
+            data[section] = mask_org_config_secrets(section, data.get(section))
         # Read-only, never saved back: what the gateway runs for each check
         # (a map entry with no action runs as log), and the checks a stored
         # config names twice, which a push merges into one entry until one is

@@ -230,6 +230,10 @@ def _scenarios(environment: Any, *, base: bool = False) -> dict[str, dict[str, A
     as the saved suite has them."""
 
     draft = open_draft(environment, "suite")
+    # A suite draft started from a default that has since moved is not what a Save would carry; read the saved suite.
+    parent_id = getattr(draft, "parent_id", None)
+    if parent_id and parent_id != environment.suite_version_id:
+        draft = None
     if base:
         version = (draft.parent if draft is not None and draft.parent_id else None) or (
             environment.suite_version if draft is None else None
@@ -374,7 +378,11 @@ def draft_review(environment: Any) -> DraftReview:
         )
         change["graded"] = graded(change)
         named = change["affects"]
-        touched = sorted(scenarios) if isinstance(named, str) else named
+        # Every scenario, as the draft leaves it and as the saved suite has it, so one the draft renames or removes is
+        # still listed.
+        touched = (
+            sorted(set(scenarios) | set(base)) if isinstance(named, str) else named
+        )
         change["revalidate"] = touched if change["graded"] else []
         restored = _restore_summary(environment, change)
         if restored:

@@ -503,7 +503,7 @@ def _run_detail(patch: pytest.MonkeyPatch, row: dict, *, start_us: int) -> dict:
         trace_id=row["trace_id"],
         eval_config_ids_resolver=lambda _project_id: [],
         include_annotations=False,
-        deadline_ms=6000,
+        deadline_ms=trace_views.VOICE_CALL_DETAIL_DEADLINE_MS,
     )
     assert issued == ["detail identity row", "detail row"], issued
 
@@ -593,6 +593,9 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         "attrs_bool": dict(row["attrs_bool"]),
         # The span metadata, as JSON text, read for the simulation call link.
         "metadata": row["metadata_json"],
+        # One flag per row from the resource paths (never the values): 0 here,
+        # as the recorded call's resource carries no simulation mark or link key.
+        "has_resource_mark": 0,
     }
     page = BoundedFilterPage(
         rows=[page_row],
@@ -703,6 +706,8 @@ def _run_list_row(patch: pytest.MonkeyPatch, row: dict, *, service_name: str) ->
         _select_names(f"SELECT {item} FROM t").pop()
         for item in replay._root_replay_content_extra_select()
     }
+    # The resource-mark flag the content statement ends with.
+    content_only.add("has_resource_mark")
     # Not the page statement's identity, which the replaced page read never
     # issues: the identity the content statement carries beside the content.
     _assert_columns(

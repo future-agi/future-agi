@@ -35,6 +35,11 @@ from tracer.utils.create_otel_span import (
     scrub_pii_in_span_rows,
 )
 from tracer.utils.otel import NumberFieldError, _convert_single_span
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    MARKER_PREFIX,
+    NATIVE_AVAILABILITY,
+)
 
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
 BULK_INGEST = "/tracer/observation-span/bulk_create/"
@@ -539,6 +544,85 @@ def test_input_and_output_keys_reach_their_columns_as_tokens(
         text = json.dumps(stored, default=str)
         assert EMAIL not in text
         assert f"Contact {TOKEN}" in text
+
+
+_AVAILABILITY = [{"name": "refund-policy", "contact": EMAIL}]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        pytest.param({NATIVE_AVAILABILITY: json.dumps(_AVAILABILITY)}, id="text"),
+        pytest.param({NATIVE_AVAILABILITY: _AVAILABILITY}, id="list"),
+    ],
+)
+def test_native_skill_availability_is_stored_as_tokens(
+    organization, user, workspace, engines, attributes
+):
+    """This path stores native availability as sent; the scrub it shares with
+    batch ingestion covers every shape."""
+    project = _project(organization, workspace, redaction=True)
+    data = _span(project)
+    data["attributes"] = {"fi.span.kind": "CHAIN", **attributes}
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    stored = json.dumps([span.span_attributes, span.eval_attributes], default=str)
+    assert EMAIL not in stored
+    assert TOKEN in stored
+
+
+@pytest.mark.django_db
+def test_skill_read_markers_sent_with_the_span_are_not_stored(
+    organization, user, workspace
+):
+    """Only batch ingestion's adapters set a skill-read marker. This path runs
+    none, so a marker in the payload is dropped before the span is stored."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["attributes"] = {
+        "fi.span.kind": "CHAIN",
+        MARKER_PREFIX + "evidence": "agent_read_unverified",
+        MARKER_PREFIX + "name": "refund-policy",
+        MARKER_PREFIX + "tool": "Read",
+    }
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    for stored in (span.span_attributes, span.eval_attributes):
+        assert stored["fi.span.kind"] == "CHAIN"
+        assert not [key for key in stored if key.startswith(MARKER_PREFIX)]
+
+
+@pytest.mark.django_db
+def test_retained_skill_metadata_keys_sent_with_the_span_are_not_stored(
+    organization, user, workspace
+):
+    """Only the server's normalizer writes the retained skill metadata."""
+    project = _project(organization, workspace, redaction=False)
+    data = _span(project)
+    data["attributes"] = {
+        "fi.span.kind": "CHAIN",
+        LANGFUSE_SKILLS: {"loaded_skills": [{"name": "refund-policy"}]},
+        "fi.external.langfuse.skills_status": "retained",
+    }
+
+    span = create_single_otel_span(
+        data, str(organization.id), str(user.id), str(workspace.id)
+    )
+    span.refresh_from_db()
+
+    for stored in (span.span_attributes, span.eval_attributes):
+        assert stored["fi.span.kind"] == "CHAIN"
+        assert LANGFUSE_SKILLS not in stored
+        assert "fi.external.langfuse.skills_status" not in stored
 
 
 @pytest.mark.django_db

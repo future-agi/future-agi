@@ -742,7 +742,7 @@ API_ATTEMPT_TIMEOUT_SECONDS = 60
 # The verdict makes many reads (both listings in each settle round, then up to
 # 42 downloads in 6 threads), so their budgets must not add up. Once
 # --terminal starts, no retry pause may end later than this many seconds on:
-# 90 s of settle pauses, a 300 s outage and 150 s of margin. After that a
+# 180 s of settle pauses, a 300 s outage and 60 s of margin. After that a
 # transient failure fails at once. retry_deadline holds that instant
 # (time.monotonic()); only the --terminal entry point sets it, so a lone read
 # (and a unit test) has no process cutoff.
@@ -867,9 +867,9 @@ def pages(endpoint, field):
 # The verdict knows every planned producer, so it reads both listings again,
 # in full, until each producer is listed as finished in this run attempt with
 # its artifact listed (the artifacts listing is held to the same rule), pausing
-# this many seconds between reads (90 in all). Then it judges what is listed:
+# this many seconds between reads (180 in all). Then it judges what is listed:
 # nothing missing is ever taken as present.
-SETTLE_PAUSES = (5, 10, 15, 30, 30)
+SETTLE_PAUSES = (5, 10, 15, 30, 30, 45, 45)
 # After a hosted rerun of preempted GCE shards, this run's listings are read
 # as well, but once: no settle rounds (each round is REST calls a routed group
 # spends that a hosted one does not; .github/scripts/gce_route.py

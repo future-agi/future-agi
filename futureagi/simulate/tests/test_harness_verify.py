@@ -1710,6 +1710,49 @@ class TestWhatACodingAgentReads:
         run.refresh_from_db()
         assert run.failure["message"] == raw
 
+    def test_a_run_that_fails_to_install_its_agent_fails_every_call_with_a_reason(
+        self, api_client, environment, keys
+    ):
+        created = _as(
+            api_client,
+            keys.user,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": _suite_keys(environment)[:2], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="person-run-install-egress",
+        )
+        assert created.status_code == 202, created.content
+        raw = (
+            "this run installs its agent's packages, which needs 21 egress domains; "
+            "the sandbox provider allows 20"
+        )
+        run = HostedHarnessJob.no_workspace_objects.get(id=created.json()["job_id"])
+        run.state = HostedHarnessJob.State.FAILED
+        run.failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "agent_install_egress",
+            "message": raw,
+        }
+        run.save(update_fields=["state", "failure", "updated_at"])
+
+        project_terminal_job_onto_run(run, timezone.now())
+
+        execution = Execution.no_workspace_objects.get(
+            id=created.json()["test_execution_id"]
+        )
+        calls = list(CallExecution.objects.filter(test_execution_id=execution.id))
+        assert calls
+        assert {call.status for call in calls} == {CallExecution.CallStatus.FAILED}
+        reasons = {call.ended_reason for call in calls}
+        assert reasons == {raw}
+        job = _as(api_client, keys.user, "get", f"/simulate/api/harness-jobs/{run.id}/")
+        assert job.status_code == 200, job.content
+        assert reasons == {job.json()["status"]["failure"]["person_message"]}
+        # The run's own error reads the same words.
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == raw
+
     def test_its_result_rows_name_each_failure_s_domain_and_code(
         self, api_client, environment, keys
     ):

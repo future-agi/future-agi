@@ -5,7 +5,11 @@ from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
 
-from accounts.authentication import INFRASTRUCTURE_ERRORS, decode_token
+from accounts.authentication import (
+    INFRASTRUCTURE_ERRORS,
+    bearer_is_support_session,
+    decode_token,
+)
 from sockets.exceptions import (
     WebsocketSendAfterClose,
     is_transport_disconnect,
@@ -175,11 +179,23 @@ class JWTAuthMiddleware:
             )
             return
 
-        user, auth_scope, _token = auth_result
+        user, auth_scope, bearer = auth_result
+        # An error here closes the socket through the guard in ``__call__``.
+        support_session = await self.is_support_bearer(user, bearer)
         scope["user"] = user
         scope["auth_scope"] = auth_scope
         scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
+        # Whether the bearer is a session support started for the user.
+        scope["support_session"] = support_session
         return await self.inner(scope, receive, reply)
+
+    @database_sync_to_async
+    def is_support_bearer(self, user, bearer):
+        try:
+            close_old_connections()
+            return bearer_is_support_session(user, bearer)
+        finally:
+            close_old_connections()
 
     @database_sync_to_async
     def get_user_from_token(self, token):

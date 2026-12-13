@@ -2153,3 +2153,123 @@ def test_read_bounded_fails_closed_without_accessing_response_content():
 
     assert exc.value.code == "checkpoint_unreadable"
     assert content_accessed is False
+
+
+def test_policy_only_evaluation_returns_per_task_counts(trainer, lock, monkeypatch):
+    monkeypatch.setattr(rl_test_trials, "_kick", lambda eid: None)
+    resp = trainer.post(
+        f"{BASE}/evaluations",
+        {
+            "env_name": ENV,
+            "checkpoint_id": "ckpt-per-task-po",
+            "mode": "policy_only",
+            "policy": POLICY,
+            "trials": 3,
+        },
+        format="json",
+    )
+    assert resp.status_code == 202, resp.content
+    evaluation = RlEvaluation.no_workspace_objects.get(id=resp.json()["evaluation_id"])
+
+    by_task: dict[str, list[RlEvaluationTrial]] = {}
+    for trial in evaluation.trial_rows.order_by("task", "trial_index"):
+        by_task.setdefault(trial.task, []).append(trial)
+    task_keys = sorted(by_task)
+    assert len(task_keys) >= 3
+    train_keys = set(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock, split="train"
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+    assert set(task_keys).isdisjoint(train_keys)
+
+    # Task 0: 2 passed, 1 failed
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[0]][0].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[0]][1].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[0]][2].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=0.0
+    )
+    # Task 1: 1 passed, 1 failed, 1 ungraded (checkpoint_timeout)
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[1]][0].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[1]][1].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=0.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[1]][2].id).update(
+        state=RlEvaluationTrial.State.UNGRADED, ungraded_code="checkpoint_timeout"
+    )
+    # Task 2: 1 passed, 1 ungraded while trial 2 stays pending (for live check)
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[2]][0].id).update(
+        state=RlEvaluationTrial.State.GRADED, reward=1.0
+    )
+    RlEvaluationTrial.objects.filter(id=by_task[task_keys[2]][1].id).update(
+        state=RlEvaluationTrial.State.UNGRADED, ungraded_code="checkpoint_timeout"
+    )
+
+    live_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert live_body["passed"] is None
+    assert live_body["failed"] is None
+    assert live_body["graded"] == 6
+    assert live_body["per_task"] == []
+
+    # Finish remaining trials as graded failures/passes and finalize.
+    RlEvaluationTrial.objects.filter(
+        evaluation=evaluation, state=RlEvaluationTrial.State.PENDING
+    ).update(state=RlEvaluationTrial.State.GRADED, reward=0.0)
+    counts = rl_test_trials.counts(evaluation)
+    rl_evaluations.finalize_finished(evaluation, counts)
+
+    final_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert final_body["state"] == RlEvaluation.State.COMPLETED
+    assert final_body["graded"] == evaluation.total - 2
+    assert final_body["passed"] == 4
+    assert final_body["failed"] == evaluation.total - 6
+    assert final_body["ungraded"] == 2
+    assert final_body["ungraded_by"] == {"checkpoint_timeout": 2}
+    per_task_text = json.dumps(final_body["per_task"])
+    for key in [*task_keys, *train_keys]:
+        assert key not in per_task_text
+    assert [row["task_id"] for row in final_body["per_task"]] == sorted(
+        row["task_id"] for row in final_body["per_task"]
+    )
+    assert all(
+        row["trials"] == row["passed"] + row["failed"] + row["ungraded"]
+        for row in final_body["per_task"]
+    )
+    assert sum(row["trials"] for row in final_body["per_task"]) == final_body["total"]
+    assert sum(row["passed"] for row in final_body["per_task"]) == final_body["passed"]
+    assert sum(row["failed"] for row in final_body["per_task"]) == final_body["failed"]
+    assert (
+        sum(row["ungraded"] for row in final_body["per_task"]) == final_body["ungraded"]
+    )
+    by_id = {row["task_id"]: row for row in final_body["per_task"]}
+
+    def id_of(key):
+        return rl_evaluations._opaque_task_id(evaluation, key)
+
+    assert by_id[id_of(task_keys[0])] == {
+        "task_id": id_of(task_keys[0]),
+        "trials": 3,
+        "passed": 2,
+        "failed": 1,
+        "ungraded": 0,
+    }
+    assert by_id[id_of(task_keys[1])] == {
+        "task_id": id_of(task_keys[1]),
+        "trials": 3,
+        "passed": 1,
+        "failed": 1,
+        "ungraded": 1,
+    }
+    assert by_id[id_of(task_keys[2])] == {
+        "task_id": id_of(task_keys[2]),
+        "trials": 3,
+        "passed": 1,
+        "failed": 1,
+        "ungraded": 1,
+    }

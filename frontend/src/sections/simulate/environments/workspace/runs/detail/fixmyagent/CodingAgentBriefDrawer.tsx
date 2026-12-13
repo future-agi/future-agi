@@ -103,11 +103,9 @@ function BriefBody({ sourceRunId }: BriefBodyProps) {
             {FIX_WITH_CODING_AGENT}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            The brief for this run. Paste it into your coding agent: it writes
-            the fix in your repo and submits each version via the{" "}
-            <code>submit_epoch_attempt</code> MCP tool (Future AGI MCP server /
-            Claude Code plugin) or <code>fagi</code> CLI. Each version becomes a
-            candidate (up to 4).
+            Paste this run&apos;s brief into your coding agent. It fixes your
+            repo and submits up to 4 candidates via the Future AGI MCP or{" "}
+            <code>fagi</code> CLI.
           </Typography>
         </Box>
         <Button
