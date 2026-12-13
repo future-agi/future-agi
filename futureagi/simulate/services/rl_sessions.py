@@ -155,7 +155,7 @@ def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
 CAPACITY_RETRY_SECONDS = 30
 # The reward a lock pins. Every session records it at open, so a cancelled one still says
 # which reward it would have been scored by.
-REWARD_VERSION = "futureagi.reward.v1"
+REWARD_VERSION = "futureagi.reward.v2"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000

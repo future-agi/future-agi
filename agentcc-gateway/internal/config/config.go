@@ -1180,17 +1180,38 @@ type RateLimitConfig struct {
 
 // CacheConfig controls response caching.
 type CacheConfig struct {
-	Enabled    bool                `yaml:"enabled" json:"enabled"`
-	Backend    string              `yaml:"backend" json:"backend"` // "memory" (default), "disk", "s3", "azure-blob", "gcs", "redis"
-	DefaultTTL time.Duration       `yaml:"default_ttl" json:"default_ttl"`
-	MaxEntries int                 `yaml:"max_entries" json:"max_entries"`
-	Semantic   SemanticCacheConfig `yaml:"semantic" json:"semantic"`
-	Edge       CacheEdgeConfig     `yaml:"edge" json:"edge"`
-	Disk       DiskCacheConfig     `yaml:"disk" json:"disk"`
-	S3         S3CacheConfig       `yaml:"s3" json:"s3"`
-	AzureBlob  AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
-	GCS        GCSCacheConfig      `yaml:"gcs" json:"gcs"`
-	Redis      RedisCacheConfig    `yaml:"redis" json:"redis"`
+	Enabled            bool                `yaml:"enabled" json:"enabled"`
+	ExplicitlyDisabled bool                `yaml:"-" json:"-"`
+	Backend            string              `yaml:"backend" json:"backend"` // "memory" (default), "disk", "s3", "azure-blob", "gcs", "redis"
+	DefaultTTL         time.Duration       `yaml:"default_ttl" json:"default_ttl"`
+	MaxEntries         int                 `yaml:"max_entries" json:"max_entries"`
+	Semantic           SemanticCacheConfig `yaml:"semantic" json:"semantic"`
+	Edge               CacheEdgeConfig     `yaml:"edge" json:"edge"`
+	Disk               DiskCacheConfig     `yaml:"disk" json:"disk"`
+	S3                 S3CacheConfig       `yaml:"s3" json:"s3"`
+	AzureBlob          AzBlobCacheConfig   `yaml:"azure_blob" json:"azure_blob"`
+	GCS                GCSCacheConfig      `yaml:"gcs" json:"gcs"`
+	Redis              RedisCacheConfig    `yaml:"redis" json:"redis"`
+}
+
+// UnmarshalYAML records whether an operator explicitly set cache.enabled: false
+// so standalone gateways without a cache block can still wire org-level caching
+// while honoring an explicit operator opt-out.
+func (c *CacheConfig) UnmarshalYAML(value *yaml.Node) error {
+	type rawCacheConfig CacheConfig
+	type rawWithEnabled struct {
+		Enabled *bool `yaml:"enabled"`
+	}
+	raw := (*rawCacheConfig)(c)
+	if err := value.Decode(raw); err != nil {
+		return err
+	}
+	var probe rawWithEnabled
+	if err := value.Decode(&probe); err != nil {
+		return err
+	}
+	c.ExplicitlyDisabled = probe.Enabled != nil && !*probe.Enabled
+	return nil
 }
 
 // SemanticCacheConfig controls semantic similarity caching.

@@ -690,10 +690,10 @@ routing:
 # default_ttl applies to both tiers unless a request overrides it. A semantic
 # backend is configured only by the self-hosted operator; an org's
 # cache.semantic subsection is not applied.
-# cache:
-#   enabled: true
-#   default_ttl: 5m                        # Default cache entry TTL
-#   max_entries: 10000                     # Max entries in LRU cache
+cache:
+  enabled: true
+  default_ttl: 5m                        # Default cache entry TTL
+  max_entries: 10000                     # Max entries in LRU cache
 #   # Per-request headers:
 #   #   x-agentcc-cache-ttl: "10m"           # Override TTL for this request
 #   #   x-agentcc-cache-namespace: "prod"    # Isolate cache by namespace
@@ -1070,12 +1070,12 @@ guardrails:
 # Strip or reject tool-calling requests that don't match an allowlist (the
 # node's own policy; an org's tool_policy applies without this switch, see
 # "Org config sections" above).
-# tool_policy:
-#   enabled: true
-#   max_tools_per_request: 32
-#   default_action: "strip"            # strip | reject
-#   allow: ["search_*", "code_interpreter"]
-#   deny:  ["shell_exec"]
+tool_policy:
+  enabled: true
+  # max_tools_per_request: 32
+  # default_action: "strip"            # strip | reject
+  # allow: ["search_*", "code_interpreter"]
+  # deny:  ["shell_exec"]
 
 # Cluster node registry for GET /-/cluster/nodes. Membership is per node: each
 # gateway lists only itself, and redis_url is not read (a startup warning
