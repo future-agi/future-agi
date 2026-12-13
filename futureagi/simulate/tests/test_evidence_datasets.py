@@ -937,6 +937,22 @@ class TestImportedRows:
 
         assert body["statuses"] == {}
 
+    def test_a_row_deleted_from_the_dataset_is_not_listed(
+        self, client, environment, dataset, rows
+    ):
+        # Deleted rows must not lower the picker's whole-dataset count.
+        _held(
+            environment,
+            [(rows[0].id, Status.PENDING), (rows[1].id, Status.PENDING)],
+            dataset=dataset,
+        )
+        assert Row.all_objects.filter(id=rows[1].id).update(deleted=True) == 1
+
+        response = _imported(client, environment, dataset_id=str(dataset.id))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json()["statuses"] == {str(rows[0].id): "drafted"}
+
     def test_a_stale_draft_is_left_out_but_a_current_draft_is_listed(
         self, client, environment, dataset, rows
     ):
@@ -997,11 +1013,17 @@ class TestImportedRows:
             Status.MERGED,
             Status.DUPLICATE,
         )
+
+        # Every id below is a live row of the dataset, so only the rule under
+        # test leaves it out.
+        def live_row():
+            return Row.objects.create(dataset=dataset, order=Row.objects.count()).id
+
         made = _held(
             environment,
             [
                 (rows[0].id, Status.PENDING),
-                *((uuid.uuid4(), state) for state in settled),
+                *((live_row(), state) for state in settled),
             ],
             dataset=dataset,
         )
@@ -1014,13 +1036,13 @@ class TestImportedRows:
             status=Status.PENDING,
         )
         # Kept by an import since deleted.
-        gone = _held(environment, [(uuid.uuid4(), Status.PENDING)], dataset=dataset)
+        gone = _held(environment, [(live_row(), Status.PENDING)], dataset=dataset)
         EvidenceImport.no_workspace_objects.filter(id=gone.id).update(deleted=True)
         # The same id, but a row of another dataset or an Observe source.
         elsewhere = Dataset.objects.create(
             name="Other", organization=organization, workspace=workspace
         )
-        same = str(uuid.uuid4())
+        same = str(live_row())
         _held(environment, [(same, Status.PENDING)], dataset=elsewhere)
         _held(
             environment,
@@ -1035,7 +1057,7 @@ class TestImportedRows:
             idempotency_key="other",
             workspace=workspace,
         )
-        _held(other, [(uuid.uuid4(), Status.PENDING)], dataset=dataset)
+        _held(other, [(live_row(), Status.PENDING)], dataset=dataset)
 
         body = _imported(client, environment, dataset_id=str(dataset.id)).json()
 
@@ -1110,6 +1132,8 @@ class TestImportedRows:
         self, client, environment, dataset
     ):
         first, middle, last = (str(uuid.UUID(int=i)) for i in (1, 2, 3))
+        for order, row_id in enumerate((first, middle, last)):
+            Row.objects.create(id=row_id, dataset=dataset, order=order)
         _held(
             environment,
             [(middle, Status.PENDING), (last, Status.PENDING)],

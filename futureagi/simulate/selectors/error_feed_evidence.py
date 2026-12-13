@@ -13,9 +13,10 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from django.db.models import Count, Q
+from django.db.models import CharField, Count, Q
+from django.db.models.functions import Cast
 
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.develop_dataset import Dataset, Row
 from simulate.models import (
     AgentDefinition,
     EvidenceImport,
@@ -367,11 +368,20 @@ def imported_dataset_rows(
     A row stays listed after its cells are edited, even though a later import
     may accept the edited row as new.
 
+    Only rows the dataset still has are listed: a row deleted since it was
+    imported is not held, so it neither lowers the picker's whole-dataset count
+    nor uses up the left-out budget.
+
     Return at most ``MAX_IMPORTED_ROWS`` ids in id order, with ``truncated``
     set when more rows were left out.
     """
     limit = MAX_IMPORTED_ROWS
     added = EvidenceImportCase.Status.ADDED
+    live_rows = (
+        Row.no_workspace_objects.filter(dataset=dataset, deleted=False)
+        .annotate(row_id=Cast("id", CharField()))
+        .values("row_id")
+    )
     # One entry per row: a row added in one import and drafted in another reads
     # as added, as _imported_source_states reads an Observe source.
     rows = (
@@ -383,6 +393,7 @@ def imported_dataset_rows(
             status__in=(added, *_OPEN_REVIEW_STATUSES),
             duplicate_of__isnull=True,
             variant=0,
+            source_id__in=live_rows,
         )
         .exclude(_stale_drafts(environment))
         .exclude(_gone_from_suite(environment))
