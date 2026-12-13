@@ -161725,7 +161725,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max_artifact_bytes: {
           title: "Max artifact bytes",
           type: "integer",
-          default: 1073741824,
+          default: 5368709120,
           minimum: 0,
         },
       },

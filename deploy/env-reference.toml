@@ -727,7 +727,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_ARTIFACT_BYTES"]
-    default = "`1073741824` (1 GiB)"
+    default = "`5368709120` (5 GiB)"
     setups = ["S", "D", "H"]
     text = "Minimum cumulative artifact budget, in bytes, for new hosted environment jobs and simulation Runs. Applies to explicit smaller request budgets and Runs of saved environments; larger saved budgets are preserved. Existing jobs are unchanged. `0` is not an unlimited sentinel."
 
