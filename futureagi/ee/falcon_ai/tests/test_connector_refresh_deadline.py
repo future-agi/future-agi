@@ -29,7 +29,7 @@ def hanging_refresh(monkeypatch):
     """A token refresh that blocks until released, leaving tokens untouched."""
     release = threading.Event()
 
-    def hang(connector):
+    def hang(connector, refresh_due=None):
         release.wait(timeout=10)
         return "late-token"
 
@@ -97,7 +97,9 @@ class TestRefreshDeadline:
 
     async def test_a_prompt_refresh_still_returns_headers(self, connector, monkeypatch):
         monkeypatch.setattr(
-            oauth_client, "get_valid_access_token", lambda conn: "fresh-token"
+            oauth_client,
+            "get_valid_access_token",
+            lambda conn, refresh_due=None: "fresh-token",
         )
 
         headers = await MCPConnectorProxy()._build_headers_async(connector)
