@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from pydantic import ValidationError
 
 from agentcc.contracts.gateway_admin import (
     CreateKeyRequest,
@@ -176,6 +177,30 @@ def test_gateway_provider_contract_preserves_empty_api_path_prefix():
         ]["api_path_prefix"]
         == ""
     )
+
+
+def _approval_config(require):
+    return {
+        "mcp": {
+            "virtual_servers": {
+                "review": {"id": "vs-review", "approval": {"require": require}}
+            }
+        }
+    }
+
+
+@pytest.mark.parametrize("require", ["none", "destructive", "listed", "write"])
+def test_gateway_org_config_accepts_every_mcp_approval_requirement(require):
+    contract = GatewayOrgConfig.model_validate(_approval_config(require))
+    dumped = contract.model_dump(by_alias=True, exclude_none=True)
+
+    approval = dumped["mcp"]["virtual_servers"]["review"]["approval"]
+    assert approval == {"require": require}
+
+
+def test_gateway_org_config_refuses_an_unknown_mcp_approval_requirement():
+    with pytest.raises(ValidationError):
+        GatewayOrgConfig.model_validate(_approval_config("everything"))
 
 
 def test_gateway_org_config_accepts_duplicate_saved_aliases():
