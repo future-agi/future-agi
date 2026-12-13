@@ -27,6 +27,9 @@ type analyzeRequest struct {
 	Prompt      string       `json:"prompt"`
 	MaxTokens   int          `json:"max_tokens,omitempty"`
 	Temperature *float64     `json:"temperature,omitempty"`
+	// Stream has no omitempty on purpose: /analyze streams NDJSON unless the
+	// body says "stream": false, and the gateway parses one JSON object.
+	Stream bool `json:"stream"`
 }
 
 type analyzeResponse struct {
@@ -85,6 +88,7 @@ func translateAnalyzeRequest(req *models.ChatCompletionRequest) (*analyzeRequest
 		Prompt:      prompt,
 		MaxTokens:   maxTokens,
 		Temperature: req.Temperature,
+		Stream:      false,
 	}, nil
 }
 

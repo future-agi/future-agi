@@ -189,10 +189,24 @@ func TestChatCompletion_RoundTrip(t *testing.T) {
 		if r.Header.Get("x-api-key") != "test-key" {
 			t.Errorf("missing x-api-key header")
 		}
-		var req analyzeRequest
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		if req.Video.URL != "https://e.com/v.mp4" {
-			t.Errorf("video.url = %q", req.Video.URL)
+		var raw map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+			t.Errorf("decode analyze body: %v", err)
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		var video videoContext
+		_ = json.Unmarshal(raw["video"], &video)
+		if video.URL != "https://e.com/v.mp4" {
+			t.Errorf("video.url = %q", video.URL)
+		}
+		// Like the real /analyze endpoint, stream unless the body explicitly
+		// says "stream": false (the vendor default is true).
+		if string(raw["stream"]) != "false" {
+			t.Errorf(`analyze body stream = %q, want explicit false`, string(raw["stream"]))
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = w.Write([]byte("{\"event_type\":\"stream_start\"}\n{\"event_type\":\"text_generation\",\"text\":\"A cat plays.\"}\n{\"event_type\":\"stream_end\"}\n"))
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"abc","data":"A cat plays.","usage":{"output_tokens":4}}`))
@@ -217,6 +231,32 @@ func TestChatCompletion_RoundTrip(t *testing.T) {
 	}
 	if resp.Usage == nil || resp.Usage.CompletionTokens != 4 {
 		t.Errorf("usage = %+v", resp.Usage)
+	}
+}
+
+// The /analyze endpoint streams NDJSON by default, so the outbound body must
+// carry an explicit "stream": false for the single-object parse to work.
+func TestTranslateAnalyzeRequest_SendsStreamFalse(t *testing.T) {
+	areq, err := translateAnalyzeRequest(&models.ChatCompletionRequest{
+		Model: "pegasus1.5",
+		Messages: []models.Message{userMessage(t, []map[string]any{
+			{"type": "text", "text": "Describe."},
+			{"type": "video_url", "video_url": map[string]string{"url": "https://e.com/v.mp4"}},
+		})},
+	})
+	if err != nil {
+		t.Fatalf("translateAnalyzeRequest error: %v", err)
+	}
+	body, err := json.Marshal(areq)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got, ok := raw["stream"]; !ok || string(got) != "false" {
+		t.Errorf("analyze body stream = %q (present=%v), want false; body=%s", string(got), ok, body)
 	}
 }
 
