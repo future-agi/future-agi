@@ -14,14 +14,10 @@ import { studioConnectPath } from "../lib/links";
 
 export const HOSTING_SETUP_DOCS = "https://docs.futureagi.com/docs/self-hosting";
 
-const DISABLED_HOSTING_CODES = new Set([
-  "not_configured",
-  "disabled",
-  "not_enabled",
-  "feature_disabled",
-  "deployments_disabled",
-  "hosting_disabled",
-]);
+// The code sessionAssertion.js mintFailure gives an exchange answer other
+// than 401/403/429. Only its 503 (delegation off or not configured) reads as
+// hosting not enabled; a 5xx or no answer at all is a load failure.
+const DISABLED_HOSTING_CODES = new Set(["session_exchange_unavailable"]);
 
 /** This page's exact origin, the one Studio has to be started to trust. */
 export const hostOrigin = () => window.location.origin;
@@ -47,6 +43,7 @@ export function hostedStatus(query) {
     if (
       error.state === OMEGA_STATE.NOT_FOUND ||
       (error.state === OMEGA_STATE.UNAVAILABLE &&
+        error.status === 503 &&
         DISABLED_HOSTING_CODES.has(error.code))
     ) {
       return {
@@ -57,10 +54,15 @@ export function hostedStatus(query) {
         studio: true,
       };
     }
+    // A refusal carries Future AGI's own sentence for why (a sign-in not
+    // confirmed, a role or workspace that changed, access the role lacks), so
+    // that is what the row says; Retry stays, since a reload or a fresh
+    // sign-in can clear most of them.
     if (error.state === OMEGA_STATE.REFUSED) {
       return {
         source: "hosted",
-        text: "Your workspace access does not include hosted agents. Ask a workspace admin for access, or connect a local Omega server.",
+        text: error.message,
+        retry: true,
         studio: true,
       };
     }

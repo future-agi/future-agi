@@ -17,30 +17,23 @@ describe("RequestLoggingOffBanner", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("shows off notice, content mode, and Gateway settings link when logging is disabled", () => {
+  // The gateway's /-/config always reports a content mode ("full" when none
+  // is set); with logging off nothing is stored, so the banner leaves it out.
+  it("says new requests aren't stored and links Gateway settings when logging is off", () => {
     render(
       <RequestLoggingOffBanner
-        logging={{ request_logging: false, content_mode: "metadata_only" }}
+        logging={{ request_logging: false, content_mode: "full" }}
       />,
     );
 
     const banner = screen.getByTestId("request-logging-off-banner");
     expect(banner).toHaveTextContent(
-      "Request logging is off: requests are not stored.",
+      "Request logging is off, so new requests aren't stored. Check Gateway settings.",
     );
-    expect(banner).toHaveTextContent("Mode: metadata_only.");
+    expect(banner).not.toHaveTextContent("Mode");
+    expect(banner).not.toHaveTextContent("full");
 
     const link = screen.getByRole("link", { name: "Gateway settings" });
     expect(link).toHaveAttribute("href", "/dashboard/gateway/settings");
-  });
-
-  it("omits mode text when content_mode is not reported", () => {
-    render(<RequestLoggingOffBanner logging={{ request_logging: false }} />);
-
-    const banner = screen.getByTestId("request-logging-off-banner");
-    expect(banner).toHaveTextContent(
-      "Request logging is off: requests are not stored.",
-    );
-    expect(banner).not.toHaveTextContent("Mode:");
   });
 });
