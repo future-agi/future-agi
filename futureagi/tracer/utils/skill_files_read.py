@@ -155,6 +155,24 @@ def _without_nested_file_evidence_list(values, depth=0):
     return result
 
 
+# A JSON value as the json module reads one: an object, a list, text, a number,
+# or one of the words true, false, null, NaN and Infinity.
+_JSON_VALUE_START = re.compile(
+    r'(?:[\[{"\-0-9]|(?:true|false|null|NaN|Infinity)(?![A-Za-z0-9_]))'
+)
+
+
+def _looks_like_json(text):
+    """Whether *text* starts as JSON text holding an object, a list or a quoted
+    string does: text cut short, quoted, or encoded more than twice. A list
+    counts when it opens with a JSON value, so a log line such as
+    ``[INFO] ...`` does not. NUL characters are ignored."""
+    text = text.replace("\x00", "").lstrip()
+    if text[:1] in ("{", '"'):
+        return True
+    return text[:1] == "[" and bool(_JSON_VALUE_START.match(text[1:].lstrip()))
+
+
 def _without_nested_file_evidence_text(text, depth=0):
     """Ordinary text read from storage, checked as container text is.
 
@@ -163,9 +181,8 @@ def _without_nested_file_evidence_text(text, depth=0):
     When it reads as a map or a list, what it reads as is walked, and the text
     is written again from what the walk leaves. It stays as stored when the
     walk took nothing out and the text repeats no key. Text that names the
-    namespace and looks like JSON (it starts with ``{`` or ``"``, or with a
-    ``[`` that opens an object, a list or text; NUL characters ignored) but
-    does not read as a map or a list cannot be shown free of evidence, so it
+    namespace and looks like JSON (``_looks_like_json``) but does not read as a
+    map or a list cannot be shown free of evidence, so it
     comes back as ``""``: a map drops its key, as it drops container text that
     does not decode, and a list keeps the item's place. Other text, such as
     prose or code that mentions the name, is served as stored."""
@@ -176,12 +193,9 @@ def _without_nested_file_evidence_text(text, depth=0):
         cleaned = _without_nested_file_evidence(decoded, depth=depth)
     elif isinstance(decoded, list):
         cleaned = _without_nested_file_evidence_list(decoded, depth)
+    elif _looks_like_json(text):
+        return ""
     else:
-        start = text.replace("\x00", "").lstrip()
-        if start[:1] in ("{", '"') or (
-            start[:1] == "[" and start[1:].lstrip()[:1] in ("{", "[", '"')
-        ):
-            return ""
         return text
     if cleaned is decoded and not repeated:
         return text
