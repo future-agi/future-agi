@@ -226,8 +226,7 @@ NET_STATE_DIR = os.environ.get("CODE_EXECUTOR_NET_STATE_DIR", "/run/codeexec")
 PROC_SYS = os.environ.get("CODE_EXECUTOR_PROC_SYS", "/proc/sys")
 # The text a run returns when its network could not be set up.
 NETWORK_SETUP_FAILED = (
-    "Sandbox error: the run's network could not be set up, so the run was not "
-    "started"
+    "Sandbox error: the run's network could not be set up, so the run was not started"
 )
 
 
@@ -497,7 +496,7 @@ _NFT_LISTING: str | None = None
 
 def _record_nftables_listing() -> None:
     """Record the listing of the table just loaded; it must hold every chain."""
-    global _NFT_LISTING
+    global _NFT_LISTING  # noqa: PLW0603
     listing = _nftables_listing()
     if listing is None:
         raise RuntimeError(f"nft list table inet {NFT_TABLE} does not find it")
@@ -565,7 +564,7 @@ def _stop_forwarding() -> None:
     try:
         _write_sysctl("net/ipv4/ip_forward", "0")
     except OSError as e:
-        print(f"code-executor: cannot stop forwarding: {e}", file=sys.stderr)
+        sys.stderr.write(f"code-executor: cannot stop forwarding: {e}\n")
 
 
 def _run_cmd(
@@ -611,7 +610,7 @@ def _check_tools() -> None:
 def _uplink_mtu() -> int:
     """The MTU of the default route's device, which each veth pair takes, so
     no packet to a run needs an ICMP reply from this namespace."""
-    global _NET_MTU
+    global _NET_MTU  # noqa: PLW0603
     routes = _ip_json(["-4", "-j", "route", "show", "default"])
     dev = routes[0].get("dev") if routes and isinstance(routes[0], dict) else None
     if not (
@@ -739,7 +738,7 @@ def _teardown_slot(n: int) -> None:
                 except ProcessLookupError:
                     pass
     except (NetworkSetupError, OSError) as e:
-        print(f"code-executor: teardown of {namespace}: {e}", file=sys.stderr)
+        sys.stderr.write(f"code-executor: teardown of {namespace}: {e}\n")
     _conntrack_flush(_slot_addresses(n)[1], strict=False)
 
 
@@ -895,7 +894,7 @@ def _install_network_table() -> None:
     is loaded and nothing is run.
 
     Network on needs nsjail, which runs each run in its namespace."""
-    global _NET_SLOTS, _NFT_LISTING
+    global _NET_SLOTS, _NFT_LISTING  # noqa: PLW0603
     if not CODE_EXECUTOR_ALLOW_NETWORK:
         return
     if not NSJAIL_AVAILABLE:
@@ -1181,7 +1180,7 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
     except subprocess.TimeoutExpired:
         return {"status": "error", "data": f"Execution timed out ({timeout}s)"}
     except NetworkSetupError as e:
-        print(f"code-executor: {e}", file=sys.stderr)
+        sys.stderr.write(f"code-executor: {e}\n")
         return {"status": "error", "data": NETWORK_SETUP_FAILED}
     except Exception as e:
         return {"status": "error", "data": f"Sandbox error: {e}"}
@@ -1353,7 +1352,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
     except subprocess.TimeoutExpired:
         return {"status": "error", "data": f"Timed out ({timeout}s)"}
     except NetworkSetupError as e:
-        print(f"code-executor: {e}", file=sys.stderr)
+        sys.stderr.write(f"code-executor: {e}\n")
         return {"status": "error", "data": NETWORK_SETUP_FAILED}
     except Exception as e:
         return {"status": "error", "data": f"Error: {e}"}
@@ -1378,7 +1377,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
 # and its tables, since the executor image ships neither the backend nor its
 # packages. `blocked` adds the server's blocked IPv4 CIDRs. install=False only
 # returns the helpers (the tests use it).
-_PYTHON_NETWORK_GUARD = '''
+_PYTHON_NETWORK_GUARD = """
 def _network_guard(allow_public_egress=False, dns_ip=None, blocked=(), install=True):
     import errno as _errno
     import ipaddress as _ipaddress
@@ -1550,7 +1549,7 @@ def _network_guard(allow_public_egress=False, dns_ip=None, blocked=(), install=T
         "wrap_getaddrinfo": wrap_getaddrinfo,
         "audit_hook": audit_hook,
     }
-'''
+"""
 
 
 def _network_guard_config() -> dict:

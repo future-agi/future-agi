@@ -239,9 +239,7 @@ def forward_verdict(ruleset, *, daddr, dport, proto="tcp", **fields):
     """What chain fwd does with one packet: by default one a run (198.18.0.2,
     in through cxr0h) sends out of eth0 to open a connection."""
     iif = fields.pop("iif", "cxr0h")
-    packet = _packet(
-        ruleset, daddr=daddr, dport=dport, proto=proto, iif=iif, **fields
-    )
+    packet = _packet(ruleset, daddr=daddr, dport=dport, proto=proto, iif=iif, **fields)
     return evaluate(ruleset, "fwd", packet)
 
 
@@ -497,9 +495,7 @@ def test_the_ruleset_opens_only_the_configured_ports(executor):
     ruleset = executor._nftables_ruleset(65534, DNS_IP, (), (8443,))
     for chain in ("jail_out", "run_out"):
         port_rules = [
-            rule
-            for rule in chain_rules(ruleset, chain)
-            if rule.startswith("tcp dport")
+            rule for rule in chain_rules(ruleset, chain) if rule.startswith("tcp dport")
         ]
         assert port_rules == ["tcp dport { 8443 } accept"]
     jail = {"uid": 65534, "proto": "tcp", "daddr": PUBLIC}
@@ -646,8 +642,10 @@ def test_network_on_loads_the_table_then_checks_a_run_namespace(tmp_path):
         route,
         ["-force", "-batch", "-"],
     ]
-    assert (tmp_path / "state" / "resolv.conf").read_text().startswith(
-        f"nameserver {DNS_IP}\n"
+    assert (
+        (tmp_path / "state" / "resolv.conf")
+        .read_text()
+        .startswith(f"nameserver {DNS_IP}\n")
     )
 
 
