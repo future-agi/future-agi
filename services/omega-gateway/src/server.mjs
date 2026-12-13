@@ -108,7 +108,7 @@ const WORKSPACE_SCHEMA_VERSION = "omega-workspace/v1";
 const EXPOSED_HEADERS =
   "retry-after, server-timing, x-request-id, x-upstream-request-id, etag, x-omega-operation-id, x-omega-receipt-id, x-omega-idempotency-key, content-disposition";
 
-// OME-609. A request Node's HTTP parser refuses (a control byte in a header, an unknown method,
+// A request Node's HTTP parser refuses (a control byte in a header, an unknown method,
 // Transfer-Encoding with Content-Length, headers over the limit) never reaches `dispatch`. Node's
 // own answer to it is "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n" (431 on header
 // overflow): no body and no content type, and an ingress in front relays it with its own

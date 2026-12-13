@@ -1,4 +1,4 @@
-"""Wrap Django's migrate command with the non-ancestor migration guard (OME-2633)."""
+"""Wrap Django's migrate command with the non-ancestor migration guard."""
 
 from __future__ import annotations
 

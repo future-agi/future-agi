@@ -661,7 +661,7 @@ def main(argv=None):
     except (native.NativeBootstrapError, core.BootstrapError) as error:
         # NativeBootstrapError and core.BootstrapError messages are fixed and
         # credential-free by design; print the full reason so schema mismatches
-        # can be diagnosed without running code inside the container (OME-2633).
+        # can be diagnosed without running code inside the container.
         sys.stderr.write(
             f"CDC setup failed ({type(error).__name__}: {error}); "
             "no automatic retry or cleanup. Check ClickHouse schema compatibility, "

@@ -12,7 +12,7 @@ Managed-credit and managed-reservation schedules, side by side:
   is shipped in this build.
 
 A build without the ledger or settled-entries module skips each activity cleanly
-with a structured warning and never schedules an unshipped module (OME-2632).
+with a structured warning and never schedules an unshipped module.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-// OME-609: a request Node's HTTP parser refuses never reaches the gateway's handler. With no
+// A request Node's HTTP parser refuses never reaches the gateway's handler. With no
 // `clientError` listener Node answers it with its fixed "HTTP/1.1 400 Bad Request\r\nConnection:
 // close\r\n\r\n" (431 for header overflow): no body, no content type, nothing logged. An ingress in
 // front relays that status with its own `Server: nginx`, which is how the empty "nginx" 400s on

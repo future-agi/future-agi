@@ -117,7 +117,7 @@ test("local-container mode still requires JWKS and route policy and rejects unli
     () =>
       loadConfig({
         ...base,
-        OMEGA_REMOTE_BASE_URL: "http://evil.example.com:8787",
+        OMEGA_REMOTE_BASE_URL: "http://untrusted.example.com:8787",
       }),
     /OMEGA_GATEWAY_LOCAL_HOSTS/,
   );

@@ -1,4 +1,4 @@
-"""Guard against running migrations on a database from a non-ancestor build (OME-2633)."""
+"""Guard against running migrations on a database from a non-ancestor build."""
 
 from __future__ import annotations
 

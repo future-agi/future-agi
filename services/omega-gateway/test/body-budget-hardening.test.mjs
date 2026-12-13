@@ -181,7 +181,7 @@ test("readBody allows bundle uploads that sustain the minimum upload rate", asyn
   assert.equal(buf.length, 16_384 * 3);
 });
 
-test("one workspace holding stalled bundle uploads cannot starve another workspace's JSON or bundle writes (OME-1842)", async (t) => {
+test("one workspace holding stalled bundle uploads cannot starve another workspace's JSON or bundle writes", async (t) => {
   const BUNDLE_PATH = "/workspace/x-fixture/parcels";
   const JSON_WRITE_PATH = "/workspace/x-fixture/json-writes";
   const policy = fixturePolicy((raw) => {
@@ -324,7 +324,7 @@ test("one workspace holding stalled bundle uploads cannot starve another workspa
   for (const s of stalled) s.req.destroy();
 });
 
-test("separate JSON pool lets JSON writes succeed even when global bundle pool is 100% full (OME-1842)", async (t) => {
+test("separate JSON pool lets JSON writes succeed even when global bundle pool is 100% full", async (t) => {
   const BUNDLE_PATH = "/workspace/x-fixture/parcels";
   const JSON_WRITE_PATH = "/workspace/x-fixture/json-writes";
   const policy = fixturePolicy((raw) => {

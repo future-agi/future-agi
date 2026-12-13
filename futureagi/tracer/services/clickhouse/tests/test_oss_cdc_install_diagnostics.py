@@ -1,4 +1,4 @@
-"""Regression tests for OME-2633 part 1: oss_cdc_install error diagnostics."""
+"""Regression tests for oss_cdc_install error diagnostics."""
 
 from __future__ import annotations
 

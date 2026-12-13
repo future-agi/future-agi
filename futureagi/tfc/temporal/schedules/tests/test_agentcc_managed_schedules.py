@@ -1,4 +1,4 @@
-"""Regression tests for OME-2632: agentcc-settled-entries-publish missing module."""
+"""Regression tests for agentcc-settled-entries-publish missing module handling."""
 
 from __future__ import annotations
 

@@ -478,7 +478,7 @@ test("the Console-origin API accepts pre-minted assertions only, never a Future 
     {
       headers: {
         authorization: `Bearer ${mintAssertion()}`,
-        origin: "https://evil.example",
+        origin: "https://untrusted.example",
       },
     },
   );
@@ -552,7 +552,7 @@ test("CSP reports are accepted, reduced to directive and blocked origin, and log
     body: JSON.stringify({
       "csp-report": {
         "violated-directive": "script-src-elem",
-        "blocked-uri": "https://evil.example/x.js?token=abc",
+        "blocked-uri": "https://untrusted.example/x.js?token=abc",
         "document-uri": `${CONSOLE}/x-fixture-items/private-fixture-item`,
       },
     }),
@@ -560,7 +560,7 @@ test("CSP reports are accepted, reduced to directive and blocked origin, and log
   assert.equal(response.status, 204);
   await new Promise((resolve) => setTimeout(resolve, 20));
   const line = lines.find((record) => record.route === CSP_REPORT_PATH);
-  assert.equal(line.reason, "csp:script-src-elem:https://evil.example:enforce");
+  assert.equal(line.reason, "csp:script-src-elem:https://untrusted.example:enforce");
   assert.equal(JSON.stringify(lines).includes("private-fixture-item"), false);
   assert.equal(JSON.stringify(lines).includes("token=abc"), false);
   const oversized = await fetch(`${consoleBase}${CSP_REPORT_PATH}`, {

@@ -1,4 +1,4 @@
-"""Regression tests for OME-2633 part 2: non-ancestor DB migration guard."""
+"""Regression tests for the non-ancestor DB migration guard."""
 
 from __future__ import annotations
 

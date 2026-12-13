@@ -595,7 +595,7 @@ async def a_pause_stale_product_schedules(
 
     Preserves custom/operator schedules and registered schedules, stopping
     infinite NotFoundError worker tracebacks after an upgrade or branch switch
-    without deleting schedule history (OME-2633).
+    without deleting schedule history.
     """
     if not hasattr(client, "list_schedules"):
         return []

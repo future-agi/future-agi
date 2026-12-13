@@ -287,7 +287,7 @@ know, `Transfer-Encoding` with `Content-Length`, headers over 32 KiB. Each gets 
 `{"error":"bad_request"|"request_headers_too_large"|…,"reason":"hpe_…"}` (400, 431, 413 or 408;
 `reason` is the parser's code), `Connection: close`, and one `omega_gateway_refused` line on
 stderr with `method` and `path` `-`, never the refused bytes; a client that went away (closed
-mid-request, or a connection never used until the request timeout) gets no line. Before OME-609
+mid-request, or a connection never used until the request timeout) gets no line. Previously
 Node answered these with an empty 400, 408, 413 or 431, which an ingress in front relays with its
 own `Server: nginx`: the "empty nginx 400s on /omega/api". Their mark in an ingress log is `upstream_status` 400 or 431
 with no access line from the gateway. The 32 KiB header limit (Node's default is 16 KiB) is

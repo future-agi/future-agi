@@ -120,7 +120,7 @@ test("init-selfhost.sh generates a 0600 host-events secrets file without printin
   assert.deepEqual(fs.readFileSync(outFile), beforeBytes);
 });
 
-test("selfhost-route-policy admits deployment /scaling and /playground/invoke under deployments product (OME-1937)", () => {
+test("selfhost-route-policy admits deployment /scaling and /playground/invoke under deployments product", () => {
   const { policy, reason } = loadRoutePolicy(POLICY_FILE);
   assert.equal(reason, undefined);
   assert.ok(policy);
