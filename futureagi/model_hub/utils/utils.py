@@ -26,13 +26,13 @@ from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
-    VERTEX_TOKEN_EXCHANGE_FAILED,
     api_key_kwargs,
     bedrock_api_keys,
     check_litellm_payload_credentials,
     custom_model_credential_error,
     service_account_info,
     vertex_location,
+    vertex_token_exchange_error,
 )
 from sockets.targets import relay_delivery
 from tfc.settings.settings import (
@@ -505,15 +505,9 @@ def validate_model_working(model_name, api_key, provider):
             return response.choices[0].message.content
 
     except Exception as e:
-        from google.auth.exceptions import GoogleAuthError
-
-        cur: BaseException | None = e
-        seen: set[int] = set()
-        while cur is not None and id(cur) not in seen:
-            seen.add(id(cur))
-            if isinstance(cur, GoogleAuthError):
-                return Exception(VERTEX_TOKEN_EXCHANGE_FAILED)
-            cur = cur.__cause__ or cur.__context__
+        token_exchange_error = vertex_token_exchange_error(e)
+        if token_exchange_error:
+            return Exception(token_exchange_error)
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the

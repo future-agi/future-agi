@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import litellm
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -11,15 +12,24 @@ from google.auth.exceptions import RefreshError
 
 from agentcc.serializers.provider_credential import validated_service_account_json
 from agentic_eval.core.llm.llm import LLM
+from agentic_eval.core_evals.run_prompt.error_handler import handle_api_error
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from agentic_eval.core_evals.run_prompt.runprompt_handlers import (
+    ModelHandlerContext,
+)
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers import (
+    LLMHandler,
+)
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils import payload_builder
 from model_hub.utils import utils as model_hub_utils
 from model_hub.utils.custom_model_credentials import (
     VERTEX_CREDENTIALS_REQUIRED,
+    VERTEX_TOKEN_EXCHANGE_FAILED,
     CustomModelCredentialError,
     check_litellm_payload_credentials,
     custom_model_credential_error,
     service_account_info,
+    vertex_token_exchange_error,
 )
 
 GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -215,3 +225,90 @@ def test_save_and_backstop_refuse_non_google_endpoints(field, bad_value):
     sa_rsa = {**sa, "private_key": _rsa_pem()}
     with pytest.raises(ValueError):
         validated_service_account_json(json.dumps(sa_rsa))
+
+
+RAW_TOKEN_BODY = "raw-body"
+
+
+def _token_exchange_failure(*_args, **_kwargs):
+    """What litellm raises when Google refuses the service account grant."""
+    try:
+        raise RefreshError(RAW_TOKEN_BODY)
+    except RefreshError as cause:
+        error = litellm.APIConnectionError(
+            message=f"litellm.APIConnectionError: {RAW_TOKEN_BODY}",
+            llm_provider="vertex_ai",
+            model="gemini-2.0-flash",
+        )
+        raise error from cause
+
+
+def _assert_fixed_token_exchange_message(text):
+    assert VERTEX_TOKEN_EXCHANGE_FAILED in text
+    assert RAW_TOKEN_BODY not in text
+
+
+def test_shared_helper_finds_google_auth_error_on_the_chain():
+    with pytest.raises(litellm.APIConnectionError) as exc_info:
+        _token_exchange_failure()
+    assert vertex_token_exchange_error(exc_info.value) == VERTEX_TOKEN_EXCHANGE_FAILED
+    assert vertex_token_exchange_error(ValueError(RAW_TOKEN_BODY)) is None
+
+
+def test_run_prompt_shows_fixed_message_on_token_exchange_failure(monkeypatch):
+    monkeypatch.setattr(litellm, "completion", _token_exchange_failure)
+    rp = RunPrompt(
+        model="vertex_ai/gemini-2.0-flash",
+        messages=[{"role": "user", "content": "Say hello"}],
+        organization_id="synthetic-org",
+        output_format="string",
+        temperature=None,
+        frequency_penalty=None,
+        presence_penalty=None,
+        max_tokens=None,
+        top_p=None,
+        response_format=None,
+        tool_choice=None,
+        tools=None,
+    )
+    payload = rp._create_payload(
+        "vertex_ai", {"config_json": BASE_SA, "location": "us-central1"}
+    )
+    with pytest.raises(Exception) as exc_info:
+        rp._regular_response(payload, 0.0)
+    _assert_fixed_token_exchange_message(str(exc_info.value))
+    # The run boundary formats what reached it with handle_api_error.
+    _assert_fixed_token_exchange_message(handle_api_error(exc_info.value, Mock()))
+
+
+def test_run_prompt_handler_shows_fixed_message_on_token_exchange_failure(
+    monkeypatch,
+):
+    monkeypatch.setattr(litellm, "completion", _token_exchange_failure)
+    handler = LLMHandler(
+        ModelHandlerContext(
+            model="vertex_ai/gemini-2.0-flash",
+            messages=[{"role": "user", "content": "Say hello"}],
+            organization_id="synthetic-org",
+            api_key={"config_json": BASE_SA, "location": "us-central1"},
+            provider="vertex_ai",
+        )
+    )
+    with pytest.raises(Exception) as exc_info:
+        handler.execute_sync(streaming=False)
+    _assert_fixed_token_exchange_message(str(exc_info.value))
+
+
+def test_llm_evaluator_shows_fixed_message_on_token_exchange_failure(monkeypatch):
+    monkeypatch.setattr(LLM, "_init_client", lambda *_: None)
+    monkeypatch.setattr(
+        "agentic_eval.core.llm.llm.litellm.completion", _token_exchange_failure
+    )
+    llm = LLM(
+        provider="vertex_ai",
+        model_name="gemini-2.0-flash",
+        api_key={"config_json": BASE_SA, "location": "us-central1"},
+    )
+    with pytest.raises(ValueError) as exc_info:
+        llm.call_llm([{"role": "user", "content": "Score this."}], "vertex_ai")
+    _assert_fixed_token_exchange_message(str(exc_info.value))

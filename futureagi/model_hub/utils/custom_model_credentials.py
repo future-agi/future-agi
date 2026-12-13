@@ -100,6 +100,26 @@ VERTEX_TOKEN_EXCHANGE_FAILED = (
 )
 
 
+def vertex_token_exchange_error(exc: BaseException | None) -> str | None:
+    """VERTEX_TOKEN_EXCHANGE_FAILED when a Google auth error is on ``exc``'s chain.
+
+    LiteLLM wraps a failed service account token exchange (for example
+    APIConnectionError around google.auth's RefreshError) and quotes the
+    token endpoint's response body. Callers show this fixed message
+    instead of that text; any other failure returns None.
+    """
+    from google.auth.exceptions import GoogleAuthError
+
+    cur = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, GoogleAuthError):
+            return VERTEX_TOKEN_EXCHANGE_FAILED
+        cur = cur.__cause__ or cur.__context__
+    return None
+
+
 def _is_valid_google_client_cert_url(value) -> bool:
     if not isinstance(value, str) or not value.startswith(
         _GOOGLE_CLIENT_CERT_URL_PREFIX
