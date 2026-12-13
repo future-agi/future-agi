@@ -12973,10 +12973,12 @@ export interface EvalFeedbackListItemApi {
   id: string;
   value: string;
   explanation: string;
+  feedback_improvement: string;
   source: string;
   source_id: string;
   action_type: string;
   user_name: string;
+  user_id: string;
   /** @minLength 1 */
   created_at: string;
   user_eval_metric_id: string;

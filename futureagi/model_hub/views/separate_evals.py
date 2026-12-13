@@ -7480,10 +7480,15 @@ class EvalFeedbackListView(APIView):
                         "id": str(fb.id),
                         "value": str(fb.value),
                         "explanation": fb.explanation or "",
+                        # Trace feedback keeps the person's note here and the
+                        # eval's own explanation in `explanation`.
+                        "feedback_improvement": fb.feedback_improvement or "",
                         "source": fb.source or "",
                         "source_id": fb.source_id or "",
                         "action_type": fb.action_type or "",
                         "user_name": user_name,
+                        # Trace feedback is editable only by its author.
+                        "user_id": str(fb.user_id) if fb.user_id else "",
                         "created_at": (
                             fb.created_at.isoformat() if fb.created_at else ""
                         ),

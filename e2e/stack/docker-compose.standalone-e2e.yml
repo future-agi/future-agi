@@ -50,6 +50,10 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       # Drafting starts a hosted builder turn, which needs an https callback URL (SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      # Standalone uses backend-slim (no optional `sandbox` extra and no mock-daytona container).
+      # Enable the E2E-only preflight seam in settings_e2e.py so Run Plan flows that enqueue
+      # jobs in Postgres (SIM-E2E-045, SIM-E2E-070, SIM-E2E-090) stay unblocked.
+      E2E_SIMULATE_MOCK_SANDBOX: "1"
       E2E_SKILLS_FIXTURES: "1"
       # J5 qualification only. Production and ordinary E2E runs remain off.
       SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}

@@ -9547,6 +9547,141 @@ describe("annotator annotation filter (TH-4710)", () => {
       document.body.removeChild(anchorEl);
     });
   });
+
+  describe("ValuePicker custom-value Escape dismissal", () => {
+    it("keeps focus in Search values on + Specify click and closes only the value picker on first Escape", async () => {
+      const user = userEvent.setup();
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: [],
+      });
+      const customProperty = {
+        id: "custom.text",
+        label: "custom.text",
+        category: "attribute",
+        type: "string",
+        apiColType: "SPAN_ATTRIBUTE",
+        metricType: "custom_attribute",
+        registryId: "custom_attribute:custom.text",
+        allowCustomValue: true,
+      };
+      const { anchorEl, onClose } = renderPanel({
+        projectId: "proj-custom-escape",
+        source: "traces",
+        properties: [customProperty],
+        currentFilters: [
+          {
+            field: "custom.text",
+            operator: "in",
+            value: [],
+            registryId: "custom_attribute:custom.text",
+            apiColType: "SPAN_ATTRIBUTE",
+          },
+        ],
+      });
+
+      try {
+        const trigger = document.querySelector(
+          '[data-filter-value-trigger="custom.text"]',
+        );
+        expect(trigger).toBeInTheDocument();
+        await user.click(trigger);
+        expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+        const search = screen.getByPlaceholderText("Search values...");
+        await user.type(search, "not-seeded");
+
+        const specifyRow = document.querySelector(
+          '[data-filter-value-option="not-seeded"]',
+        );
+        expect(specifyRow).toBeInTheDocument();
+        expect(specifyRow).toHaveTextContent("+ Specify:");
+
+        await user.click(specifyRow);
+        expect(search).toHaveFocus();
+        expect(trigger).toHaveTextContent("not-seeded");
+
+        // First Escape closes only the ValuePicker and restores focus to its
+        // trigger inside the filter panel; the outer Popover stays open.
+        await user.keyboard("{Escape}");
+        await waitFor(() =>
+          expect(trigger).toHaveAttribute("aria-expanded", "false"),
+        );
+        expect(
+          screen.queryByPlaceholderText("Search values..."),
+        ).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+        expect(onClose).not.toHaveBeenCalled();
+
+        // Second Escape dismisses the outer TraceFilterPanel Popover.
+        await user.keyboard("{Escape}");
+        expect(onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        document.body.removeChild(anchorEl);
+      }
+    });
+
+    it("closes only ValuePicker on Escape even if focus moved outside the Popper paper", async () => {
+      const user = userEvent.setup();
+      dashboardFilterValuesMock.mockReturnValue({
+        ...defaultDashboardFilterValues(),
+        data: [{ value: "alpha", label: "alpha" }],
+      });
+      const customProperty = {
+        id: "custom.text",
+        label: "custom.text",
+        category: "attribute",
+        type: "string",
+        apiColType: "SPAN_ATTRIBUTE",
+        metricType: "custom_attribute",
+        registryId: "custom_attribute:custom.text",
+        allowCustomValue: true,
+      };
+      const { anchorEl, onClose } = renderPanel({
+        projectId: "proj-blur-escape",
+        source: "traces",
+        properties: [customProperty],
+        currentFilters: [
+          {
+            field: "custom.text",
+            operator: "in",
+            value: ["alpha"],
+            registryId: "custom_attribute:custom.text",
+            apiColType: "SPAN_ATTRIBUTE",
+          },
+        ],
+      });
+
+      try {
+        const trigger = document.querySelector(
+          '[data-filter-value-trigger="custom.text"]',
+        );
+        await user.click(trigger);
+        expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+        // Clicking Clear unmounts the footer button, dropping focus out of the Popper.
+        await user.click(screen.getByRole("button", { name: "Clear" }));
+        expect(
+          screen.getByPlaceholderText("Search values..."),
+        ).toBeInTheDocument();
+
+        await user.keyboard("{Escape}");
+        await waitFor(() =>
+          expect(trigger).toHaveAttribute("aria-expanded", "false"),
+        );
+        expect(
+          screen.queryByPlaceholderText("Search values..."),
+        ).not.toBeInTheDocument();
+        expect(trigger).toHaveFocus();
+        expect(onClose).not.toHaveBeenCalled();
+
+        await user.keyboard("{Escape}");
+        expect(onClose).toHaveBeenCalledTimes(1);
+      } finally {
+        document.body.removeChild(anchorEl);
+      }
+    });
+  });
 });
 
 describe("legacy attribute search fallback", () => {

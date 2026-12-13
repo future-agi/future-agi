@@ -195739,10 +195739,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "id",
         "value",
         "explanation",
+        "feedback_improvement",
         "source",
         "source_id",
         "action_type",
         "user_name",
+        "user_id",
         "created_at",
         "user_eval_metric_id",
         "custom_eval_config_id",
@@ -195763,6 +195765,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Explanation",
           type: "string",
         },
+        feedback_improvement: {
+          title: "Feedback improvement",
+          type: "string",
+        },
         source: {
           title: "Source",
           type: "string",
@@ -195777,6 +195783,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         user_name: {
           title: "User name",
+          type: "string",
+        },
+        user_id: {
+          title: "User id",
           type: "string",
         },
         created_at: {
