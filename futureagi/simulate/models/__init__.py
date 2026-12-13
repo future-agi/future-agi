@@ -3,7 +3,12 @@ from .agent_definition import (
     AgentEpochConstraint,
     ProviderCredentials,
 )
-from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from .agent_fix import (
+    AgentFixCandidate,
+    AgentFixEvalTopUp,
+    AgentFixIssueJob,
+    AgentFixRun,
+)
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
 from .agent_prompt_optimiser_run import AgentPromptOptimiserRun
@@ -117,6 +122,7 @@ __all__ = [
     "SimulateAsk",
     "SimulateEvalResult",
     "AgentFixCandidate",
+    "AgentFixEvalTopUp",
     "AgentFixIssueJob",
     "AgentFixRun",
     "EvidenceImport",
