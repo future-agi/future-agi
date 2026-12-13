@@ -75,7 +75,7 @@ _TOOL_OUTPUT_KEYS = ("gen_ai.tool.call.result", "anthropic.tool_result.content")
 
 
 def _extract_indexed_messages(
-    attributes: dict[str, Any], prefix_re: re.Pattern
+    attributes: dict[Any, Any], prefix_re: re.Pattern
 ) -> list[dict[str, Any]]:
     """Extract indexed message attributes into a list of message dicts."""
     messages: dict[int, dict[str, Any]] = {}

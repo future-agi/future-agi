@@ -137,7 +137,7 @@ _COMPLETION_RE = re.compile(r"^gen_ai\.completion\.(\d+)\.(.+)$")
 
 
 def _extract_indexed_messages(
-    attributes: dict[str, Any], prefix_re: re.Pattern
+    attributes: dict[Any, Any], prefix_re: re.Pattern
 ) -> list[dict[str, Any]]:
     """
     Extract indexed message attributes into a list of message dicts.
