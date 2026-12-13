@@ -552,7 +552,6 @@ class TestGuardrailSecretEncryptionAndMasking:
                         f"Plaintext secret {s} returned by {url} to {reader.organization_role}"
                     )
 
-
     def test_check_names_are_never_taken_for_credential_fields(self):
         from agentcc.services.org_config_secrets import (
             contains_plaintext_guardrail_secret,
@@ -779,7 +778,7 @@ class TestDeactivatedUserGatewayKeyRevocation:
         mock_client.revoke_key.assert_called_once_with(member_key.gateway_key_id)
 
     def test_user_delete_revokes_the_deleted_users_gateway_keys(
-        self, organization, workspace
+        self, api_client, organization, workspace
     ):
         owner = _make_org_user(
             organization, workspace, "Owner", Level.OWNER, email_prefix="del-owner"
@@ -809,7 +808,9 @@ class TestDeactivatedUserGatewayKeyRevocation:
             "agentcc.services.auth_bridge.get_gateway_client",
             return_value=mock_client,
         ):
-            resp = _client_for(owner, organization).post(
+            # No workspace on the request: the organization-level delete.
+            api_client.force_authenticate(user=owner)
+            resp = api_client.post(
                 "/accounts/user/delete/",
                 {"user_id": str(member.id)},
                 format="json",
@@ -824,7 +825,7 @@ class TestDeactivatedUserGatewayKeyRevocation:
         mock_client.revoke_key.assert_called_once_with(member_key.gateway_key_id)
 
     def test_user_delete_marks_keys_revoked_with_the_delete(
-        self, organization, workspace
+        self, api_client, organization, workspace
     ):
         """The deleted user's keys are revoked locally with the delete itself, so
         they stay revoked even when the gateway step after it does not run."""
@@ -845,12 +846,14 @@ class TestDeactivatedUserGatewayKeyRevocation:
 
         gateway_step_target = "agentcc.services.auth_bridge.revoke_user_keys"
         with mock.patch(gateway_step_target) as gateway_step:
-            resp = _client_for(owner, organization).post(
+            api_client.force_authenticate(user=owner)
+            resp = api_client.post(
                 "/accounts/user/delete/",
                 {"user_id": str(member.id)},
                 format="json",
             )
         assert resp.status_code == status.HTTP_200_OK, resp.content
+        assert resp.json()["result"]["level"] == "organization"
         gateway_step.assert_called_once()
 
         member_key.refresh_from_db()
