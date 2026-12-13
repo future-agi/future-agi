@@ -124,8 +124,7 @@ const vertexJSONValidation = z
 const tokenCostValidation = (label) =>
   z
     .number({
-      required_error: `${label} is required`,
-      invalid_type_error: `${label} is required`,
+      error: `${label} is required`,
     })
     .min(0, `${label} cannot be negative`);
 

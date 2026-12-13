@@ -307,7 +307,10 @@ bootstrapSamlSession();
 root.render(
   <HelmetProvider>
     <AfterFirstPaint />
-    <BrowserRouter>
+    {/* Apply location updates synchronously, as react-router 6 did. URL-backed
+        state (useUrlState) writes window.location and compares it with the
+        router's searchParams; both change in the same render. */}
+    <BrowserRouter useTransitions={false}>
       <ReplayRoute />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>

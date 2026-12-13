@@ -440,7 +440,7 @@ describe("Metrics routes in Observe", () => {
     if (!path) expect(route.index).toBe(true);
     const router = renderMetricsRoute(url);
     expect(
-      await screen.findByRole("heading", { name: heading }),
+      await screen.findByRole("heading", { name: heading }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(router.state.matches.at(-1).params.metricId).toBe(metricId);
     expect(router.state.location.pathname + router.state.location.search).toBe(

@@ -53,7 +53,7 @@ export function validateNode(node) {
     return {
       valid: false,
       node_id: node.id,
-      errors: result.error.errors.map((e) => e.message),
+      errors: (result.error.issues ?? []).map((e) => e.message),
     };
   }
 
