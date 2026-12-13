@@ -25,6 +25,9 @@ from agentcc.services.credential_manager import (
 )
 from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from integrations.services.credentials import CredentialManager
+from model_hub.utils.custom_model_credentials import (
+    valid_google_service_account_endpoints,
+)
 
 # What a read shows in place of each saved credential value, and of a
 # secret-named extra_config value: the org-config placeholder, which carries
@@ -565,6 +568,7 @@ def validated_service_account_json(raw_key):
             for field in ("client_email", "private_key", "project_id")
         )
         or key.get("token_uri") != "https://oauth2.googleapis.com/token"
+        or not valid_google_service_account_endpoints(key)
     ):
         raise ValueError(
             "The JSON must be a Google service-account key with a project ID."
