@@ -1,4 +1,3 @@
-import gc
 import json
 import re
 import traceback
@@ -3211,8 +3210,6 @@ class EvaluationRunner:
             else:
                 value = choice_result
 
-        gc.collect()
-
         return value
 
     def _run_evaluation(self, row, mappings, config):
@@ -3716,6 +3713,8 @@ class EvaluationRunner:
             # Set only for the eval playground request; every other run falls
             # back to the concise summary instead of failing.
             "strict_summary": getattr(self, "strict_summary", False),
+            "use_working_copy": getattr(self, "use_working_copy", False),
+            "actor_user_id": self.actor_user_id,
         }
         instance, criteria = create_eval_instance(**create_kwargs)
 

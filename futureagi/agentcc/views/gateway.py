@@ -42,6 +42,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
+from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -146,6 +147,7 @@ from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
+    mcp_settings_error,
 )
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
@@ -606,8 +608,27 @@ class AgentccGatewayViewSet(ViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {
+            "reload",
+            "update_config",
+            "update_provider",
+            "remove_provider",
+            "toggle_guardrail",
+            "update_guardrail",
+            "remove_guardrail",
+            "set_budget",
+            "remove_budget",
+            "update_mcp_server",
+            "remove_mcp_server",
+            "update_mcp_guardrails",
+        }
+    )
+
     def get_permissions(self):
         permission_classes = list(self.permission_classes)
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permission_classes.append(IsOrgGatewayAdmin)
         if self.action == "test_playground":
             # The playground mints a gateway key for the user, so a session
             # support started for the user may not run it, as with key create.
@@ -2393,6 +2414,8 @@ class AgentccGatewayViewSet(ViewSet):
             server_config = request.validated_data.get("config")
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
+            if reason := mcp_settings_error({"servers": {server_id: server_config}}):
+                return self._gm.bad_request(reason)
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}

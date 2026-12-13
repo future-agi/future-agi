@@ -61,6 +61,9 @@ def test_platform_simulator_material_issues_short_lived_scoped_key_instead_of_lo
     assert "*" not in create_kwargs["models"]
     assert "openai/gpt-4o-mini" in create_kwargs["models"]
     assert "openai/gpt-4o-mini" in create_kwargs["models"]
+    assert create_kwargs["metadata"]["scopes"] == "models"
+    assert create_kwargs["metadata"]["budget_limit_usd"] == "12.50"
+    assert create_kwargs["metadata"]["budget_period"] == "grant"
     assert create_kwargs["metadata"]["scope"] == "simulate_sandbox"
     assert create_kwargs["metadata"]["run_id"] == "attempt-abc-123"
     assert create_kwargs["metadata"]["max_spend_usd"] == "12.50"
@@ -303,3 +306,55 @@ def test_finish_scan_scrubs_process_secrets_in_report_and_failure(monkeypatch):
     assert b64_secret not in str(captured["report"])
     assert secret not in str(captured["failure"])
     assert b64_secret not in str(captured["failure"])
+
+
+def test_default_ephemeral_key_policy_fails_closed_without_admin_token(monkeypatch):
+    """By default, sandboxes refuse to start if no per-run ephemeral key can be minted."""
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    monkeypatch.delenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", raising=False)
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-static-harness-key")
+
+    with pytest.raises(HostedHarnessError) as exc_info:
+        _platform_simulator_material(run_id="attempt-default-closed-1", ttl_seconds=600)
+
+    assert exc_info.value.code == "sandbox_ephemeral_key_unavailable"
+    assert exc_info.value.status_code == 503
+
+
+def test_reading_sandbox_revokes_ephemeral_key_if_egress_validation_fails(monkeypatch):
+    from simulate.services import agent_reading_sandbox
+
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", "sk-shared-harness-key-reading")
+    monkeypatch.setenv("AGENTCC_ADMIN_TOKEN", "admin-token-reading")
+    monkeypatch.setenv("SIMULATOR_LLM_MODEL", "openai/gpt-4o-mini")
+    monkeypatch.delenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", raising=False)
+
+    fake_client = MagicMock()
+    fake_client.create_key.return_value = {
+        "id": "key-reading-egress-fail",
+        "key": "sk-reading-ephemeral-egress-fail",
+    }
+    fake_provider = MagicMock()
+    fake_provider.name = "daytona"
+    fake_provider.max_egress_domains = 1
+
+    with (
+        patch(
+            "simulate.services.sandbox_ephemeral_key._build_gateway_admin_client",
+            return_value=fake_client,
+        ),
+        patch(
+            "simulate.services.agent_reading_sandbox._validate_resolved_egress_domains",
+            side_effect=HostedHarnessError(
+                "egress_invalid", "invalid", status_code=400
+            ),
+        ),
+    ):
+        with pytest.raises(HostedHarnessError):
+            agent_reading_sandbox._launch_spec(
+                fake_provider, {"futureagi.reading": "test"}, run_id="reading-egress-1"
+            )
+
+    fake_client.revoke_key.assert_called_once_with("key-reading-egress-fail")

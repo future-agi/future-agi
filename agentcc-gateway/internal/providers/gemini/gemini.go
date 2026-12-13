@@ -727,12 +727,15 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 // redactNativeErrorBody is a native pass-through error body with the
 // provider's own key removed verbatim first (as written and JSON-escaped),
 // then the shared credential patterns, keeping the body's JSON shape. A key
-// of a shape no pattern knows is only caught by the exact match.
+// of a shape no pattern knows is only caught by the exact match. A value
+// registered with models.AddConfigSecrets is left for the server, which
+// answers an error body that quotes one with its own fixed message
+// (streaming.RedactProviderErrorEvent).
 func (p *Provider) redactNativeErrorBody(body []byte) []byte {
 	if p.apiKey != "" {
 		body = []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
 	}
-	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+	return streaming.RedactProviderErrorEvent(streaming.Event{Raw: body}).Raw
 }
 
 // buildNativeURL constructs the upstream URL for native GenAI requests. The

@@ -719,6 +719,10 @@
     "count": 1,
     "reason": "Existing Redis client/callback owner, not an MCP HTTP sender; exact function/count only."
   },
+  "internal/redisstate/batch_store.go|*BatchStore.CreateIfAbsent|Do": {
+    "count": 1,
+    "reason": "Redis client/callback owner, not an MCP HTTP sender: CreateIfAbsent runs an atomic Redis script on the gateway's own Redis to claim a caller-scoped batch idempotency key and write the credential-free batch record, lease and listing entries; it sends no caller credential to any host. Exact function/count only."
+  },
   "internal/redisstate/batch_store.go|*BatchStore.Create|Do": {
     "count": 1,
     "reason": "Redis client/callback owner, not an MCP HTTP sender: Create runs one MULTI on the gateway's own Redis writing a batch's credential-free record, its owner's lease and its listing entries; it sends no caller credential to any host. Exact function/count only."

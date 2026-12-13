@@ -290,10 +290,10 @@ func TestDialectErrorWritersOmitRegisteredValue(t *testing.T) {
 			Metadata: metadata,
 		}
 	}
-	// The Anthropic writer passes metadata through models.RedactErrorMetadata,
-	// which removes URL credentials only; the gateway's own attribution
-	// (attributeProviderFailure) removes registered values from it first.
-	anthropicAttributed := map[string]any{"provider": "registered-fixture"}
+	// The Anthropic writer, and the Responses and Assistants stream error
+	// events, pass metadata through models.RedactErrorMetadata, which removes
+	// registered values as well as URL credentials.
+	anthropicAttributed := map[string]any{"provider": "registered-fixture", "provider_message": registeredAnswerText + " " + registeredAnswerValue}
 	// The GenAI writer writes every metadata value as text.
 	genaiAttributed := map[string]any{"provider": "registered-fixture", "provider_message": registeredAnswerText + " " + registeredAnswerValue}
 	recorded := func(write func(w http.ResponseWriter)) string {
@@ -316,7 +316,9 @@ func TestDialectErrorWritersOmitRegisteredValue(t *testing.T) {
 		})},
 		{"genaifmt.StreamErrorEvent", string(genaifmt.StreamErrorEvent(quoting(nil)))},
 		{"responsesStreamErrorEvent", string(responsesStreamErrorEvent(quoting(nil)))},
+		{"responsesStreamErrorEvent attributed", string(responsesStreamErrorEvent(quoting(anthropicAttributed)))},
 		{"assistantsStreamErrorEvent", string(assistantsStreamErrorEvent(quoting(nil)))},
+		{"assistantsStreamErrorEvent attributed", string(assistantsStreamErrorEvent(quoting(anthropicAttributed)))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertNoRegisteredValue(t, tc.written)
