@@ -270,8 +270,8 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
     )
     org_id = getattr(session, "organization_id", None)
     status_norm = str(status or "").strip().lower()
-    is_failed_call = bool(error_msg) or status_norm in ("error", "failed", "failure")
-    if org_id and not is_failed_call:
+    is_success_call = (not error_msg) and status_norm in ("success", "ok", "completed")
+    if org_id and is_success_call:
         record_id = record.id
         workspace_id = str(getattr(session, "workspace_id", "") or "")
 
@@ -310,8 +310,8 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
                 transaction.on_commit(_emit_after_commit)
             else:
                 _emit_after_commit()
-        except Exception:  # noqa: BLE001 - fallback when DB connection is unavailable/mocked
-            _emit_after_commit()
+        except Exception:  # noqa: BLE001 - never emit pre-commit when DB state is uncertain
+            logger.debug("mcp_usage_event_schedule_failed", exc_info=True)
 
 
 def update_session_counters(session, is_error: bool):

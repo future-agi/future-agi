@@ -546,6 +546,8 @@ class DeterministicEvaluator(LLM):
                 self.cost["total_cost"] = (self.cost.get("total_cost") or 0.0) + (
                     agent_cost.get("total_cost") or 0.0
                 )
+                if agent_cost.get("pricing_source") == "unknown":
+                    self.cost["pricing_source"] = "unknown"
 
         end_time = time.time()
         eval_runtime_ms = int((end_time - start_time) * 1000)

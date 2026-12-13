@@ -89,10 +89,10 @@ class TestEmitter:
             emit(UsageEvent(org_id="org-1", event_type="test", amount=i))
         assert get_redis().xlen(STREAM_KEY) == 10
 
-    def test_emit_returns_bool(self):
-        from ee.usage.services.emitter import emit
+    def test_emit_checked_returns_bool(self):
+        from ee.usage.services.emitter import emit_checked
 
-        result = emit(UsageEvent(org_id="org-1", event_type="test"))
+        result = emit_checked(UsageEvent(org_id="org-1", event_type="test"))
         assert result is True
 
 

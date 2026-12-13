@@ -194,20 +194,42 @@ func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals map[strin
 	}
 	cmds, err := cpipe.Exec(ctx)
 	if err != nil {
-		// Fallback for older Redis/miniredis without EXPIRE NX support or a
-		// failed pipeline: re-run INCRBY for any key whose INCRBY did not
-		// succeed, and apply standard EXPIRE so counters never lose increments
-		// or expiration.
+		// Fall back to standard EXPIRE only for keys whose INCRBY succeeded and
+		// whose EXPIRE NX command was rejected as unsupported by Redis/miniredis.
+		// Never blindly replay INCRBY on ambiguous network/timeout errors.
 		fallback := u.rdb.Pipeline()
+		var fallbackCount int
+		var incrFailed uint64
 		for i, item := range items {
 			incrIdx := i * 2
-			incrSucceeded := incrIdx < len(cmds) && cmds[incrIdx].Err() == nil
-			if !incrSucceeded {
-				fallback.IncrBy(ctx, item.key, item.bytes)
+			expIdx := incrIdx + 1
+			incrErr := error(nil)
+			if incrIdx < len(cmds) {
+				incrErr = cmds[incrIdx].Err()
+			} else {
+				incrErr = err
 			}
-			fallback.Expire(ctx, item.key, observeIngestCounterTTL)
+			if incrErr != nil {
+				incrFailed++
+				u.log.Warn("observe ingest counter increment failed", "key", item.key, "err", incrErr)
+				continue
+			}
+			if expIdx < len(cmds) && cmds[expIdx].Err() != nil {
+				fallback.Expire(ctx, item.key, observeIngestCounterTTL)
+				fallbackCount++
+			}
 		}
-		_, _ = fallback.Exec(ctx)
+		if fallbackCount > 0 {
+			if _, fbErr := fallback.Exec(ctx); fbErr != nil {
+				u.log.Warn("observe ingest counter ttl fallback failed", "err", fbErr)
+				if u.worker != nil {
+					u.worker.failed.Add(uint64(fallbackCount))
+				}
+			}
+		}
+		if incrFailed > 0 && u.worker != nil {
+			u.worker.failed.Add(incrFailed)
+		}
 	}
 }
 

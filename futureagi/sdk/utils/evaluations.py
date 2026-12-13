@@ -1,4 +1,5 @@
 import json
+import math
 import time
 import uuid
 from typing import Any
@@ -584,10 +585,18 @@ def _run_eval(
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
             raw_llm_cost = eval_cost.get("total_cost")
-            llm_cost = raw_llm_cost or 0
-            cost_unknown = (
-                raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
-            )
+            try:
+                _llm_float = float(raw_llm_cost) if raw_llm_cost is not None else 0.0
+                llm_cost = (
+                    raw_llm_cost
+                    if raw_llm_cost is not None and math.isfinite(_llm_float)
+                    else 0
+                )
+            except (TypeError, ValueError):
+                llm_cost = 0
+            cost_unknown = (raw_llm_cost is None or llm_cost == 0) and eval_cost.get(
+                "pricing_source"
+            ) == "unknown"
             if cost_unknown:
                 logger.warning(
                     "eval_unknown_model_pricing",
@@ -640,12 +649,23 @@ def _run_eval(
                     event_props["pricing_source"] = "unknown"
                 else:
                     event_props["raw_cost_usd"] = str(actual_cost)
+                eval_event_kwargs: dict[str, Any] = {}
+                if api_call_log_row is not None and getattr(
+                    api_call_log_row, "log_id", None
+                ):
+                    eval_event_kwargs["event_id"] = str(
+                        uuid.uuid5(
+                            uuid.NAMESPACE_URL,
+                            f"eval:standalone:{api_call_log_row.log_id}",
+                        )
+                    )
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
                         event_type=event_type,
                         amount=credits,
                         properties=event_props,
+                        **eval_event_kwargs,
                     )
                 )
 
@@ -1085,11 +1105,20 @@ def _run_protect(
                         protect_model = f"protect_{eval_template.name}"
                 cost_info = calculate_total_cost(protect_model, token_usage) or {}
                 raw_llm_cost = cost_info.get("total_cost")
-                llm_cost = raw_llm_cost or 0
+                try:
+                    _prot_float = (
+                        float(raw_llm_cost) if raw_llm_cost is not None else 0.0
+                    )
+                    llm_cost = (
+                        raw_llm_cost
+                        if raw_llm_cost is not None and math.isfinite(_prot_float)
+                        else 0
+                    )
+                except (TypeError, ValueError):
+                    llm_cost = 0
                 cost_unknown = (
-                    raw_llm_cost is None
-                    and cost_info.get("pricing_source") == "unknown"
-                )
+                    raw_llm_cost is None or llm_cost == 0
+                ) and cost_info.get("pricing_source") == "unknown"
                 if cost_unknown:
                     logger.warning(
                         "protect_unknown_model_pricing",
@@ -1110,6 +1139,14 @@ def _run_protect(
                         prot_props["pricing_source"] = "unknown"
                     else:
                         prot_props["raw_cost_usd"] = str(actual_cost)
+                    prot_event_kwargs: dict[str, Any] = {}
+                    if sdk_uuid:
+                        prot_event_kwargs["event_id"] = str(
+                            uuid.uuid5(
+                                uuid.NAMESPACE_URL,
+                                f"eval:protect:{sdk_uuid}:{eval_id}",
+                            )
+                        )
                     emit(
                         UsageEvent(
                             org_id=str(organization.id),
@@ -1118,6 +1155,7 @@ def _run_protect(
                             ),
                             amount=credits,
                             properties=prot_props,
+                            **prot_event_kwargs,
                         )
                     )
 

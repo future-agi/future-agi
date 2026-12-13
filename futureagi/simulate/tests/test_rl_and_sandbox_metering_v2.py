@@ -198,7 +198,9 @@ def test_emit_harness_usage_routes_rl_environment_model_usage_tagged_by_job_and_
 
     rl_events = [e for e in emitted if e.event_type == "rl_environment_model_micros"]
     text_events = [e for e in emitted if e.event_type == "text_call"]
-    assert len(rl_events) == 2
+    # Guest-reported funding="byok" on a platform-funded job is retained for audit
+    # only and does not waive RL model metering.
+    assert len(rl_events) == 3
     assert len(text_events) == 1
     assert rl_events[0].amount == 1_000_000
     assert rl_events[0].properties["harness_job_id"] == str(job_id)
@@ -206,3 +208,17 @@ def test_emit_harness_usage_routes_rl_environment_model_usage_tagged_by_job_and_
     assert rl_events[0].properties["scenario_key"] == "sc-1"
     assert rl_events[1].amount == 500_000
     assert rl_events[1].properties["scenario_key"] == "sc-2"
+    assert rl_events[2].amount == 2_000_000
+    assert rl_events[2].properties["scenario_key"] == "sc-byok"
+
+    # Server-configured BYOK job skips platform RL model metering while still
+    # emitting simulator call counts.
+    attempt.job.payload = {"metadata": {"model_funding": "byok"}}
+    emitted.clear()
+    with (
+        patch.object(harness_usage, "is_oss", return_value=False),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+    ):
+        harness_usage.emit_harness_usage(attempt, report)
+    assert [e for e in emitted if e.event_type == "rl_environment_model_micros"] == []
+    assert len([e for e in emitted if e.event_type == "text_call"]) == 1

@@ -507,16 +507,23 @@ export function formatCatalogUnitPrice(price) {
   const num = Number(price);
   if (!Number.isFinite(num)) return "$0.00";
   if (num === 0) return "$0.00";
+  const sign = num < 0 ? "-" : "";
   const abs = Math.abs(num);
-  // Preserve sub-cent precision (e.g. $0.048, $0.015, $0.0005) without rounding
-  // $0.048 -> $0.05 or $0.015 -> $0.02.
-  const fixed = abs >= 1 ? num.toFixed(2) : num.toFixed(6).replace(/0+$/, "");
+  // Preserve sub-cent and sub-microcent precision (e.g. $0.048, $0.0000004,
+  // $0.0000015) without rounding small catalog rates to $0.00 or overstating them.
+  let fixed;
+  if (abs >= 1) {
+    fixed = abs.toFixed(2);
+  } else {
+    const precision = abs < 1e-8 ? 10 : 8;
+    fixed = abs.toFixed(precision).replace(/0+$/, "");
+  }
   const parts = fixed.split(".");
-  if (parts.length === 1) {
-    return `$${parts[0]}.00`;
+  if (parts.length === 1 || !parts[1]) {
+    return `${sign}$${parts[0]}.00`;
   }
   const decimals = parts[1].length < 2 ? parts[1].padEnd(2, "0") : parts[1];
-  return `$${parts[0]}.${decimals}`;
+  return `${sign}$${parts[0]}.${decimals}`;
 }
 
 export function buildCatalogUsageRateRows(pricing) {
@@ -543,9 +550,14 @@ export function buildCatalogUsageRateRows(pricing) {
     presentDimKeys.add(keyLower);
     const unit = dim?.display_unit || "unit";
     const firstPaid = paidTiers[0];
+    const lowestPaidPrice = Math.min(
+      ...paidTiers.map((t) => Number(t?.price_per_unit || 0)),
+    );
     const freeTier = tiers.find((t) => Number(t?.price_per_unit || 0) === 0);
     const freeAllowance = Number(dim?.free_allowance || 0);
-    const formattedUnitPrice = formatCatalogUnitPrice(firstPaid.price_per_unit);
+    const formattedUnitPrice = formatCatalogUnitPrice(
+      paidTiers.length === 1 ? firstPaid.price_per_unit : lowestPaidPrice,
+    );
     const rateLabel =
       paidTiers.length === 1
         ? `${formattedUnitPrice} / ${unit}`

@@ -53,8 +53,12 @@ describe("Billing & Pricing customer-facing safety", () => {
     expect(formatCatalogUnitPrice(0.015)).toBe("$0.015");
     expect(formatCatalogUnitPrice(0.0005)).toBe("$0.0005");
     expect(formatCatalogUnitPrice(0.00024)).toBe("$0.00024");
+    expect(formatCatalogUnitPrice(0.0000004)).toBe("$0.0000004");
+    expect(formatCatalogUnitPrice(0.0000005)).toBe("$0.0000005");
+    expect(formatCatalogUnitPrice(0.0000015)).toBe("$0.0000015");
     expect(formatCatalogUnitPrice(0.5)).toBe("$0.50");
     expect(formatCatalogUnitPrice(1)).toBe("$1.00");
+    expect(formatCatalogUnitPrice(-0.5)).toBe("-$0.50");
 
     const rows = buildCatalogUsageRateRows({
       sandbox_vcpu_hours: {
@@ -76,6 +80,19 @@ describe("Billing & Pricing customer-facing safety", () => {
         free_allowance: 20000,
         tiers: [{ up_to: null, price_per_unit: 0.00024 }],
       },
+      deployment_edge_requests: {
+        display_name: "Deployment Edge Requests",
+        display_unit: "request",
+        tiers: [{ up_to: null, price_per_unit: 0.0000004 }],
+      },
+      simulate_text_tokens: {
+        display_name: "Text Simulation Tokens",
+        display_unit: "token",
+        tiers: [
+          { up_to: 1000000, price_per_unit: 0.000002 },
+          { up_to: null, price_per_unit: 0.0000015 },
+        ],
+      },
     });
 
     const cpuRow = rows.find((r) => r.key === "catalog-sandbox_vcpu_hours");
@@ -89,6 +106,12 @@ describe("Billing & Pricing customer-facing safety", () => {
     const mcpRow = rows.find((r) => r.key === "catalog-mcp_byo_calls");
     expect(mcpRow.rate).toBe("$0.00024 / call");
     expect(mcpRow.allowance).toContain("First 20K call free");
+
+    const edgeRow = rows.find((r) => r.key === "catalog-deployment_edge_requests");
+    expect(edgeRow.rate).toBe("$0.0000004 / request");
+
+    const simTextRow = rows.find((r) => r.key === "catalog-simulate_text_tokens");
+    expect(simTextRow.rate).toBe("From $0.0000015 / token");
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
     expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);

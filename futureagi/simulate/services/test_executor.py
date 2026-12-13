@@ -4085,6 +4085,7 @@ class TestExecutor:
                 from simulate.services.harness_usage import (
                     voice_billable_minutes,
                     voice_billable_seconds,
+                    voice_call_usage_event_id,
                 )
 
                 billable_secs = voice_billable_seconds(call_execution.duration_seconds)
@@ -4092,6 +4093,7 @@ class TestExecutor:
                 if billable_secs > 0 and billable_mins > 0:
                     emit(
                         UsageEvent(
+                            event_id=voice_call_usage_event_id(call_execution.id),
                             org_id=str(organization.id),
                             event_type=BillingEventType.VOICE_CALL,
                             amount=float(billable_mins),

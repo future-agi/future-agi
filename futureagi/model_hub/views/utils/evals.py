@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import re
 import time
 import uuid
@@ -685,7 +686,15 @@ def run_eval_func(
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
             raw_llm_cost = eval_cost.get("total_cost")
-            llm_cost = raw_llm_cost or 0
+            try:
+                _llm_float = float(raw_llm_cost) if raw_llm_cost is not None else 0.0
+                llm_cost = (
+                    raw_llm_cost
+                    if raw_llm_cost is not None and math.isfinite(_llm_float)
+                    else 0
+                )
+            except (TypeError, ValueError):
+                llm_cost = 0
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -712,7 +721,9 @@ def run_eval_func(
             except Exception:
                 pass
 
-            cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
+            cost_unknown = (
+                raw_llm_cost is None or llm_cost == 0
+            ) and _pricing_source == "unknown"
             if cost_unknown:
                 logger.warning(
                     "eval_unknown_model_pricing",
@@ -780,6 +791,12 @@ def run_eval_func(
                         event_props["raw_cost_usd"] = str(actual_cost)
                     emit(
                         UsageEvent(
+                            event_id=str(
+                                uuid.uuid5(
+                                    uuid.NAMESPACE_URL,
+                                    f"eval:model_hub:{api_call_log_row.log_id}",
+                                )
+                            ),
                             org_id=str(org.id),
                             event_type=_get_billing_event_type(
                                 api_call_type, model, evaluator=eval_instance

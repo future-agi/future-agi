@@ -210,3 +210,45 @@ func TestObserveIngestKeyDoesNotCollideWithConsumerFloatGBKey(t *testing.T) {
 		t.Fatalf("expected >1GB request refused with FREE_TIER_LIMIT, got %+v", res)
 	}
 }
+
+func TestObserveIngestSharedPoolWithGatewayLogsAndFundedWallet(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	m := NewMetering(rdb, nil, slog.Default())
+	ctx := context.Background()
+	orgID := "org-dev-shared-pool"
+	now := time.Now().UTC()
+	period := now.Format("2006-01")
+
+	_ = mr.Set("plan:"+orgID, "developer")
+	// 0.6 GB already used in gateway_logs_gb + 350 MB in obsbytes = 950 MB used.
+	_ = mr.Set(fmt.Sprintf("usage:%s:gateway_logs_gb:%s", orgID, period), "0.6")
+	_ = mr.Set(ObserveIngestKey(orgID, now), "350000000")
+
+	if res := m.CheckIngestBytes(ctx, orgID, 50_000_000); !res.Allowed {
+		t.Fatalf("exact 1GB shared pool boundary must be allowed, got %+v", res)
+	}
+	if res := m.CheckIngestBytes(ctx, orgID, 50_000_001); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
+		t.Fatalf("shared pool over 1GB with empty wallet must be refused, got %+v", res)
+	}
+
+	// Zero balance in ledger cache still refuses over the 1 GB free pool.
+	_ = mr.Set("ledger:balance:"+orgID, "1:0:")
+	if res := m.CheckIngestBytes(ctx, orgID, 50_000_001); res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" {
+		t.Fatalf("zero wallet balance over 1GB must be refused, got %+v", res)
+	}
+
+	// Positive wallet balance admits Developer ingestion beyond the 1 GB free pool.
+	_ = mr.Set("ledger:balance:"+orgID, "2:5000000:")
+	if res := m.CheckIngestBytes(ctx, orgID, 50_000_001); !res.Allowed {
+		t.Fatalf("funded developer wallet must be admitted beyond 1GB free pool, got %+v", res)
+	}
+
+	// Budget pause still blocks funded wallets.
+	_ = mr.Set("pause:"+orgID+":total_spend", "1")
+	if res := m.CheckIngestBytes(ctx, orgID, 100); res.Allowed || res.ErrorCode != "BUDGET_PAUSED" {
+		t.Fatalf("total_spend pause must still block funded wallet, got %+v", res)
+	}
+}

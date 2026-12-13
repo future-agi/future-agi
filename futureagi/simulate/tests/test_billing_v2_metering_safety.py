@@ -362,13 +362,17 @@ class TestSandboxActiveTimeAndCommitSafety:
         )
         assert total_vcpu_s == pytest.approx(420.0 * 4)
 
-        # Platform/infra failure teardown bills $0 delta
+        # Platform/infra failure teardown bills $0 delta when provenance is platform-verified
         attempt_infra = HostedHarnessAttempt.no_workspace_objects.create(
             job=job,
             attempt_number=2,
             expires_at=timezone.now() + timedelta(hours=1),
             state=HostedHarnessAttempt.State.FAILED,
-            terminal_failure={"domain": "platform", "reason": "provider_timeout"},
+            terminal_failure={
+                "domain": "platform",
+                "evidence_source": "platform",
+                "reason": "provider_timeout",
+            },
         )
         emitted.clear()
         with (
@@ -780,7 +784,6 @@ class TestSdkAndUtilEvalBillingConsistencyAndUnknownCost:
         assert "raw_cost_usd" not in emitted[0].properties
         assert "count_is_runs" not in emitted[0].properties
         assert "unit" not in emitted[0].properties
-        assert "legacy_credits" not in emitted[0].properties
 
     def test_sdk_run_protect_emits_credits_and_handles_unknown_model_none_cost(self):
         from sdk.utils.evaluations import _run_protect
@@ -849,3 +852,381 @@ class TestSdkAndUtilEvalBillingConsistencyAndUnknownCost:
         assert "raw_cost_usd" not in emitted[0].properties
         assert "count_is_runs" not in emitted[0].properties
         assert "unit" not in emitted[0].properties
+
+
+@pytest.mark.django_db
+class TestMeteringIntegrityAndEdgeCases:
+    def test_platform_provenance_required_for_infra_waiver_and_platform_internal_waived(
+        self, monkeypatch
+    ):
+        """Guest-reported infrastructure domain without platform provenance is billed;
+        platform_internal attribution and platform-verified connectivity are waived."""
+        from simulate.services.harness_failure_attribution import Attribution
+
+        org, ws = _make_org_ws("ProvenanceWaiver")
+        monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+
+        job = _make_hosted_job(org, ws)
+        t0 = datetime(2026, 12, 12, 10, 0, 0, tzinfo=UTC)
+        t1 = t0 + timedelta(seconds=90)
+
+        # 1) Guest terminal_failure without evidence_source="platform" is still billed.
+        guest_attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            expires_at=timezone.now() + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.FAILED,
+            terminal_failure={"domain": "infrastructure", "reason": "guest_error"},
+        )
+        emitted = []
+        with (
+            patch.object(
+                harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()
+            ),
+            patch(
+                "ee.usage.services.emitter.emit_checked",
+                side_effect=lambda ev: (emitted.append(ev), True)[1],
+            ),
+        ):
+            with patch.object(harness_usage.timezone, "now", return_value=t0):
+                harness_usage.record_sandbox_runtime(
+                    guest_attempt, started=True, vcpus=4, ram_gib=8, ttl_seconds=600
+                )
+            with patch.object(harness_usage.timezone, "now", return_value=t1):
+                harness_usage.record_sandbox_runtime(guest_attempt, final=True)
+        guest_attempt.refresh_from_db()
+        assert guest_attempt.sandbox_runtime["billable_seconds"] == pytest.approx(90.0)
+        assert len(emitted) == 2
+
+        # 2) Real Attribution.PLATFORM_INTERNAL clears unflushed pending intervals cleanly.
+        platform_attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=2,
+            expires_at=timezone.now() + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.FAILED,
+            failure_attribution=Attribution.PLATFORM_INTERNAL,
+        )
+        emitted.clear()
+        with (
+            patch.object(
+                harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()
+            ),
+            patch("ee.usage.services.emitter.emit_checked", return_value=False),
+        ):
+            with patch.object(harness_usage.timezone, "now", return_value=t0):
+                harness_usage.record_sandbox_runtime(
+                    platform_attempt, started=True, vcpus=4, ram_gib=8, ttl_seconds=600
+                )
+            with patch.object(
+                harness_usage.timezone, "now", return_value=t0 + timedelta(seconds=30)
+            ):
+                harness_usage.record_sandbox_runtime(platform_attempt)
+        with (
+            patch.object(
+                harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()
+            ),
+            patch(
+                "ee.usage.services.emitter.emit_checked",
+                side_effect=lambda ev: (emitted.append(ev), True)[1],
+            ),
+        ):
+            with patch.object(harness_usage.timezone, "now", return_value=t1):
+                harness_usage.record_sandbox_runtime(platform_attempt, final=True)
+        platform_attempt.refresh_from_db()
+        assert platform_attempt.sandbox_runtime["billable_seconds"] == pytest.approx(
+            0.0
+        )
+        assert platform_attempt.sandbox_runtime["pending_billing_intervals"] == []
+        assert emitted == []
+
+        # 3) Platform-verified connectivity failure is waived.
+        conn_attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=3,
+            expires_at=timezone.now() + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.FAILED,
+            terminal_failure={"domain": "connectivity", "evidence_source": "platform"},
+        )
+        assert harness_usage._is_platform_infra_failure(conn_attempt) is True
+
+    def test_runner_persists_pending_intervals_and_backend_seal_flushes_outside_atomic(
+        self, monkeypatch
+    ):
+        """Sandbox runner without billing config still persists pending intervals with
+        observed_at, and backend seal_hosted_harness_usage flushes them outside atomic()."""
+        from simulate.models import HostedHarnessCleanupReceipt
+        from simulate.tasks.hosted_harness_usage import seal_hosted_harness_usage
+
+        org, ws = _make_org_ws("RunnerSeal")
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: False)
+
+        job = _make_hosted_job(org, ws)
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            expires_at=timezone.now() + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+        )
+        t0 = datetime(2026, 11, 30, 23, 55, 0, tzinfo=UTC)
+        t1 = t0 + timedelta(seconds=120)
+        t_next_month = datetime(2026, 12, 1, 0, 10, 0, tzinfo=UTC)
+
+        # Runner side: is_cloud_billing_active() is False, yet interval is persisted.
+        with patch.object(harness_usage.timezone, "now", return_value=t0):
+            harness_usage.record_sandbox_runtime(
+                attempt, started=True, vcpus=4, ram_gib=8, ttl_seconds=600
+            )
+        with patch.object(harness_usage.timezone, "now", return_value=t1):
+            harness_usage.record_sandbox_runtime(attempt, final=True, ended_at=t1)
+
+        attempt.refresh_from_db()
+        pending = attempt.sandbox_runtime.get("pending_billing_intervals") or []
+        assert len(pending) == 1
+        assert pending[0]["observed_at"] == t1.isoformat()
+
+        HostedHarnessCleanupReceipt.no_workspace_objects.create(
+            attempt=attempt,
+            verified_absent=True,
+            details={},
+        )
+
+        # Backend seal side: billing active; emit runs outside transaction.atomic()
+        # and stamps the original interval observed_at (preserving November period).
+        monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+        emitted = []
+        base_atomic_depth = len(transaction.get_connection().atomic_blocks)
+        atomic_depths = []
+
+        def _capture_checked(ev):
+            atomic_depths.append(len(transaction.get_connection().atomic_blocks))
+            emitted.append(ev)
+            return True
+
+        with (
+            patch(
+                "ee.usage.services.emitter.emit_checked", side_effect=_capture_checked
+            ),
+            patch.object(harness_usage.timezone, "now", return_value=t_next_month),
+            patch.object(harness_usage, "finalize_run_cost", return_value=False),
+            patch.object(harness_usage, "price_run", return_value=None),
+        ):
+            res = seal_hosted_harness_usage._original_func(str(attempt.id))
+
+        assert res["sealed"] is True
+        assert len(emitted) == 2
+        assert atomic_depths == [base_atomic_depth, base_atomic_depth]
+        assert emitted[0].timestamp == t1
+        attempt.refresh_from_db()
+        assert attempt.sandbox_runtime["billed_seconds"] == pytest.approx(120.0)
+        assert attempt.sandbox_runtime["pending_billing_intervals"] == []
+
+    def test_harness_consumption_and_serializer_route_rl_model_records_cleanly(self):
+        """RL model records validate through HarnessUsageRecordSerializer and accumulate
+        in rl_environment_model_usd without crashing or inflating voice_sim_minutes."""
+        from simulate.serializers.harness_usage import HarnessUsageRecordSerializer
+
+        now_iso = timezone.now().isoformat()
+        rec_ser = HarnessUsageRecordSerializer(
+            data={
+                "id": str(uuid4()),
+                "action": "rl_environment_model_micros",
+                "scenario_key": "sc-rl",
+                "amount": 1_000_000,
+                "occurred_at": now_iso,
+                "funding": "platform",
+                "outcome": "completed",
+                "provider_cost_usd": "0.250000",
+            }
+        )
+        assert rec_ser.is_valid(), rec_ser.errors
+        assert rec_ser.validated_data["provider_cost_usd"] == Decimal("0.250000")
+
+        org, ws = _make_org_ws("RlConsumption")
+        job = _make_hosted_job(org, ws)
+        HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            expires_at=timezone.now() + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.COMPLETED,
+            receipt_history={
+                "sc-1": {"status": "passed", "body": {"call": {"id": "c1"}}},
+                "sc-2": {"status": "passed", "body": {"call": {"id": "c2"}}},
+            },
+            usage_report={
+                "records": [
+                    {
+                        "id": str(uuid4()),
+                        "scenario_key": "sc-1",
+                        "action": "rl_environment_model_usd",
+                        "amount": "1.00",
+                        "occurred_at": now_iso,
+                        "funding": "platform",
+                        "outcome": "completed",
+                    },
+                    {
+                        "id": str(uuid4()),
+                        "scenario_key": "sc-2",
+                        "action": "rl_environment_model_micros",
+                        "amount": 500_000,
+                        "occurred_at": now_iso,
+                        "funding": "platform",
+                        "outcome": "completed",
+                    },
+                ]
+            },
+        )
+        used = harness_usage.harness_consumption(job)
+        assert used is not None
+        assert used["voice_sim_minutes"] == 0
+        assert used["rl_environment_model_usd"] == pytest.approx(1.5)
+
+    def test_contract_observe_retention_traces_only_future_ignored_and_tier_floor_enforced(
+        self,
+    ):
+        """observe_retention_days applies only to traces; future ACTIVE contracts are not
+        honored early; get_effective_retention_days enforces the upgraded tier floor."""
+        from ee.usage.models.retention_policy import (
+            OrganizationRetentionPolicy,
+            RetentionDataTypeChoices,
+        )
+
+        # 1) Traces-only observe_retention_days=365 on Business stays 90d for gateway_logs
+        org_biz, _ws = _make_org_ws("RetentionTracesOnly")
+        OrganizationBillingContract.objects.create(
+            organization=org_biz,
+            plan_key="business",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=date.today() - timedelta(days=1),
+            contract_end_date=date.today() + timedelta(days=365),
+            observe_retention_days=365,
+            extra_limits={},
+        )
+        with patch.object(
+            retention_svc, "_retention_deletion_worker_available", return_value=True
+        ):
+            summary = retention_svc.get_org_retention_summary(org_biz)
+            by_dt = {row["data_type"]: row for row in summary["data_types"]}
+            assert by_dt["traces"]["included_days"] == 365
+            assert by_dt["gateway_logs"]["included_days"] == 90
+            assert by_dt["eval_results"]["included_days"] == 90
+
+            preview = retention_svc.preview_retention_change(
+                org_biz, {"data_type": "gateway_logs", "days": 90}
+            )
+            assert preview["retention"]["included_days"] == 90
+
+            # Explicit lower row (e.g. 14d from prior Developer tier) is floored to 90d
+            OrganizationRetentionPolicy.objects.create(
+                organization=org_biz,
+                data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
+                retention_days=14,
+            )
+            assert (
+                retention_svc.get_effective_retention_days(
+                    str(org_biz.pk), "gateway_logs"
+                )
+                == 90
+            )
+
+        # 2) Future ACTIVE contract is not honored before contract_start_date
+        org_future, _ws2 = _make_org_ws("RetentionFuture")
+        OrganizationBillingContract.objects.create(
+            organization=org_future,
+            plan_key="enterprise",
+            status=ContractStatusChoices.ACTIVE,
+            contract_start_date=date.today() + timedelta(days=15),
+            contract_end_date=date.today() + timedelta(days=380),
+            observe_retention_days=365,
+        )
+        with patch.object(
+            retention_svc, "_retention_deletion_worker_available", return_value=True
+        ):
+            assert (
+                retention_svc.get_effective_retention_days(str(org_future.pk), "traces")
+                is None
+            )
+            cfg = retention_svc.resolve_org_plan_config(org_future)
+            assert cfg.plan_key == "developer"
+
+    def test_voice_non_finite_naive_ended_at_and_unknown_model_log_ingestion_and_mcp(
+        self, monkeypatch
+    ):
+        """Covers non-finite voice durations, deterministic voice event IDs, explicit
+        naive ended_at handling, unknown-model log_ingestion warning, and MCP status allowlist."""
+        from agentic_eval.core_evals.fi_utils.token_count_helper import (
+            calculate_total_cost,
+        )
+        from mcp_server.models import MCPConnection, MCPSession
+        from mcp_server.usage_helpers import record_usage
+
+        assert harness_usage.voice_billable_seconds(float("nan")) == 0
+        assert harness_usage.voice_billable_seconds(float("inf")) == 0
+        assert harness_usage.voice_billable_seconds(float("-inf")) == 0
+        cid = uuid4()
+        assert harness_usage.voice_call_usage_event_id(
+            cid
+        ) == harness_usage.voice_call_usage_event_id(cid)
+
+        # Explicit naive ended_at at +500s is normalized to UTC and not clamped to 120s.
+        org, ws = _make_org_ws("ObservedEnd")
+        monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
+        monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+        job = _make_hosted_job(org, ws)
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            expires_at=timezone.now() + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+        )
+        t0 = datetime(2026, 12, 12, 10, 0, 0, tzinfo=UTC)
+        naive_end = datetime(2026, 12, 12, 10, 8, 20)  # +500s naive UTC
+        with (
+            patch.object(
+                harness_usage.transaction, "on_commit", side_effect=lambda fn: fn()
+            ),
+            patch("ee.usage.services.emitter.emit_checked", return_value=True),
+        ):
+            with patch.object(harness_usage.timezone, "now", return_value=t0):
+                harness_usage.record_sandbox_runtime(
+                    attempt, started=True, vcpus=4, ram_gib=8, ttl_seconds=3600
+                )
+            with patch.object(
+                harness_usage.timezone, "now", return_value=t0 + timedelta(seconds=510)
+            ):
+                harness_usage.record_sandbox_runtime(
+                    attempt, final=True, ended_at=naive_end
+                )
+        attempt.refresh_from_db()
+        assert attempt.sandbox_runtime["billable_seconds"] == pytest.approx(500.0)
+
+        # Unknown model with 0 input_characters / 0.0 audio_seconds returns unknown (not TTS)
+        res = calculate_total_cost(
+            "custom-unlisted-model-v99",
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "input_characters": 0,
+                "audio_seconds": 0.0,
+            },
+        )
+        assert res["total_cost"] is None
+        assert res["pricing_source"] == "unknown"
+
+        # MCP usage helper skips non-success statuses even when error_msg is empty
+        user = ws.created_by
+        conn = MCPConnection.objects.create(
+            organization=org, workspace=ws, user=user, connection_mode="stdio"
+        )
+        session = MCPSession.objects.create(
+            connection=conn, organization=org, workspace=ws, user=user
+        )
+        emitted = []
+        with (
+            patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+            patch("django.db.transaction.on_commit", side_effect=lambda fn: fn()),
+        ):
+            for non_ok in ("timeout", "cancelled", "rate_limited", "denied"):
+                record_usage(session, "search", "observe", {}, non_ok, "", 10)
+        assert emitted == []

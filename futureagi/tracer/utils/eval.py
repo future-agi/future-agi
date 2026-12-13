@@ -1,10 +1,11 @@
 import json
+import math
 import uuid
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
@@ -1355,10 +1356,18 @@ def _emit_eval_billing(
         billing_config = BillingConfig.get()
         _cost_dict = result.cost or {}
         _raw_llm_cost = _cost_dict.get("total_cost")
-        _llm_cost = _raw_llm_cost or 0
-        _cost_unknown = (
-            _raw_llm_cost is None and _cost_dict.get("pricing_source") == "unknown"
-        )
+        try:
+            _llm_float = float(_raw_llm_cost) if _raw_llm_cost is not None else 0.0
+            _llm_cost = (
+                _raw_llm_cost
+                if _raw_llm_cost is not None and math.isfinite(_llm_float)
+                else 0
+            )
+        except (TypeError, ValueError):
+            _llm_cost = 0
+        _cost_unknown = (_raw_llm_cost is None or _llm_cost == 0) and _cost_dict.get(
+            "pricing_source"
+        ) == "unknown"
         if _cost_unknown:
             logger.warning(
                 "eval_unknown_model_pricing",
@@ -1385,6 +1394,11 @@ def _emit_eval_billing(
         else:
             _props["raw_cost_usd"] = str(_actual_cost)
 
+        _tracer_ev_kwargs: dict[str, Any] = {}
+        if api_call_log_row is not None and getattr(api_call_log_row, "log_id", None):
+            _tracer_ev_kwargs["event_id"] = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"eval:tracer:{api_call_log_row.log_id}")
+            )
         emit(
             UsageEvent(
                 org_id=org_id,
@@ -1395,6 +1409,7 @@ def _emit_eval_billing(
                 ),
                 amount=credits,
                 properties=_props,
+                **_tracer_ev_kwargs,
             )
         )
     except Exception:

@@ -13,7 +13,7 @@ recording retention policies with:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -158,36 +158,52 @@ def _q4(val: Decimal) -> Decimal:
     return val.quantize(FOUR_DP, rounding=ROUND_HALF_UP)
 
 
-def resolve_org_plan_config(organization) -> PlanRetentionConfig:
-    """Resolve the Pricing V2 retention tier for an organization.
+_UNSET_CONTRACT: Any = object()
 
-    Precedence:
-    1. Active, non-expired ``OrganizationBillingContract.plan_key``
-       (with optional ``observe_retention_days`` override; ``PENDING_PAYMENT``
-       contracts are NEVER granted contract retention windows before payment)
-    2. ``OrganizationSubscription.plan``
-    3. Fallback to ``developer``
+
+def _org_id_str(organization_or_id) -> str:
+    return str(
+        getattr(
+            organization_or_id,
+            "id",
+            getattr(organization_or_id, "pk", organization_or_id),
+        )
+        or ""
+    )
+
+
+def _get_active_billing_contract(org_id: str, *, today: date | None = None):
+    """Fetch the single active, in-term billing contract for ``org_id``.
+
+    Enforces both ``contract_start_date <= today`` and ``contract_end_date >= today``
+    (null bounds treated as unbounded) and orders dated contracts deterministically
+    ahead of null-start rows.
     """
-    raw_plan: str | None = None
-    custom_included_days: int | None = None
-
+    if not org_id:
+        return None
     try:
-        from django.db.models import Q
+        from django.db.models import F, Q
 
         from ee.usage.models.custom_billing import (
             ContractStatusChoices,
             OrganizationBillingContract,
         )
 
-        today = timezone.now().date()
-        contract = (
+        ref_date = today or timezone.now().date()
+        return (
             OrganizationBillingContract.objects.filter(
-                organization=organization,
+                organization_id=org_id,
                 deleted=False,
                 status=ContractStatusChoices.ACTIVE,
             )
-            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
-            .order_by("-contract_start_date", "-created_at")
+            .filter(
+                Q(contract_start_date__isnull=True)
+                | Q(contract_start_date__lte=ref_date)
+            )
+            .filter(
+                Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=ref_date)
+            )
+            .order_by(F("contract_start_date").desc(nulls_last=True), "-created_at")
             .only(
                 "plan_key",
                 "contract_start_date",
@@ -197,20 +213,34 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
             )
             .first()
         )
-        if contract is not None:
-            raw_plan = contract.plan_key
-            raw_days = contract.observe_retention_days
-            if raw_days is None and isinstance(contract.extra_limits, dict):
-                raw_days = contract.extra_limits.get("observe_retention_days")
-            if raw_days is not None:
-                try:
-                    parsed = int(raw_days)
-                    if 1 <= parsed <= MAX_ENTERPRISE_CUSTOM_DAYS:
-                        custom_included_days = parsed
-                except (TypeError, ValueError):
-                    pass
     except Exception:  # noqa: BLE001 - best-effort contract lookup
         logger.debug("retention_contract_lookup_failed", exc_info=True)
+        return None
+
+
+def _resolve_org_plan_config_with_contract(
+    organization, *, contract: Any = _UNSET_CONTRACT
+) -> PlanRetentionConfig:
+    """Resolve the Pricing V2 retention tier for an organization.
+
+    Precedence:
+    1. Active, in-term ``OrganizationBillingContract.plan_key``
+       (``PENDING_PAYMENT`` or future-dated contracts are never active early;
+       ``observe_retention_days`` is scoped strictly to ``traces`` via
+       ``_resolve_stream_included_days``)
+    2. Pricing V2 subscription tier
+    3. ``OrganizationSubscription.plan``
+    4. Fallback to ``developer``
+    """
+    raw_plan: str | None = None
+
+    active_contract = (
+        _get_active_billing_contract(_org_id_str(organization))
+        if contract is _UNSET_CONTRACT
+        else contract
+    )
+    if active_contract is not None:
+        raw_plan = active_contract.plan_key
 
     # Check Pricing V2 subscription tier when no active contract defines the plan
     # (Cloud V2 orgs store legacy OrganizationSubscription.plan='payg' while their
@@ -251,21 +281,23 @@ def resolve_org_plan_config(organization) -> PlanRetentionConfig:
     tier_key = PLAN_TO_RETENTION_TIER.get(
         str(raw_plan or "developer").strip().lower(), "developer"
     )
-    base = PLAN_RETENTION_CONFIGS[tier_key]
+    return PLAN_RETENTION_CONFIGS[tier_key]
 
-    if custom_included_days is not None and custom_included_days != base.included_days:
-        windows = tuple(sorted(set(base.allowed_windows) | {custom_included_days}))
-        return PlanRetentionConfig(
-            plan_key=base.plan_key,
-            plan_label=base.plan_label,
-            included_days=custom_included_days,
-            allowed_windows=windows,
-            extension_rate_usd_per_gb_month=base.extension_rate_usd_per_gb_month,
-            plan_minimum_usd=base.plan_minimum_usd,
-            counts_toward_minimum=base.counts_toward_minimum,
-            allow_custom_days=base.allow_custom_days or tier_key == "enterprise",
-        )
-    return base
+
+def resolve_org_plan_config(organization) -> PlanRetentionConfig:
+    """Resolve the Pricing V2 retention tier for an organization."""
+    return _resolve_org_plan_config_with_contract(organization)
+
+
+_DEFAULT_RESOLVE_ORG_PLAN_CONFIG = resolve_org_plan_config
+
+
+def _call_resolve_org_plan_config(
+    organization, *, contract: Any = _UNSET_CONTRACT
+) -> PlanRetentionConfig:
+    if resolve_org_plan_config is _DEFAULT_RESOLVE_ORG_PLAN_CONFIG:
+        return _resolve_org_plan_config_with_contract(organization, contract=contract)
+    return resolve_org_plan_config(organization)
 
 
 def _get_org_hard_spend_cap_usd(organization) -> Decimal | None:
@@ -392,7 +424,11 @@ def compute_incremental_retention_cost(
 
 
 def _validate_days_for_plan(
-    plan_cfg: PlanRetentionConfig, data_type: str, target_days: int
+    plan_cfg: PlanRetentionConfig,
+    data_type: str,
+    target_days: int,
+    *,
+    included_days: int | None = None,
 ) -> bool:
     """Validate target_days against the org's plan tier floor and allowed windows.
 
@@ -406,13 +442,15 @@ def _validate_days_for_plan(
         raise RetentionPolicyError(
             f"Retention days must be between 1 and {MAX_ENTERPRISE_CUSTOM_DAYS}."
         )
-    if target_days < plan_cfg.included_days and not plan_cfg.allow_custom_days:
+    floor_days = included_days if included_days is not None else plan_cfg.included_days
+    if target_days < floor_days and not plan_cfg.allow_custom_days:
         raise RetentionPolicyError(
-            f"{plan_cfg.plan_label} plan includes a minimum of {plan_cfg.included_days} days; "
-            f"cannot set {data_type} below {plan_cfg.included_days} days.",
+            f"{plan_cfg.plan_label} plan includes a minimum of {floor_days} days; "
+            f"cannot set {data_type} below {floor_days} days.",
             code="below_tier_included_floor",
         )
-    if target_days in plan_cfg.allowed_windows:
+    allowed_windows = set(plan_cfg.allowed_windows) | {floor_days}
+    if target_days in allowed_windows:
         return False
     if plan_cfg.allow_custom_days:
         if target_days < min(plan_cfg.allowed_windows):
@@ -421,7 +459,7 @@ def _validate_days_for_plan(
                 code="below_tier_included_floor",
             )
         return True
-    allowed_str = ", ".join(f"{d}d" for d in plan_cfg.allowed_windows)
+    allowed_str = ", ".join(f"{d}d" for d in sorted(allowed_windows))
     raise RetentionPolicyError(
         f"Retention window {target_days}d is not allowed on the {plan_cfg.plan_label} plan "
         f"(allowed: {allowed_str}). Upgrade your plan for longer retention.",
@@ -450,19 +488,14 @@ def _resolve_stream_included_days(
     organization_or_id,
     data_type: str,
     plan_cfg: PlanRetentionConfig,
+    *,
+    contract: Any = _UNSET_CONTRACT,
 ) -> int:
     """Unified per-stream included retention days across summary, preview, apply, and enforce."""
-    org_id = str(
-        getattr(
-            organization_or_id,
-            "id",
-            getattr(organization_or_id, "pk", organization_or_id),
-        )
-        or ""
-    )
+    org_id = _org_id_str(organization_or_id)
     if org_id:
         contract_days = _resolve_active_contract_retention_days(
-            org_id, data_type, plan_cfg=plan_cfg
+            org_id, data_type, plan_cfg=plan_cfg, contract=contract
         )
         if contract_days is not None:
             return contract_days
@@ -543,7 +576,10 @@ def get_org_retention_summary(
     and ``GET /usage/retention-policy/``.
     """
     now = now or timezone.now()
-    plan_cfg = resolve_org_plan_config(organization)
+    active_contract = _get_active_billing_contract(
+        _org_id_str(organization), today=now.date()
+    )
+    plan_cfg = _call_resolve_org_plan_config(organization, contract=active_contract)
     policies = _load_org_policies(organization)
     volumes = _get_measured_stored_gb_30d(organization, stored_gb_map=stored_gb_map)
     enforcement_available = (not self_hosted) or _retention_deletion_worker_available()
@@ -573,7 +609,9 @@ def get_org_retention_summary(
 
     for dt in CANONICAL_RETENTION_DATA_TYPES:
         pol = policies.get(dt)
-        stream_included = _resolve_stream_included_days(organization, dt, plan_cfg)
+        stream_included = _resolve_stream_included_days(
+            organization, dt, plan_cfg, contract=active_contract
+        )
         active_days = _effective_days_for_row(
             pol, plan_cfg, now, included_days=stream_included
         )
@@ -776,7 +814,10 @@ def preview_retention_change(
 ) -> dict[str, Any]:
     """Validate and preview incremental monthly cost + shortening grace window."""
     now = now or timezone.now()
-    plan_cfg = resolve_org_plan_config(organization)
+    active_contract = _get_active_billing_contract(
+        _org_id_str(organization), today=now.date()
+    )
+    plan_cfg = _call_resolve_org_plan_config(organization, contract=active_contract)
     policies = _load_org_policies(organization)
     volumes = _get_measured_stored_gb_30d(organization, stored_gb_map=stored_gb_map)
     hard_cap_usd = _get_org_hard_spend_cap_usd(organization)
@@ -813,9 +854,13 @@ def preview_retention_change(
     primary_retention_preview: dict[str, Any] | None = None
 
     for dt, target_days in updates.items():
-        is_custom_override = _validate_days_for_plan(plan_cfg, dt, target_days)
+        stream_included = _resolve_stream_included_days(
+            organization, dt, plan_cfg, contract=active_contract
+        )
+        is_custom_override = _validate_days_for_plan(
+            plan_cfg, dt, target_days, included_days=stream_included
+        )
         pol = policies.get(dt)
-        stream_included = _resolve_stream_included_days(organization, dt, plan_cfg)
         current_days = _effective_days_for_row(
             pol, plan_cfg, now, included_days=stream_included
         )
@@ -861,7 +906,7 @@ def preview_retention_change(
             "label": DATA_TYPE_LABELS[dt],
             "current_days": current_days,
             "days": target_days,
-            "included_days": plan_cfg.included_days,
+            "included_days": stream_included,
             "extra_days": new_cost["extra_days"],
             "extra_gb_month": float(new_cost["extra_gb_month"]),
             "extra_gb_mo": float(new_cost["extra_gb_month"]),
@@ -965,7 +1010,10 @@ def apply_retention_change(
 ) -> dict[str, Any]:
     """Validate, persist, and invalidate caches for an org's retention policy update."""
     now = now or timezone.now()
-    plan_cfg = resolve_org_plan_config(organization)
+    active_contract = _get_active_billing_contract(
+        _org_id_str(organization), today=now.date()
+    )
+    plan_cfg = _call_resolve_org_plan_config(organization, contract=active_contract)
     updates, proposed_gw_mode = _parse_retention_mutation_payload(payload)
     if (
         not self_hosted
@@ -981,8 +1029,15 @@ def apply_retention_change(
 
     # Validate every requested stream upfront before mutating DB.
     custom_flags: dict[str, bool] = {}
+    stream_included_map: dict[str, int] = {}
     for dt, target_days in updates.items():
-        custom_flags[dt] = _validate_days_for_plan(plan_cfg, dt, target_days)
+        stream_included = _resolve_stream_included_days(
+            organization, dt, plan_cfg, contract=active_contract
+        )
+        stream_included_map[dt] = stream_included
+        custom_flags[dt] = _validate_days_for_plan(
+            plan_cfg, dt, target_days, included_days=stream_included
+        )
 
     grace_at = now + timedelta(days=SHORTENING_GRACE_DAYS)
 
@@ -998,7 +1053,7 @@ def apply_retention_change(
         shortening_targets: list[int] = []
         for dt, target_days in updates.items():
             cur = existing.get(dt)
-            stream_included = _resolve_stream_included_days(organization, dt, plan_cfg)
+            stream_included = stream_included_map[dt]
             cur_days = _effective_days_for_row(
                 cur, plan_cfg, now, included_days=stream_included
             )
@@ -1026,7 +1081,7 @@ def apply_retention_change(
 
         for dt, target_days in updates.items():
             cur = existing.get(dt)
-            stream_included = _resolve_stream_included_days(organization, dt, plan_cfg)
+            stream_included = stream_included_map[dt]
             cur_days = _effective_days_for_row(
                 cur, plan_cfg, now, included_days=stream_included
             )
@@ -1080,10 +1135,16 @@ def apply_retention_change(
         ):
             gw_pol = existing.get(RetentionDataTypeChoices.GATEWAY_LOGS)
             if gw_pol is None:
+                gw_included = _resolve_stream_included_days(
+                    organization,
+                    RetentionDataTypeChoices.GATEWAY_LOGS,
+                    plan_cfg,
+                    contract=active_contract,
+                )
                 OrganizationRetentionPolicy.objects.create(
                     organization=organization,
                     data_type=RetentionDataTypeChoices.GATEWAY_LOGS,
-                    retention_days=plan_cfg.included_days,
+                    retention_days=gw_included,
                     gateway_log_storage_mode=proposed_gw_mode,
                     set_by=actor
                     if (actor is not None and getattr(actor, "is_authenticated", False))
@@ -1150,7 +1211,7 @@ def _max_allowed_days(plan_cfg: PlanRetentionConfig) -> int:
 
 
 def _resolve_plan_config_for_org_id(
-    org_id: str, row=None
+    org_id: str, row=None, *, contract: Any = _UNSET_CONTRACT
 ) -> PlanRetentionConfig | None:
     """Resolve current PlanRetentionConfig for an org_id without crashing on mock rows."""
     org_obj = None
@@ -1166,7 +1227,7 @@ def _resolve_plan_config_for_org_id(
     if org_obj is None:
         return None
     try:
-        return resolve_org_plan_config(org_obj)
+        return _call_resolve_org_plan_config(org_obj, contract=contract)
     except Exception:  # noqa: BLE001 - best-effort plan config resolution
         return None
 
@@ -1250,43 +1311,34 @@ def _resolve_active_contract_retention_days(
     data_type: str,
     *,
     plan_cfg: PlanRetentionConfig | None = None,
+    contract: Any = _UNSET_CONTRACT,
 ) -> int | None:
-    """Return retention days granted by an active, non-expired billing contract.
+    """Return retention days granted by an active, in-term billing contract.
 
-    - Orders active contracts deterministically by ``(-contract_start_date, -created_at)``.
+    - Orders active contracts deterministically by ``(-contract_start_date NULLS LAST, -created_at)``.
     - Reads per-stream ``extra_limits.retention_days[data_type]`` for any canonical stream.
     - Applies ``observe_retention_days`` only to ``traces`` (never non-trace streams).
     - Clamps the resolved window strictly to the organization's plan ceiling.
     """
     try:
-        from django.db.models import Q
-
-        from ee.usage.models.custom_billing import (
-            ContractStatusChoices,
-            OrganizationBillingContract,
+        active_contract = (
+            _get_active_billing_contract(str(org_id))
+            if contract is _UNSET_CONTRACT
+            else contract
         )
-
-        today = timezone.now().date()
-        contract = (
-            OrganizationBillingContract.objects.filter(
-                organization_id=org_id,
-                deleted=False,
-                status=ContractStatusChoices.ACTIVE,
-            )
-            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
-            .order_by("-contract_start_date", "-created_at")
-            .only("observe_retention_days", "extra_limits", "contract_start_date")
-            .first()
-        )
-        if contract is None:
+        if active_contract is None:
             return None
         raw_days = None
-        extra = contract.extra_limits if isinstance(contract.extra_limits, dict) else {}
+        extra = (
+            active_contract.extra_limits
+            if isinstance(active_contract.extra_limits, dict)
+            else {}
+        )
         per_type = extra.get("retention_days")
         if isinstance(per_type, dict) and data_type in per_type:
             raw_days = per_type.get(data_type)
         if raw_days is None and data_type == RetentionDataTypeChoices.TRACES:
-            raw_days = contract.observe_retention_days
+            raw_days = active_contract.observe_retention_days
             if raw_days is None:
                 raw_days = extra.get("observe_retention_days")
         if raw_days is not None:
@@ -1295,7 +1347,9 @@ def _resolve_active_contract_retention_days(
                 resolved_plan = (
                     plan_cfg
                     if plan_cfg is not None
-                    else _resolve_plan_config_for_org_id(str(org_id))
+                    else _resolve_plan_config_for_org_id(
+                        str(org_id), contract=active_contract
+                    )
                 )
                 if resolved_plan is not None:
                     parsed = min(parsed, _max_allowed_days(resolved_plan))
@@ -1307,7 +1361,7 @@ def _resolve_active_contract_retention_days(
 
 def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     """Return active ``OrganizationRetentionPolicy.retention_days`` for an org+data_type if set,
-    clamped strictly to the organization's current plan ceiling."""
+    enforcing the same plan floor and ceiling as summary/preview/apply."""
     canonical = normalize_retention_data_type(data_type)
     if not canonical:
         return None
@@ -1317,6 +1371,8 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
         # Self-hosted without a scheduled deletion worker: stored windows are not
         # enforced, so they must not be reported as the effective retention.
         return None
+    now = timezone.now()
+    active_contract = _get_active_billing_contract(str(org_id), today=now.date())
     row = (
         OrganizationRetentionPolicy.objects.filter(
             organization_id=org_id,
@@ -1327,20 +1383,26 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
         .first()
     )
     if row is None:
-        plan_cfg = _resolve_plan_config_for_org_id(str(org_id))
+        plan_cfg = _resolve_plan_config_for_org_id(
+            str(org_id), contract=active_contract
+        )
         return _resolve_active_contract_retention_days(
-            str(org_id), canonical, plan_cfg=plan_cfg
+            str(org_id), canonical, plan_cfg=plan_cfg, contract=active_contract
+        )
+    plan_cfg = _resolve_plan_config_for_org_id(
+        str(org_id), row=row, contract=active_contract
+    )
+    if plan_cfg is not None:
+        stream_included = _resolve_stream_included_days(
+            str(org_id), canonical, plan_cfg, contract=active_contract
+        )
+        return _effective_days_for_row(
+            row, plan_cfg, now, included_days=stream_included
         )
     if (
         row.pending_days is not None
         and row.pending_effective_at is not None
-        and row.pending_effective_at <= timezone.now()
+        and row.pending_effective_at <= now
     ):
-        effective = row.pending_days
-    else:
-        effective = row.retention_days
-
-    plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row)
-    if plan_cfg is not None:
-        effective = min(effective, _max_allowed_days(plan_cfg))
-    return effective
+        return row.pending_days
+    return row.retention_days

@@ -36,17 +36,16 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
-def emit(event: UsageEvent) -> bool:
-    """Emit a usage event to the Redis Stream.
+def emit_checked(event: UsageEvent) -> bool:
+    """Emit a usage event to the Redis Stream and report whether delivery succeeded.
 
-    This is the ONLY way to record usage in the system.
     Non-blocking, fire-and-forget. ~0.5ms.
 
-    On Redis failure: logs the error, does NOT raise.
+    On Redis failure: logs the error, does NOT raise, and returns False.
     The user's action must not fail because metering failed.
 
-    A no-op unless settings.USAGE_EVENTS_ENABLED: without the consumer that
-    drains the stream, it would only grow until Redis is full.
+    A no-op returning False unless settings.USAGE_EVENTS_ENABLED: without the
+    consumer that drains the stream, it would only grow until Redis is full.
     """
     if not settings.USAGE_EVENTS_ENABLED:
         return False
@@ -111,3 +110,11 @@ def emit(event: UsageEvent) -> bool:
             context={"billing": {"org_id": event.org_id, "amount": event.amount}},
         )
         return False
+
+
+def emit(event: UsageEvent) -> None:
+    """Emit a usage event to the Redis Stream (fire-and-forget)."""
+    emit_checked(event)
+
+
+_DEFAULT_EMIT = emit

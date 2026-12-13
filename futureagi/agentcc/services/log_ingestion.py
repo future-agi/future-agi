@@ -359,9 +359,11 @@ def _compute_cost(entry):
         token_usage = {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
-            "input_characters": input_characters,
-            "audio_seconds": audio_seconds,
         }
+        if (input_characters or 0) > 0:
+            token_usage["input_characters"] = input_characters
+        if (audio_seconds or 0) > 0:
+            token_usage["audio_seconds"] = audio_seconds
 
         if images_generated is not None or is_image_model:
             token_usage["images_generated"] = (

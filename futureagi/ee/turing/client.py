@@ -150,7 +150,7 @@ class TuringClient:
             "total_tokens": self._usage["total_tokens"] + usage.get("total_tokens", 0),
         }
         cost = llm.cost or {}
-        self._cost = {
+        next_cost: dict[str, Any] = {
             "prompt_cost": (self._cost.get("prompt_cost") or 0.0)
             + (cost.get("prompt_cost") or 0.0),
             "completion_cost": (self._cost.get("completion_cost") or 0.0)
@@ -158,6 +158,12 @@ class TuringClient:
             "total_cost": (self._cost.get("total_cost") or 0.0)
             + (cost.get("total_cost") or 0.0),
         }
+        if (
+            cost.get("pricing_source") == "unknown"
+            or self._cost.get("pricing_source") == "unknown"
+        ):
+            next_cost["pricing_source"] = "unknown"
+        self._cost = next_cost
 
     def _accumulate_response_usage(self, response: dict[str, Any]) -> None:
         usage = response.get("usage") or {}

@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import traceback
 import uuid
@@ -1481,7 +1482,15 @@ class EvaluationRunner:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
             raw_llm_cost = eval_cost.get("total_cost")
-            llm_cost = raw_llm_cost or 0
+            try:
+                _llm_float = float(raw_llm_cost) if raw_llm_cost is not None else 0.0
+                llm_cost = (
+                    raw_llm_cost
+                    if raw_llm_cost is not None and math.isfinite(_llm_float)
+                    else 0
+                )
+            except (TypeError, ValueError):
+                llm_cost = 0
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -1504,7 +1513,10 @@ class EvaluationRunner:
             _pricing_source = (
                 eval_cost.get("pricing_source") or _fallback_pricing_source or ""
             )
-            if raw_llm_cost is None and _pricing_source == "unknown":
+            _cost_unknown = (
+                raw_llm_cost is None or llm_cost == 0
+            ) and _pricing_source == "unknown"
+            if _cost_unknown:
                 logger.warning(
                     "eval_unknown_model_pricing",
                     eval_id=(
@@ -1592,12 +1604,22 @@ class EvaluationRunner:
                         ),
                         **token_usage_properties(_token_usage),
                     }
-                    if raw_llm_cost is None and _pricing_source == "unknown":
+                    if _cost_unknown:
                         event_props["pricing_source"] = "unknown"
                     else:
                         event_props["raw_cost_usd"] = str(actual_cost)
+                    _run_key = (
+                        str(api_call_log_row.log_id)
+                        if api_call_log_row is not None
+                        else f"{self.replace_column_id}:{row.id}"
+                    )
                     emit(
                         UsageEvent(
+                            event_id=str(
+                                uuid.uuid5(
+                                    uuid.NAMESPACE_URL, f"eval:runner:{_run_key}"
+                                )
+                            ),
                             org_id=emit_org_id,
                             event_type=eval_event_type,
                             amount=credits,
