@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { getColDefDataType } from "src/utils/ag-grid-coldef";
 import {
   Box,
   Dialog,
@@ -24,7 +25,7 @@ const DoubleClickEditCell = ({ dataset }) => {
   };
   const open = Boolean(params);
   const [, setImageZoomModal] = React.useState(false);
-  const dataType = params?.colDef?.dataType;
+  const dataType = getColDefDataType(params?.colDef);
   const queryClient = useQueryClient();
 
   const onCellValueChanged = onCellValueChangedWrapper(queryClient, dataset);

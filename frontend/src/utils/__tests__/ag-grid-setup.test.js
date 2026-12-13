@@ -34,6 +34,7 @@ describe("AG Grid license resolution", () => {
     registerModulesMock.mockReset();
     provideGlobalGridOptionsMock.mockReset();
     delete window.__FUTURE_AGI_CONFIG__;
+    delete window._env_;
   });
 
   it("prefers runtime config over build-time env and trims whitespace", () => {
@@ -85,5 +86,20 @@ describe("AG Grid license resolution", () => {
     expect(registered).toContain("AllCommunityModule");
     expect(registered).toContain("ServerSideRowModelModule");
     expect(registered).toContain("ServerSideRowModelApiModule");
+  });
+
+  it("registers only Community modules when VITE_AG_GRID_COMMUNITY_ONLY=true and no key is set", async () => {
+    window.__FUTURE_AGI_CONFIG__ = {
+      VITE_AG_GRID_LICENSE_KEY: "",
+      VITE_AG_GRID_COMMUNITY_ONLY: "true",
+    };
+
+    await import("../ag-grid-setup");
+
+    expect(setLicenseKeyMock).not.toHaveBeenCalled();
+    const registered = registerModulesMock.mock.calls[0][0].map(
+      (m) => m.moduleName,
+    );
+    expect(registered).toEqual(["AllCommunityModule"]);
   });
 });

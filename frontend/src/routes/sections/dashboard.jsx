@@ -729,10 +729,6 @@ export const dashboardRoutes = (
       element: <Navigate to="/dashboard/keys" replace />,
     },
     {
-      path: "sandboxes",
-      element: <Navigate to="/dashboard/settings/profile-settings" replace />,
-    },
-    {
       path: "usage-summary",
       element: (
         <RoleProtection

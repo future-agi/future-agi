@@ -1658,44 +1658,26 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
-        """Get file metadata for storing on messages (not content, just display info)."""
+        """Get file metadata for storing on messages (not content, just display info).
+
+        Never stores raw presigned or public storage URLs; serve-time signed
+        backend download URLs are minted via ``build_falcon_file_download_url``
+        so every download carries ``Content-Disposition: attachment`` and
+        ``X-Content-Type-Options: nosniff`` across S3, GCS, and bundled storage.
+        """
         from ee.falcon_ai.models import FalconFile
-        from tfc.settings.settings import UPLOAD_BUCKET_NAME
-        from tfc.utils import storage_client
+        from ee.falcon_ai.views import build_falcon_file_download_url
 
         files = FalconFile.objects.filter(id__in=file_ids, user=self.user)
         result = []
         for f in files:
-            url = f.storage_url
-            if f.storage_key and f.storage_key.startswith(
-                storage_client.PRIVATE_PREFIXES
-            ):
-                from minio.error import MinioException
-
-                try:
-                    url = storage_client.get_presigned_object_url(
-                        UPLOAD_BUCKET_NAME,
-                        f.storage_key,
-                        response_headers={
-                            "response-content-disposition": f'attachment; filename="{f.name}"',
-                            "response-content-type": f.content_type
-                            or "application/octet-stream",
-                        },
-                    )
-                except (MinioException, OSError, RuntimeError, ValueError):
-                    logger.warning(
-                        "falcon_file_presign_failed",
-                        storage_key=f.storage_key,
-                        exc_info=True,
-                    )
-                    url = f.storage_url
             result.append(
                 {
                     "id": str(f.id),
                     "name": f.name,
                     "size": f.size,
                     "content_type": f.content_type,
-                    "url": url,
+                    "url": build_falcon_file_download_url(None, f),
                 }
             )
         return result
