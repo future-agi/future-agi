@@ -1339,7 +1339,7 @@ class EditAgentDefinitionView(APIView):
             return self._gm.internal_server_error_response(
                 f"Failed to update agent definition: {error}"
             )
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.error(
                 "update_agent_definition_failed",
                 agent_id=str(agent_id),
