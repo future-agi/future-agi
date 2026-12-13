@@ -38,6 +38,8 @@ const TagInput = ({
   // The suggestion highlighted with the arrow keys, kept by name so a list
   // that refreshes while typing never moves the highlight to another tag.
   const [activeName, setActiveName] = useState(null);
+  const [focused, setFocused] = useState(Boolean(autoFocus));
+  const [dismissed, setDismissed] = useState(false);
   const listId = useId();
 
   const query = value.trim();
@@ -60,7 +62,7 @@ const TagInput = ({
     }
   }
   const activeIndex = matches.findIndex((m) => m.name === activeName);
-  const listOpen = matches.length > 0;
+  const listOpen = focused && !dismissed && matches.length > 0;
 
   const previewColor =
     selectedColor || (query ? hashColor(query) : TAG_COLORS[0]);
@@ -69,6 +71,7 @@ const TagInput = ({
     setValue("");
     setSelectedColor(null);
     setActiveName(null);
+    setDismissed(false);
     onQueryChange?.("");
   };
 
@@ -86,6 +89,8 @@ const TagInput = ({
   const handleChange = (e) => {
     setValue(e.target.value);
     setActiveName(null);
+    setFocused(true);
+    setDismissed(false);
     onQueryChange?.(e.target.value.trim());
   };
 
@@ -108,6 +113,13 @@ const TagInput = ({
       else handleSubmit();
     }
     if (e.key === "Escape") {
+      if (listOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissed(true);
+        setActiveName(null);
+        return;
+      }
       onCancel?.();
     }
   };
@@ -169,7 +181,13 @@ const TagInput = ({
           value={value}
           onChange={handleChange}
           onKeyDown={handleKeyDown}
+          onFocus={() => {
+            setFocused(true);
+            setDismissed(false);
+          }}
           onBlur={() => {
+            setFocused(false);
+            setActiveName(null);
             if (!value.trim()) onCancel?.();
           }}
           disabled={disabled}
@@ -217,7 +235,7 @@ const TagInput = ({
             overflowY: "auto",
             border: "1px solid",
             borderColor: "divider",
-            borderRadius: "4px",
+            borderRadius: 1,
             py: 0.25,
           }}
         >

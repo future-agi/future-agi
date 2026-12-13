@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useDashboardFilterValues } from "src/hooks/useDashboards";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -54,18 +54,28 @@ const ProjectTagInput = ({ projectId, ...inputProps }) => {
 
   // While a newer search is loading, keep offering the last answer (TagInput
   // narrows it to the typed text) so the list does not blink out per keystroke.
+  // Clear the cached answer whenever projectId changes so tags from a previous
+  // project are never offered for the new project.
   const lastAnswer = useRef([]);
+  const lastProjectId = useRef(projectId);
+  if (lastProjectId.current !== projectId) {
+    lastProjectId.current = projectId;
+    lastAnswer.current = [];
+  }
   if (!isFetching) lastAnswer.current = data;
   const values = isFetching && data.length === 0 ? lastAnswer.current : data;
 
-  const suggestions = [];
-  const seen = new Set();
-  for (const option of values) {
-    const tag = tagFromValue(option);
-    if (!tag || seen.has(tag.name)) continue;
-    seen.add(tag.name);
-    suggestions.push(tag);
-  }
+  const suggestions = useMemo(() => {
+    const list = [];
+    const seen = new Set();
+    for (const option of values) {
+      const tag = tagFromValue(option);
+      if (!tag || seen.has(tag.name)) continue;
+      seen.add(tag.name);
+      list.push(tag);
+    }
+    return list;
+  }, [values]);
 
   return (
     <TagInput

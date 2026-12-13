@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { fireEvent } from "@testing-library/react";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import TagInput from "../TagInput";
 import { hashColor } from "../tagUtils";
@@ -112,5 +113,52 @@ describe("TagInput existing-tag suggestions", () => {
       name: "pro",
       color: hashColor("pro"),
     });
+  });
+});
+
+
+describe("TagInput listbox dismissal and focus lifecycle", () => {
+  it("dismisses an open suggestion listbox on first Escape and cancels on second Escape", () => {
+    const onCancel = vi.fn();
+    const parentKeyDown = vi.fn();
+    render(
+      <div onKeyDown={parentKeyDown}>
+        <TagInput
+          onAdd={vi.fn()}
+          onCancel={onCancel}
+          suggestions={["production", "prompt"]}
+        />
+      </div>,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "pro" } });
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(parentKeyDown).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(parentKeyDown).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes the suggestion listbox when the input blurs with non-empty text and reopens on focus", () => {
+    render(
+      <TagInput
+        onAdd={vi.fn()}
+        suggestions={["production", "prompt"]}
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "pro" } });
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+    fireEvent.blur(input);
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+
+    fireEvent.focus(input);
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
   });
 });

@@ -10,12 +10,16 @@ const mocks = vi.hoisted(() => ({
   filterValueArgs: [],
   // The project's tag vocabulary, as the tag value read returns it.
   projectTags: [],
+  loading: false,
 }));
 
 // The value read searches by substring, like the backend.
 vi.mock("src/hooks/useDashboards", () => ({
   useDashboardFilterValues: (args) => {
     mocks.filterValueArgs.push(args);
+    if (mocks.loading) {
+      return { data: undefined, isFetching: true };
+    }
     const needle = String(args.search || "").toLowerCase();
     const matching = mocks.projectTags.filter((value) =>
       value.toLowerCase().includes(needle),
@@ -179,5 +183,51 @@ describe("AddTagsPopover project tag suggestions", () => {
     await user.keyboard("ing{Enter}");
     expect(input).toHaveValue("");
     expect(patch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ProjectTagInput project switch", () => {
+  afterEach(() => {
+    mocks.loading = false;
+  });
+
+  it("clears cached suggestions immediately when switching to a different project while loading", async () => {
+    const { default: ProjectTagInput } = await import("../ProjectTagInput");
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const user = userEvent.setup();
+    mocks.projectTags = ["prod-only-tag"];
+    mocks.loading = false;
+
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <ProjectTagInput
+          projectId="proj-a"
+          existingTags={[]}
+          onAdd={() => {}}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    const input = screen.getByRole("combobox");
+    await user.type(input, "pro");
+    expect(screen.getByRole("option", { name: "prod-only-tag" })).toBeInTheDocument();
+
+    // Switch to proj-b while its vocabulary query is still loading (data: undefined)
+    mocks.loading = true;
+    rerender(
+      <QueryClientProvider client={qc}>
+        <ProjectTagInput
+          projectId="proj-b"
+          existingTags={[]}
+          onAdd={() => {}}
+          onCancel={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByRole("option", { name: "prod-only-tag" })).not.toBeInTheDocument();
   });
 });
