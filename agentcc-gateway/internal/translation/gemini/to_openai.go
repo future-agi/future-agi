@@ -290,6 +290,7 @@ func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest,
 
 	var topLevel map[string]json.RawMessage
 	if json.Unmarshal(rawBody, &topLevel) == nil {
+		attachResidualNativeFields(topLevel, setExtra)
 		for _, known := range []string{
 			"contents",
 			"systemInstruction", "system_instruction",
@@ -308,6 +309,189 @@ func (req *geminiRequest) attachNativeExtras(view *models.ChatCompletionRequest,
 		}
 	}
 	return nil
+}
+
+// attachResidualNativeFields retains unprojected subfields inside known
+// top-level Gemini objects so input guardrails can inspect every forwarded
+// field without duplicating binary inlineData payloads.
+func attachResidualNativeFields(topLevel map[string]json.RawMessage, setExtra func(string, json.RawMessage)) {
+	// 1. generationConfig / generation_config residual subfields.
+	for _, key := range []string{"generationConfig", "generation_config"} {
+		raw, ok := topLevel[key]
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		var cfg map[string]json.RawMessage
+		if json.Unmarshal(raw, &cfg) != nil {
+			continue
+		}
+		for _, projected := range []string{
+			"temperature", "topP", "top_p", "topK", "top_k",
+			"maxOutputTokens", "max_output_tokens",
+			"candidateCount", "candidate_count",
+			"stopSequences", "stop_sequences",
+			"responseSchema", "response_schema",
+			"responseJsonSchema", "response_json_schema",
+		} {
+			delete(cfg, projected)
+		}
+		if len(cfg) > 0 {
+			if b, err := json.Marshal(cfg); err == nil {
+				setExtra("gemini_generation_config_extra", b)
+			}
+		}
+	}
+
+	// 2. toolConfig / tool_config residual subfields.
+	for _, key := range []string{"toolConfig", "tool_config"} {
+		raw, ok := topLevel[key]
+		if !ok || len(raw) == 0 {
+			continue
+		}
+		var tc map[string]json.RawMessage
+		if json.Unmarshal(raw, &tc) != nil {
+			continue
+		}
+		for _, fcKey := range []string{"functionCallingConfig", "function_calling_config"} {
+			fcRaw, ok := tc[fcKey]
+			if !ok {
+				continue
+			}
+			var fc map[string]json.RawMessage
+			if json.Unmarshal(fcRaw, &fc) != nil {
+				continue
+			}
+			delete(fc, "allowedFunctionNames")
+			delete(fc, "allowed_function_names")
+			if len(fc) == 0 {
+				delete(tc, fcKey)
+			} else if b, err := json.Marshal(fc); err == nil {
+				tc[fcKey] = b
+			}
+		}
+		if len(tc) > 0 {
+			if b, err := json.Marshal(tc); err == nil {
+				setExtra("gemini_tool_config_extra", b)
+			}
+		}
+	}
+
+	// 3. tools[].functionDeclarations[] residual subfields (e.g. response, responseJsonSchema, behavior).
+	if toolsRaw, ok := topLevel["tools"]; ok && len(toolsRaw) > 0 {
+		var toolEntries []map[string]json.RawMessage
+		if json.Unmarshal(toolsRaw, &toolEntries) == nil {
+			var residualDecls []map[string]json.RawMessage
+			for _, entry := range toolEntries {
+				for _, declKey := range []string{"functionDeclarations", "function_declarations"} {
+					declsRaw, ok := entry[declKey]
+					if !ok {
+						continue
+					}
+					var decls []map[string]json.RawMessage
+					if json.Unmarshal(declsRaw, &decls) != nil {
+						continue
+					}
+					for _, d := range decls {
+						for _, projected := range []string{
+							"name", "description", "parameters",
+							"parametersJsonSchema", "parameters_json_schema",
+						} {
+							delete(d, projected)
+						}
+						if len(d) > 0 {
+							residualDecls = append(residualDecls, d)
+						}
+					}
+				}
+			}
+			if len(residualDecls) > 0 {
+				if b, err := json.Marshal(residualDecls); err == nil {
+					setExtra("gemini_function_declarations_extra", b)
+				}
+			}
+		}
+	}
+
+	// 4. Residual fields inside contents[].parts[] and systemInstruction.parts[].
+	var partExtras []map[string]json.RawMessage
+	var collectContentParts func(rawContent json.RawMessage, depth int)
+	var collectPartsArray func(rawParts json.RawMessage, depth int)
+	collectPartsArray = func(rawParts json.RawMessage, depth int) {
+		if len(rawParts) == 0 || depth > maxPartNestingDepth {
+			return
+		}
+		var parts []map[string]json.RawMessage
+		if json.Unmarshal(rawParts, &parts) != nil {
+			return
+		}
+		for _, part := range parts {
+			delete(part, "text")
+			stripProjectedNested := func(keys []string, projected []string, recurseParts bool) {
+				for _, k := range keys {
+					subRaw, ok := part[k]
+					if !ok {
+						continue
+					}
+					var sub map[string]json.RawMessage
+					if json.Unmarshal(subRaw, &sub) != nil {
+						continue
+					}
+					if recurseParts {
+						if nestedParts, ok := sub["parts"]; ok {
+							collectPartsArray(nestedParts, depth+1)
+						}
+					}
+					for _, p := range projected {
+						delete(sub, p)
+					}
+					if len(sub) == 0 {
+						delete(part, k)
+					} else if b, err := json.Marshal(sub); err == nil {
+						part[k] = b
+					}
+				}
+			}
+			stripProjectedNested([]string{"executableCode", "executable_code"}, []string{"code"}, false)
+			stripProjectedNested([]string{"codeExecutionResult", "code_execution_result"}, []string{"output"}, false)
+			stripProjectedNested([]string{"inlineData", "inline_data"}, []string{"mimeType", "mime_type", "data"}, false)
+			stripProjectedNested([]string{"fileData", "file_data"}, []string{"mimeType", "mime_type", "fileUri", "file_uri"}, false)
+			stripProjectedNested([]string{"functionCall", "function_call"}, []string{"name", "args"}, false)
+			stripProjectedNested([]string{"functionResponse", "function_response"}, []string{"name", "response", "parts"}, true)
+			if len(part) > 0 {
+				partExtras = append(partExtras, part)
+			}
+		}
+	}
+	collectContentParts = func(rawContent json.RawMessage, depth int) {
+		if len(rawContent) == 0 || depth > maxPartNestingDepth {
+			return
+		}
+		var c map[string]json.RawMessage
+		if json.Unmarshal(rawContent, &c) != nil {
+			return
+		}
+		if rawParts, ok := c["parts"]; ok {
+			collectPartsArray(rawParts, depth)
+		}
+	}
+	for _, sysKey := range []string{"systemInstruction", "system_instruction"} {
+		if rawSys, ok := topLevel[sysKey]; ok {
+			collectContentParts(rawSys, 0)
+		}
+	}
+	if rawContents, ok := topLevel["contents"]; ok {
+		var contents []json.RawMessage
+		if json.Unmarshal(rawContents, &contents) == nil {
+			for _, rc := range contents {
+				collectContentParts(rc, 0)
+			}
+		}
+	}
+	if len(partExtras) > 0 {
+		if b, err := json.Marshal(partExtras); err == nil {
+			setExtra("gemini_part_extras", b)
+		}
+	}
 }
 
 // functionDeclarations reads the declared functions out of tools[], with a
@@ -706,9 +890,13 @@ func isTextInlineMime(mime string) bool {
 	return false
 }
 
-// maxInlineInspectDecodedBytes caps inlineData base64 decoding during
-// guardrail inspection so oversized payloads cannot trigger unbounded allocation.
+// maxInlineInspectDecodedBytes caps non-text inlineData base64 decoding during
+// guardrail inspection so oversized binary payloads cannot trigger unbounded allocation.
 const maxInlineInspectDecodedBytes = 1 << 20
+
+// maxInlineTextInspectDecodedBytes bounds chunked decoding for text-bearing
+// inlineData payloads so large text documents remain inspectable end-to-end.
+const maxInlineTextInspectDecodedBytes = 10 << 20
 
 // mimeCharset extracts a lowercased charset parameter from a MIME type string.
 func mimeCharset(mime string) string {
@@ -747,7 +935,7 @@ func decodeInlineBytesByCharset(b []byte, charset string) (string, bool) {
 			return "", false
 		}
 		return decoded, true
-	case "iso-8859-1", "latin1", "latin-1":
+	case "iso-8859-1", "latin1", "latin-1", "windows-1252", "cp1252":
 		var sb strings.Builder
 		sb.Grow(len(b))
 		for _, c := range b {
@@ -758,9 +946,47 @@ func decodeInlineBytesByCharset(b []byte, charset string) (string, bool) {
 			return "", false
 		}
 		return decoded, true
+	case "utf-32", "utf-32le", "utf-32be":
+		decoded, ok := decodeUTF32(b, charset)
+		if !ok || !isPrintableUTF8([]byte(decoded)) {
+			return "", false
+		}
+		return decoded, true
 	default:
 		return "", false
 	}
+}
+
+func decodeUTF32(b []byte, charset string) (string, bool) {
+	bigEndian := charset == "utf-32be"
+	if len(b) >= 4 {
+		if b[0] == 0x00 && b[1] == 0x00 && b[2] == 0xFE && b[3] == 0xFF {
+			bigEndian = true
+			b = b[4:]
+		} else if b[0] == 0xFF && b[1] == 0xFE && b[2] == 0x00 && b[3] == 0x00 {
+			bigEndian = false
+			b = b[4:]
+		}
+	}
+	if len(b) == 0 || len(b)%4 != 0 {
+		return "", false
+	}
+	var sb strings.Builder
+	sb.Grow(len(b) / 4)
+	for i := 0; i < len(b); i += 4 {
+		var v uint32
+		if bigEndian {
+			v = binary.BigEndian.Uint32(b[i:])
+		} else {
+			v = binary.LittleEndian.Uint32(b[i:])
+		}
+		r := rune(v)
+		if !utf8.ValidRune(r) {
+			return "", false
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String(), true
 }
 
 func decodeUTF16(b []byte, charset string) (string, bool) {
@@ -800,12 +1026,14 @@ func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 	}
 	printable := false
 	if d.Data != "" {
-		decoded, truncated, err := decodeBase64Capped(d.Data, maxInlineInspectDecodedBytes)
+		textMime := isTextInlineMime(d.MimeType)
+		charset := mimeCharset(d.MimeType)
+		capBytes := maxInlineInspectDecodedBytes
+		if textMime {
+			capBytes = maxInlineTextInspectDecodedBytes
+		}
+		decoded, truncated, err := decodeBase64Capped(d.Data, capBytes)
 		if err == nil {
-			charset := ""
-			if isTextInlineMime(d.MimeType) {
-				charset = mimeCharset(d.MimeType)
-			}
 			text, ok := decodeInlineBytesByCharset(decoded, charset)
 			// A charset label can give printable UTF-8 bytes a different
 			// meaning. Preserve both readings, without duplicating equal text.
@@ -816,6 +1044,13 @@ func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 				pieces = append(pieces, text)
 				// Keep the usual unsupported-data fallback for a partial read.
 				printable = !truncated
+			} else if textMime || charset != "" {
+				// Text-declared payloads that contain control bytes or an
+				// unlisted charset remain text-inspectable via printable runs
+				// rather than falling back to opaque base64 alone.
+				if extracted := extractPrintableText(decoded, charset); extracted != "" {
+					pieces = append(pieces, extracted)
+				}
 			}
 		} else if !truncated && isPrintableUTF8([]byte(d.Data)) {
 			pieces = append(pieces, d.Data)
@@ -823,6 +1058,63 @@ func inlineDataInspectText(d *geminiInlineData) (string, bool) {
 		}
 	}
 	return strings.Join(pieces, "\n"), printable
+}
+
+// extractPrintableText recovers printable text from a text-declared byte slice
+// that contains control characters or an unlisted charset, normalizing
+// non-whitespace control bytes to spaces so tokens remain inspectable.
+func extractPrintableText(b []byte, charset string) string {
+	if len(b) == 0 {
+		return ""
+	}
+	var src string
+	switch charset {
+	case "utf-16", "utf-16le", "utf-16be":
+		if decoded, ok := decodeUTF16(b, charset); ok {
+			src = decoded
+		}
+	case "utf-32", "utf-32le", "utf-32be":
+		if decoded, ok := decodeUTF32(b, charset); ok {
+			src = decoded
+		}
+	}
+	if src == "" {
+		if utf8.Valid(b) {
+			src = string(b)
+		} else {
+			var raw strings.Builder
+			raw.Grow(len(b))
+			for _, c := range b {
+				if c == '\n' || c == '\r' || c == '\t' || (c >= 0x20 && c < 0x7f) {
+					raw.WriteByte(c)
+				} else {
+					raw.WriteByte(' ')
+				}
+			}
+			return strings.TrimSpace(raw.String())
+		}
+	}
+	var sb strings.Builder
+	sb.Grow(len(src))
+	hasVisible := false
+	for _, r := range src {
+		if r == '\n' || r == '\r' || r == '\t' {
+			sb.WriteRune(r)
+			continue
+		}
+		if unicode.IsControl(r) {
+			sb.WriteByte(' ')
+			continue
+		}
+		if !unicode.IsSpace(r) {
+			hasVisible = true
+		}
+		sb.WriteRune(r)
+	}
+	if !hasVisible {
+		return ""
+	}
+	return sb.String()
 }
 
 // decodeBase64Capped decodes standard or URL-safe base64 (padded or unpadded)

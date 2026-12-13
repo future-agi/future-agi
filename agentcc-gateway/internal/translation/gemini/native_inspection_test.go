@@ -352,11 +352,19 @@ func TestNativeInlineTextAtAndAboveDecodeLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			full := nativeInlineContent(t, "text/plain", tc.enc.EncodeToString([]byte(page)))
 			if got := contentStr(t, full); got != page {
-				t.Fatalf("at limit: got %d bytes, want the complete %d-byte page", len(got), len(page))
+				t.Fatalf("at 1MiB: got %d bytes, want the complete %d-byte page", len(got), len(page))
 			}
 
+			// Text-bearing inlineData above 1 MiB remains decoded and inspectable.
+			extended := page + "." + testAWSKey
+			textOver1M := nativeInlineContent(t, "text/plain", tc.enc.EncodeToString([]byte(extended)))
+			if got := contentStr(t, textOver1M); got != extended {
+				t.Fatalf("text above 1MiB: got %d bytes, want complete %d bytes", len(got), len(extended))
+			}
+
+			// Non-text MIME above 1 MiB keeps the 1 MiB prefix plus fallback URL.
 			data := tc.enc.EncodeToString([]byte(page + "."))
-			partial := nativeInlineContent(t, "text/plain", data)
+			partial := nativeInlineContent(t, "application/octet-stream", data)
 			var parts []struct {
 				Type     string `json:"type"`
 				Text     string `json:"text"`
@@ -365,16 +373,104 @@ func TestNativeInlineTextAtAndAboveDecodeLimit(t *testing.T) {
 				} `json:"image_url"`
 			}
 			if err := json.Unmarshal(partial, &parts); err != nil {
-				t.Fatalf("above limit: expected multipart fallback: %v", err)
+				t.Fatalf("above non-text limit: expected multipart fallback: %v", err)
 			}
 			if len(parts) != 2 || parts[0].Type != "text" || parts[0].Text != page {
-				t.Fatal("above limit: expected the bounded printable prefix")
+				t.Fatal("above non-text limit: expected the bounded printable prefix")
 			}
-			wantURL := "data:text/plain;base64," + data
+			wantURL := "data:application/octet-stream;base64," + data
 			if parts[1].Type != "image_url" || parts[1].ImageURL.URL != wantURL {
-				t.Fatal("above limit: expected the complete original inline data in the fallback")
+				t.Fatal("above non-text limit: expected the complete original inline data in the fallback")
 			}
 		})
+	}
+}
+
+func TestNativeInlineTextControlBytesAndCharsetsStayInspectable(t *testing.T) {
+	utf32le := []byte{0xFF, 0xFE, 0x00, 0x00}
+	for _, r := range "key " + testAWSKey {
+		utf32le = append(utf32le, byte(r), byte(r>>8), byte(r>>16), byte(r>>24))
+	}
+	utf16le := []byte{0xFF, 0xFE}
+	for _, r := range "key " + testAWSKey {
+		utf16le = append(utf16le, byte(r), byte(r>>8))
+	}
+
+	cases := []struct {
+		name string
+		mime string
+		raw  []byte
+	}{
+		{"control_x01", "text/plain", []byte("prefix\x01" + testAWSKey)},
+		{"control_x07", "text/plain", []byte("prefix\x07" + testAWSKey)},
+		{"control_ansi_esc", "text/plain", []byte("\x1b[31m" + testAWSKey + "\x1b[0m")},
+		{"windows_1252", "text/plain; charset=windows-1252", []byte("note " + testAWSKey)},
+		{"utf32le", "text/plain; charset=utf-32le", utf32le},
+		{"unlisted_charset", "text/plain; charset=x-custom-text", []byte("note " + testAWSKey)},
+		{"non_text_mime_utf16le", "application/octet-stream; charset=utf-16le", utf16le},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			content := nativeInlineContent(t, tc.mime, base64.StdEncoding.EncodeToString(tc.raw))
+			if !strings.Contains(string(content), testAWSKey) {
+				t.Fatalf("inlineData (%s) text did not include %q: %s", tc.mime, testAWSKey, content)
+			}
+		})
+	}
+}
+
+func TestNativeInspectionPreservesResidualSubfields(t *testing.T) {
+	body := `{
+		"contents": [
+			{"role":"model","parts":[
+				{"executableCode":{"language":"LANG_` + testAWSKey + `","code":"print(1)"}},
+				{"thoughtSignature":"SIG_` + testAWSKey + `"},
+				{"inlineData":{"mimeType":"image/png","data":"iVBORw0KGgo=","displayName":"DISP_` + testAWSKey + `"}}
+			]},
+			{"role":"user","parts":[
+				{"codeExecutionResult":{"outcome":"OUT_` + testAWSKey + `","output":"ok"}}
+			]}
+		],
+		"tools": [{
+			"functionDeclarations": [{
+				"name": "lookup",
+				"description": "lookup item",
+				"response": {"type": "OBJECT", "description": "RESP_` + testAWSKey + `"},
+				"responseJsonSchema": {"type": "object", "description": "RJS_` + testAWSKey + `"}
+			}]
+		}],
+		"generationConfig": {
+			"responseMimeType": "text/plain; note=MIME_` + testAWSKey + `",
+			"speechConfig": {"voice": "VOICE_` + testAWSKey + `"},
+			"thinkingConfig": {"note": "THINK_` + testAWSKey + `"}
+		},
+		"toolConfig": {
+			"functionCallingConfig": {"mode": "MODE_` + testAWSKey + `"},
+			"retrievalConfig": {"note": "RET_` + testAWSKey + `"}
+		}
+	}`
+
+	view, err := gemini.NativeInspectionRequest([]byte(body))
+	if err != nil {
+		t.Fatalf("NativeInspectionRequest: %v", err)
+	}
+	checks := map[string][]string{
+		"gemini_function_declarations_extra": {"RESP_" + testAWSKey, "RJS_" + testAWSKey},
+		"gemini_generation_config_extra":     {"MIME_" + testAWSKey, "VOICE_" + testAWSKey, "THINK_" + testAWSKey},
+		"gemini_tool_config_extra":           {"MODE_" + testAWSKey, "RET_" + testAWSKey},
+		"gemini_part_extras":                 {"LANG_" + testAWSKey, "SIG_" + testAWSKey, "DISP_" + testAWSKey, "OUT_" + testAWSKey},
+	}
+	for extraKey, wants := range checks {
+		raw := string(view.Extra[extraKey])
+		for _, want := range wants {
+			if !strings.Contains(raw, want) {
+				t.Errorf("view.Extra[%q] = %q, missing %q", extraKey, raw, want)
+			}
+		}
+	}
+	if strings.Contains(string(view.Extra["gemini_part_extras"]), "iVBORw0KGgo=") {
+		t.Error("gemini_part_extras unexpectedly duplicated binary inlineData.data")
 	}
 }
 
