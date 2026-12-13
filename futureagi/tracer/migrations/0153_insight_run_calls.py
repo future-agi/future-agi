@@ -14,8 +14,26 @@
 import django.db.models.deletion
 from django.db import migrations, models
 
-# Read by the pending-migration scope test: the key reaches this high-volume table.
-UPDATE_SCOPE = ("postgres:simulate_test_execution",)
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["constraint"],
+    "tables": [
+        "postgres:simulate_test_execution",
+        "postgres:tracer_insight_config",
+        "postgres:tracer_insight_run",
+    ],
+    "mitigation": (
+        "Each of the two new foreign keys takes SHARE ROW EXCLUSIVE on "
+        "simulate_test_execution, blocking its writes until the migration commits. "
+        "Both columns are new and empty, so checking each key is quick; the risk is "
+        "the lock waiting behind a long transaction while writes pile up behind it. "
+        "Deploy with SET lock_timeout = '5s' and retry on timeout, or run it "
+        "off-peak. Rolling back to tracer 0152 drops both keys and both checks."
+    ),
+    "reviewer": "khushalsonawat",
+    "review": "https://github.com/future-agi/future-agi/pull/5752#discussion_r4905256422",
+    "large_volume_rehearsal": True,
+}
 
 UNITS = [
     ("traces", "Traces"),
