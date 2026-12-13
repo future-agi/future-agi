@@ -13,7 +13,14 @@ import { paths } from "src/routes/paths";
 
 import { UI_ONLY_FEATURES } from "../../../uiOnlyFeatures";
 import RunSimulationMenu from "../RunSimulationMenu";
-import { cliSteps, nodeBlocks, pythonBlocks } from "../runFromCode";
+import {
+  CLIENT_FIRST_WITH,
+  CLIENT_INSTALL,
+  cliSteps,
+  nodeBlocks,
+  pythonBlocks,
+  visibleTabs,
+} from "../runFromCode";
 
 // A wrapped command is split into runs (a flag with its value) inside its
 // <pre>, so it is found by the whole block's text.
@@ -244,9 +251,7 @@ describe("Run from code", () => {
     const { user, panel } = await openPanel();
     await user.click(within(panel).getByRole("button", { name: "Python" }));
     expect(
-      within(panel).getByText(
-        /Needs the futureagi Python SDK release after 0\.8\.1/,
-      ),
+      within(panel).getByText(/Needs futureagi 0\.9\.0 or later\./),
     ).toBeVisible();
     expect(
       within(panel).getByText(
@@ -271,9 +276,7 @@ describe("Run from code", () => {
       ),
     ).toBeVisible();
     expect(
-      within(panel).getByText(
-        /Needs the @future-agi\/sdk release after 0\.3\.1/,
-      ),
+      within(panel).getByText(/Needs @future-agi\/sdk 0\.4\.0 or later\./),
     ).toBeVisible();
   });
 
@@ -290,8 +293,68 @@ describe("Run from code", () => {
       ),
     ).toBeVisible();
     expect(
-      within(panel).getByText(/Needs @future-agi\/cli 0\.3\.0 or later/),
+      within(panel).getByText(/Needs @future-agi\/cli 0\.3\.1 or later\./),
     ).toBeVisible();
+  });
+
+  it("uses concrete published versions in every visible tab's needs text", () => {
+    for (const epochs of [true, false]) {
+      for (const tab of visibleTabs(epochs)) {
+        if (!tab.needs) continue;
+        expect(tab.needs).toMatch(/\b\d+\.\d+\.\d+\s+or later\b/);
+        expect(tab.needs).not.toMatch(/\b(after|unreleased|tbd)\b/i);
+      }
+    }
+    expect(CLIENT_FIRST_WITH.python).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(CLIENT_FIRST_WITH.node).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(CLIENT_FIRST_WITH.cli).toMatch(/^\d+\.\d+\.\d+$/);
+  });
+
+  it("pins the required minimum client version in every copyable install command", async () => {
+    renderMenu();
+    const { user, panel } = await openPanel();
+    const cliInstall = `${CLIENT_INSTALL.cli} && fagi auth login`;
+    const tabs = [
+      {
+        tab: "CLI",
+        needs: `Needs @future-agi/cli ${CLIENT_FIRST_WITH.cli} or later.`,
+        install: cliInstall,
+        commandBlock: true,
+      },
+      {
+        tab: "Python",
+        needs: `Needs futureagi ${CLIENT_FIRST_WITH.python} or later.`,
+        install: `# ${CLIENT_INSTALL.python}`,
+        commandBlock: false,
+      },
+      {
+        tab: "Node",
+        needs: `Needs @future-agi/sdk ${CLIENT_FIRST_WITH.node} or later.`,
+        install: `// ${CLIENT_INSTALL.node}`,
+        commandBlock: false,
+      },
+      {
+        tab: "Improve",
+        needs: `Needs @future-agi/cli ${CLIENT_FIRST_WITH.cli} or later.`,
+        install: cliInstall,
+        commandBlock: true,
+      },
+    ];
+    for (const entry of tabs) {
+      await user.click(within(panel).getByRole("button", { name: entry.tab }));
+      expect(within(panel).getByText(entry.needs)).toBeVisible();
+      if (entry.commandBlock) {
+        expect(getCommand(panel, entry.install)).toBeVisible();
+      } else {
+        expect(
+          within(panel).getByText(
+            (_, el) =>
+              el?.tagName === "PRE" &&
+              (el.textContent ?? "").includes(entry.install),
+          ),
+        ).toBeVisible();
+      }
+    }
   });
 
   it("asks the coding agent about this environment and links the MCP setting", async () => {
