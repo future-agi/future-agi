@@ -220,3 +220,24 @@ def test_read_with_native_availability_is_marked_unverified_never_a_skill_load()
         "fi.external.skill_read.name": "refund-policy",
         "fi.external.skill_read.tool": "Read",
     }
+
+
+@pytest.mark.parametrize("bad_score", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_skill_score_preserves_skill_name_and_metadata(bad_score):
+    """Non-finite skill scores are normalized to None without dropping retained metadata."""
+    source = {
+        "langfuse.project.id": "project-a",
+        "langfuse.trace.id": "trace-a",
+        "langfuse.skill.name": "planner",
+        "langfuse.skill.score": bad_score,
+        "langfuse.observation.metadata": {
+            "available_skills": [{"name": "refund", "score": bad_score}],
+        },
+    }
+    result = normalize_langfuse_skills(source)
+    assert result["fi.external.langfuse.skills_status"] == "retained"
+    retained = result["fi.external.langfuse.skills"]
+    assert retained["langfuse.skill.name"] == "planner"
+    assert retained["langfuse.skill.score"] is None
+    assert retained["available_skills"] == [{"name": "refund", "score": None}]
+    json.dumps(retained, allow_nan=False)
