@@ -3,6 +3,7 @@ import base64
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Awaitable
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
@@ -47,10 +48,32 @@ MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
 ATTACHMENT_READ_TIMEOUT_SECONDS = 10
 ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
 _ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
-# Image reads run here, a few at a time, off the database executor.
+# Bounded global pool plus per-organization concurrency cap so slow reads for
+# one organization cannot exhaust the pool for other organizations.
+ATTACHMENT_READ_MAX_WORKERS = 16
+MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG = 4
 _ATTACHMENT_READ_EXECUTOR = ThreadPoolExecutor(
-    max_workers=4, thread_name_prefix="falcon-attachment"
+    max_workers=ATTACHMENT_READ_MAX_WORKERS, thread_name_prefix="falcon-attachment"
 )
+_ORG_ATTACHMENT_SEMAPHORES: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Semaphore]
+] = weakref.WeakKeyDictionary()
+
+
+def _get_org_attachment_semaphore(
+    loop: asyncio.AbstractEventLoop, org_key: str
+) -> asyncio.Semaphore:
+    by_org = _ORG_ATTACHMENT_SEMAPHORES.get(loop)
+    if by_org is None:
+        by_org = weakref.WeakValueDictionary()
+        _ORG_ATTACHMENT_SEMAPHORES[loop] = by_org
+    sem = by_org.get(org_key)
+    if sem is None:
+        sem = asyncio.Semaphore(MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG)
+        by_org[org_key] = sem
+    return sem
+
+
 # Transport limits for the storage client attachment reads use, so a read the
 # chat has given up on frees its thread soon. The socket read timeout is
 # ATTACHMENT_READ_TIMEOUT_SECONDS. The retry ignores a Retry-After header: a
@@ -1398,6 +1421,18 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         its response, and its result is discarded.
         """
         loop = asyncio.get_running_loop()
+        org = getattr(self, "organization", None)
+        org_key = str(
+            getattr(org, "id", None)
+            or getattr(falcon_file, "organization_id", "default")
+        )
+        org_sem = _get_org_attachment_semaphore(loop, org_key)
+        try:
+            await asyncio.wait_for(org_sem.acquire(), max(0.0, deadline - loop.time()))
+        except TimeoutError as exc:
+            self._log_unreadable_attachment(falcon_file, exc)
+            return None
+
         started = loop.create_future()
 
         def read():
@@ -1412,7 +1447,18 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 deadline=time.monotonic() + ATTACHMENT_READ_TIMEOUT_SECONDS,
             )
 
-        future = _ATTACHMENT_READ_EXECUTOR.submit(read)
+        def _release_slot(_done_future):
+            try:
+                loop.call_soon_threadsafe(org_sem.release)
+            except RuntimeError:
+                pass
+
+        try:
+            future = _ATTACHMENT_READ_EXECUTOR.submit(read)
+        except Exception:
+            org_sem.release()
+            raise
+        future.add_done_callback(_release_slot)
         try:
             await asyncio.wait_for(started, max(0.0, deadline - loop.time()))
             timeout = min(

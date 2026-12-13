@@ -728,3 +728,77 @@ def test_repeated_attachment_ids_are_loaded_once():
 
     consumer._load_file_contents.assert_awaited_once_with([file_id])
     consumer._get_files_metadata.assert_awaited_once_with([file_id])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_slow_reads_in_one_org_do_not_starve_another_org(user, workspace, monkeypatch):
+    from accounts.models.organization import Organization
+    from accounts.models.workspace import Workspace
+
+    org_b = Organization.objects.create(name="Concurrent Org B")
+    ws_b = Workspace.no_workspace_objects.create(
+        name="Concurrent WS B",
+        organization=org_b,
+        created_by=user,
+        is_active=True,
+        is_default=True,
+    )
+    slow_images, slow_objects = _stored_images(user, workspace, 6)
+    fast_images, fast_objects = _stored_images(user, ws_b, 1)
+    # Ensure fast image belongs to org_b (not user.organization).
+    fast_images[0].organization = org_b
+    fast_images[0].save(update_fields=["organization"])
+    all_objects = {**slow_objects, **fast_objects}
+
+    per_org_cap = getattr(
+        falcon_consumers, "MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG", 4
+    )
+    slow_keys = {img.storage_key for img in slow_images}
+    started_four = threading.Barrier(per_org_cap + 1, timeout=5)
+    release_slow = threading.Event()
+    started_count = 0
+    in_flight_slow = 0
+    max_in_flight_slow = 0
+    lock = threading.Lock()
+
+    def before_read(key):
+        nonlocal started_count, in_flight_slow, max_in_flight_slow
+        if key in slow_keys:
+            with lock:
+                started_count += 1
+                first_wave = started_count <= per_org_cap
+                in_flight_slow += 1
+                max_in_flight_slow = max(max_in_flight_slow, in_flight_slow)
+            try:
+                if first_wave:
+                    started_four.wait()
+                release_slow.wait(timeout=5)
+            finally:
+                with lock:
+                    in_flight_slow -= 1
+
+    _use_storage(monkeypatch, _FakeStorage(all_objects, before_read=before_read))
+    monkeypatch.setattr(falcon_consumers, "ATTACHMENT_LOAD_DEADLINE_SECONDS", 2.0)
+    monkeypatch.setattr(falcon_consumers, "ATTACHMENT_READ_TIMEOUT_SECONDS", 2.0)
+
+    consumer_a = _consumer(user, workspace.organization, workspace)
+    consumer_b = _consumer(user, org_b, ws_b)
+
+    async def _run():
+        task_a = asyncio.create_task(
+            consumer_a._load_file_contents([str(img.id) for img in slow_images])
+        )
+        await asyncio.to_thread(started_four.wait)
+        try:
+            res_b = await asyncio.wait_for(
+                consumer_b._load_file_contents([str(fast_images[0].id)]),
+                timeout=1.0,
+            )
+        finally:
+            release_slow.set()
+        await task_a
+        return res_b
+
+    res_b = asyncio.run(_run())
+    assert len(res_b["images"]) == 1
+    assert max_in_flight_slow <= per_org_cap
