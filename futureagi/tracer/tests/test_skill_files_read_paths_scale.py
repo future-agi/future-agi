@@ -80,6 +80,8 @@ from tracer.tests.test_skill_files_read_sanitizer import (
     KEPT_EVENTS,
     KEPT_NONSPAN,
     LOAD,
+    NESTED_NAME,
+    OTHER_NESTED,
     PATHS,
     QUOTED,
 )
@@ -116,7 +118,7 @@ BASE_TIME = (datetime.now(UTC) - timedelta(hours=1)).replace(
 SPAN_CAP = trace_detail_reads._MAX_PHYSICAL_SPANS
 TRACE_SPAN_COUNTS = {"capped": SPAN_CAP, "over": SPAN_CAP + 1}
 # Each trace's span ids start with its own four-character tag.
-TAGS = {"capped": "cap0", "over": "ovr0", "concurrent": "cnc0"}
+TAGS = {"capped": "cap0", "over": "ovr0", "concurrent": "cnc0", "nested": "nst0"}
 _READ_TRACE_DETAIL = trace_detail_reads.read_trace_detail
 
 NONSPAN_EVIDENCE = {"fi.skill.files_read.text": MARKER, "kept": "value"}
@@ -128,6 +130,36 @@ STRING_ATTRIBUTES = {
 }
 KEPT_STRING_ATTRIBUTES = {"fi.skill": LOAD, "kept": "value"}
 EVIDENCE_VALUE_KEYS = ("fi.skill.files_read.text", "fi.skill", "fi")
+
+# A span stored with a file-read key nested, under its own full name, below
+# other keys (flattened, "fi.skill.fi.skill.files_read.path" is outside the
+# namespace prefix), beside ordinary nested keys in other namespaces. The typed
+# string map can hold it only as container text; the JSON columns hold it as
+# nested objects and list items.
+NESTED_NONSPAN = {
+    "fi.skill": {NESTED_NAME: PATHS[0]},
+    "app": {NESTED_NAME: PATHS[0], **OTHER_NESTED},
+    "kept": "value",
+}
+KEPT_NESTED_NONSPAN = {"app": OTHER_NESTED, "kept": "value"}
+KEPT_NESTED_EVENTS = [{"name": "read", "attributes": KEPT_NESTED_NONSPAN}]
+NESTED_STRING_ATTRIBUTES = {
+    "fi.skill": json.dumps({NESTED_NAME: PATHS[0], **LOAD}),
+    "kept": "value",
+}
+NESTED_EXTRA = {
+    ORDINAL_KEY: [1],
+    "fi": {"skill": {NESTED_NAME: PATHS[0]}, "x": 1},
+    "app": {NESTED_NAME: PATHS[0], **OTHER_NESTED},
+    "items": [{"fi.skill.files_read": [PATHS[0]], **OTHER_NESTED}],
+    "eval_attributes": {"fi.skill": {NESTED_NAME: PATHS[0]}, **KEPT_ATTRIBUTES},
+}
+KEPT_NESTED_EXTRA = {
+    ORDINAL_KEY: [1],
+    "fi": {"x": 1},
+    "app": OTHER_NESTED,
+    "items": [OTHER_NESTED],
+}
 
 
 def _span_id(tag, index):
@@ -174,6 +206,22 @@ def _extra_kept(index):
     return kept
 
 
+def _nested_span_kept(index):
+    """A nested-shape span's attributes as a read serves them without
+    ``eval_attributes``: the ordinary nested keys, and the bounded counts."""
+    return {
+        "fi.skill": LOAD,
+        "kept": "value",
+        **KEPT_NESTED_EXTRA,
+        UNMANAGED_COUNT_KEY: index,
+        DROPPED_COUNT_KEY: MAX_COUNT - index,
+    }
+
+
+def _nested_merged_kept(index):
+    return {**_nested_span_kept(index), "eval_attributes": KEPT_ATTRIBUTES}
+
+
 def _assert_no_evidence(served):
     text = served if isinstance(served, str) else json.dumps(served, default=str)
     assert MARKER not in text
@@ -190,10 +238,23 @@ def _evidence_row(
     parent="",
     observation_type="llm",
     metadata=None,
+    nested=False,
 ):
     """One ``spans`` row holding historical evidence in every column a read
     path returns. ``adapt`` scrubs evidence on the way in, so the columns are
-    written again after it, as rows stored before the scrub still hold them."""
+    written again after it, as rows stored before the scrub still hold them.
+    With ``nested``, the evidence is the file-read key nested under its own
+    name below other keys, beside ordinary nested keys."""
+    nonspan = NESTED_NONSPAN if nested else NONSPAN_EVIDENCE
+    extra = (
+        NESTED_EXTRA
+        if nested
+        else {
+            ORDINAL_KEY: _ordinals(index),
+            "fi.skill.files_read.name": MARKER,
+            "eval_attributes": QUOTED,
+        }
+    )
     start = BASE_TIME + timedelta(milliseconds=index)
     row = adapt(
         {
@@ -213,27 +274,23 @@ def _evidence_row(
     return row_to_tuple(
         replace(
             row,
-            attrs_string=dict(STRING_ATTRIBUTES),
+            attrs_string=dict(
+                NESTED_STRING_ATTRIBUTES if nested else STRING_ATTRIBUTES
+            ),
             attrs_number={
                 UNMANAGED_COUNT_KEY: float(index),
                 DROPPED_COUNT_KEY: float(MAX_COUNT - index),
             },
             attrs_bool={},
-            attributes_extra=json.dumps(
-                {
-                    ORDINAL_KEY: _ordinals(index),
-                    "fi.skill.files_read.name": MARKER,
-                    "eval_attributes": QUOTED,
-                }
-            ),
-            resource_attrs=json.dumps(NONSPAN_EVIDENCE),
-            metadata=json.dumps({**NONSPAN_EVIDENCE, **(metadata or {})}),
-            span_events=json.dumps([{"name": "read", "attributes": NONSPAN_EVIDENCE}]),
+            attributes_extra=json.dumps(extra),
+            resource_attrs=json.dumps(nonspan),
+            metadata=json.dumps({**nonspan, **(metadata or {})}),
+            span_events=json.dumps([{"name": "read", "attributes": nonspan}]),
         )
     )
 
 
-def _trace_rows(trace_id, tag, indexes):
+def _trace_rows(trace_id, tag, indexes, *, nested=False):
     """A conversation root (index 0) and its children, in the seeded project."""
     root = _span_id(tag, 0)
     return [
@@ -245,6 +302,7 @@ def _trace_rows(trace_id, tag, indexes):
             index,
             parent="" if index == 0 else root,
             observation_type="conversation" if index == 0 else "llm",
+            nested=nested,
         )
         for index in indexes
     ]
@@ -705,6 +763,216 @@ def test_read_trace_span_tool_sections_carry_no_evidence_at_their_limit(
     assert f"### Events\n\n```\n{events}\n```" in result.content
     assert "files_read" not in result.content
     _assert_no_evidence(result.content)
+
+
+# Every column of a span the dataset export can name that holds a map.
+NESTED_EXPORT_CELLS = {
+    "metadata": KEPT_NESTED_NONSPAN,
+    "resource_attrs": KEPT_NESTED_NONSPAN,
+    "span_events": KEPT_NESTED_EVENTS,
+    "eval_attributes": KEPT_ATTRIBUTES,
+    "attrs_string": {"fi.skill": LOAD, "kept": "value"},
+    "attributes_extra": {**KEPT_NESTED_EXTRA, "eval_attributes": KEPT_ATTRIBUTES},
+}
+NESTED_EXPORT_COLUMNS = (
+    "attributes_extra",
+    "attrs_string",
+    "attrs_number",
+    "attrs_bool",
+    "metadata",
+    "resource_attrs",
+    "span_events",
+)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
+    evidence_store, project, monkeypatch
+):
+    """A stored span holds the file-read key nested, under its own full name,
+    below other keys in every column. Each read path drops it, and still
+    serves the ordinary nested keys in other namespaces beside it."""
+    from ai_tools.base import ToolContext
+    from ai_tools.registry import registry
+    from model_hub.views.separate_evals import _chspan_to_eval_playground_view
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.models.project import Project
+    from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2.eval_loader import (
+        eval_read_source,
+        filter_observation_spans_by_trace,
+        get_observation_span,
+    )
+    from tracer.tasks.dataset import _export_span_field_value
+    from tracer.utils.replay_session import _chspan_to_legacy_dict
+    from tracer.views.observation_span import ObservationSpanView
+    from tracer.views.trace import TraceView
+
+    tag = TAGS["nested"]
+    trace_id = str(uuid.uuid4())
+    _insert(evidence_store.http, _trace_rows(trace_id, tag, range(2), nested=True))
+    analytics = _NativeAnalytics(evidence_store.native)
+    reader = _reader(evidence_store.http)
+    served = []
+
+    # Trace detail.
+    with ExitStack() as stack:
+        _patch_detail_read(stack)
+        result = retrieve_trace_detail_ch(MagicMock(), MagicMock(), trace_id, analytics)
+    spans = list(_detail_spans(result))
+    assert sorted(_span_index(span["id"]) for span in spans) == [0, 1]
+    for span in spans:
+        index = _span_index(span["id"])
+        assert span["metadata"] == KEPT_NESTED_NONSPAN, index
+        assert span["span_events"] == KEPT_NESTED_EVENTS, index
+        assert span["span_attributes"] == _nested_merged_kept(index), index
+    assert result["trace"]["metadata"] == KEPT_NESTED_NONSPAN
+    served.append(result)
+
+    # Span detail.
+    projects = MagicMock()
+    scope = projects.filter.return_value.values_list.return_value
+    scope.__getitem__.return_value = [PROJECT_ID]
+    configs = MagicMock()
+    no_configs = configs.filter.return_value.select_related.return_value
+    no_configs.__getitem__.return_value = []
+    organization = SimpleNamespace(id=ORG_ID)
+    request = SimpleNamespace(
+        organization=organization,
+        workspace=None,
+        user=SimpleNamespace(organization=organization),
+    )
+    with (
+        patch.object(Project, "no_workspace_objects", projects),
+        patch.object(CustomEvalConfig, "no_workspace_objects", configs),
+        patch(
+            "tracer.views.observation_span.V2AnalyticsQueryService",
+            return_value=analytics,
+        ),
+        patch("tracer.views.observation_span.trace_row_metadata", return_value=None),
+    ):
+        response = unwrap(ObservationSpanView.retrieve)(
+            ObservationSpanView(), request, pk=_span_id(tag, 1)
+        )
+    assert response.status_code == 200, response.data
+    span = response.data["result"]["observation_span"]
+    assert span["metadata"] == KEPT_NESTED_NONSPAN
+    assert span["span_events"] == KEPT_NESTED_EVENTS
+    assert span["span_attributes"] == _nested_merged_kept(1)
+    served.append(response.data)
+
+    # Voice call detail.
+    monkeypatch.setattr(
+        "tracer.views.trace._simulation_context_for_voice_call", lambda **_: {}
+    )
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.trace_row_metadata", lambda *_: None
+    )
+    detail = _READ_TRACE_DETAIL(
+        analytics=analytics,
+        project_ids=[PROJECT_ID],
+        trace_id=trace_id,
+        include_annotations=False,
+    )
+    voice_request = SimpleNamespace(
+        validated_query_data={"project_id": PROJECT_ID},
+        organization=None,
+        user=None,
+    )
+    response = TraceView()._voice_call_detail_clickhouse(
+        voice_request, trace_id, detail, []
+    )
+    assert response.status_code == 200, response.data
+    voice = response.data["result"]
+    assert len(voice["observation_span"]) == 2
+    for span in voice["observation_span"]:
+        index = _span_index(span["id"])
+        assert span["span_attributes"] == _nested_merged_kept(index), index
+        assert span["metadata"] == KEPT_NESTED_NONSPAN, index
+    assert voice["call_metadata"] == KEPT_NESTED_NONSPAN
+    served.append(voice)
+
+    # Span conversions, replay, and the dataset export's cells, from a span
+    # read back and from a row of its raw columns.
+    spans = reader.list_by_trace(trace_id, project_id=PROJECT_ID)
+    assert sorted(_span_index(span.id) for span in spans) == [0, 1]
+    for span in spans:
+        index = _span_index(span.id)
+        django = CHSpanReader.to_django_dict(span)
+        assert django["metadata"] == KEPT_NESTED_NONSPAN, index
+        assert django["span_events"] == KEPT_NESTED_EVENTS, index
+        assert django["span_attributes"] == _nested_merged_kept(index), index
+        source = chspan_to_annotation_source_dict(span)
+        assert source["events"] == KEPT_NESTED_EVENTS, index
+        assert source["resource_attributes"] == KEPT_NESTED_NONSPAN, index
+        assert source["span_attributes"] == _nested_merged_kept(index), index
+        view = _chspan_to_eval_playground_view(span)
+        assert view.metadata == KEPT_NESTED_NONSPAN, index
+        assert view.resource_attributes == KEPT_NESTED_NONSPAN, index
+        legacy = _chspan_to_legacy_dict(span)
+        assert legacy["span_attributes"] == _nested_span_kept(index), index
+        assert legacy["eval_attributes"] == KEPT_ATTRIBUTES, index
+        served.extend([django, source, vars(view), legacy])
+        row = {column: getattr(span, column) for column in NESTED_EXPORT_COLUMNS}
+        expected = {**NESTED_EXPORT_CELLS, "span_attributes": _nested_span_kept(index)}
+        for exported in (span, row):
+            cells = {
+                field: _export_span_field_value(exported, field) for field in expected
+            }
+            assert cells == expected, index
+            served.append(cells)
+
+    # The eval loader, heavy columns included.
+    last = _span_id(tag, 1)
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)),
+        eval_read_source("clickhouse"),
+    ):
+        heavy = filter_observation_spans_by_trace(
+            trace_id, project_id=PROJECT_ID, include_heavy=True
+        )
+        single = get_observation_span(last, project_id=PROJECT_ID)
+    assert len(heavy) == 2
+    for obj in [*heavy, single]:
+        index = _span_index(obj.id)
+        assert obj.metadata == KEPT_NESTED_NONSPAN, index
+        assert obj.span_events == KEPT_NESTED_EVENTS, index
+        assert obj.resource_attributes == KEPT_NESTED_NONSPAN, index
+        assert obj.span_attributes == _nested_merged_kept(index), index
+        served.append(
+            [
+                obj.metadata,
+                obj.span_events,
+                obj.resource_attributes,
+                obj.span_attributes,
+            ]
+        )
+
+    # The read tool.
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", lambda: nullcontext(reader)
+    )
+    monkeypatch.setattr(
+        Trace.objects, "get", Mock(return_value=SimpleNamespace(project_id=PROJECT_ID))
+    )
+    context = ToolContext(
+        project.workspace.created_by, project.organization, project.workspace
+    )
+    tool = registry.get("read_trace_span").run(
+        {"trace_id": trace_id, "span_id": last}, context
+    )
+    assert not tool.is_error, tool.content
+    for section, shown in (
+        ("Metadata", KEPT_NESTED_NONSPAN),
+        ("Events", KEPT_NESTED_EVENTS),
+    ):
+        text = json.dumps(shown, separators=(",", ":"), ensure_ascii=False)
+        assert f"### {section}\n\n```\n{text}\n```" in tool.content
+    served.append(tool.content)
+
+    # Each path above served OTHER_NESTED exactly; none served the path.
+    _assert_no_evidence(served)
 
 
 @pytest.mark.unit
