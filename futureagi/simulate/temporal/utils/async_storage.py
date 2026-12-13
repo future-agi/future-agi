@@ -452,6 +452,8 @@ def convert_audio_url_to_s3_sync(
                 api_key=api_key,
             )
         else:
+            if not audio_url:
+                return "", 0
             # Unauthenticated sync download via shared outbound URL guard with size limit
             try:
                 response = safe_fetch(

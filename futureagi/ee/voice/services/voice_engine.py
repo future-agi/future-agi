@@ -247,7 +247,7 @@ class VoiceServiceBlueprint(ABC):
                     headers={"Range": "bytes=0-0"},
                     max_bytes=64 * 1024,
                 )
-                return resp.status_code < 400
+                return bool(resp.status_code < 400)
             except BodyTooLarge:
                 # BodyTooLarge is raised only after a 2xx response exceeded max_bytes.
                 return True
