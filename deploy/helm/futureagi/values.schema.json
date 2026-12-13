@@ -1539,6 +1539,79 @@
         "topologySpreadConstraints": {
           "type": "array",
           "description": "Topology spread constraints. Empty: the top-level `topologySpreadConstraints`."
+        },
+        "logsWebhook": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Dedicated Deployment and Service for /agentcc/webhook/logs/ so gateway request-log ingestion is isolated from user-facing API pods.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable dedicated logs-webhook Deployment and Service."
+            },
+            "replicas": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Replicas of the dedicated logs-webhook Deployment."
+            },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "ClusterIP",
+                    "NodePort",
+                    "LoadBalancer"
+                  ],
+                  "description": "Service type of the logs-webhook Service."
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "Service port of the logs-webhook Service."
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Service annotations."
+                }
+              }
+            },
+            "resources": {
+              "type": "object",
+              "description": "Resources of each logs-webhook pod."
+            },
+            "podLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra pod labels."
+            },
+            "podAnnotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra pod annotations."
+            },
+            "extraEnv": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "Extra environment variables (name: value)."
+            }
+          }
         }
       }
     },
@@ -2814,6 +2887,24 @@
         "topologySpreadConstraints": {
           "type": "array",
           "description": "Topology spread constraints. Empty: the top-level `topologySpreadConstraints`."
+        },
+        "prometheusRule": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Create a PrometheusRule alerting on any log-flusher or log-spool drops.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Create a PrometheusRule alerting on log-flusher or log-spool drops."
+            },
+            "labels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra labels on the PrometheusRule."
+            }
+          }
         }
       }
     },

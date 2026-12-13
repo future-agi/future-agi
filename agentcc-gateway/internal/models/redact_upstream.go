@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 )
@@ -67,6 +68,7 @@ type redactedCause struct {
 func (e *redactedCause) Error() string        { return e.text }
 func (e *redactedCause) Unwrap() error        { return e.next }
 func (e *redactedCause) Is(target error) bool { return errors.Is(e.target, target) }
+func (e *redactedCause) As(target any) bool   { return asUnredactedTarget(e.target, e.text, target) }
 
 // redactedMultiCause mirrors a multi-unwrap cause (Unwrap() []error) with each
 // child redacted so walking either Unwrap form never yields unredacted text.
@@ -79,6 +81,28 @@ type redactedMultiCause struct {
 func (e *redactedMultiCause) Error() string        { return e.text }
 func (e *redactedMultiCause) Unwrap() []error      { return e.children }
 func (e *redactedMultiCause) Is(target error) bool { return errors.Is(e.target, target) }
+func (e *redactedMultiCause) As(target any) bool   { return asUnredactedTarget(e.target, e.text, target) }
+
+// asUnredactedTarget lets errors.As match a concrete error (e.g. *egress.RefusedError)
+// when its own text carried no redacted material and it is not a *url.Error.
+func asUnredactedTarget(cause error, text string, target any) bool {
+	if cause == nil || target == nil || cause.Error() != text {
+		return false
+	}
+	if _, isURLErr := cause.(*url.Error); isURLErr {
+		return false
+	}
+	rv := reflect.ValueOf(target)
+	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+		return false
+	}
+	cv := reflect.ValueOf(cause)
+	if cv.Type().AssignableTo(rv.Elem().Type()) {
+		rv.Elem().Set(cv)
+		return true
+	}
+	return false
+}
 
 // netErrorLike matches net.Error structurally without referencing the
 // deprecated net.Error.Temporary method directly.
