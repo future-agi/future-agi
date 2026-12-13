@@ -383,6 +383,13 @@ def _http_status_code(data: dict) -> int | None:
     return status if type(status) is int and 100 <= status <= 599 else None
 
 
+def _http_status_tag(value: object) -> str | None:
+    # Span.set_http_status writes the code as a tag string ("200").
+    if type(value) is str and re.fullmatch(r"[1-5][0-9]{2}", value):
+        return value
+    return None
+
+
 def _is_grpc_framework_logger(name: Any) -> bool:
     return type(name) is str and (
         name == "django_socio_grpc" or name.startswith("django_socio_grpc.")
@@ -621,6 +628,11 @@ def _span_structure(span: dict) -> dict:
                     result["status"] = status
                 else:
                     result["tags"] = {"status": status}
+    tags = span.get("tags")
+    if type(tags) is dict:
+        code = _http_status_tag(tags.get("http.status_code"))
+        if code is not None:
+            result.setdefault("tags", {})["http.status_code"] = code
     for key in ("start_timestamp", "timestamp"):
         value = span.get(key)
         if (
@@ -671,6 +683,11 @@ def _span_structure(span: dict) -> dict:
             and re.fullmatch(r"[\w.]+", error_type)
         ):
             result["data"] = {"exception.type": _scrub_text(error_type)}
+        # The SDK's http.server transactions and http.client spans record the
+        # response code here. An integer in range carries no request text.
+        code = _http_status_code({"status_code": data.get("http.response.status_code")})
+        if code is not None:
+            result.setdefault("data", {})["http.response.status_code"] = code
     return result
 
 
@@ -719,6 +736,10 @@ def _scrub_trace_and_tags(event: dict, *, feed_pass: str | None = None) -> None:
             for key in ("component", "region", "cloud_deployment")
             if type(tags) is dict and key in tags
         }
+        if type(tags) is dict:
+            code = _http_status_tag(tags.get("http.status_code"))
+            if code is not None:
+                event["tags"]["http.status_code"] = code
     if "contexts" in event:
         # set_context accepts arbitrary text, including on the root transaction.
         # Read trace independently: Profile.to_json needs its ID even when an
