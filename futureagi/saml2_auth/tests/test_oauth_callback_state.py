@@ -182,6 +182,11 @@ class _Providers:
                 200,
                 {"email": self.email, "name": "Synthetic GitHub", "login": "synthetic"},
             )
+        if url == f"{GITHUB_API}/user/emails":
+            return _Reply(
+                200,
+                [{"email": self.email, "primary": True, "verified": True}],
+            )
         return _Reply(404, {})
 
 

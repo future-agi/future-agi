@@ -36799,6 +36799,7 @@ export interface SimulateRunV3CallsSummaryApi {
   cost_cents: TotalMetricStatsApi;
   scoring: SimulateRunV3ScoringCountsApi;
   live_web_metrics?: SimulateRunV3LiveWebMetricsApi;
+  has_step_trajectories?: boolean;
 }
 
 /**

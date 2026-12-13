@@ -626,11 +626,13 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// stream's post-plugins run first: what it holds goes out before the
 	// error event, or, when the checks refuse it, only their error event.
 	failUpstream := func(err error) {
-		lease.Complete(ctx, err)
-		h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
-		apiErr, isAPI := err.(*models.APIError)
-		if !isAPI {
-			apiErr = models.ErrInternal(err.Error())
+		outcome := streamOutcome{err: err, fromProvider: true}
+		lease.Complete(ctx, outcome.err)
+		h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
+		apiErr := outcome.apiError(ctx)
+		if apiErr == nil {
+			finalizeStream(false)
+			return
 		}
 		// Recorded before the post-plugins run, so the request log sees the
 		// upstream's failure rather than a 200.
@@ -750,6 +752,24 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
+				// Drain any chunks already buffered ahead of the terminal error
+				// without blocking if the provider leaves chunks open.
+			drainChunks:
+				for {
+					select {
+					case chunk, ok := <-chunks:
+						if !ok {
+							break drainChunks
+						}
+						observeTTFT(chunk, time.Now())
+						if writeErr := consumeChunk(chunk); writeErr != nil {
+							finalizeStream(false)
+							return
+						}
+					default:
+						break drainChunks
+					}
+				}
 				failUpstream(err)
 				return
 			}

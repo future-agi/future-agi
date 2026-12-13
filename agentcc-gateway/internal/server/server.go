@@ -54,43 +54,44 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
-	videoAudit       *audit.Logger
-	videoAuditOnce   sync.Once
-	cfg              *config.Config
-	adminMu          sync.RWMutex
-	configPath       string
-	reloadHooks      []func(*config.Config) // run after a config reload applied
-	httpServer       *http.Server
-	httpsServer      *http.Server
-	certs            *certReloader
-	lifecycle        sync.Mutex
-	listenAddrs      map[string]string
-	stopCertReload   context.CancelFunc
-	shuttingDown     bool
-	internalServer   *http.Server
-	internalInitErr  error
-	router           *Router
-	registry         *providers.Registry
-	engine           *pipeline.Engine
-	handlers         *Handlers
-	keyStore         *auth.KeyStore
-	keyHandlers      *KeyHandlers
-	orgHandlers      *OrgConfigHandlers // the per-org config admin handlers
-	metricsRegistry  *metrics.Registry
-	batchProcessor   *batch.Processor
-	delegated        *auth.EnvelopeVerifier
-	clusterMgr       *cluster.Manager
-	TenantStore      *tenant.Store
-	OrgProviderCache *providers.OrgProviderCache
-	asyncWorker      *async.Worker
-	asyncProviderFn  async.ProviderFunc
-	videoWorker      *lifecycle.Worker
-	videoExporter    otel.SpanExporter
-	videoInitErr     error
-	shadowFlusher    *routing.ShadowFlusher
-	realtimeTracker  *realtime.SessionTracker
-	earlyHTTP        *EarlyHTTPListener
-	ready            atomic.Bool
+	videoAudit           *audit.Logger
+	videoAuditOnce       sync.Once
+	cfg                  *config.Config
+	adminMu              sync.RWMutex
+	configPath           string
+	reloadHooks          []func(*config.Config) // run after a config reload applied
+	httpServer           *http.Server
+	httpsServer          *http.Server
+	certs                *certReloader
+	lifecycle            sync.Mutex
+	listenAddrs          map[string]string
+	stopCertReload       context.CancelFunc
+	shuttingDown         bool
+	internalServer       *http.Server
+	internalInitErr      error
+	router               *Router
+	registry             *providers.Registry
+	engine               *pipeline.Engine
+	handlers             *Handlers
+	keyStore             *auth.KeyStore
+	keyHandlers          *KeyHandlers
+	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
+	metricsRegistry      *metrics.Registry
+	batchProcessor       *batch.Processor
+	delegated            *auth.EnvelopeVerifier
+	clusterMgr           *cluster.Manager
+	TenantStore          *tenant.Store
+	OrgProviderCache     *providers.OrgProviderCache
+	asyncWorker          *async.Worker
+	asyncProviderFn      async.ProviderFunc
+	videoWorker          *lifecycle.Worker
+	videoExporter        otel.SpanExporter
+	videoInitErr         error
+	shadowFlusher        *routing.ShadowFlusher
+	realtimeTracker      *realtime.SessionTracker
+	earlyHTTP            *EarlyHTTPListener
+	ready                atomic.Bool
+	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
 	// key list from the control plane, when one syncs keys (readyHandler).
 	hosted                 bool
@@ -229,7 +230,6 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		// submitter never reads, so no replica of an earlier version claims
 		// these batches during a rolling update.
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
-		warnIfRedisEvicts(redisClient, "batch")
 		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v2:"), opts...)
 	}
 	return batch.NewProcessor(handler, opts...)
@@ -1375,12 +1375,32 @@ func (s *Server) MarkInitialSyncDone() {
 // ("control_plane": "pre-733", auth.KeyStore.ControlPlanePre733) until the
 // first 733 answer latches 733 key semantics, so ops can see it.
 // Liveness (/healthz, /livez) does not wait.
+// SetStateStoreDurability records the startup Redis durability probe result so
+// GET /readyz can include it without querying Redis on each readiness poll.
+func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
+	if report == nil {
+		s.stateStoreDurability.Store(nil)
+		return
+	}
+	cp := *report
+	cp.Stores = append([]string(nil), report.Stores...)
+	s.stateStoreDurability.Store(&cp)
+}
+
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	stateStore := s.stateStoreDurability.Load()
 	if !s.ready.Load() {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready"}`))
+		if stateStore == nil {
+			w.Write([]byte(`{"status":"not_ready"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":      "not_ready",
+			"state_store": stateStore,
+		})
 		return
 	}
 	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
@@ -1423,6 +1443,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
+		if stateStore != nil {
+			body["state_store"] = stateStore
+		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)
 	default:
@@ -1449,6 +1472,9 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		if redisDegraded {
 			body["redis"] = "degraded"
+		}
+		if stateStore != nil {
+			body["state_store"] = stateStore
 		}
 		w.WriteHeader(http.StatusOK)
 		json.NewEncoder(w).Encode(body)

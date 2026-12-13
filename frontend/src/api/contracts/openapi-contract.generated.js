@@ -175860,6 +175860,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         live_web_metrics: {
           $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
         },
+        has_step_trajectories: {
+          title: "Has step trajectories",
+          type: "boolean",
+        },
       },
     },
     RunPromptColumnConfigResult: {

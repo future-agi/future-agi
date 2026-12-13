@@ -219,6 +219,43 @@ RECORDING_NOT_KEPT_REFUSAL = "This call takes no recordings"
 RECORDINGS_NOT_KEPT_REFUSAL = RECORDING_NOT_KEPT_REFUSAL
 
 
+def _recordings_allowed_for_call_upload(call_execution: CallExecution) -> bool:
+    """Whether ALK ingestion may store audio or recording URLs for ``call_execution``.
+
+    Uses ``call_recordings_kept`` first (preserving its bounded lookup, deleted-job
+    handling, and refusal for known non-recording levels), and additionally fails
+    closed when an owning harness job carries an unrecognized or empty level.
+    """
+    if not call_recordings_kept(call_execution):
+        return False
+    if not call_execution.test_execution_id:
+        return True
+    run_test_id = (
+        TestExecution._base_manager.filter(id=call_execution.test_execution_id)
+        .values_list("run_test_id", flat=True)
+        .first()
+    )
+    if not run_test_id:
+        return True
+    from simulate.services.harness_evals import _run_test_owners
+    from simulate.services.hosted_harness_ingestion import (
+        _ALLOWED_ARTIFACTS,
+        _RECORDING_ARTIFACT_KINDS,
+    )
+
+    levels = list(
+        _run_test_owners()
+        .filter(run_test_id=run_test_id)
+        .values_list("artifact_level", flat=True)
+        .distinct()
+    )
+    for level in levels:
+        allowed = _ALLOWED_ARTIFACTS.get(str(level or ""))
+        if allowed is None or set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS):
+            return False
+    return True
+
+
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
     """A copy of an execution's ``execution_metadata`` or a call's
     ``call_metadata`` naming ``sink`` as who records its call results."""
@@ -412,7 +449,7 @@ def store_alk_recording(
         # A run that keeps no recordings takes none. Asked after the scope check,
         # so only a caller who may write the call learns it, and before the
         # stored-link reply, so such a run is never handed a stored link.
-        if not call_recordings_kept(call_execution):
+        if not _recordings_allowed_for_call_upload(call_execution):
             raise ALKSimulateRecordingsNotKeptError(RECORDING_NOT_KEPT_REFUSAL)
         metadata = dict(call_execution.call_metadata or {})
         artifacts = dict(metadata.get("alk_recording_artifacts") or {})
@@ -2012,7 +2049,7 @@ def _without_unkept_recordings(
     """
     if not any(payload.get(field) for field in _RESULT_RECORDING_FIELDS):
         return payload
-    if call_recordings_kept(call_execution):
+    if _recordings_allowed_for_call_upload(call_execution):
         return payload
     return {
         key: value
@@ -2063,7 +2100,9 @@ def _apply_payload(
 
     recording_url = payload.get("recording_url")
     stereo = payload.get("stereo_recording_url")
-    if (recording_url or stereo) and call_recordings_kept(call_execution):
+    if (recording_url or stereo) and _recordings_allowed_for_call_upload(
+        call_execution
+    ):
         if recording_url:
             call_execution.recording_url = recording_url
             call_execution.recording_available = True

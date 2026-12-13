@@ -118,15 +118,14 @@ var cancelCensus = map[string]int{
 	"server/hook_idempotency.go Handlers.idempotencyBegin time limit":  1,
 	"server/hook_idempotency.go Handlers.idempotencyFinish time limit": 1,
 	// Off the request path: background work, admin checks and start-up.
-	"routing/mirror.go Mirror.ExecuteRuleAsync time limit":                 1,
-	"server/admin_rotation.go rotationHooks time limit":                    1,
-	"server/admin_rotation.go validateProviderKey time limit":              1,
-	"server/hosted_readiness.go Server.hostedDependenciesReady time limit": 1,
-	"server/internal_listener.go Server.serveListeners cancel":             1,
-	"server/key_scope.go keyScopeState.start cancel":                       1,
-	"server/redis_eviction_warning.go warnIfRedisEvicts time limit":        1,
-	"server/scheduled_auth.go Server.executeScheduled time limit":          1,
-	"server/server.go Server.readyHandler time limit":                      1,
+	"routing/mirror.go Mirror.ExecuteRuleAsync time limit":                     1,
+	"server/admin_rotation.go rotationHooks time limit":                        1,
+	"server/admin_rotation.go validateProviderKey time limit":                  1,
+	"server/hosted_readiness.go Server.hostedDependenciesReady time limit":     1,
+	"server/internal_listener.go Server.serveListeners cancel":                 1,
+	"server/key_scope.go keyScopeState.start cancel":                           1,
+	"server/scheduled_auth.go Server.executeScheduled time limit":              1,
+	"server/server.go Server.readyHandler time limit":                          1,
 	"server/openrouter_routing.go Handlers.withModelAttemptTimeout time limit": 1,
 	// Responses streaming: cancels the upstream stream only on client write error
 	// or function exit after open, never before failover/breaker recording.

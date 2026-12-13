@@ -428,6 +428,8 @@ def test_org_member_and_admin_keep_key_write_and_sync_access(
         org_role=OrganizationRoles.ADMIN,
     )
     key = _make_org_key(organization)
+    key.user = member
+    key.save(update_fields=["user"])
     now = timezone.now()
     created = AgentccAPIKey(
         gateway_key_id=f"gw-created-{uuid.uuid4().hex[:8]}",

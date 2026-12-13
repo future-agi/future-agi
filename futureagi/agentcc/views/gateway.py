@@ -27,6 +27,7 @@ from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
+    without_client_policy_refs,
 )
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -1084,6 +1085,9 @@ class AgentccGatewayViewSet(ViewSet):
                 lookups = Lookups(org, request.user)
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
+                    if field == "guardrails":
+                        # Keep only the policy links the saved config holds.
+                        value = without_client_policy_refs(value, existing)
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)
@@ -1887,6 +1891,12 @@ class AgentccGatewayViewSet(ViewSet):
                         guardrail_name,
                         merged_lookups,
                     )
+                else:
+                    # Keep only the policy link the saved rules already hold.
+                    updated = without_client_policy_refs(
+                        {"rules": [updated]},
+                        guardrails,
+                    )["rules"][0]
                 if index < len(rules):
                     rules[index] = updated
                 else:

@@ -86,6 +86,8 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
         "requests": [],
         "status": 200,
         "profile_status": 200,
+        "github_emails_status": 200,
+        "github_emails": None,
         "jwks_status": 200,
         "provider": "google",
         "exchange_access_token": True,
@@ -170,6 +172,17 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
                         "mail": state["email"],
                     },
                 )
+            elif urlparse(self.path).path == "/user/emails":
+                emails_payload = state["github_emails"]
+                if emails_payload is None:
+                    emails_payload = [
+                        {
+                            "email": state["email"],
+                            "primary": True,
+                            "verified": True,
+                        }
+                    ]
+                self.send_json(state["github_emails_status"], emails_payload)
             else:
                 self.send_json(404, {})
 
@@ -1382,3 +1395,57 @@ def test_callback_error_events_keep_their_error_tracker_title(event):
     )
     title = sentry._record_title({"logger": "saml2_auth.views"}, record, False)
     assert title == event
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "emails_status,emails_payload",
+    [
+        (
+            200,
+            [{"email": "google-user@example.com", "primary": True, "verified": False}],
+        ),
+        (
+            200,
+            [{"email": "google-user@example.com", "primary": False, "verified": True}],
+        ),
+        (
+            200,
+            [{"email": "google-user@example.com", "primary": True, "verified": "true"}],
+        ),
+        (200, []),
+        (500, {"message": "server error"}),
+    ],
+)
+def test_github_callback_requires_verified_primary_email_from_emails_endpoint(
+    identity_server,
+    google_user,
+    emails_status,
+    emails_payload,
+):
+    identity_server["email"] = google_user.email
+    identity_server["github_emails_status"] = emails_status
+    identity_server["github_emails"] = emails_payload
+    client = APIClient()
+    state = start_oauth_login(client, "github")["state"]
+    before = AuthToken.objects.count()
+    response = client.get(reverse("github-callback"), {"code": CODE, "state": state})
+    _assert_denied(client, response, before)
+
+
+@pytest.mark.django_db
+def test_github_callback_prefers_verified_primary_email_over_profile_email(
+    identity_server,
+    google_user,
+):
+    identity_server["email"] = "public-profile@example.com"
+    identity_server["github_emails"] = [
+        {"email": "public-profile@example.com", "primary": False, "verified": False},
+        {"email": google_user.email, "primary": True, "verified": True},
+    ]
+    client = APIClient()
+    state = start_oauth_login(client, "github")["state"]
+    before = AuthToken.objects.count()
+    response = client.get(reverse("github-callback"), {"code": CODE, "state": state})
+    assert "sso_token=" in response["Location"]
+    assert AuthToken.objects.filter(user=google_user).count() == before + 1
