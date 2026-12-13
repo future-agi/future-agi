@@ -168,6 +168,11 @@ class ViewerReadOnly(PermissionDenied):
 WORKSPACE_WRITE_DENIED = "Write access denied to this workspace"
 _VIEWER_REASON_PREFIX = "/simulate/"
 
+# Joining an organization from an invite link changes no workspace of the
+# organization the request is in, and someone in no organization yet uses it
+# to join their first.
+INVITE_JOIN_PATH = "/accounts/organization/invite/join/"
+
 # These paths are excluded from workspace write checks because they:
 # - Don't modify workspace data (switch operations, profile updates)
 # - Or need to be accessible regardless of workspace role
@@ -180,6 +185,8 @@ WORKSPACE_WRITE_EXEMPT_PATHS = (
     "/accounts/2fa/",  # Users can always manage their own second factor state
     "/accounts/passkey/",  # Users can always manage their own passkey challenges
     "/accounts/passkeys/",  # Users can always manage their own passkey records
+    # Users can always join an organization from their own invite link
+    INVITE_JOIN_PATH,
 )
 _WRITE_METHODS = ("post", "put", "patch", "delete")
 NO_ORGANIZATION_WRITE_DENIED = "You're not a member of any organization."
@@ -201,6 +208,7 @@ NO_ORGANIZATION_SELF_SERVICE_PATHS = (
     "/accounts/2fa/",
     "/accounts/passkey/",
     "/accounts/passkeys/",
+    INVITE_JOIN_PATH,
 )
 
 
