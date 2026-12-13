@@ -412,11 +412,12 @@ func TestRunPostPluginsSkipOnCacheHitTimings(t *testing.T) {
 	rc := &models.RequestContext{
 		RequestID: "req",
 		StartTime: time.Now(),
-		Metadata:  map[string]string{"cache_status": "hit_exact"},
+		Metadata:  map[string]string{"cache_status": "hit_semantic"},
 		Timings:   map[string]time.Duration{},
 		Errors:    []error{},
 	}
 	rc.Flags.ShortCircuited = true
+	rc.Flags.CacheHit = true
 
 	engine.RunPostPlugins(context.Background(), rc)
 
