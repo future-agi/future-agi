@@ -43726,6 +43726,8 @@ export type HarnessUsageRecordApiAction =
 export const HarnessUsageRecordApiAction = {
   text_call: "text_call",
   voice_call: "voice_call",
+  rl_environment_model_usd: "rl_environment_model_usd",
+  rl_environment_model_micros: "rl_environment_model_micros",
 } as const;
 
 export type HarnessUsageRecordApiFunding =
@@ -43734,6 +43736,7 @@ export type HarnessUsageRecordApiFunding =
 export const HarnessUsageRecordApiFunding = {
   platform: "platform",
   customer: "customer",
+  byok: "byok",
 } as const;
 
 export type HarnessUsageRecordApiOutcome =
@@ -43774,6 +43777,7 @@ export interface HarnessUsageRecordApi {
   funding: HarnessUsageRecordApiFunding;
   outcome?: HarnessUsageRecordApiOutcome;
   failure_domain?: HarnessUsageRecordApiFailureDomain;
+  provider_cost_usd?: string;
 }
 
 export interface HarnessUsageRequestApi {
