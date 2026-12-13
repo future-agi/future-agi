@@ -146,9 +146,6 @@ def sync_integration_connection(connection_id: str):
         ConnectionStatus.ACTIVE,
         ConnectionStatus.SYNCING,
         ConnectionStatus.BACKFILLING,
-        # The scheduler selects ACTIVE only; sync_now also dispatches ERROR
-        # connections so a user can retry after correcting a rejected export.
-        ConnectionStatus.ERROR,
     ):
         logger.info(
             "Connection not in syncable state",

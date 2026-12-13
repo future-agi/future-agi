@@ -50,6 +50,8 @@ def test_failed_export_keeps_checkpoint_and_backfill_state(ack, expected_status)
         patch(
             "integrations.temporal.activities._get_export_queryset", return_value=rows
         ),
+        # The connection is a stand-in with no row, so skip the DB heartbeat.
+        patch("integrations.temporal.activities._heartbeat_sync_claim"),
         patch("integrations.services.mixpanel_service.requests.post", return_value=ack),
     ):
         _sync_export_integration(connection)
@@ -95,6 +97,8 @@ def test_complete_export_advances_checkpoint_with_exact_count():
         patch(
             "integrations.temporal.activities._get_export_queryset", return_value=rows
         ),
+        # The connection is a stand-in with no row, so skip the DB heartbeat.
+        patch("integrations.temporal.activities._heartbeat_sync_claim"),
         patch(
             "integrations.services.mixpanel_service.requests.post",
             return_value=acknowledged(2),

@@ -64,7 +64,10 @@ def test_failed_export_can_be_retried_without_losing_or_changing_ids(
         )
         assert first_log.traces_created == 0
 
-        # sync_now accepts ERROR connections; run the activity it dispatches.
+        # sync_now claims an ERROR row as SYNCING before it dispatches the
+        # activity; do the same here, then run the activity.
+        connection.status = ConnectionStatus.SYNCING
+        connection.save(update_fields=["status"])
         sync_integration_connection(str(connection.id))
         connection.refresh_from_db()
         assert connection.status == ConnectionStatus.ACTIVE
