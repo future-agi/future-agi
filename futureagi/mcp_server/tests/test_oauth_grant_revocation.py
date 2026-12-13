@@ -465,8 +465,8 @@ class TestRefreshRaceAndRevocationGuards:
 
             real_check = oauth_provider._principal_is_active_on_fresh_connection
 
-            def revoke_during_check(user_id, organization_id):
-                active = real_check(user_id, organization_id)
+            def revoke_during_check(*args, **kwargs):
+                active = real_check(*args, **kwargs)
                 oauth_provider._mark_grant_revoked(grant_id)
                 return active
 

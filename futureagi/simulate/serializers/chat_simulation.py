@@ -29,6 +29,7 @@ class SendChatRequestSerializer(serializers.Serializer):
     messages = ChatMessageContractSerializer(many=True, required=False, allow_null=True)
     metrics = serializers.DictField(required=False, allow_null=True)
     initiate_chat = serializers.BooleanField(required=False, default=False)
+    final_turn = serializers.BooleanField(required=False, default=False)
 
 
 class ChatSendMessageResultSerializer(serializers.Serializer):

@@ -86,6 +86,7 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.services.run_call_match import MATCH_FILTERS
 from simulate.services.run_dashboard_v3 import GOAL_OUTCOMES
 from simulate.services.run_export import (
+    has_step_trajectories,
     rlds_jsonl_from_queryset,
     sft_jsonl_from_queryset,
 )
@@ -1542,10 +1543,12 @@ def build_call_execution_detail(
     )
     normalized = row[0]
     actors = call_actors(call.call_metadata)
+    calls = tagged_function_calls(function_calls(call))
     data["transcript"] = transcript_turns(
         data.get("transcript") or [],
         actors,
         chat=call.simulation_call_type == CallExecution.SimulationCallType.TEXT,
+        traced_agent_calls=any(one["kind"] != "world_actor_action" for one in calls),
     )
     # A sub-goal check is a harness verdict too, but it belongs to the
     # scenario, not the eval list. Tag each metric so the UI can tell.
@@ -1555,7 +1558,6 @@ def build_call_execution_detail(
             metric["kind"] = (
                 "sub_goal" if metric.get("name") in sub_goal_names else "evaluation"
             )
-    calls = tagged_function_calls(function_calls(call))
     # ``added``: the fields the detail builds beyond the serializer's own.
     data.update(
         added := {
@@ -1995,6 +1997,14 @@ class RunExportV3View(APIView):
                 f'attachment; filename="simulation-run-{execution.id}.csv"'
             )
             return response
+
+        if not has_step_trajectories(queryset):
+            return GeneralMethods(request=request).custom_error_response(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "RLDS and SFT exports need step trajectories, which only browser "
+                "runs record. Export this run as CSV instead.",
+                code="run_export_needs_step_trajectories",
+            )
 
         include_unmeasured = bool(data.get("include_unmeasured", False))
         if export_format == "rlds_jsonl":
