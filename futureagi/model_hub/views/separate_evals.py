@@ -161,6 +161,7 @@ from model_hub.utils.eval_playground_span_context import (
     build_span_context as _build_span_context,
 )
 from model_hub.utils.eval_playground_span_context import (
+    read_trace_context_evidence,
     read_trace_spans,
     span_for_run,
     span_recordings_withheld,
@@ -7990,13 +7991,30 @@ class EvalPlayGroundAPIView(APIView):
                         # handed over without them, as its spans are. Set
                         # only once checked, so a failed check hands over no
                         # trace context at all.
+                        _trace_span_views = [
+                            _chspan_to_eval_playground_view(s) for s in _ch_spans
+                        ]
+                        _trace_memo: dict = {}
+                        _trace_evidence = read_trace_context_evidence(
+                            _t.id,
+                            _t.project_id,
+                            org,
+                            spans=_trace_span_views,
+                            trace_metadata=_built_trace_context.get("metadata"),
+                            memo=_trace_memo,
+                        )
                         trace_context = trace_context_for_run(
                             _built_trace_context,
-                            [_chspan_to_eval_playground_view(s) for s in _ch_spans],
+                            _trace_span_views,
                             org,
+                            memo=_trace_memo,
+                            span_evidence=_trace_evidence,
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch trace {_trace_id}: {_e}")
+                except Exception as _e:  # noqa: BLE001 - no trace context then
+                    logger.warning(
+                        "playground_trace_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
             if session_context is None and _session_id:
                 try:
                     from tracer.models.project import Project
