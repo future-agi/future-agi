@@ -35,14 +35,13 @@ stays lean. A trace is gated as a whole, as the trace detail gates it: a child
 span that links no call itself is withheld on the span detail and in the
 session mapping where another span of its trace links a withheld call, and
 the session mapping reads the session's traces and each trace once however
-many paths walk them. The span detail by reference reads the span's trace,
-its link-bearing columns only, within the trace detail's bound, and a trace
-over it is not served only where the span or a span read names a call or a
-simulation mark or the organization has a call (a provider call id alone
-counts only then). The span list gates a child span by every span of
-its trace, read once for the page within that bound, their metadata
-included, under the read's own result row limit; a trace over it is served
-with no URL only where the page or the organization may hold a call.
+many paths walk them. The span detail by reference and the span list decide
+a span's trace by every physical row of it (the evidence read: a size probe
+and one evidence statement, with their own settings), where the span or a
+row of the page names a call or a simulation mark or the organization has a
+call (a provider call id alone counts only then). A withheld trace is served
+in strict mode, no URL at all, and so is one over the evidence bound; a read
+that fails or finds no row of the trace leaves the span unavailable.
 
 The ClickHouse reads are stood in for; the list surfaces, which need the real
 store, are in ``test_simulation_call_recordings_lists``.
@@ -62,6 +61,7 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     RECORDING_LEVELS,
     RECORDING_URL,
     STEREO_URL,
+    evidence_execute_for,
 )
 from simulate.tests.test_call_recording_read_paths import _own, _voice_run
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
@@ -71,10 +71,7 @@ from tracer.services.simulation_recordings import (
     span_provider_call_id,
     voice_call_links,
 )
-from tracer.services.simulation_visibility import (
-    RESOURCE_MARK_KEY,
-    SIMULATION_MARK_KEY,
-)
+from tracer.services.simulation_visibility import SIMULATION_MARK_KEY
 
 pytestmark = pytest.mark.django_db
 
@@ -215,6 +212,7 @@ def span_detail(auth_client, observe_project, monkeypatch):
     branch or the physical-reference branch, with a Postgres trace row of
     its trace holding ``trace_row`` when given."""
     from tracer.models.trace import Trace
+    from tracer.services import simulation_recordings
     from tracer.services.clickhouse.v2 import trace_detail_reads
     from tracer.views import observation_span as views
 
@@ -226,8 +224,9 @@ def span_detail(auth_client, observe_project, monkeypatch):
         metadata=None,
         root_attributes=None,
         expected=status.HTTP_200_OK,
-        other_spans=0,
+        others=(),
         trace_row=None,
+        failure=None,
     ):
         row = span_row(observe_project, attributes)
         if metadata is not None:
@@ -237,11 +236,14 @@ def span_detail(auth_client, observe_project, monkeypatch):
                 id=row["trace_id"], project=observe_project, name="call", **trace_row
             )
         # The span's trace: the span alone, or under a root span holding
-        # ``root_attributes``, and ``other_spans`` more spans of the trace in
-        # the trace store, which hold nothing. The bare branch reads the whole
-        # trace; the physical branch reads the trace's spans from the trace
-        # store.
+        # ``root_attributes``, and one more span of the trace in the trace
+        # store for each of ``others``, its attributes. The bare branch reads
+        # the whole trace; the physical branch decides it by the evidence read
+        # of every physical row of it in the trace store. With ``failure``,
+        # that read fails (an error), or finds no row of the trace
+        # (``"missing"``).
         trace_rows = [row]
+        evidence_spans = [(attributes, row["metadata_json"])]
         trace_store_rows = [
             ch_span(row["trace_id"], row["project_id"], attributes, "{}")
         ]
@@ -254,17 +256,29 @@ def span_detail(auth_client, observe_project, monkeypatch):
             )
             row["parent_span_id"] = "root"
             trace_rows.insert(0, root)
+            evidence_spans.append((root_attributes, "{}"))
             trace_store_rows.append(
                 ch_span(row["trace_id"], root["project_id"], root_attributes, "{}")
             )
-        trace_store_rows.extend(
-            ch_span(row["trace_id"], row["project_id"], {}, "{}")
-            for _ in range(other_spans)
-        )
+        for other in others:
+            evidence_spans.append((other, "{}"))
+            trace_store_rows.append(
+                ch_span(row["trace_id"], row["project_id"], other, "{}")
+            )
         monkeypatch.setattr(
             "tracer.services.clickhouse.v2.get_reader",
             _trace_reader(trace_store_rows, trace_store_rows, []),
         )
+        answer = evidence_execute_for({row["trace_id"]: evidence_spans})
+
+        def evidence_execute(sql, params, settings, timeout_ms):
+            if failure == "missing":
+                return []
+            if failure is not None:
+                raise failure
+            return answer(sql, params, settings, timeout_ms)
+
+        monkeypatch.setattr(simulation_recordings, "evidence_execute", evidence_execute)
         if branch == "bare":
             monkeypatch.setattr(
                 trace_detail_reads,
@@ -458,62 +472,19 @@ def test_a_withheld_trace_loses_the_recordings_its_spans_hold_in_their_metadata(
 
 
 @pytest.mark.parametrize("cause", [None, "linked span", "organization has calls"])
-def test_the_trace_read_for_a_span_is_bounded_as_the_trace_detail(
+def test_a_span_trace_with_no_evidence_row_is_not_taken_as_read(
     organization, workspace, monkeypatch, cause
 ):
-    """The span detail by physical reference and the playground's span context
-    read the span's trace once, its link-bearing columns only, at most one
-    span over the trace detail's bound. A trace over it is not taken for the
-    whole trace where the span or a span read names a link, or the
-    organization has any simulation call; elsewhere the spans read are
-    returned."""
+    """The evidence read of a span's trace that finds no row of the trace,
+    not even the span served, reaches no verdict: where the read runs (the
+    span names a link, or the organization has any simulation call) the
+    trace is unavailable; elsewhere nothing is read or returned."""
     from model_hub.utils.eval_playground_span_context import (
+        TraceSpanEvidence,
         TraceSpansUnavailable,
         trace_spans_for_run,
     )
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-    from tracer.services.simulation_recordings import TRACE_LINK_COLUMNS
-
-    bound = trace_detail_reads._MAX_PHYSICAL_SPANS
-    trace = SimpleNamespace(id=str(uuid.uuid4()), project_id=str(uuid.uuid4()))
-    rows = [ch_span(trace.id, trace.project_id, {}, "{}") for _ in range(bound + 1)]
-    span = {"span_attributes": dict(CHILD_ATTRIBUTES), "metadata": {}}
-    if cause == "linked span":
-        # The link names no call of the organization, which has none.
-        span["span_attributes"][SIMULATION_MARK_KEY] = str(uuid.uuid4())
-    elif cause == "organization has calls":
-        linked_call(organization, workspace, "full")
-    calls = []
-    monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", _trace_reader(rows, rows, calls)
-    )
-
-    def read():
-        return trace_spans_for_run(trace.id, trace.project_id, organization, span=span)
-
-    if cause is None:
-        assert len(read()) == bound + 1
-    else:
-        with pytest.raises(TraceSpansUnavailable):
-            read()
-    # One read, of the link-bearing columns, of one span more than the bound.
-    assert calls == [
-        ("trace_spans", (trace.id,), trace.project_id, TRACE_LINK_COLUMNS, bound + 1)
-    ]
-
-
-@pytest.mark.parametrize("cause", [None, "linked span", "organization has calls"])
-def test_a_trace_read_that_finds_no_span_is_not_taken_for_the_whole_trace(
-    organization, workspace, monkeypatch, cause
-):
-    """A trace read that finds no span of the trace, not even the span
-    served, did not read it whole either: as a trace over the bound, it is
-    not taken for the whole trace where the span names a link or the
-    organization has any simulation call; elsewhere no span is returned."""
-    from model_hub.utils.eval_playground_span_context import (
-        TraceSpansUnavailable,
-        trace_spans_for_run,
-    )
+    from tracer.services import simulation_recordings
 
     trace = SimpleNamespace(id=str(uuid.uuid4()), project_id=str(uuid.uuid4()))
     span = {"span_attributes": dict(CHILD_ATTRIBUTES), "metadata": {}}
@@ -522,213 +493,88 @@ def test_a_trace_read_that_finds_no_span_is_not_taken_for_the_whole_trace(
         span["span_attributes"][SIMULATION_MARK_KEY] = str(uuid.uuid4())
     elif cause == "organization has calls":
         linked_call(organization, workspace, "full")
+    sent = []
     monkeypatch.setattr(
-        "tracer.services.clickhouse.v2.get_reader", _trace_reader([], [], [])
+        simulation_recordings, "evidence_execute", evidence_execute_for({}, sent)
     )
 
     def read():
         return trace_spans_for_run(trace.id, trace.project_id, organization, span=span)
 
     if cause is None:
-        assert read() == []
+        assert read() == TraceSpanEvidence()
+        assert sent == []
     else:
         with pytest.raises(TraceSpansUnavailable):
             read()
+        assert sent
 
 
-@pytest.mark.parametrize("cause", ["linked root", "organization has calls"])
-def test_span_detail_by_reference_is_not_served_where_its_trace_is_over_the_bound(
-    span_detail, organization, workspace, cause
+@pytest.mark.parametrize("failure", ["deadline", "missing"])
+def test_span_detail_by_reference_is_unavailable_where_its_trace_evidence_fails(
+    span_detail, organization, workspace, failure
 ):
-    """A trace of more than the trace detail's bound of spans, in an
-    organization with simulation calls, is not read whole: the span is not
-    served, whether or not a span read links a call."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
+    """The evidence read of the span's trace runs out of time, or finds no
+    row of it: no verdict is reached, so the span is not served."""
+    from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 
-    call = linked_call(organization, workspace, "traces")
-    root = (
-        linked_attributes(call.id)
-        if cause == "linked root"
-        else {"call.status": "ended"}
-    )
+    linked_call(organization, workspace, "full")
 
     data = span_detail(
         dict(CHILD_ATTRIBUTES),
         "physical",
-        root_attributes=root,
+        root_attributes={"call.status": "ended"},
         expected=status.HTTP_503_SERVICE_UNAVAILABLE,
-        # The span, its root and as many more: one span over the bound read.
-        other_spans=trace_detail_reads._MAX_PHYSICAL_SPANS,
+        failure=(
+            ReadDeadlineExceeded("read deadline exceeded")
+            if failure == "deadline"
+            else "missing"
+        ),
     )
 
     assert "span_reference_unavailable" in json.dumps(data, default=str)
     assert_no_recording(data)
 
 
-def test_span_detail_by_reference_serves_an_ordinary_trace_over_the_bound(
-    span_detail, organization
+@pytest.mark.parametrize("level", ["traces", "full"])
+def test_span_detail_by_reference_is_gated_by_a_link_on_another_span_of_its_trace(
+    span_detail, organization, workspace, level
 ):
-    """In an organization with no simulation call, where neither the span nor
-    a span read names a link, a span of a trace of more than the trace
-    detail's bound of spans is served as it was."""
-    from simulate.models.test_execution import CallExecution
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-
-    assert not CallExecution._base_manager.filter(
-        test_execution__run_test__organization=organization
-    ).exists()
+    """Neither the span nor its root links the call: another span of the
+    trace does. The span is served as its trace is."""
+    call = linked_call(organization, workspace, level)
 
     span = span_detail(
         dict(CHILD_ATTRIBUTES),
         "physical",
         root_attributes={"call.status": "ended"},
-        other_spans=trace_detail_reads._MAX_PHYSICAL_SPANS,
+        others=[{}, {SIMULATION_MARK_KEY: str(call.id)}],
     )
 
-    assert span["span_attributes"] == CHILD_ATTRIBUTES
-
-
-# A provider call id in the raw provider log: every pulled voice call holds
-# one, production calls included.
-PROVIDER_CALL_ID = "provider-call-0001"
-# A call link that is not a simulation mark.
-LINK_ONLY_KEY = "call_execution_id"
-
-
-def provider_attributes():
-    """A pulled voice call's attributes whose raw provider log names its
-    provider call id, with no call link and no simulation mark."""
-    attributes = linked_attributes(None)
-    raw_log = json.loads(attributes["raw_log"])
-    attributes["raw_log"] = json.dumps({**raw_log, "id": PROVIDER_CALL_ID})
-    return attributes
-
-
-@pytest.mark.parametrize("calls", [False, True])
-def test_span_detail_by_reference_over_the_bound_with_a_provider_call_id_only(
-    span_detail, organization, workspace, calls
-):
-    """Every call lookup is scoped to the organization, so a provider call id
-    names a call only where the organization has one. In an organization
-    with no simulation call, a span of a trace over the bound whose span and
-    spans read carry only a provider call id is served, its recordings
-    included; where the organization has a call, it is not served."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-
-    if calls:
-        linked_call(organization, workspace, "full")
-    expected = status.HTTP_503_SERVICE_UNAVAILABLE if calls else status.HTTP_200_OK
-
-    result = span_detail(
-        provider_attributes(),
-        "physical",
-        root_attributes=provider_attributes(),
-        expected=expected,
-        other_spans=trace_detail_reads._MAX_PHYSICAL_SPANS,
-    )
-
-    if calls:
-        assert "span_reference_unavailable" in json.dumps(result, default=str)
-        assert_no_recording(result)
+    if level == "traces":
+        assert span["span_attributes"] == {"tts.voice": "alloy"}
+        assert_no_recording(span)
     else:
-        assert result["provider_call_id"] == PROVIDER_CALL_ID
-        assert_unchanged(result["span_attributes"])
+        assert span["span_attributes"] == CHILD_ATTRIBUTES
 
 
-@pytest.mark.parametrize("key", [LINK_ONLY_KEY, RESOURCE_MARK_KEY])
-def test_span_detail_by_reference_over_the_bound_with_a_link_and_no_call(
-    span_detail, organization, key
+def test_span_detail_by_reference_of_a_trace_over_the_evidence_bound_has_no_url(
+    span_detail, organization, workspace, monkeypatch
 ):
-    """A call link or a simulation mark on a span read still keeps a span of a
-    trace over the bound from being served where the organization has no
-    simulation call."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
+    """A trace of more physical rows than the evidence bound is not read: its
+    span is served in strict mode, no URL at all, though its call keeps
+    recordings."""
+    from tracer.services import simulation_recordings
 
-    value = str(uuid.uuid4()) if key == LINK_ONLY_KEY else "simulation"
+    call = linked_call(organization, workspace, "full")
+    monkeypatch.setattr(simulation_recordings, "EVIDENCE_MAX_ROWS", 1)
 
-    data = span_detail(
-        provider_attributes(),
-        "physical",
-        root_attributes={"call.status": "ended", key: value},
-        expected=status.HTTP_503_SERVICE_UNAVAILABLE,
-        other_spans=trace_detail_reads._MAX_PHYSICAL_SPANS,
+    span = span_detail(
+        dict(CHILD_ATTRIBUTES), "physical", root_attributes=linked_attributes(call.id)
     )
 
-    assert "span_reference_unavailable" in json.dumps(data, default=str)
-    assert_no_recording(data)
-
-
-@pytest.mark.parametrize("holder", ["span context", "spans read"])
-@pytest.mark.parametrize("calls", [False, True])
-def test_the_playground_span_context_over_the_bound_with_a_provider_call_id_only(
-    organization, workspace, holder, calls
-):
-    """The playground's span context of a trace over the bound, where only a
-    provider call id is named: by the span context alone (lifted from
-    ``vapi.call_id``, which the link resolver does not read) or by the spans
-    read. Handed over in an organization with no simulation call, its
-    recordings included; not handed over where the organization has one."""
-    from model_hub.utils.eval_playground_span_context import (
-        TraceSpansUnavailable,
-        build_span_context,
-        read_trace_spans,
-        span_for_run,
-    )
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-
-    if calls:
-        linked_call(organization, workspace, "full")
-    bound = trace_detail_reads._MAX_PHYSICAL_SPANS
-    trace = SimpleNamespace(id=str(uuid.uuid4()), project_id=str(uuid.uuid4()))
-    read_attributes = provider_attributes() if holder == "spans read" else {}
-    rows = [
-        ch_span(trace.id, trace.project_id, read_attributes, "{}")
-        for _ in range(bound + 1)
-    ]
-    attributes = {"vapi.call_id": PROVIDER_CALL_ID, "recording_url": RECORDING_URL}
-    context = build_span_context(
-        SimpleNamespace(
-            id="span-1",
-            trace_id=trace.id,
-            name="conversation",
-            observation_type="conversation",
-            input=None,
-            output=None,
-            span_attributes=attributes,
-            resource_attributes={},
-            status="OK",
-            status_message=None,
-            model=None,
-            provider="vapi",
-            start_time=None,
-            end_time=None,
-            latency_ms=None,
-            cost=None,
-            prompt_tokens=0,
-            completion_tokens=0,
-            total_tokens=0,
-            metadata={},
-            tags=[],
-        )
-    )
-    assert context["provider_call_id"] == PROVIDER_CALL_ID
-    reader = _trace_reader(rows, rows, [])()
-    memo: dict = {}
-
-    def read():
-        return read_trace_spans(
-            reader, trace.id, trace.project_id, organization, span=context, memo=memo
-        )
-
-    if calls:
-        with pytest.raises(TraceSpansUnavailable):
-            read()
-        return
-    trace_spans = read()
-    assert len(trace_spans) == bound + 1
-    served = span_for_run(context, organization, memo, trace_spans=trace_spans)
-    assert served["recording_url"] == RECORDING_URL
-    assert served["span_attributes"] == attributes
+    assert span["span_attributes"]["tts.voice"] == "alloy"
+    assert "://" not in json.dumps(span, default=str)
 
 
 # --- Span list, gated by trace --------------------------------------------------
@@ -736,6 +582,20 @@ def test_the_playground_span_context_over_the_bound_with_a_provider_call_id_only
 
 # A recording URL only the trace's root holds under a key that names one.
 ROOT_ONLY_URL = "https://recordings.example.test/root-only-stereo.wav"
+
+
+def _trace_evidence(trace, spans):
+    """The evidence read of ``trace``, a ``(project_id, trace_id)`` key whose
+    physical rows are ``spans`` (``(attributes, metadata)`` pairs), each read
+    as the store's extraction reads it."""
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import read_trace_evidence
+
+    return read_trace_evidence(
+        [trace],
+        execute=evidence_execute_for({trace[1]: list(spans)}),
+        deadline=ReadDeadline.start(10_000),
+    )
 
 
 @pytest.mark.parametrize("level", ["traces", "full"])
@@ -746,8 +606,9 @@ def test_the_span_list_gate_serves_a_child_span_as_its_trace_is_served(
     organization, workspace, level, holder
 ):
     """A child span that links no call itself is served as its trace is:
-    decided by every span of its trace read for the page, whichever span
-    holds the link and whether or not it is on the page."""
+    decided by the evidence of every physical row of its trace, whichever
+    span holds the link and whether or not it is on the page. A withheld
+    trace is served in strict mode: no URL at all."""
     from tracer.services.simulation_recordings import TracePageRecordingGate
 
     call = linked_call(organization, workspace, level)
@@ -765,14 +626,19 @@ def test_the_span_list_gate_serves_a_child_span_as_its_trace_is_served(
         trace_spans = [(root_attributes, "{}"), (child, "{}")]
     rows = [root_attributes, child] if holder == "root on the page" else [child]
     gate = TracePageRecordingGate(
-        organization, rows, [trace] * len(rows), trace_spans={trace: trace_spans}
+        organization,
+        rows,
+        [trace] * len(rows),
+        evidence=_trace_evidence(trace, trace_spans),
     )
     served = gate.attributes(child, trace)
     entry = gate.payload({"span_id": "child", "output": RECORDING_URL}, child, trace)
 
     if level == "traces":
         assert gate.withholds_trace(trace)
-        assert served == {"tts.voice": "alloy"}
+        assert served["tts.voice"] == "alloy"
+        assert not served.get("tts.audio")
+        assert_no_recording(served)
         assert_no_recording(entry)
     else:
         assert not gate.withholds_trace(trace)
@@ -783,9 +649,9 @@ def test_the_span_list_gate_serves_a_child_span_as_its_trace_is_served(
 def test_the_span_list_gate_cuts_the_root_urls_from_a_trace_a_row_withholds(
     organization, workspace
 ):
-    """A trace a page row already withholds is served without the recording
-    URLs of every span of it read, its root off the page included: a URL only
-    the root holds, copied under a key that names none on a row, is cut."""
+    """A trace a page row already withholds is served in strict mode, its
+    root off the page included: a URL only the root holds, copied under a
+    key that names none on a row, is served by no row."""
     from tracer.services.simulation_recordings import TracePageRecordingGate
 
     call = linked_call(organization, workspace, "traces")
@@ -797,11 +663,11 @@ def test_the_span_list_gate_cuts_the_root_urls_from_a_trace_a_row_withholds(
         organization,
         [row, child],
         [trace, trace],
-        trace_spans={trace: [(root, "{}"), (row, "{}"), (child, "{}")]},
+        evidence=_trace_evidence(trace, [(root, "{}"), (row, "{}"), (child, "{}")]),
     )
 
     assert gate.withholds_trace(trace)
-    assert OTHER_KEY not in gate.attributes(row, trace)
+    assert not gate.attributes(row, trace).get(OTHER_KEY)
     assert ROOT_ONLY_URL not in json.dumps(gate.attributes(child, trace))
     entry = gate.payload({"span_id": "child", "output": ROOT_ONLY_URL}, child, trace)
     assert ROOT_ONLY_URL not in json.dumps(entry)
@@ -810,9 +676,9 @@ def test_the_span_list_gate_cuts_the_root_urls_from_a_trace_a_row_withholds(
 def test_the_span_list_gate_cuts_the_root_metadata_urls_from_a_withheld_trace(
     organization, workspace
 ):
-    """A recording URL a span read for the page holds only in its metadata
-    column is cut from the rows of its withheld trace too, copied under a key
-    that names none on a row."""
+    """A recording URL a span of the trace holds only in its metadata column
+    is served by no row of its withheld trace, copied under a key that names
+    none on a row."""
     from tracer.services.simulation_recordings import TracePageRecordingGate
 
     call = linked_call(organization, workspace, "traces")
@@ -825,7 +691,9 @@ def test_the_span_list_gate_cuts_the_root_metadata_urls_from_a_withheld_trace(
         organization,
         [row, child],
         [trace, trace],
-        trace_spans={trace: [(root, root_metadata), (row, "{}"), (child, "{}")]},
+        evidence=_trace_evidence(
+            trace, [(root, root_metadata), (row, "{}"), (child, "{}")]
+        ),
     )
 
     assert gate.withholds_trace(trace)
@@ -834,203 +702,108 @@ def test_the_span_list_gate_cuts_the_root_metadata_urls_from_a_withheld_trace(
     assert ROOT_ONLY_URL not in json.dumps(entry)
 
 
-def _over_bound_gate(organization, spans_read):
-    """A page of one child span in each of three traces: one read with more
-    spans than the bound (``spans_read`` and the child), one read whole, and
-    one the read found no span of."""
-    from tracer.services.simulation_recordings import TracePageRecordingGate
-
-    big = (str(uuid.uuid4()), str(uuid.uuid4()))
-    small = (big[0], str(uuid.uuid4()))
-    unread = (big[0], str(uuid.uuid4()))
-    child = {**CHILD_ATTRIBUTES, "notes": "see https://example.test/page"}
-    gate = TracePageRecordingGate(
-        organization,
-        [child, child, child],
-        [big, small, unread],
-        trace_spans={
-            big: [(attributes, "{}") for attributes in spans_read] + [(child, "{}")],
-            small: [(child, "{}")],
-        },
-    )
-    return gate, child, big, small, unread
-
-
-@pytest.mark.parametrize(
-    "cause", ["linked span", "call link", "simulation mark", "organization has calls"]
-)
-def test_the_span_list_gate_withholds_a_trace_over_the_bound(
-    organization, workspace, monkeypatch, cause
-):
-    """A trace read with more spans than the trace detail's bound was not
-    read whole, nor was a trace of which the read found no span. Where a span
-    read links a call or holds a simulation mark, or the organization has any
-    call, their rows are served without recordings and with no URL at all,
-    though no span read links a withheld call. Other traces are unchanged."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-
-    monkeypatch.setattr(trace_detail_reads, "_MAX_PHYSICAL_SPANS", 1)
-    if cause == "linked span":
-        # The link names no call of the organization, which has none.
-        spans_read = [{SIMULATION_MARK_KEY: str(uuid.uuid4())}]
-    elif cause == "call link":
-        # A link only, beside a provider call id, in an organization with none.
-        spans_read = [{**provider_attributes(), LINK_ONLY_KEY: str(uuid.uuid4())}]
-    elif cause == "simulation mark":
-        # A mark only, naming no call, beside a provider call id.
-        spans_read = [{**provider_attributes(), RESOURCE_MARK_KEY: "simulation"}]
-    else:
-        linked_call(organization, workspace, "full")
-        spans_read = [{}]
-    gate, child, big, small, unread = _over_bound_gate(organization, spans_read)
-
-    assert gate.withholds_trace(big)
-    assert gate.withholds_trace(unread)
-    assert not gate.withholds_trace(small)
-    assert "https://" not in json.dumps(gate.attributes(child, big))
-    assert "https://" not in json.dumps(gate.attributes(child, unread))
-    assert gate.attributes(child, small) == child
-
-
-def test_the_span_list_gate_serves_an_ordinary_trace_over_the_bound(
-    organization, monkeypatch, django_assert_num_queries
-):
-    """Where no row or span read names a call, a provider call id or a
-    simulation mark, and the organization has no call, a trace not read whole
-    is served as any other trace is, its URLs included: one query asks the
-    organization for a call, in a savepoint of its own (SAVEPOINT and
-    RELEASE SAVEPOINT are counted too)."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-
-    monkeypatch.setattr(trace_detail_reads, "_MAX_PHYSICAL_SPANS", 1)
-    with django_assert_num_queries(3):
-        gate, child, big, small, unread = _over_bound_gate(organization, [{}])
-
-    for trace in (big, small, unread):
-        assert not gate.withholds_trace(trace)
-        assert gate.attributes(child, trace) == child
-        entry = gate.payload({"output": RECORDING_URL}, child, trace)
-        assert entry["output"] == RECORDING_URL
-
-
-@pytest.mark.parametrize("calls", [False, True])
-def test_the_span_list_gate_over_the_bound_with_a_provider_call_id_only(
-    organization, workspace, monkeypatch, calls
-):
-    """Where the page's row and the spans read carry only a provider call id,
-    a trace not read whole is served with its URLs in an organization with no
-    simulation call, and with no URL at all where the organization has one."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-    from tracer.services.simulation_recordings import TracePageRecordingGate
-
-    monkeypatch.setattr(trace_detail_reads, "_MAX_PHYSICAL_SPANS", 1)
-    if calls:
-        linked_call(organization, workspace, "full")
-    trace = (str(uuid.uuid4()), str(uuid.uuid4()))
-    row = provider_attributes()
-    gate = TracePageRecordingGate(
-        organization,
-        [row],
-        [trace],
-        trace_spans={trace: [(provider_attributes(), "{}"), (row, "{}")]},
+def test_the_span_list_reads_every_physical_row_of_its_traces_in_own_statements():
+    """The page's traces are read with a size probe, then one evidence
+    statement, each listing every trace of the page once, on the caller's
+    executor, with their own settings: one result row for each trace."""
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import (
+        EVIDENCE_CAP,
+        SpanEvidence,
+        evidence_statement,
+        evidence_statement_settings,
+        probe_statement,
+        read_trace_evidence,
     )
 
-    if calls:
-        assert gate.withholds_trace(trace)
-        assert "https://" not in json.dumps(gate.attributes(row, trace))
-    else:
-        assert not gate.withholds_trace(trace)
-        assert gate.attributes(row, trace) == row
-        entry = gate.payload({"output": RECORDING_URL}, row, trace)
-        assert entry["output"] == RECORDING_URL
-
-
-def test_the_span_list_reads_every_span_of_its_traces_once_per_project():
-    """Every span of the page's traces is read in one statement per project
-    of the page, on the caller's executor, its link-bearing columns only,
-    attributes_extra included, within the trace detail's bound."""
-    from tracer.services.clickhouse.v2 import trace_detail_reads
-    from tracer.services.simulation_recordings import trace_link_spans
-
-    calls = []
-    extra = json.dumps({"raw_log": {"call_execution_id": "abc"}})
-
-    def execute(sql, params, settings):
-        calls.append((sql, params, settings))
-        return [
-            {
-                "trace_id": trace_id,
-                "attrs_string": {"call.status": "ended", "span": str(index)},
-                "attrs_number": {},
-                "attrs_bool": {},
-                "attributes_extra": extra,
-                "metadata": '{"call_execution_id": "def"}',
-            }
-            for trace_id in params["tids"]
-            for index in range(2)
-        ]
-
-    spans = trace_link_spans(
-        [("p1", "t1"), ("p1", "t2"), ("p2", "t1"), ("p1", "t1")], execute
-    )
-
-    assert [(params["tids"], params["pid"]) for _, params, _ in calls] == [
-        (("t1", "t2"), "p1"),
-        (("t1",), "p2"),
-    ]
-    sql, _, settings = calls[0]
-    assert sql.startswith(
-        "SELECT trace_id, attrs_string, attrs_number, attrs_bool, attributes_extra, "
-        "toJSONString(metadata) AS metadata FROM spans FINAL "
-    )
-    bound = trace_detail_reads._MAX_PHYSICAL_SPANS + 1
-    assert sql.endswith(f"LIMIT {bound} BY trace_id")
-    # Its own result row limit: the bound for each of its two traces.
-    assert settings == {"use_skip_indexes_if_final": 1, "max_result_rows": 2 * bound}
-    assert calls[1][2]["max_result_rows"] == bound
-    assert set(spans) == {("p1", "t1"), ("p1", "t2"), ("p2", "t1")}
-    [(first, metadata), (second, _)] = spans[("p2", "t1")]
-    assert (first["span"], second["span"]) == ("0", "1")
-    assert first["raw_log"] == {"call_execution_id": "abc"}
-    assert metadata == '{"call_execution_id": "def"}'
-
-
-def test_the_reader_reads_the_spans_of_a_trace_under_their_own_row_limit():
-    """The span detail by physical reference and the playground's span context
-    run the span list's trace read on the trace store's reader: its
-    link-bearing columns only, by name, with its own result row limit."""
-    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-    from tracer.services.simulation_recordings import TRACE_LINK_COLUMNS
-
+    link = str(uuid.uuid4())
     sent = []
-
-    class Client:
-        def query(self, sql, parameters=None, settings=None):
-            sent.append((sql, parameters, settings))
-            row = ("t1", {"call.status": "ended"}, {}, {}, "{}", '{"a": 1}')
-            return SimpleNamespace(result_rows=[row])
-
-    reader = CHSpanReader.__new__(CHSpanReader)
-    reader._client = Client()
-
-    rows = reader.trace_spans(
-        ["t1"], project_id="p1", columns=list(TRACE_LINK_COLUMNS), per_trace_limit=7
+    execute = evidence_execute_for(
+        {
+            "t1": [({"call.status": "ended"}, "{}")] * 2,
+            "t2": [({"call.status": "ended"}, '{"call_execution_id": "def"}')],
+            "t3": [({SIMULATION_MARK_KEY: link}, "{}")],
+        },
+        sent,
     )
 
-    assert rows == [
-        {
-            "trace_id": "t1",
-            "attrs_string": {"call.status": "ended"},
-            "attrs_number": {},
-            "attrs_bool": {},
-            "attributes_extra": "{}",
-            "metadata": '{"a": 1}',
-        }
+    evidence = read_trace_evidence(
+        [("p1", "t1"), ("p1", "t2"), ("p2", "t3"), ("p1", "t1")],
+        execute=execute,
+        deadline=ReadDeadline.start(10_000),
+    )
+
+    keys = (("p1", "t1"), ("p1", "t2"), ("p2", "t3"))
+    assert [sql for sql, *_ in sent] == [
+        probe_statement(),
+        evidence_statement(EVIDENCE_CAP),
     ]
-    [(sql, params, settings)] = sent
-    assert sql.endswith("LIMIT 7 BY trace_id")
-    assert params == {"tids": ("t1",), "pid": "p1"}
-    assert settings == {"use_skip_indexes_if_final": 1, "max_result_rows": 7}
+    for _sql, params, settings, timeout_ms in sent:
+        assert params["ev_pairs"] == (*keys, ("", ""))
+        assert params["ev_projects"] == ("p1", "p2")
+        assert params["ev_traces"] == ("t1", "t2", "t3")
+        assert settings == evidence_statement_settings(3)
+        assert 0 < timeout_ms <= 10_000
+    # Each trace's evidence holds what its rows name, as the link resolver
+    # reads it: a link that is not a call id is kept as its text (it names no
+    # call, which the page's gate decides), and a call id as its canonical id.
+    # A trace whose rows name nothing has none.
+    assert evidence.strict == {}
+    assert evidence.elements == {
+        ("p1", "t1"): (),
+        ("p1", "t2"): (SpanEvidence(links=frozenset({"def"})),),
+        ("p2", "t3"): (SpanEvidence(links=frozenset({link})),),
+    }
+
+
+def test_the_span_reference_read_sends_its_one_trace_in_its_own_statements():
+    """The span detail by physical reference and the playground's span
+    context decide the span's trace with the evidence read: its one key, no
+    span of it read into Python, with their own settings and under the
+    deadline given. The reader handed over is not read."""
+    from model_hub.utils.eval_playground_span_context import read_trace_spans
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import (
+        EVIDENCE_CAP,
+        SpanEvidence,
+        evidence_statement,
+        evidence_statement_settings,
+        probe_statement,
+        trace_evidence_key,
+    )
+
+    class Reader:
+        def __getattr__(self, name):
+            raise AssertionError("the trace store's reader is not read")
+
+    trace = SimpleNamespace(id=str(uuid.uuid4()), project_id=str(uuid.uuid4()))
+    link = str(uuid.uuid4())
+    sent = []
+    execute = evidence_execute_for(
+        {trace.id: [({SIMULATION_MARK_KEY: link}, "{}"), ({}, "{}")]}, sent
+    )
+
+    # Where the organization is unknown the read runs, with no lookup asked.
+    evidence = read_trace_spans(
+        Reader(),
+        trace.id,
+        trace.project_id,
+        None,
+        execute=execute,
+        deadline=ReadDeadline.start(10_000),
+    )
+
+    assert evidence.elements == (SpanEvidence(links=frozenset({link})),)
+    assert not evidence.strict
+    key = trace_evidence_key(trace.project_id, trace.id)
+    assert [sql for sql, *_ in sent] == [
+        probe_statement(),
+        evidence_statement(EVIDENCE_CAP),
+    ]
+    for _sql, params, settings, timeout_ms in sent:
+        assert params["ev_pairs"] == (key, ("", ""))
+        assert settings == evidence_statement_settings(1)
+        assert 0 < timeout_ms <= 10_000
 
 
 # --- Voice-call detail ----------------------------------------------------------

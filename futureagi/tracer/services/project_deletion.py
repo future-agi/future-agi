@@ -154,10 +154,18 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
     is its config's taxonomy; and each run's stored evidence is forgotten
     (_forget_evidence) once the deletion commits. A run still going is
     cancelled (Instant eval) or failed (Insights) first, so no stage reads or
-    bills for a deleted project.
+    bills for a deleted project. Every Instant run is row-locked first, even
+    one already cancelled.
 
     Returns the ids of eval tasks whose workflows should be paused."""
     instant = InstantEvalRun.objects.filter(project__in=projects)
+    # Lock every run, cancelled or not, before the task is marked deleted: an
+    # answer copy holds this lock, so it finishes first or sees the deletion.
+    list(
+        instant.order_by("pk")
+        .select_for_update(of=("self",))
+        .values_list("pk", flat=True)
+    )
     active = list(
         instant.filter(
             cancelled_at__isnull=True,

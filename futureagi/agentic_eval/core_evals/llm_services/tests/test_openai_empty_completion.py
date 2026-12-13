@@ -13,7 +13,7 @@ from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
     "method",
     ["chat_completion", "chat_completion_json", "json_completion", "log_probs"],
 )
-@pytest.mark.parametrize("contents", [[], [None, "unused"], [""]])
+@pytest.mark.parametrize("contents", [[], [None, "unused"], [""], [" \n\t "]])
 def test_legacy_empty_completion_fails_selected_model(method, contents):
     choices = [
         SimpleNamespace(

@@ -10,10 +10,12 @@ https://github.com/future-agi/future-agi/issues/2634.
 import inspect
 import json
 import os
+import uuid
 from unittest.mock import Mock
 
 import pytest
 from django.core.cache import cache
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
@@ -193,6 +195,34 @@ def test_observe_bulk_create_estimates_only_missing_cost(
     assert (
         ObservationSpan.objects.get(trace=trace, name="experiment control").cost == 2500
     )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("cost", [-1, -0.5, "-1"])
+def test_observe_bulk_create_ignores_negative_reported_cost(
+    auth_client, observe_project, session_trace, custom_rate, cost
+):
+    span = {
+        "project": str(observe_project.pk),
+        "trace": str(session_trace.pk),
+        "observation_type": "llm",
+        "model": custom_rate.user_model_id,
+        "prompt_tokens": 1_000_000,
+    }
+    response = auth_client.post(
+        "/tracer/observation-span/bulk_create/",
+        {
+            "spans": [
+                {**span, "name": "reported negative", "cost": cost},
+                {**span, "name": "reported zero", "cost": 0},
+            ]
+        },
+        format="json",
+    )
+    assert response.status_code == 200
+    assert dict(
+        ObservationSpan.objects.filter(trace=session_trace).values_list("name", "cost")
+    ) == {"reported negative": 2.50, "reported zero": 0}
 
 
 @pytest.mark.django_db
@@ -551,10 +581,31 @@ def test_observe_bulk_rejects_boolean_cost_atomically(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "redact,rate_error", [(False, False), (True, False), (True, True)]
+)
 def test_otlp_bulk_activity_persists_cost_and_reports_usage(
-    observe_project, session_trace, custom_rate, user, monkeypatch
+    observe_project, session_trace, custom_rate, user, monkeypatch, redact, rate_error
 ):
-    from tracer.utils import trace_ingestion
+    from tracer.utils import pii_scrubber, trace_ingestion
+
+    model = "pricing@example.test"
+    custom_rate.user_model_id = model
+    custom_rate.save(update_fields=["user_model_id"])
+    observe_project.metadata = {"pii_redaction_enabled": redact}
+    observe_project.save(update_fields=["metadata"])
+
+    def detect(*, text, **kwargs):
+        return [object()] if text == model else []
+
+    analyzer = Mock()
+    analyzer.analyze.side_effect = detect
+    anonymizer = Mock()
+    anonymizer.anonymize.return_value.text = "<EMAIL_ADDRESS>"
+    monkeypatch.setattr(pii_scrubber, "_INIT_FAILED", False)
+    monkeypatch.setattr(pii_scrubber, "_analyzer", analyzer)
+    monkeypatch.setattr(pii_scrubber, "_anonymizer", anonymizer)
+    monkeypatch.setattr(pii_scrubber, "_get_operator_config", lambda: {})
 
     def attr(key, kind, value):
         return {"key": key, "value": {kind: value}}
@@ -594,12 +645,36 @@ def test_otlp_bulk_activity_persists_cost_and_reports_usage(
     monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", emit)
     org = str(observe_project.organization_id)
     # Run the actual activity body inside the pytest-managed database transaction.
-    inspect.unwrap(trace_ingestion.bulk_create_observation_span_task)(
-        "rate-test", org, str(user.pk), str(observe_project.workspace_id)
-    )
+    run = inspect.unwrap(trace_ingestion.bulk_create_observation_span_task)
+    args = ("rate-test", org, str(user.pk), str(observe_project.workspace_id))
+    if rate_error:
+        # The rate read pricing makes (otel._custom_model_pricing).
+        monkeypatch.setattr(
+            CustomAIModel.no_workspace_objects,
+            "filter",
+            Mock(side_effect=ValueError(model)),
+        )
+        with capture_logs() as logs, pytest.raises(ValueError) as caught:
+            run(*args)
+        assert model not in str(caught.value)
+        assert model not in json.dumps(logs, default=str)
+        assert not ObservationSpan.objects.filter(trace=session_trace).exists()
+        emit.assert_not_called()
+        return
+    with capture_logs() as logs:
+        run(*args)
+    if redact:
+        assert model not in json.dumps(logs, default=str)
     assert dict(
         ObservationSpan.objects.filter(trace=session_trace).values_list("name", "cost")
     ) == {"span-1": 2.5, "span-2": 0, "span-3": 0.75}
+    expected = "<EMAIL_ADDRESS>" if redact else model
+    for span in ObservationSpan.objects.filter(trace=session_trace):
+        assert span.model == expected
+        for attrs in (span.span_attributes, span.eval_attributes):
+            assert expected in attrs.values()
+            if redact:
+                assert model not in json.dumps(attrs)
     emit.assert_called_once_with(
         organization_id=org,
         num_traces=1,
@@ -607,3 +682,286 @@ def test_otlp_bulk_activity_persists_cost_and_reports_usage(
         payload_bytes=len(payload),
         source="trace_span",
     )
+
+
+@pytest.mark.django_db
+def test_otlp_bulk_activity_stores_no_price_as_zero(
+    observe_project, session_trace, custom_rate, user, monkeypatch
+):
+    """The batch writer stores what the synchronous one does: zero when no
+    price was found, labelled unknown on a qualified span, and zero for a
+    reported zero or a configured zero rate, under the label of its source."""
+    from tracer.utils import trace_ingestion
+
+    free_rate = CustomAIModel.objects.create(
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        user=user,
+        user_model_id="parcel-free-fixture",
+        provider="openai",
+        input_token_cost=0,
+        output_token_cost=0,
+    )
+
+    def attr(key, kind, value):
+        return {"key": key, "value": {kind: value}}
+
+    cases = {
+        "rate": (custom_rate.user_model_id, None),
+        "zero rate": (free_rate.user_model_id, None),
+        "no rate": ("parcel-unpriced-fixture", None),
+        "reported zero": ("parcel-unpriced-fixture", 0),
+    }
+    spans = []
+    for i, (name, (model, reported)) in enumerate(cases.items(), start=1):
+        attrs = [
+            attr("fi.normalization.profile", "string_value", "synthetic"),
+            attr("gen_ai.operation.name", "string_value", "chat"),
+            attr("gen_ai.request.model", "string_value", model),
+            attr("gen_ai.usage.input_tokens", "int_value", 1_000_000),
+        ]
+        if reported is not None:
+            attrs.append(attr("gen_ai.cost.total", "double_value", reported))
+        spans.append(
+            {
+                "trace_id": session_trace.pk.hex,
+                "span_id": f"{i:016x}",
+                "name": name,
+                "start_time_unix_nano": 1_750_000_000_000_000_000,
+                "end_time_unix_nano": 1_750_000_000_001_000_000,
+                "attributes": attrs,
+            }
+        )
+    resource = {
+        "attributes": [
+            attr("project_name", "string_value", observe_project.name),
+            attr("project_type", "string_value", "observe"),
+        ]
+    }
+    payload = json.dumps(
+        {"resource_spans": [{"resource": resource, "scope_spans": [{"spans": spans}]}]}
+    ).encode()
+    monkeypatch.setattr(
+        trace_ingestion.payload_storage, "retrieve", lambda key: payload
+    )
+    monkeypatch.setattr(trace_ingestion, "emit_span_ingestion_usage", Mock())
+    inspect.unwrap(trace_ingestion.bulk_create_observation_span_task)(
+        "no-price-cost-test",
+        str(observe_project.organization_id),
+        str(user.pk),
+        str(observe_project.workspace_id),
+    )
+    stored = {
+        span.name: (span.cost, span.span_attributes.get("fi.cost.kind"))
+        for span in ObservationSpan.objects.filter(trace=session_trace)
+    }
+    assert stored == {
+        "rate": (2.5, "estimated"),
+        "zero rate": (0.0, "estimated"),
+        "no rate": (0.0, "unknown"),
+        "reported zero": (0.0, "provider_reported"),
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner", ["project", "viewer"])
+def test_span_cost_uses_its_own_projects_workspace(
+    auth_client, organization, user, workspace, monkeypatch, owner
+):
+    """A viewer in workspace A reads spans of a project stored in workspace B.
+
+    Each span is priced with the custom models visible from its own project's
+    workspace as stored: B's model prices it, and A's model never does. A
+    project stored without a workspace gets no custom rate at all, not the
+    viewer's or the request's default workspace.
+    """
+    from model_hub.models.ai_model import AIModel
+    from tfc.middleware.workspace_context import set_workspace_context
+    from tracer.models.project import Project
+    from tracer.models.trace import Trace
+    from tracer.utils import otel
+    from tracer.utils.create_otel_span import create_single_otel_span
+
+    _catalogue(monkeypatch, {})
+    set_workspace_context(workspace=workspace, organization=organization, user=user)
+    suffix = uuid.uuid4().hex
+    owner_workspace = Workspace.objects.create(
+        name=f"Owner {suffix}", organization=organization, created_by=user
+    )
+    project = Project.objects.create(
+        name=f"own-scope-{suffix}",
+        organization=organization,
+        workspace=owner_workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    model = f"own-scope-model-{suffix}"
+    # One live row per name in an organization: it is either B's or A's.
+    CustomAIModel.objects.create(
+        organization=organization,
+        workspace=owner_workspace if owner == "project" else workspace,
+        user=user,
+        user_model_id=model,
+        provider="openai",
+        input_token_cost=2.5,
+        output_token_cost=0,
+    )
+    seen = []
+    pricing = otel._custom_model_pricing
+
+    def recording_pricing(organization_id, scope, name):
+        seen.append(getattr(scope, "pk", None))
+        return pricing(organization_id, scope, name)
+
+    monkeypatch.setattr(otel, "_custom_model_pricing", recording_pricing)
+
+    def otel_span():
+        return {
+            "trace_id": uuid.uuid4().hex,
+            "span_id": uuid.uuid4().hex,
+            "parent_id": None,
+            "name": "own scope",
+            "start_time": 1_700_000_000_000_000_000,
+            "end_time": 1_700_000_001_000_000_000,
+            "attributes": {
+                "fi.normalization.profile": "synthetic",
+                "fi.span.kind": "LLM",
+                "llm.model_name": model,
+                "llm.token_count.prompt": 1_000_000,
+            },
+            "events": [],
+            "status": "OK",
+            "project_name": project.name,
+            "project_type": "observe",
+        }
+
+    def check(cost, attributes):
+        # Without a visible rate the span stores 0, labelled unknown.
+        kind = attributes.get("fi.cost.kind")
+        if owner == "project":
+            assert cost == pytest.approx(2.5)
+            assert kind == "estimated"
+        else:
+            assert cost == 0.0
+            assert kind == "unknown"
+
+    # The synchronous writer.
+    span = create_single_otel_span(
+        otel_span(),
+        str(organization.id),
+        user_id=None,
+        workspace_id=str(owner_workspace.id),
+    )
+    span.refresh_from_db()
+    assert span.project_id == project.id
+    check(span.cost, span.span_attributes)
+
+    # The batch converter.
+    row = otel._convert_single_span(
+        otel_span(),
+        {(project.name, str(organization.id), "observe"): project},
+        {},
+        str(organization.id),
+    )["observation_span"]
+    check(row["cost"], row["span_attributes"])
+    assert seen and set(seen) == {owner_workspace.pk}
+    assert workspace.pk not in seen
+
+    # The span endpoint, for a project stored without a workspace, with a
+    # model of the viewer's workspace A.
+    seen.clear()
+    viewer_model = f"viewer-model-{suffix}"
+    CustomAIModel.objects.create(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        user_model_id=viewer_model,
+        provider="openai",
+        input_token_cost=2.5,
+        output_token_cost=0,
+    )
+    unscoped = Project.objects.create(
+        name=f"unscoped-{suffix}",
+        organization=organization,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    # A save assigns the current workspace; clear it as a legacy row has none.
+    Project.no_workspace_objects.filter(pk=unscoped.pk).update(workspace=None)
+    unscoped_trace = Trace.objects.create(project=unscoped, name="unscoped trace")
+    response = auth_client.post(
+        "/tracer/observation-span/bulk_create/",
+        {
+            "spans": [
+                {
+                    "name": "unscoped",
+                    "project": str(unscoped.pk),
+                    "trace": str(unscoped_trace.pk),
+                    "observation_type": "llm",
+                    "model": viewer_model,
+                    "prompt_tokens": 1_000_000,
+                }
+            ]
+        },
+        format="json",
+    )
+    assert response.status_code == 200
+    stored = ObservationSpan.no_workspace_objects.get(
+        trace=unscoped_trace, name="unscoped"
+    )
+    assert stored.cost == 0
+    assert seen == [None]
+
+
+@pytest.mark.django_db
+def test_legacy_pricing_cache_entries_are_never_read(
+    organization, user, workspace, monkeypatch
+):
+    """Older cache key shapes hold a rate for workspace A. A lookup for
+    workspace B, or for A, misses: only the current key shape is read or
+    written, and the older entries are left to expire untouched."""
+    from tracer.utils import otel
+
+    _catalogue(monkeypatch, {})
+    model = f"legacy-{uuid.uuid4().hex}"
+    other = Workspace.objects.create(
+        name=f"Legacy {model}", organization=organization, created_by=user
+    )
+    rate = {"input_cost": 100.0, "output_cost": 0.0}
+    old_keys = [
+        f"custom_model_pricing:{organization.id}:{model}",
+        f"custom_model_pricing:{organization.id}:{workspace.id}:{model}",
+        # The v2 key names the model as sent; v3 names it by its keyed digest.
+        f"custom_model_pricing:v2:{organization.id}:{workspace.id}:{model}",
+    ]
+    for key in old_keys:
+        cache.set(key, rate, 86400)
+
+    keys = []
+
+    class RecordingCache:
+        def get(self, key):
+            keys.append(key)
+            return cache.get(key)
+
+        def set(self, key, value, timeout):
+            keys.append(key)
+            cache.set(key, value, timeout)
+
+    monkeypatch.setattr(otel, "cache", RecordingCache())
+    for scope in (other, workspace):
+        kwargs = {
+            "prompt_tokens": 1_000,
+            "completion_tokens": 0,
+            "model": model,
+            "organization_id": str(organization.id),
+            "project_type": "observe",
+            "workspace": scope,
+        }
+        assert calculate_cost_from_tokens(**kwargs) == 0
+        assert calculate_cost_from_tokens(**kwargs, unavailable=None) is None
+    assert keys
+    assert all(key.startswith("custom_model_pricing:v3:") for key in keys), keys
+    assert not any(model in key for key in keys), keys
+    for key in old_keys:
+        assert cache.get(key) == rate

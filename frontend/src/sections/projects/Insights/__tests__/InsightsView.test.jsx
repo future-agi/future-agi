@@ -286,53 +286,6 @@ afterEach(() => {
 });
 
 describe("InsightsView", () => {
-  it("shows the same swatch for each tied topic on the card and report", async () => {
-    const distribution = [...sessionsConfig.latest_run.distribution]
-      .sort((a, b) => b.name.localeCompare(a.name))
-      .map((item) => ({ ...item, count: 24, share: 1 / 3 }));
-    const latest = { ...sessionsConfig.latest_run, distribution };
-    const config = {
-      ...sessionsConfig,
-      taxonomy: {},
-      has_taxonomy: false,
-      latest_run: latest,
-    };
-    const run = runFixture.result;
-    const categories = run.result.categories.map((c) =>
-      c.level === 1
-        ? { ...c, stats: { ...c.stats, count: 24, share: 1 / 3 } }
-        : c,
-    );
-    const base = mocks.readQuery.getMockImplementation();
-    mocks.readQuery.mockImplementation((url, options) => {
-      if (url === "/tracer/insights/configs/") return ok({ configs: [config] });
-      if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
-        return ok({ ...config, runs: [latest] });
-      if (url === `/tracer/insights/runs/${RUN_ID}/`)
-        return ok({ ...run, result: { ...run.result, categories } });
-      return base(url, options);
-    });
-
-    renderAt(`?report=${CONFIG_ID}`);
-    const card = await screen.findByRole("link", {
-      name: `Open report ${config.name}`,
-    });
-    const chart = await screen.findByRole("region", {
-      name: "Category share across runs",
-    });
-    const swatch = (view, name) =>
-      within(view).getByText(name).closest("li").querySelector("[aria-hidden]");
-    [...distribution].reverse().forEach(({ name }, slot) => {
-      const reportSwatch = swatch(chart, name);
-      expect(reportSwatch).toHaveStyle({
-        backgroundColor: CATEGORY_PALETTE.light[slot],
-      });
-      expect(swatch(card, name)).toHaveStyle({
-        backgroundColor: getComputedStyle(reportSwatch).backgroundColor,
-      });
-    });
-  });
-
   it.each(["completed", "failed"])(
     "renders a running report entering %s and stops polling",
     async (outcome) => {
@@ -1186,6 +1139,28 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders the page and its citation preview as blocked boxes for Session Replay", async () => {
+    mocks.enriched = true;
+    renderAt(`?report=${CONFIG_ID}`);
+    const [chip] = await screen.findAllByRole("button", {
+      name: "Open example 11",
+    });
+    const root = chip.closest("[data-sentry-block]");
+    expect(root).toContainElement(document.getElementById("insights-pane"));
+    fireEvent.mouseEnter(chip);
+    const card = await waitFor(() => {
+      const found = screen
+        .getAllByRole("tooltip")
+        .find((el) => el.textContent.includes("Click to open the example"));
+      expect(found).toBeTruthy();
+      return found;
+    });
+    // The preview is portalled out of the page root and blocked on its own.
+    const portal = card.closest("[data-sentry-block]");
+    expect(root.contains(portal)).toBe(false);
+    expect(portal.parentElement).toBe(document.body);
+  });
+
   it("expands a category into its subcategories", async () => {
     renderAt(`?report=${CONFIG_ID}`);
     const toggle = await screen.findByRole("button", {
@@ -1603,6 +1578,177 @@ describe("InsightsView", () => {
         ),
       );
     });
+  });
+
+  describe("a report's colours on its rail card and its page", () => {
+    // Seven topics as common as each other, listed Z to A: more than the
+    // card shows on its own.
+    const TIED = [
+      ["t-zip", "Zip code rejected"],
+      ["t-wrong", "Wrong size sent"],
+      ["t-tracking", "Tracking stuck"],
+      ["t-refund", "Refund delayed"],
+      ["t-login", "Login loops"],
+      ["t-coupon", "Coupon refused"],
+      ["t-address", "Address change"],
+    ];
+    // Six saved categories, listed Z to A by the run, saved in another order.
+    const SAVED = [
+      ["s-returns", "Returns refused"],
+      ["s-sizing", "Sizing unclear"],
+      ["s-delivery", "Delivery late"],
+      ["s-payment", "Payment failed"],
+      ["s-account", "Account locked"],
+      ["s-stock", "Stock wrong"],
+    ];
+    const SAVED_LISTED = [...SAVED].sort((a, b) => b[1].localeCompare(a[1]));
+    // An earlier run that found categories of its own.
+    const EARLIER = [
+      ["o-gift", "Gift card refused"],
+      ["o-chat", "Chat dropped"],
+      ["o-price", "Price match denied"],
+      ["o-email", "Email bounced"],
+    ];
+    const [fixtureTop] = runFixture.result.result.categories;
+    const distribution = (topics) =>
+      topics.map(([category_id, name]) => ({
+        category_id,
+        name,
+        count: 10,
+        share: 1 / topics.length,
+        status: "active",
+      }));
+
+    // The report on the rail and on its page: the latest run with `topics`,
+    // the run before it with `earlier`, and `saved` categories if any.
+    function serveReport({ topics, earlier, saved }) {
+      const latest = {
+        ...sessionsConfig.latest_run,
+        distribution: distribution(topics),
+      };
+      const older = {
+        ...latest,
+        id: "2b6e9c14-5f3a-4d71-8e02-9a4c7b1d3e58",
+        created_at: "2026-10-08T09:44:09.871575Z",
+        finished_at: "2026-10-08T09:46:54.284132Z",
+        distribution: distribution(earlier),
+      };
+      const report = {
+        ...sessionsConfig,
+        has_taxonomy: Boolean(saved),
+        taxonomy: saved
+          ? {
+              ...sessionsConfig.taxonomy,
+              tops: saved.map(([id, name]) => ({
+                id,
+                name,
+                level: 1,
+                status: "active",
+                parent_id: null,
+              })),
+            }
+          : {},
+        latest_run: latest,
+      };
+      const opened = {
+        ...runFixture.result,
+        result: {
+          ...runFixture.result.result,
+          categories: topics.map(([id, name]) => ({
+            ...fixtureTop,
+            id,
+            name,
+            children: [],
+            has_children: false,
+            notable: [],
+            stats: {
+              ...fixtureTop.stats,
+              count: 10,
+              share: 1 / topics.length,
+            },
+          })),
+        },
+      };
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) => {
+        if (url === "/tracer/insights/configs/")
+          return ok({ configs: [report] });
+        if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+          return ok({ ...report, runs: [latest, older] });
+        if (url === `/tracer/insights/runs/${RUN_ID}/`) return ok(opened);
+        return base(url, options);
+      });
+    }
+
+    // Each legend entry's swatch, by the name beside it.
+    const swatches = (container) =>
+      Object.fromEntries(
+        within(container)
+          .getAllByRole("listitem")
+          .map((item) => [item.children[1].textContent, item.children[0]]),
+      );
+    const colourOf = (swatch) =>
+      window.getComputedStyle(swatch).backgroundColor;
+
+    it.each([
+      [
+        "no saved categories",
+        { topics: TIED, earlier: TIED },
+        [
+          "Address change",
+          "Coupon refused",
+          "Login loops",
+          "Refund delayed",
+          "Tracking stuck",
+          "Other",
+        ],
+      ],
+      [
+        "saved categories",
+        { topics: SAVED_LISTED, earlier: EARLIER, saved: SAVED },
+        SAVED.map(([, name]) => name),
+      ],
+    ])(
+      "gives each topic the same swatch on the card and in the trend, with %s",
+      async (_, served, onCard) => {
+        serveReport(served);
+        renderAt(`?report=${CONFIG_ID}`);
+        // The list, the report, then its run: slow on a loaded runner.
+        const card = await screen.findByRole(
+          "link",
+          { name: `Open report ${sessionsConfig.name}` },
+          { timeout: 5000 },
+        );
+        const trend = await screen.findByRole(
+          "region",
+          { name: "Category share across runs" },
+          { timeout: 5000 },
+        );
+        await within(card).findByText(onCard[0]);
+        await within(trend).findByText(onCard[0]);
+        const cardSwatches = swatches(card);
+        const trendSwatches = swatches(trend);
+        // The card shows the topics the report colours first, in its hues.
+        expect(Object.keys(cardSwatches)).toEqual(onCard);
+        onCard.slice(0, 4).forEach((name, slot) => {
+          expect(cardSwatches[name]).toHaveStyle({
+            backgroundColor: CATEGORY_PALETTE.light[slot],
+          });
+          expect(trendSwatches[name]).toHaveStyle({
+            backgroundColor: CATEGORY_PALETTE.light[slot],
+          });
+        });
+        // Every topic the card names is named in the trend, in its colour.
+        onCard
+          .filter((name) => name !== "Other")
+          .forEach((name) => {
+            expect(trendSwatches[name]).toBeDefined();
+            expect(colourOf(trendSwatches[name])).toBe(
+              colourOf(cardSwatches[name]),
+            );
+          });
+      },
+    );
   });
 
   describe("the Change column on a report's only run", () => {

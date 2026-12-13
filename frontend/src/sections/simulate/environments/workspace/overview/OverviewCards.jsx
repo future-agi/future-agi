@@ -1,12 +1,20 @@
 import PropTypes from "prop-types";
-import { Box, Stack, Typography, Button } from "@mui/material";
+import { useState } from "react";
+import {
+  Box,
+  Button,
+  Collapse,
+  Stack,
+  Typography,
+  useMediaQuery,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import { ROW_HEIGHT } from "src/theme/sizes";
 import SectionCard from "../../components/SectionCard";
 import MockBadge from "../../components/MockBadge";
 import OriginChip from "../../components/OriginChip";
-import CustomTooltip from "src/components/tooltip";
 import { ENV_SHAPE, OVERVIEW_COPY, ruleRowsFor } from "./overview.constants";
+import { MoreToggle } from "./OverviewPrimitives";
 
 const MONO = "ui-monospace, Menlo, monospace";
 const USE_CASES_SHOWN = 6;
@@ -174,61 +182,62 @@ export function HardRulesCard({ env }) {
 HardRulesCard.propTypes = { env: ENV_SHAPE.isRequired };
 
 // What the environment is actually for.
+function UseCaseRow({ text }) {
+  return (
+    <Stack direction="row" spacing={1.25} alignItems="flex-start">
+      <Box
+        sx={{
+          width: 4,
+          height: 4,
+          borderRadius: "50%",
+          bgcolor: "text.tertiary",
+          flexShrink: 0,
+          mt: "7px",
+        }}
+      />
+      <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+        {text}
+      </Typography>
+    </Stack>
+  );
+}
+UseCaseRow.propTypes = { text: PropTypes.string.isRequired };
+
 export function UseCasesCard({ useCases }) {
+  const [open, setOpen] = useState(false);
+  const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   if (!useCases?.length) return null;
+  const rest = useCases.slice(USE_CASES_SHOWN);
   return (
     <SectionCard dense title={OVERVIEW_COPY.useCasesTitle}>
-      <Stack sx={{ p: 1.5 }} spacing={1}>
-        {(useCases || []).slice(0, USE_CASES_SHOWN).map((u) => (
-          <Stack key={u} direction="row" spacing={1.25} alignItems="flex-start">
-            <Box
-              sx={{
-                width: 4,
-                height: 4,
-                borderRadius: "50%",
-                bgcolor: "text.tertiary",
-                flexShrink: 0,
-                mt: "7px",
-              }}
-            />
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-              {u}
-            </Typography>
-          </Stack>
-        ))}
-        {(useCases || []).length > USE_CASES_SHOWN && (
-          <CustomTooltip
-            show
-            arrow
-            size="small"
-            title={
-              <Stack spacing={0.5}>
-                {useCases.slice(USE_CASES_SHOWN).map((u) => (
-                  <Typography key={u} sx={{ typography: "s2" }}>
-                    {u}
-                  </Typography>
+      <Box sx={{ p: 1.5 }}>
+        <Stack spacing={1}>
+          {useCases.slice(0, USE_CASES_SHOWN).map((u) => (
+            <UseCaseRow key={u} text={u} />
+          ))}
+        </Stack>
+        {rest.length > 0 && (
+          <>
+            <Collapse
+              in={open}
+              timeout={reduceMotion ? 0 : "auto"}
+              unmountOnExit
+            >
+              <Stack spacing={1} sx={{ pt: 1 }}>
+                {rest.map((u) => (
+                  <UseCaseRow key={u} text={u} />
                 ))}
               </Stack>
-            }
-          >
-            <Box
-              component="span"
-              tabIndex={0}
-              sx={{
-                alignSelf: "flex-start",
-                ml: 2,
-                typography: "s2",
-                color: "text.secondary",
-                textDecoration: "underline",
-                textDecorationStyle: "dotted",
-                cursor: "default",
-              }}
-            >
-              {OVERVIEW_COPY.moreNames(useCases.length - USE_CASES_SHOWN)}
-            </Box>
-          </CustomTooltip>
+            </Collapse>
+            <MoreToggle
+              open={open}
+              count={rest.length}
+              onToggle={() => setOpen((was) => !was)}
+              sx={{ mt: 1, ml: 1.75, typography: "s2" }}
+            />
+          </>
         )}
-      </Stack>
+      </Box>
     </SectionCard>
   );
 }

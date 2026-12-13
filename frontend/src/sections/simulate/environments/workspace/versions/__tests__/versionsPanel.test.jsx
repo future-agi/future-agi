@@ -279,6 +279,17 @@ describe("VersionsPanel", () => {
     );
   });
 
+  it("shows the uploaded bundle's local build time in History", () => {
+    state.versions = { ...VERSIONS, environment: [item({
+      id: "uploaded", label: "v1", source_kind: "bundle",
+      built_at: "2026-12-01T10:00:00Z", bundle_digest: "sha256:abc",
+    })] };
+    render(<VersionsPanel env={ENV} />);
+    expect(row("environment", "v1")).toHaveTextContent(
+      `Uploaded bundle (built locally at ${fDateTime("2026-12-01T10:00:00Z")})`,
+    );
+  });
+
   it("lists agent, environment and scenario versions with their badges and origin", () => {
     render(<VersionsPanel env={ENV} />);
 
@@ -802,7 +813,7 @@ describe("VersionsPanel", () => {
       ],
     };
     render(<VersionsPanel env={ENV} />);
-    expect(row("environment", "Unnumbered version")).toBeInTheDocument();
+    expect(row("environment", "unsaved changes")).toBeInTheDocument();
     expect(screen.queryByText("e9")).toBeNull();
   });
 
@@ -870,7 +881,7 @@ describe("VersionsPanel", () => {
     window.history.pushState({}, "", "/?tab=versions&version=suite:sd");
     try {
       render(<VersionsPanel env={ENV} />);
-      expect(row("suite", "Unnumbered version")).toHaveAttribute(
+      expect(row("suite", "unsaved changes")).toHaveAttribute(
         "aria-expanded",
         "true",
       );
@@ -914,7 +925,7 @@ describe("VersionsPanel", () => {
       await user.click(row("environment", "v1"));
       expect(window.location.search).not.toContain("version=");
       await user.click(screen.getByRole("button", { name: "View changes" }));
-      expect(row("suite", "Unnumbered version")).toHaveAttribute(
+      expect(row("suite", "unsaved changes")).toHaveAttribute(
         "aria-expanded",
         "true",
       );
@@ -960,7 +971,7 @@ describe("VersionsPanel", () => {
       ],
     };
     render(<VersionsPanel env={ENV} />);
-    await user.click(row("suite", "Unnumbered version"));
+    await user.click(row("suite", "unsaved changes"));
     expect(screen.getByTestId("version-detail")).toBeInTheDocument();
     expect(screen.queryByText(/scenarios in Unnumbered/)).toBeNull();
   });
@@ -970,17 +981,18 @@ describe("VersionsPanel", () => {
     const withSuite = (one) => ({ ...VERSIONS, suite: [one] });
     state.versions = withSuite(draft);
     const { rerender } = render(<VersionsPanel env={ENV} />);
-    await userEvent.click(row("suite", "Unnumbered version"));
+    await userEvent.click(row("suite", "unsaved changes"));
 
     state.versions = withSuite({ ...draft, status: "discarded" });
     rerender(<VersionsPanel env={ENV} />);
-    await waitFor(() =>
-      expect(screen.queryByText(/Unnumbered version/)).toBeNull(),
-    );
-    // Its day goes with it, and the kind reads as empty.
-    expect(screen.queryByTestId("version-detail")).toBeNull();
-    expect(screen.queryByText("Oct 15")).toBeNull();
-    expect(screen.getByText("No scenario versions yet.")).toBeInTheDocument();
+    // The row, its changes and its day slide shut before they unmount.
+    await waitFor(() => {
+      expect(screen.queryByText(/unsaved changes/)).toBeNull();
+      // Its day goes with it, and the kind reads as empty.
+      expect(screen.queryByTestId("version-detail")).toBeNull();
+      expect(screen.queryByText("Oct 15")).toBeNull();
+      expect(screen.getByText("No scenario versions yet.")).toBeInTheDocument();
+    });
   });
 
   it("opens nothing for a link to a discarded version", () => {

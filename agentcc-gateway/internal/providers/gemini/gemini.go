@@ -29,6 +29,7 @@ type Provider struct {
 	vertexAI      bool
 	tokenProvider *gauth.TokenProvider
 	httpClient    *http.Client
+	nativeClient  *http.Client
 	semaphore     chan struct{}
 	headers       map[string]string
 }
@@ -78,8 +79,9 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 			Timeout:       timeout,
 			CheckRedirect: keepCredentialInOrigin,
 		},
-		semaphore: make(chan struct{}, maxConcurrent),
-		headers:   cfg.Headers,
+		nativeClient: common.NewNativeRelayClient(transport, timeout),
+		semaphore:    make(chan struct{}, maxConcurrent),
+		headers:      cfg.Headers,
 	}
 
 	// Operator-configured Vertex AI without a bearer key uses ambient
@@ -180,9 +182,15 @@ func (p *Provider) bearerToken() string {
 	return p.apiKey
 }
 
-// sentToken is the access token a request carried, so a rejection invalidates only that token.
+// sentToken is the access token a request carried after all headers are set, so
+// token invalidation and Vertex error withholding inspect the exact credential
+// sent on the wire.
 func sentToken(req *http.Request) string {
-	return strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	auth := strings.TrimSpace(req.Header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return auth
 }
 
 // maxRedirects is what net/http's own default policy allows.
@@ -392,6 +400,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	logToolPolicyDrops(req)
 	resp, err := p.httpClient.Do(httpReq)
@@ -412,7 +421,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, parseGeminiError(resp.StatusCode, respBody)
+		return nil, p.parseError(resp.StatusCode, respBody, sentSecret)
 	}
 
 	var gr2 geminiResponse
@@ -472,6 +481,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		for k, v := range p.headers {
 			httpReq.Header.Set(k, v)
 		}
+		sentSecret := sentToken(httpReq)
 
 		logToolPolicyDrops(req)
 		resp, err := p.httpClient.Do(httpReq)
@@ -495,7 +505,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseGeminiError(resp.StatusCode, respBody)
+			errs <- p.parseError(resp.StatusCode, respBody, sentSecret)
 			return
 		}
 
@@ -512,6 +522,15 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			data := strings.TrimPrefix(line, "data: ")
+
+			if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+				apiErr := p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
+				if apiErr.Status == http.StatusUnauthorized && p.tokenProvider != nil {
+					p.tokenProvider.Invalidate(sentToken(httpReq))
+				}
+				errs <- apiErr
+				return
+			}
 
 			chunk, err := state.parseStreamData(data)
 			if err != nil {
@@ -600,7 +619,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 
 	p.setNativeGenAIHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.nativeClient.Do(httpReq)
 	if err != nil {
 		p.releaseSemaphore()
 		if common.TimedOut(ctx, err) {
@@ -610,10 +629,9 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	}
 
 	if resp.StatusCode >= 400 {
-		defer resp.Body.Close()
+		resp.Body.Close()
 		p.releaseSemaphore()
-		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, models.ErrUpstreamProvider(resp.StatusCode, string(respBody))
+		return nil, resp.StatusCode, models.UpstreamRejection(resp.StatusCode)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -635,21 +653,14 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 
 	p.setNativeGenAIHeaders(httpReq, headers)
 
-	resp, err := p.httpClient.Do(httpReq)
+	resp, err := p.nativeClient.Do(httpReq)
 	if err != nil {
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("gemini: native request timed out")
 		}
 		return nil, 502, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: native request failed: %v", err))
 	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, resp.StatusCode, common.ReadError(err, resp.StatusCode, "gemini: reading native response")
-	}
-
-	return respBody, resp.StatusCode, nil
+	return common.ReadNativeRelayResponse(resp, "gemini: reading native response")
 }
 
 // buildNativeURL constructs the upstream URL for native GenAI requests.

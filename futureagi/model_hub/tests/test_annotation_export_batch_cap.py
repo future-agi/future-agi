@@ -391,13 +391,19 @@ def _project_point_reads(captured):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_export_trace_items_no_project_n_plus_one(
     auth_client, organization, workspace, user
 ):
     """Sync export of voice trace items resolves ``project_source`` off the
     ``select_related('project')`` the items query already joins — never a per-item
     project read. FAILS if any export queryset drops ``select_related('project')``
-    (the N+1 the helper-level guard can't see)."""
+    (the N+1 the helper-level guard can't see).
+
+    The export also reads the recording verdict of each trace (the gate), so the
+    evidence store holds rows that name no call. The gate's reads are of the trace,
+    organization and run tables, not the project table this test counts, so its
+    bound is unchanged."""
     seed = _build_trace_queue(
         organization=organization, workspace=workspace, user=user, n_items=5
     )

@@ -13,11 +13,12 @@ class AddWorkspaceMemberInput(PydanticBaseModel):
     user_id: UUID = Field(description="UUID of the user to add")
     role: str = Field(
         default="workspace_member",
-        description="One of: workspace_admin, workspace_member, workspace_viewer",
+        description=(
+            "Role to assign: workspace_admin, workspace_member, or "
+            "workspace_viewer. An organization role (Owner, Admin, Member, "
+            "Viewer) is stored as the matching workspace role."
+        ),
     )
-
-
-_WORKSPACE_ROLES = ("workspace_admin", "workspace_member", "workspace_viewer")
 
 
 @register_tool
@@ -41,8 +42,18 @@ class AddWorkspaceMemberTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
+        from accounts.services.workspace_membership import (
+            UnknownWorkspaceRole,
+            workspace_role_and_level,
+        )
+        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
+        from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -54,6 +65,20 @@ class AddWorkspaceMemberTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
+        try:
+            role, level = workspace_role_and_level(params.role)
+        except UnknownWorkspaceRole as error:
+            return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
+        # The requested role grants at most the actor's own organization level,
+        # as for invite_users, even though it is stored as a workspace role.
+        if not can_invite_at_level(
+            membership_level(actor, org), Level.STRING_TO_LEVEL[params.role]
+        ):
+            return ToolResult.error(
+                "You can't give someone a role above your own.",
+                error_code="PERMISSION_DENIED",
+            )
+
         # Validate workspace
         try:
             workspace = Workspace.objects.get(
@@ -61,14 +86,6 @@ class AddWorkspaceMemberTool(BaseTool):
             )
         except Workspace.DoesNotExist:
             return ToolResult.not_found("Workspace", str(params.workspace_id))
-
-        role = Level.normalize_ws_role(params.role)
-        if role not in _WORKSPACE_ROLES:
-            return ToolResult.error(
-                f"Invalid role '{params.role}'. Must be one of: "
-                f"{', '.join(_WORKSPACE_ROLES)}.",
-                error_code="VALIDATION_ERROR",
-            )
 
         # The target belongs to this organization through its membership row
         # here, whichever organization the account itself points at.
@@ -119,7 +136,7 @@ class AddWorkspaceMemberTool(BaseTool):
                 organization=org,
                 actor=actor,
                 target_user_id=target_user.id,
-                ws_level=Level.from_string(role),
+                ws_level=level,
                 workspace_id=workspace.id,
                 require_active_membership=True,
             )
