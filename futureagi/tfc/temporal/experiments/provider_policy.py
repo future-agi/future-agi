@@ -96,8 +96,11 @@ async def abounded_call(call, payload):
 
 def guarded_completion(payload):
     """A row's chat completion; bounded by the active row budget, if any."""
-    from model_hub.utils.model_endpoints import guarded_completion as completion
+    from typing import Any, cast
 
+    import model_hub.utils.model_endpoints as model_endpoints
+
+    completion = cast(Any, model_endpoints).guarded_completion
     return completion(**{**payload, "drop_params": True})
 
 
@@ -199,11 +202,13 @@ def run_graph_node(runner, config, inputs, execution_context, graph_execution_id
         try:
             result = runner.run(config, inputs, execution_context)
         except Exception as error:
-            from model_hub.views.experiment_runner import _GraphStopped
+            import model_hub.views.experiment_runner as experiment_runner
+
+            graph_stopped = getattr(experiment_runner, "_GraphStopped", ())
 
             # Stopped before the step's call was sent: the recorder marks it
             # stopped, never a per-row limit failure.
-            if isinstance(error, _GraphStopped):
+            if graph_stopped and isinstance(error, graph_stopped):
                 raise
             if budget is not None and getattr(budget, "_policy_error", None):
                 raise ValueError(budget._policy_error) from error

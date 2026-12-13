@@ -83,6 +83,29 @@ class FakeStorageSDK:
             "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=fake"
         )
 
+    def get_object(self, bucket, object_key):
+        for put in reversed(self.put_calls):
+            if put["bucket"] == bucket and put["object_key"] == object_key:
+                data = put["data"]
+                break
+        else:
+            data = b""
+
+        class _Obj:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def read(self):
+                return self._payload
+
+            def close(self):
+                return None
+
+            def release_conn(self):
+                return None
+
+        return _Obj(data)
+
 
 @pytest.mark.django_db
 class TestConversationListView:
@@ -389,8 +412,8 @@ class TestFileUploadView:
             UPLOAD_BUCKET_NAME, falcon_file.storage_key
         )
         assert falcon_file.storage_url == expected_url
-        assert "X-Amz-Signature=" in resp.data["result"]["url"]
-        assert falcon_file.storage_key in resp.data["result"]["url"]
+        download_url = resp.data["result"]["url"]
+        assert "/falcon-ai/files/download/" in download_url
         [client] = FakeStorageSDK.instances
         assert client.endpoint == endpoint
         assert client.access_key == access_key
@@ -405,12 +428,19 @@ class TestFileUploadView:
         assert put["object_key"] == falcon_file.storage_key
         assert put["data"] == b"Falcon file upload text"
         assert put["content_type"] == "text/plain"
-        [presign] = client.presign_calls
-        assert presign["bucket"] == UPLOAD_BUCKET_NAME
-        assert presign["object_key"] == falcon_file.storage_key
-        assert presign["response_headers"]["response-content-disposition"] == (
-            'attachment; filename="falcon notes.txt"'
-        )
+        # Serving through the signed backend download path guarantees both
+        # Content-Disposition: attachment and X-Content-Type-Options: nosniff
+        # on S3, GCS, and MinIO alike.
+        from urllib.parse import urlparse
+
+        dl_path = urlparse(download_url).path
+        dl_resp = auth_client.get(dl_path)
+        assert dl_resp.status_code == 200
+        assert dl_resp.content == b"Falcon file upload text"
+        assert dl_resp["X-Content-Type-Options"] == "nosniff"
+        assert dl_resp["Content-Disposition"] == 'attachment; filename="falcon notes.txt"'
+        assert dl_resp["Cache-Control"] == "private, no-store"
+        assert dl_resp["Content-Security-Policy"] == "sandbox"
 
     @pytest.mark.parametrize(
         ("endpoint", "public_url", "host", "secure", "base_url"),
@@ -477,8 +507,8 @@ class TestFileUploadView:
         expected_url = (
             f"{base_url or public_url}/{UPLOAD_BUCKET_NAME}/{falcon_file.storage_key}"
         )
-        assert "X-Amz-Signature=" in resp.data["result"]["url"]
-        assert falcon_file.storage_key in resp.data["result"]["url"]
+        download_url = resp.data["result"]["url"]
+        assert "/falcon-ai/files/download/" in download_url
         assert falcon_file.storage_url == expected_url
         client = FakeStorageSDK.instances[0]
         assert client.endpoint == host
@@ -486,8 +516,22 @@ class TestFileUploadView:
         assert client.secure is secure
         assert client.bucket_exists_calls == [UPLOAD_BUCKET_NAME]
         assert len(client.put_calls) == 1
-        presign_client = FakeStorageSDK.instances[-1]
-        assert len(presign_client.presign_calls) == 1
+    def test_upload_rejects_utf8_bom_prefixed_html_and_download_rejects_invalid_token(
+        self, auth_client, monkeypatch, storage
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        bom_html = SimpleUploadedFile(
+            "notes.txt",
+            b"\xef\xbb\xbf<html><script>alert(1)</script></html>",
+            content_type="text/plain",
+        )
+        resp = auth_client.post(self.URL, {"file": bom_html}, format="multipart")
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+
+        tampered = auth_client.get("/falcon-ai/files/download/not-a-valid-token/")
+        assert tampered.status_code == 403
+
 
     @pytest.mark.parametrize("setting", ["S3_ENDPOINT", "S3_ENDPOINT_URL", "MINIO_URL"])
     @pytest.mark.parametrize(

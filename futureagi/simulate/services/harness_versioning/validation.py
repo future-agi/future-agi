@@ -915,10 +915,14 @@ def _create_job(
     job.suite_version = suite_version
     job.assembled_bundle = bundle
     job.bundle_digest = locked.bundle_digest
-    job.stage_outputs = overlay_stage_outputs(
+    from simulate.services.harness_releases import world_cache_value
+
+    outputs = overlay_stage_outputs(
         list(locked.stage_outputs or []),
         pinned_stage_outputs(environment_version, suite_version),
     )
+    # The copied release samples keep their REAL marker through the save.
+    job.stage_outputs = world_cache_value(outputs)
     job.save(
         update_fields=[
             "environment",
@@ -932,6 +936,7 @@ def _create_job(
             "updated_at",
         ]
     )
+    job.stage_outputs = outputs
     return job
 
 
@@ -1019,7 +1024,8 @@ def finish_validation(job_id: Any) -> str | None:
         if not _move_pending(known):
             return None
         _finish_move(job_id)
-        return known["validation_outcome"]
+        outcome = known["validation_outcome"]
+        return str(outcome) if outcome is not None else None
     with transaction.atomic():
         job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
         metadata = dict((job.payload or {}).get("metadata") or {})
@@ -1047,7 +1053,7 @@ def finish_validation(job_id: Any) -> str | None:
             ),
         )
     _finish_move(job_id)
-    return outcome
+    return str(outcome) if outcome is not None else None
 
 
 def _move_pending(metadata: dict[str, Any]) -> bool:

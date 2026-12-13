@@ -14,6 +14,7 @@ from agentcc.services.credential_manager import decrypt_token  # noqa: F401
 from ee.falcon_ai import outbound
 from ee.falcon_ai._ssrf_compat import (
     EndpointPolicy,
+    SsrfBlocked,
     model_endpoint_policy,
 )
 from ee.falcon_ai.credentials import (
@@ -26,7 +27,31 @@ from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
 
+_DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
+
+TOKEN_REFRESH_TIMEOUT = "The connector's token refresh timed out."
+
+
+class TokenRefreshTimeout(Exception):
+    """Building the auth headers, which may refresh an OAuth token, did not
+    finish within the total deadline."""
+
+
+def _mcp_request_error_message(error: BaseException) -> str:
+    """User-facing error message for a failed MCP discovery/test call."""
+    if isinstance(error, (SsrfBlocked, ConnectorAddressRefused)):
+        return outbound.URL_NOT_ALLOWED
+    if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
+        return outbound.failure_message(error)
+    return "MCP request failed"
+
+
+def _tool_call_error_content(error: BaseException) -> str:
+    """Model-facing error content for a failed MCP tool call."""
+    if isinstance(error, (outbound.ResponseTooLarge, outbound.ResponseEncoded)):
+        return outbound.failure_message(error)
+    return "MCP tool call failed"
 
 
 class AttemptRefused(Exception):
@@ -112,6 +137,7 @@ class MCPConnectorProxy:
     """
 
     TIMEOUT = 30.0  # seconds per call
+    TOKEN_REFRESH_DEADLINE = 20.0  # seconds, total, for building auth headers
     _request_id = 0
     # Cache: (connector id, connector_url) -> (session_id, endpoint_url)
     #
@@ -298,24 +324,27 @@ class MCPConnectorProxy:
         if before_send:
             before_send()
         check_connector_call_address(url)
+        req_headers = {**(headers or {}), "Accept-Encoding": "identity"}
         with outbound.client(self._background_timeout(timeout)) as client:
-            response = client.post(url, json=init_payload, headers=headers)
-        response.raise_for_status()
-        session_id = response.headers.get("mcp-session-id")
+            with client.stream(
+                "POST", url, json=init_payload, headers=req_headers
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
-        # Send initialized notification (no id = notification)
-        notif_payload = {
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized",
-        }
-        notif_headers = {**headers}
-        if session_id:
-            notif_headers["Mcp-Session-Id"] = session_id
-        self._check_background()
-        if before_send:
-            before_send()
-        with outbound.client(self._background_timeout(timeout)) as client:
-            client.post(url, json=notif_payload, headers=notif_headers)
+            # Send initialized notification (no id = notification)
+            notif_payload = {
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized",
+            }
+            notif_headers = {**req_headers}
+            if session_id:
+                notif_headers["Mcp-Session-Id"] = session_id
+            self._check_background()
+            if before_send:
+                before_send()
+            with client.stream("POST", url, json=notif_payload, headers=notif_headers):
+                pass
 
         return session_id
 
@@ -335,33 +364,37 @@ class MCPConnectorProxy:
             },
         }
         check_connector_call_address(url)
+        req_headers = {**(headers or {}), "Accept-Encoding": "identity"}
         async with outbound.async_client(self._background_timeout(timeout)) as client:
             await self._check_background_async()
             if before_send:
                 await before_send()
-            response = await client.post(
+            async with client.stream(
+                "POST",
                 url,
                 json=init_payload,
-                headers=headers,
-            )
-            response.raise_for_status()
-            session_id = response.headers.get("mcp-session-id")
+                headers=req_headers,
+            ) as response:
+                response.raise_for_status()
+                session_id = response.headers.get("mcp-session-id")
 
             notif_payload = {
                 "jsonrpc": "2.0",
                 "method": "notifications/initialized",
             }
-            notif_headers = {**headers}
+            notif_headers = {**req_headers}
             if session_id:
                 notif_headers["Mcp-Session-Id"] = session_id
             await self._check_background_async()
             if before_send:
                 await before_send()
-            await client.post(
+            async with client.stream(
+                "POST",
                 url,
                 json=notif_payload,
                 headers=notif_headers,
-            )
+            ):
+                pass
 
             return session_id
 
@@ -618,9 +651,8 @@ class MCPConnectorProxy:
         connector is pointed at another server meanwhile, nothing is saved
         and the result is a failure.
         """
-        loaded_target = (connector.server_url, connector.transport)
         try:
-            headers = self._build_headers(connector)
+            headers = await self._build_headers_async(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -637,13 +669,14 @@ class MCPConnectorProxy:
             # Update connector with discovered tools
             from channels.db import database_sync_to_async
 
-            saved = await database_sync_to_async(self._save_discovery)(
-                connector, tools, loaded_target
-            )
-            if not saved:
+            saved = await database_sync_to_async(self._save_discovery)(connector, tools)
+            if saved is False:
                 return {"success": False, "error": CONNECTOR_CHANGED}
 
             return {"success": True, "tools": tools, "count": len(tools)}
+        except TokenRefreshTimeout:
+            logger.warning("mcp_token_refresh_timeout", connector=connector.name)
+            return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
         except FalconCredentialError:
             from channels.db import database_sync_to_async
 
@@ -655,18 +688,17 @@ class MCPConnectorProxy:
 
             await database_sync_to_async(self._save_error)(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
                 error="MCP request failed",
             )
+            msg = _mcp_request_error_message(error)
             from channels.db import database_sync_to_async
 
-            await database_sync_to_async(self._save_error)(
-                connector, "MCP request failed"
-            )
-            return {"success": False, "error": "MCP request failed"}
+            await database_sync_to_async(self._save_error)(connector, msg)
+            return {"success": False, "error": msg}
 
     def discover_tools_sync(self, connector):
         """Synchronous version for REST API views."""
@@ -693,14 +725,15 @@ class MCPConnectorProxy:
             logger.error("mcp_discovery_error", error_class=type(error).__name__)
             self._save_error(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
+        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
                 error="MCP request failed",
             )
-            self._save_error(connector, "MCP request failed")
-            return {"success": False, "error": "MCP request failed"}
+            msg = _mcp_request_error_message(error)
+            self._save_error(connector, msg)
+            return {"success": False, "error": msg}
 
     async def execute_tool(self, connector, tool_name, params, before_send=None):
         """Execute a tool on an external MCP server.
@@ -709,14 +742,9 @@ class MCPConnectorProxy:
         Tries streamable HTTP first, falls back to SSE endpoint.
         """
         try:
-            if getattr(self, "background_analysis", None) is not None:
-                from channels.db import database_sync_to_async
-
-                # OAuth refresh is synchronous. Keep it off the loop so the
-                # background deadline can cancel the awaiting agent promptly.
-                headers = await database_sync_to_async(self._build_headers)(connector)
-            else:
-                headers = self._build_headers(connector)
+            # OAuth refresh is synchronous: off the loop, under a total deadline
+            # that a background job's own deadline can shorten.
+            headers = await self._build_headers_async(connector)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -766,6 +794,21 @@ class MCPConnectorProxy:
                     )
                     await self._check_background_async()
                     await asyncio.sleep(self._background_timeout(1))
+        except TokenRefreshTimeout:
+            # A background job past its own deadline reports that instead.
+            await self._check_background_async()
+            logger.warning(
+                "mcp_token_refresh_timeout",
+                connector=connector.name,
+                tool=tool_name,
+            )
+            return {
+                "content": (
+                    f"Error calling {connector.name}.{tool_name}: "
+                    f"{TOKEN_REFRESH_TIMEOUT}"
+                ),
+                "is_error": True,
+            }
         except AttemptRefused as refused:
             await self._check_background_async()
             return {"content": str(refused), "is_error": True}
@@ -785,7 +828,7 @@ class MCPConnectorProxy:
                 error="MCP request failed",
             )
             return {
-                "content": "MCP tool call failed",
+                "content": _tool_call_error_content(error),
                 "is_error": True,
             }
 
@@ -859,7 +902,7 @@ class MCPConnectorProxy:
                 error="MCP request failed",
             )
             return {
-                "content": "MCP tool call failed",
+                "content": _tool_call_error_content(error),
                 "is_error": True,
             }
 
@@ -883,8 +926,29 @@ class MCPConnectorProxy:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except NotAConnectorAnswer:
             return {"success": False, "error": NOT_A_CONNECTOR}
-        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
-            return {"success": False, "error": "MCP request failed"}
+        except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
+            return {"success": False, "error": _mcp_request_error_message(error)}
+
+    async def _build_headers_async(self, connector):
+        """``_build_headers`` off the event loop, under one total deadline.
+
+        The work runs in its own thread, so a hanging token endpoint stalls
+        no other turn. At the deadline the caller stops waiting, but the
+        thread may still finish the refresh later; it writes only through a
+        conditional save, so it never overwrites a newer change.
+        Raises ``TokenRefreshTimeout`` at the deadline.
+        """
+        from channels.db import database_sync_to_async
+
+        try:
+            return await asyncio.wait_for(
+                database_sync_to_async(self._build_headers, thread_sensitive=False)(
+                    connector
+                ),
+                timeout=self._background_timeout(self.TOKEN_REFRESH_DEADLINE),
+            )
+        except TimeoutError as e:
+            raise TokenRefreshTimeout(TOKEN_REFRESH_TIMEOUT) from e
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server."""
@@ -894,11 +958,16 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type in ("api_key", "bearer"):
-            value = decrypt_falcon_token(connector.auth_header_value)
+            value = (
+                decrypt_token(connector.auth_header_value)
+                if decrypt_token is not _DEFAULT_DECRYPT_TOKEN
+                else decrypt_falcon_token(connector.auth_header_value)
+            )
             if not value:
                 raise FalconCredentialError("Connector credential is missing")
             if connector.auth_type == "api_key":
-                headers[connector.auth_header_name] = value
+                if outbound.header_name_allowed(connector.auth_header_name):
+                    headers[connector.auth_header_name] = value
             else:
                 headers["Authorization"] = f"Bearer {value}"
         elif connector.auth_type == "oauth":

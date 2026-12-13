@@ -33,16 +33,16 @@ try:
     from omega_rollout.hub_gate import check_checker_request, check_hub_request
 except ImportError:
 
-    def _fail_closed_without_rollout():
+    def _fail_closed_without_rollout() -> None:
         if getattr(settings, "OMEGA_HUB_ALLOW_WITHOUT_ROLLOUT", False):
             return None
         raise HubError("OMEGA_HUB_NOT_FOUND", 404)
 
     def check_checker_request(view, request=None) -> None:
-        return _fail_closed_without_rollout()
+        _fail_closed_without_rollout()
 
     def check_hub_request(request, view) -> None:
-        return _fail_closed_without_rollout()
+        _fail_closed_without_rollout()
 
 
 DEFAULT_PAGE_SIZE = 24

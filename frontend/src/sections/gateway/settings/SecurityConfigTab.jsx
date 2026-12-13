@@ -19,6 +19,15 @@ import { Icon } from "@iconify/react";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import { EnterpriseMark } from "src/components/capability-gate";
+import {
+  CONTACT_URL,
+  UPGRADE_CTA,
+} from "src/components/oss-upgrade-gate/constants";
+import {
+  CAPABILITY,
+  useOptionalFeatureDenied,
+} from "src/hooks/useCapabilities";
 
 const CAPTURE_DISCLOSURE =
   "Full-content capture exports tool inputs and outputs to your organization's collector. It masks secret-named fields and recognized Bearer, sk-, AIza, AKIA/ASIA and JWT formats. Prefix-less Future AGI keys can remain in other text. Other sensitive content may still be exported. Off by default; only an organization Owner or Admin can enable it. Enabling and disabling are audited.";
@@ -37,6 +46,7 @@ const SecurityConfigTab = ({
   const privacyConfig = privacy || {};
   const { canEdit, disabledReason } = useGatewayAdmin();
   const toolConfig = toolPolicy || {};
+  const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
 
   // IP ACL state
   const [newAllowIP, setNewAllowIP] = useState("");
@@ -271,6 +281,7 @@ const SecurityConfigTab = ({
           <Typography variant="subtitle1" fontWeight="600">
             Privacy & PII Redaction
           </Typography>
+          {dataMaskingDenied && <EnterpriseMark />}
         </Stack>
 
         <FormControlLabel
@@ -315,15 +326,37 @@ const SecurityConfigTab = ({
             "Save to apply. Export also requires the operator's body-capture setting, full content mode and retention that permits bodies."}
         </Typography>
 
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Control PII redaction in request/response logging. Define custom regex
-          patterns to mask sensitive data.
-        </Alert>
+        {dataMaskingDenied ? (
+          <Alert
+            severity="info"
+            sx={{ mb: 2 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                href={CONTACT_URL}
+                target="_blank"
+                rel="noopener"
+              >
+                {UPGRADE_CTA}
+              </Button>
+            }
+          >
+            Privacy &amp; PII redaction requires an Enterprise license. Upgrade
+            to unlock data masking in AI Gateway logs.
+          </Alert>
+        ) : (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Control PII redaction in request/response logging. Define custom
+            regex patterns to mask sensitive data.
+          </Alert>
+        )}
 
         <FormControlLabel
           control={
             <Switch
               checked={privacyConfig.enabled || false}
+              disabled={dataMaskingDenied && !privacyConfig.enabled}
               onChange={(e) => updatePrivacy("enabled", e.target.checked)}
             />
           }

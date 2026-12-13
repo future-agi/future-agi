@@ -1302,7 +1302,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 		upstreamErr = apiErr
 		terminalEvidence = apiErr.BillingEvidence
 		wireErr := *apiErr
-		wireErr.Message = models.RedactCredentials(wireErr.Message)
+		wireErr.Message = models.RedactForCaller(wireErr.Message)
 		providerErr = &wireErr
 		streamFailure = providerErr
 	}

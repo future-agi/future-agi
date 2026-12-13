@@ -38,9 +38,12 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
+    clear_superseded_keys,
+    keys_typed_in,
     lock_request_agent,
     merge_definition_identity,
     plan_write,
+    provider_change_clears,
     writer_source,
 )
 from simulate.utils.eval_summary import (
@@ -195,6 +198,8 @@ class CreateAgentVersionView(APIView):
                     validated, request.data, source.provider or agent.provider or ""
                 )
                 plan = plan_write(source, data, copying=True)
+                typed_keys = keys_typed_in(validated)
+                provider_before = agent.provider
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data
@@ -261,6 +266,18 @@ class CreateAgentVersionView(APIView):
 
                 copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
+                if plan.leaving_voice or provider_change_clears(
+                    provider_before, agent.provider
+                ):
+                    # No version keeps a key saved for another provider, drafts
+                    # included; only a key typed here stays.
+                    clear_superseded_keys(
+                        agent,
+                        plan,
+                        validated,
+                        typed_keys,
+                        providers=(provider_before, agent.provider),
+                    )
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
                 )
@@ -462,6 +479,10 @@ class RestoreAgentVersionView(APIView):
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except HostedHarnessError as e:
             return _error_response(e.message, e.status_code, code=e.code)
+        except CredentialsNeedReentry as error:
+            return _error_response(
+                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+            )
         except ValueError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:

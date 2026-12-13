@@ -32,6 +32,8 @@ missing or deleted one, answers 404 with one body.
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import structlog
 from django.db import transaction
 from model_hub.services.automation_destinations import project_actor
@@ -114,7 +116,9 @@ def _role_refusal(request, project, rule) -> str | None:
     if (
         rule.queue_id
         and _queue_refusal(rule) is None
-        and not queue_helpers._automation_rule_actor(rule.queue, request.user)
+        and not cast(Any, queue_helpers)._automation_rule_actor(
+            rule.queue, request.user
+        )
     ):
         return QUEUE_MANAGER_MESSAGE
     return None
@@ -132,9 +136,9 @@ def _queue_refusal(rule) -> str | None:
     if (
         queue.deleted
         or queue.organization_id != rule.organization_id
-        or not queue_helpers._queue_workspace_is_live(queue)
+        or not cast(Any, queue_helpers)._queue_workspace_is_live(queue)
     ):
-        return queue_helpers.AUTOMATION_RULE_SCOPE_ERROR
+        return str(cast(Any, queue_helpers).AUTOMATION_RULE_SCOPE_ERROR)
     return None
 
 
@@ -237,10 +241,11 @@ class _RuleSwitchView(_RuleView):
             context={"request": request, "project": project, "view": self},
         )
         if not check.is_valid():
-            return _first_message(check.errors)
-        entitlement = queue_helpers.automation_rule_entitlement_check(rule)
+            msg = _first_message(check.errors)
+            return str(msg) if msg is not None else None
+        entitlement = cast(Any, queue_helpers).automation_rule_entitlement_check(rule)
         if entitlement is not None and not entitlement.allowed:
-            return entitlement.reason
+            return str(entitlement.reason) if entitlement.reason is not None else None
         return None
 
     def _switch(self, request, project_id, rule_id):

@@ -24,7 +24,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import axios from "src/utils/axios";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { apiPath } from "src/api/contracts/api-surface";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { useGetDatasetDetail } from "src/api/develop/develop-detail";
 import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
@@ -356,7 +356,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
     /** @param {{ declared: object, enforce: string, preset?: string }} next */
     mutationFn: (next) =>
       axios.put(
-        apiPath("/model-hub/datasets/{dataset_id}/schema/", {
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/schema/", {
           dataset_id: datasetId,
         }),
         {

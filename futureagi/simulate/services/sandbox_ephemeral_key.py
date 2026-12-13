@@ -65,7 +65,7 @@ def _ephemeral_keys_enabled() -> bool:
 
 
 def _ephemeral_keys_required() -> bool:
-    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
+    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=True)
 
 
 def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
@@ -185,6 +185,9 @@ def issue_ephemeral_sandbox_key(
     expires_at = timezone.now() + timedelta(seconds=clamped_ttl)
 
     metadata = {
+        "scopes": "models",
+        "budget_limit_usd": f"{spend_cap:.2f}",
+        "budget_period": "grant",
         "scope": "simulate_sandbox",
         "run_id": str(run_id),
         "ephemeral": "true",
