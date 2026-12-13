@@ -21,8 +21,6 @@
     "SKILLS-E2E-118",
     "SKILLS-E2E-119",
     "SKILLS-E2E-132",
-    "SKILLS-E2E-152",
-    "SKILLS-E2E-153",
     "harness/skills-r3/r7-contexts-capture.spec.ts › R7 context surface states"
   ],
   "typescript": [
@@ -36,7 +34,9 @@
     "SKILLS-E2E-052"
   ],
   "campaign-installation-only": [
-    "SKILLS-E2E-053"
+    "SKILLS-E2E-053",
+    "SKILLS-E2E-152",
+    "SKILLS-E2E-153"
   ],
   "campaign-cold": [
     "SKILLS-E2E-054"
