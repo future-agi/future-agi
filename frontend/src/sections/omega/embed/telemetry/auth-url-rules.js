@@ -77,6 +77,8 @@ export const AUTH_URL_RULES = Object.freeze([
     // Request URLs retain credentials even after an address-bar intake. These
     // paths feed xhr/fetch breadcrumbs, http.client/replay spans and NR AJAX.
     const accountPath = `accounts${slash}(?:accept-invitation|password-reset-confirm)${slash}${segment}`;
+    // The invite join page and its API both end in /invite/join/<id>/<token>.
+    const joinPath = `invite${slash}join${slash}${segment}`;
     const reviewPath = `model-hub${slash}review-links`;
     return [
       Object.freeze({
@@ -88,7 +90,7 @@ export const AUTH_URL_RULES = Object.freeze([
       }),
       Object.freeze({
         regex: new RegExp(
-          `(${slash}(?:${authPath}|${accountPath}|${reviewPath}|shared|review)${slash})${segment}`,
+          `(${slash}(?:${authPath}|${accountPath}|${joinPath}|${reviewPath}|shared|review)${slash})${segment}`,
           "gi",
         ),
         replacement: `$1${REDACTED_AUTH_SECRET}`,

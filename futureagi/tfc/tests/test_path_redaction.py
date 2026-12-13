@@ -57,6 +57,10 @@ CAPABILITY_PATHS = [
         f"/simulate/api/harness/ingress/{INGRESS_TOKEN}/v1/chat/completions",
         "/simulate/api/harness/ingress/[token]/v1/chat/completions",
     ),
+    (
+        f"/accounts/organization/invite/join/{TRACE_ID}/{TOKENS['activate']}/",
+        f"/accounts/organization/invite/join/{TRACE_ID}/[token]/",
+    ),
 ]
 
 

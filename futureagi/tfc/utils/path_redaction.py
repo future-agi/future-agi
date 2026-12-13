@@ -4,6 +4,8 @@ Some links carry their credential in the URL path:
 
 - account activation, password reset and invitation links
   (``/accounts/<route>/<uidb64>/<token>/``);
+- invite join links
+  (``/accounts/organization/invite/join/<invite_id>/<token>/``);
 - public shared trace links (``/tracer/shared/<token>/...``);
 - hosted harness ingress (``/simulate/api/harness/ingress/<token>/...``).
 
@@ -25,6 +27,7 @@ _TOKEN_PATH = re.compile(
     r"("
     r"/accounts/(?:activate|password-reset-confirm|accept-invitation)/"
     r"[^/?#\s\"']+/"
+    r"|/accounts/organization/invite/join/[^/?#\s\"']+/"
     r"|/tracer/shared/"
     r"|/simulate/api/harness/ingress/"
     r")[^/?#\s\"']+"
