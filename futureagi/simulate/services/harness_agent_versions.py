@@ -1088,6 +1088,29 @@ def _remove(
     return True
 
 
+def _drop_moved_endpoint_keys(
+    secret_set: CredentialSet,
+    parent_payload: Mapping[str, Any],
+    payload: Mapping[str, Any],
+) -> None:
+    """A chat endpoint's key is kept only for the endpoint it was saved for. A
+    version whose ``config.url`` reaches another endpoint (scheme, host and port)
+    than its parent's, or names none where the parent named one, starts without
+    the parent's; a key given for the version itself is added afterwards."""
+    from simulate.services.agent_definition import (
+        ENDPOINT_KEY_ENV_NAMES,
+        config_endpoint,
+        same_endpoint,
+    )
+
+    endpoint = config_endpoint(payload)
+    parent_endpoint = config_endpoint(parent_payload)
+    if not (endpoint or parent_endpoint) or same_endpoint(endpoint, parent_endpoint):
+        return
+    for name in ENDPOINT_KEY_ENV_NAMES:
+        secret_set.env.pop(name, None)
+
+
 def _overlay(
     secret_set: CredentialSet,
     provider_secrets: dict[str, str],
@@ -1693,6 +1716,7 @@ def create_agent_version(
         )
         if _remove(secret_set, provider_secrets, remove_names, kept_keys):
             parent_row = None
+        _drop_moved_endpoint_keys(secret_set, base, payload)
         named = set(secret_set.env)
         _overlay(secret_set, provider_secrets, secret_values, secret_files)
         family = voice_family or _family(
@@ -5613,8 +5637,8 @@ def reused_credentials_differ(
             provider_stored = _row_values(_own_provider_row(version_id))
         except Exception:  # noqa: BLE001 - nothing of a value may reach logs
             provider_stored = {}
-        for alias, stored_val in provider_stored.items():
-            resolved_secrets.setdefault(alias, stored_val)
+        for alias, provider_val in provider_stored.items():
+            resolved_secrets.setdefault(alias, provider_val)
 
     differs = False
     for alias, submitted_val in submitted_map.items():

@@ -136,6 +136,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 	if quota == nil {
 		quota = NewQuotaTracker()
 	}
+	if qs, ok := store.(QuotaStore); ok {
+		quota.SetStore(qs)
+	}
 	policies := make(map[string]PoolPolicy)
 	defaultStrategy := make(map[string]Strategy)
 	if ps, ok := store.(PolicyStore); ok {
@@ -997,6 +1000,13 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 	if !IsOAuthAuthType(acct.AuthType) {
 		return nil, fmt.Errorf("%w: account is not an OAuth account", ErrInvalidInput)
 	}
+	if IsDisallowedOAuthProvider(acct.Provider) || IsDisallowedOAuthProvider(acct.OAuthProvider) {
+		quarantined := *acct
+		quarantined.Paused = true
+		quarantined.UpdatedAt = time.Now().UTC()
+		_ = m.store.Put(&quarantined)
+		return nil, fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+	}
 	mat, err := m.vault.Decrypt(acct.WorkspaceID, acct.ID, acct.Ciphertext)
 	if err != nil {
 		return nil, err
@@ -1722,6 +1732,9 @@ func (m *Manager) RefreshModels(ctx context.Context, caller Caller) (*ModelsRefr
 		if a == nil || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) || a.Paused {
 			continue
 		}
+		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
+			continue
+		}
 		connectedProviders[strings.ToLower(strings.TrimSpace(a.Provider))] = true
 		// Only refresh and persist models for accounts the caller is authorized to mutate (P1-4).
 		if CanMutate(caller, a) {
@@ -1867,6 +1880,9 @@ func (m *Manager) refreshAllLiveAccounts(ctx context.Context) {
 	targets := make([]*Account, 0, len(accounts))
 	for _, a := range accounts {
 		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) {
+			continue
+		}
+		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
 		targets = append(targets, a)
@@ -2043,7 +2059,7 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
-		if a.Paused {
+		if a.Paused || a.ReauthRequired {
 			continue
 		}
 		if req.ExcludeIDs != nil && req.ExcludeIDs[a.ID] {
@@ -2277,9 +2293,31 @@ func (m *Manager) pickCandidate(candidates []scoredCandidate, strategy Strategy,
 	}
 }
 
+// MarkReauthRequired sets or clears the reauth_required flag on an OAuth account
+// so revoked tokens are skipped by Select until re-authenticated or refreshed.
+func (m *Manager) MarkReauthRequired(accountID string, required bool) {
+	if strings.TrimSpace(accountID) == "" {
+		return
+	}
+	_, _ = m.store.Update(accountID, func(a *Account) error {
+		if required && !IsOAuthAuthType(a.AuthType) {
+			return nil
+		}
+		if a.ReauthRequired == required {
+			return nil
+		}
+		a.ReauthRequired = required
+		a.UpdatedAt = m.now().UTC()
+		return nil
+	})
+}
+
 func (m *Manager) accountStatus(a *Account) AccountStatus {
 	if a.Paused {
 		return StatusPaused
+	}
+	if a.ReauthRequired {
+		return StatusReauthRequired
 	}
 	if m.quota.IsCooling(a.ID) {
 		return StatusCooling
@@ -2337,6 +2375,7 @@ func (m *Manager) toView(a *Account) *AccountView {
 		MonthlyUSDCap:       a.MonthlyUSDCap,
 		Strategy:            a.Strategy,
 		Paused:              a.Paused,
+		ReauthRequired:      a.ReauthRequired,
 		Status:              m.accountStatus(a),
 		KeyFingerprint:      a.KeyFingerprint,
 		BaseURL:             a.BaseURL,

@@ -97,7 +97,7 @@ function CopyRunId({ runId, label, placement = "top" }) {
           "&:focus-visible": { opacity: 1, pointerEvents: "auto" },
         }}
       >
-        <Iconify icon={copied ? "mdi:check" : "mdi:content-copy"} width={11} />
+        <Iconify icon={copied ? "solar:check-linear" : "solar:copy-linear"} width={11} />
       </Box>
     </CustomTooltip>
   );
@@ -410,7 +410,7 @@ const RunChip = ({
                 flexShrink: 0,
               }}
             >
-              <Iconify icon="mdi:pin" width={12} />
+              <Iconify icon="solar:book-bookmark-linear" width={12} />
             </Box>
           </CustomTooltip>
         )}
@@ -428,7 +428,7 @@ const RunChip = ({
               "&:hover": { color: "text.primary" },
             }}
           >
-            <Iconify icon="mdi:chevron-down" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
           </Box>
         )}
       </Stack>

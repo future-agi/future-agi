@@ -4,18 +4,33 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import sqlite3
 import tarfile
 import tempfile
+import uuid
 from contextlib import closing
+from decimal import Decimal
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
+from django.db import connection
+from django.db.models import Func, IntegerField, JSONField
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
-from simulate.services import harness_releases, harness_starting_records
+from simulate.models import HostedHarnessConversation, HostedHarnessJob
+from simulate.services import (
+    harness_designs,
+    harness_releases,
+    harness_starting_records,
+)
+from simulate.services.harness_provider import HostedHarnessProvider, serialize_job
 from simulate.services.harness_releases import _world_tables
 from simulate.services.harness_versioning import review_items, world_sqlite
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
 
 def test_world_tables_reads_a_table_whose_name_has_a_double_quote(tmp_path):
@@ -90,6 +105,488 @@ def test_template_columns_list_only_ordinary_tables_beside_fts(tmp_path, monkeyp
     }
 
 
+def test_wide_world_keeps_composition_contract_and_reports_unreadable_template(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    fields = ", ".join(f"field_{i} INTEGER" for i in range(65))
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(f"CREATE TABLE items ({fields})")
+    _assert_contract_only_and_template_invalid(path.read_bytes(), monkeypatch)
+
+
+def test_undecodable_column_name_keeps_contract_and_reports_unreadable_template(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE items (label TEXT)")
+
+    class UnreadableColumn(sqlite3.Connection):
+        def execute(self, sql, parameters=()):
+            if sql == 'SELECT * FROM "items" LIMIT 0':
+                # sqlite3 decodes result column names when building the description.
+                b"\xff".decode("utf-8")
+            if sql == 'PRAGMA table_info("items")':
+                # PRAGMA returns the column name as a TEXT value instead.
+                sql = "SELECT 0, CAST(? AS TEXT) AS name, 'TEXT', 0, NULL, 0"
+                parameters = (b"\xff",)
+            return super().execute(sql, parameters)
+
+    monkeypatch.setattr(
+        sqlite3, "connect", partial(sqlite3.connect, factory=UnreadableColumn)
+    )
+    _assert_contract_only_and_template_invalid(path.read_bytes(), monkeypatch)
+
+
+def _assert_contract_only_and_template_invalid(world, monkeypatch):
+    release = _template_release(world, monkeypatch)
+    ref = {"digest": release.digest, "object_key": release.object_key}
+    monkeypatch.setattr(
+        harness_releases.HarnessEnvironmentRelease.no_workspace_objects,
+        "filter",
+        lambda **_kwargs: SimpleNamespace(first=lambda: release),
+    )
+    job = SimpleNamespace(
+        payload={"metadata": {"release_composition": {"environment": [ref]}}}
+    )
+
+    (contract,) = harness_releases.composition_stage_outputs(job)
+    assert contract["kind"] == "contract"
+    assert contract["data"]["data_schema"] == {}
+    with pytest.raises(HostedHarnessError) as preview:
+        _world_tables(world)
+    with pytest.raises(HostedHarnessError) as template:
+        harness_releases.template_source_columns(release)
+    assert preview.value.code == template.value.code == "release_invalid"
+    assert template.value.as_dict()["retryable"] is False
+
+
+@pytest.fixture
+def completed_composition(user, workspace, tmp_path, monkeypatch):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        for name in ("first", "second"):
+            connection.execute(f"CREATE TABLE {name} (id INTEGER, label TEXT)")
+            connection.execute(f"INSERT INTO {name} VALUES (1, 'available')")
+    return _completed_composition(user, workspace, path.read_bytes(), monkeypatch)
+
+
+def _completed_composition(user, workspace, world, monkeypatch):
+    release = _template_release(world, monkeypatch)
+    ref = {"digest": release.digest, "object_key": release.object_key}
+    monkeypatch.setattr(
+        harness_releases.HarnessEnvironmentRelease.no_workspace_objects,
+        "filter",
+        lambda **_kwargs: SimpleNamespace(first=lambda: release),
+    )
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=user.organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key="world-preview",
+        request_digest="synthetic",
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now(),
+        scenario_count=1,
+        state=HostedHarnessJob.State.COMPLETED,
+        payload={
+            "source": {},
+            "metadata": {"release_composition": {"environment": [ref]}},
+        },
+    )
+
+
+@pytest.mark.django_db
+def test_cached_release_world_respects_shared_sample_budget(
+    completed_composition, monkeypatch
+):
+    job = completed_composition
+    contract, world, stores = harness_releases.composition_stage_outputs(job)
+    label = "x" * 60
+    for table in world["data"]["tables"]:
+        table["sample"] = [[1, label]]
+    authored = {"id": "checkpoint", "kind": "environment", "data": {"note": label}}
+    job.stage_outputs = [contract, world, stores, authored]
+    job.save(update_fields=["stage_outputs"])
+    job.refresh_from_db()
+    budget = 100
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", budget)
+
+    served = serialize_job(job)["stage_outputs"]
+    job.refresh_from_db()
+    assert job.stage_outputs == served
+    assert [served[0], *served[2:]] == [contract, stores, authored]
+    tables = served[1]["data"]["tables"]
+    assert [(t["name"], t["rows"]) for t in tables] == [("first", 1), ("second", 1)]
+    assert all(t["columns"] == ["id", "label"] for t in tables)
+    assert all(t["types"] == {"id": "INTEGER", "label": "TEXT"} for t in tables)
+    assert [t["sample"] for t in tables] == [[[1, label]], [[1, None]]]
+    assert sum(len(json.dumps(t["sample"])) for t in tables) <= budget
+    assert serialize_job(job)["stage_outputs"] == served
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("view", ["list", "detail"])
+@pytest.mark.parametrize(
+    "state", [HostedHarnessJob.State.COMPLETED, HostedHarnessJob.State.RUNNING]
+)
+def test_job_reads_fetch_only_budgeted_release_samples(
+    completed_composition, monkeypatch, view, state
+):
+    job = completed_composition
+    contract, world, stores = harness_releases.composition_stage_outputs(job)
+    first, second = world["data"]["tables"]
+    retained = "first-label" * 5
+    omitted = "large-cell" * 20
+    first["sample"] = [[omitted, retained]]
+    second["sample"] = [["encoded-" + "é" * 4, "later-label"]]
+    authored = {
+        "id": "checkpoint",
+        "kind": "environment",
+        "data": {"kind": "world", "tables": [{"sample": [["c" * 120]]}]},
+    }
+    stored = [contract, world, authored, stores]
+    job.stage_outputs = stored
+    job.state = state
+    job.save(update_fields=["stage_outputs", "state"])
+    conversation = HostedHarnessConversation.no_workspace_objects.create(
+        job=job, organization=job.organization, workspace=job.workspace
+    )
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 100)
+    decode = JSONField.from_db_value
+    saw_preview = False
+
+    def check_db_value(field, value, expression, connection):
+        # Inspect the database result before Django decodes any selected JSON.
+        nonlocal saw_preview
+        raw = str(value)
+        assert omitted not in raw
+        assert "encoded-" not in raw
+        saw_preview |= retained in raw
+        return decode(field, value, expression, connection)
+
+    with monkeypatch.context() as reading:
+        reading.setattr(JSONField, "from_db_value", check_db_value)
+        provider = HostedHarnessProvider()
+        if view == "list":
+            (row,) = provider.list(request).data
+        else:
+            row = provider.retrieve(request, job.pk).data
+
+    assert saw_preview
+    assert row["conversation"]["conversation_id"] == str(conversation.pk)
+    served = row["stage_outputs"]
+    assert [served[0], *served[2:]] == [contract, authored, stores]
+    assert served[1] == {
+        **world,
+        "data": {
+            **world["data"],
+            "tables": [
+                {**first, "sample": [[None, retained]]},
+                {**second, "sample": [[None, "later-label"]]},
+            ],
+        },
+    }
+    job.refresh_from_db(fields=["stage_outputs"])
+    assert job.stage_outputs == (
+        served if state == HostedHarnessJob.State.COMPLETED else stored
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("view", ["list", "detail"])
+def test_running_job_reads_never_load_the_stage_outputs_column(
+    completed_composition, monkeypatch, view
+):
+    job = completed_composition
+    contract, world, stores = harness_releases.composition_stage_outputs(job)
+    contract["data"]["surface"] = {
+        "sites": [{"host": "live.example.com", "mode": "live"}]
+    }
+    world["data"]["tables"][0]["sample"] = [["large-cell" * 2000, "label"]]
+    job.stage_outputs = [contract, world, stores]
+    job.state = HostedHarnessJob.State.RUNNING
+    job.save(update_fields=["stage_outputs", "state"])
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 100)
+    reloaded = []
+    refresh = HostedHarnessJob.refresh_from_db
+
+    def spy_refresh(instance, using=None, fields=None, **kwargs):
+        # A deferred attribute is loaded through refresh_from_db(fields=[name]).
+        reloaded.append(fields)
+        return refresh(instance, using=using, fields=fields, **kwargs)
+
+    monkeypatch.setattr(HostedHarnessJob, "refresh_from_db", spy_refresh)
+    provider = HostedHarnessProvider()
+    with CaptureQueriesContext(connection) as captured:
+        if view == "list":
+            (row,) = provider.list(request).data
+        else:
+            row = provider.retrieve(request, job.pk).data
+
+    column_reads = [
+        query["sql"]
+        for query in captured.captured_queries
+        if re.match(r'SELECT "[^"]+"\."stage_outputs" FROM', query["sql"])
+    ]
+    assert column_reads == []
+    assert not [fields for fields in reloaded if "stage_outputs" in (fields or [])]
+    assert row["job"]["metadata"]["rl_blocked_reason"] == "live_site"
+
+
+@pytest.mark.django_db
+def test_detail_read_of_a_job_without_a_world_skips_the_preview_expression(
+    completed_composition,
+):
+    job = completed_composition
+    contract, _world, _stores = harness_releases.composition_stage_outputs(job)
+    job.stage_outputs = [contract]
+    job.state = HostedHarnessJob.State.RUNNING
+    job.save(update_fields=["stage_outputs", "state"])
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    provider = HostedHarnessProvider()
+    with CaptureQueriesContext(connection) as captured:
+        row = provider.retrieve(request, job.pk).data
+
+    assert not [
+        query["sql"]
+        for query in captured.captured_queries
+        if "world_preview_cache" in query["sql"]
+    ]
+    assert row["stage_outputs"] == [contract]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("real", "extra_cached_row"), [(1e300, False), (1e-300, False), (None, True)]
+)
+def test_completed_composition_preserves_numeric_samples_on_cache_read(
+    user, workspace, tmp_path, monkeypatch, real, extra_cached_row
+):
+    if real is not None:
+        fields = ", ".join(f"n{i} REAL" for i in range(64))
+        row = [real] * 64
+    else:
+        # No column affinity: keep each cell's SQLite storage class.
+        fields = ", ".join(f"n{i}" for i in range(64))
+        row = [-1.125e-300, 1e-5, 1e20, 1e16, 10**16, 2**63 - 1, -(2**63), '"1e+16"']
+        row *= 8
+    placeholders = ", ".join("?" for _ in row)
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(f"CREATE TABLE numbers ({fields})")
+        connection.executemany(
+            f"INSERT INTO numbers VALUES ({placeholders})", [row] * 5
+        )
+    job = _completed_composition(user, workspace, path.read_bytes(), monkeypatch)
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    provider = HostedHarnessProvider()
+    expected = [row] * 5
+    budget = harness_releases._WORLD_SAMPLE_BYTES
+    if extra_cached_row:
+        budget = len(json.dumps(expected))
+        monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", budget)
+
+    def read_sample():
+        response = provider.retrieve(request, job.pk)
+        assert response.status_code == 200
+        (table,) = response.data["stage_outputs"][1]["data"]["tables"]
+        return table["sample"]
+
+    assert not job.stage_outputs
+    fresh = read_sample()
+    assert json.dumps(fresh) == json.dumps(expected)
+    assert len(json.dumps(fresh)) <= budget
+    jobs = HostedHarnessJob.no_workspace_objects.filter(pk=job.pk)
+    if extra_cached_row:
+        jobs.update(
+            stage_outputs=Func(
+                "stage_outputs",
+                template="jsonb_insert(%(expressions)s, '{1,data,tables,0,sample,5}',"
+                " '[]'::jsonb)",
+            )
+        )
+
+    # Extract from json, not jsonb: measure the exact projected sample text
+    # inside PostgreSQL, before either Django or a JSON encoder handles it.
+    wire_size = harness_releases.with_world_preview_cache(jobs).values_list(
+        Func(
+            "world_preview_cache",
+            template="octet_length(((%(expressions)s)::json"
+            " #> '{0,1,data,tables,0,sample}')::text)",
+            output_field=IntegerField(),
+        ),
+        flat=True,
+    )
+    assert 0 < wire_size.get() <= len(json.dumps(expected)) <= budget
+    monkeypatch.setattr(
+        harness_releases, "_download", lambda _: pytest.fail("expected a cached read")
+    )
+    assert json.dumps(read_sample()) == json.dumps(fresh)
+    job.refresh_from_db(fields=["stage_outputs"])
+    stored = job.stage_outputs[1]["data"]["tables"][0]["sample"]
+    assert json.loads(json.dumps(stored), parse_float=Decimal) == json.loads(
+        json.dumps(expected), parse_float=Decimal
+    )
+    if extra_cached_row:
+        assert json.dumps(read_sample()) == json.dumps(fresh)
+
+
+@pytest.mark.django_db
+def test_cached_read_reloads_a_real_that_an_unmarked_cache_would_null(
+    user, workspace, tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE numbers (n)")
+        connection.execute("INSERT INTO numbers VALUES (1e16)")
+    job = _completed_composition(user, workspace, path.read_bytes(), monkeypatch)
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    provider = HostedHarnessProvider()
+    # The REAL token (5 bytes) fits exactly; the unmarked integer (17) does not.
+    monkeypatch.setattr(
+        harness_releases, "_WORLD_SAMPLE_BYTES", len(json.dumps([[1e16]]))
+    )
+
+    def read_sample():
+        response = provider.retrieve(request, job.pk)
+        assert response.status_code == 200
+        (table,) = response.data["stage_outputs"][1]["data"]["tables"]
+        return table["sample"]
+
+    assert read_sample() == [[1e16]]
+    job.refresh_from_db(fields=["stage_outputs"])
+    legacy = job.stage_outputs
+    legacy[1]["data"]["tables"][0]["sample"] = [[10**16]]
+    HostedHarnessJob.no_workspace_objects.filter(pk=job.pk).update(stage_outputs=legacy)
+
+    sample = read_sample()
+    assert sample == [[1e16]]
+    assert isinstance(sample[0][0], float)
+    job.refresh_from_db(fields=["stage_outputs"])
+    stored = job.stage_outputs[1]["data"]["tables"][0]["sample"]
+    assert stored == [[1e16]]
+    assert isinstance(stored[0][0], float)
+
+
+@pytest.mark.django_db
+def test_marked_cache_with_a_number_that_cannot_fit_never_reloads(
+    user, workspace, tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE numbers (n)")
+        connection.execute("INSERT INTO numbers VALUES (1e16)")
+    job = _completed_composition(user, workspace, path.read_bytes(), monkeypatch)
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    provider = HostedHarnessProvider()
+
+    def read_sample():
+        response = provider.retrieve(request, job.pk)
+        assert response.status_code == 200
+        (table,) = response.data["stage_outputs"][1]["data"]["tables"]
+        return table["sample"]
+
+    assert read_sample() == [[1e16]]
+    job.refresh_from_db(fields=["stage_outputs"])
+    stored = job.stage_outputs[1]["data"]["tables"][0]["sample"]
+    assert isinstance(stored[0][0], float)  # the cache carries the REAL marker
+
+    # Now the budget leaves under 5 bytes, so the REAL token cannot fit.
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 8)
+    reloads = []
+    composition = harness_releases.composition_stage_outputs
+
+    def counted(*args, **kwargs):
+        reloads.append(args)
+        return composition(*args, **kwargs)
+
+    monkeypatch.setattr(harness_releases, "composition_stage_outputs", counted)
+    assert read_sample() == [[None]]
+    assert read_sample() == [[None]]
+    assert reloads == []
+
+
+@pytest.mark.django_db
+def test_composition_caches_readable_cells_beside_undecodable_text(
+    user, workspace, tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE items (note TEXT, label TEXT)")
+        connection.execute(
+            "INSERT INTO items VALUES (CAST(? AS TEXT), ?)", (b"\xff", "available")
+        )
+    job = _completed_composition(user, workspace, path.read_bytes(), monkeypatch)
+
+    outputs = serialize_job(job)["stage_outputs"]
+    job.refresh_from_db()
+    assert job.stage_outputs == outputs
+    assert [o["kind"] for o in outputs] == ["contract", "environment", "stores"]
+    (table,) = outputs[1]["data"]["tables"]
+    assert table["rows"] == 1
+    assert table["sample"] == [[None, "available"]]
+
+
+def test_template_design_reports_retryable_world_read(tmp_path, monkeypatch):
+    release = _template_release(_odd_world(tmp_path / "world.sqlite"), monkeypatch)
+    template = {"environment": [{"digest": release.digest}]}
+    job = SimpleNamespace(
+        organization=object(), payload={"metadata": {"design": {"template": template}}}
+    )
+    monkeypatch.setattr(harness_designs, "_visible", lambda *_: release)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "unavailable"))
+
+    with pytest.raises(HostedHarnessError) as error:
+        harness_designs.design_source_basis(job, "select", [])
+
+    assert error.value.status_code == 503
+    assert error.value.as_dict() == {
+        "error": "world_read_unavailable",
+        "message": "The world database could not be read now.",
+        "retryable": True,
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("unavailable_at", ["staging", "open"])
+def test_composition_retries_temporary_world_read(
+    completed_composition, monkeypatch, tmp_path, unavailable_at
+):
+    job = completed_composition
+    provider = HostedHarnessProvider()
+    request = SimpleNamespace(organization=job.organization, workspace=job.workspace)
+    missing = tmp_path / "unavailable"
+    with monkeypatch.context() as unavailable:
+        if unavailable_at == "staging":
+            unavailable.setattr(tempfile, "tempdir", str(missing))
+        else:
+            unavailable.setattr(
+                harness_releases,
+                "open_world",
+                lambda _: world_sqlite.open_world(str(missing)),
+            )
+        response = provider.retrieve(request, job.pk)
+        assert response.status_code == 200
+        (contract,) = response.data["stage_outputs"]
+        assert contract["kind"] == "contract"
+    job.refresh_from_db()
+    assert not job.stage_outputs
+
+    outputs = provider.retrieve(request, job.pk).data["stage_outputs"]
+    job.refresh_from_db()
+    assert job.stage_outputs == outputs
+    assert [o["kind"] for o in outputs] == ["contract", "environment", "stores"]
+    tables = outputs[1]["data"]["tables"]
+    assert [t["sample"] for t in tables] == [[[1, "available"]]] * 2
+
+
 def test_world_preview_reads_generated_columns_using_innocuous_functions(tmp_path):
     path = tmp_path / "world.sqlite"
     with closing(sqlite3.connect(path, isolation_level=None)) as connection:
@@ -101,6 +598,244 @@ def test_world_preview_reads_generated_columns_using_innocuous_functions(tmp_pat
     (table,) = _world_tables(path.read_bytes())
     assert table["columns"] == ["label", "folded"]
     assert table["sample"] == [["Mixed", "mixed"]]
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
+def test_world_preview_sizes_text_by_its_json_representation(tmp_path, encoding):
+    path = tmp_path / "world.sqlite"
+    label = "a" * 40_000
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(f"PRAGMA encoding = '{encoding}'")
+        connection.execute("CREATE TABLE items (label TEXT)")
+        connection.execute("INSERT INTO items VALUES (?)", (label,))
+        assert connection.execute("PRAGMA encoding").fetchone() == (encoding,)
+
+    (table,) = _world_tables(path.read_bytes())
+    assert table["sample"] == [[label]]
+
+
+def test_only_fitting_generated_text_crosses_the_world_cursor(tmp_path, monkeypatch):
+    label = "Example" * 10
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(
+            "CREATE TABLE items (label TEXT, folded TEXT AS (lower(label)), "
+            "shouting TEXT AS (upper(label)))"
+        )
+        connection.executemany("INSERT INTO items (label) VALUES (?)", [(label,)] * 2)
+
+    observed = []
+    labels = {label, label.lower(), label.upper()}
+
+    def observe(_cursor, row):
+        observed.extend(cell for cell in row if cell in labels)
+        return row
+
+    connect = sqlite3.connect
+
+    def observed_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.row_factory = observe
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", observed_connect)
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 160)
+    (table,) = _world_tables(path.read_bytes())
+    assert table["rows"] == 2
+    assert table["sample"] == [[label, label.lower(), None]]
+    assert observed == [label, label.lower()]
+
+
+@pytest.mark.parametrize("encoding", ["UTF-8", "UTF-16le", "UTF-16be"])
+def test_text_that_grows_when_escaped_does_not_cross_the_world_cursor(
+    tmp_path, monkeypatch, encoding
+):
+    quotes = '"' * 80  # 80 bytes stored, 160 once JSON-escaped
+    wide = "é" * 70  # 70 characters, 420 bytes once JSON-escaped
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(f"PRAGMA encoding = '{encoding}'")
+        connection.execute("CREATE TABLE items (a TEXT, b TEXT, c TEXT)")
+        connection.execute("INSERT INTO items VALUES (?, ?, 'ok')", (quotes, wide))
+
+    piece = 16
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_PIECE", piece)
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", 160)
+    observed = []
+
+    def observe(_cursor, row):
+        observed.extend(
+            cell for cell in row if isinstance(cell, str) and set(cell) <= {'"', "é"}
+        )
+        return row
+
+    connect = sqlite3.connect
+
+    def observed_connect(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.row_factory = observe
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", observed_connect)
+    (table,) = _world_tables(path.read_bytes())
+    assert table["sample"] == [[None, None, "ok"]]
+    # The quotation marks are ruled out by the stored size alone; the wide text
+    # may cross only in pieces, never whole.
+    assert quotes not in observed
+    assert wide not in observed
+    assert all(len(cell) <= piece for cell in observed)
+
+
+def test_world_preview_bounds_total_sample_bytes(tmp_path, monkeypatch):
+    budget = 1024
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", budget)
+    path = tmp_path / "world.sqlite"
+    columns = [f"field_{index}" for index in range(12)]
+    fields = ", ".join(f"{column} TEXT" for column in columns)
+    placeholders = ", ".join("?" for _ in columns)
+    row = ["é\n" * 3] * len(columns)
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        for name in ("first", "second", "third"):
+            connection.execute(f"CREATE TABLE {name} ({fields})")
+            connection.executemany(
+                f"INSERT INTO {name} VALUES ({placeholders})", [row, row]
+            )
+
+    tables = _world_tables(path.read_bytes())
+    assert [(table["columns"], table["rows"]) for table in tables] == [(columns, 2)] * 3
+    assert tables[0]["sample"] == [row, row]
+    assert tables[1]["sample"]
+    assert sum(len(json.dumps(table["sample"])) for table in tables) <= budget
+
+
+@pytest.mark.parametrize(("budget", "sample_slots"), [(1, 0), (4, 2)])
+def test_world_preview_keeps_metadata_when_sample_arrays_do_not_fit(
+    tmp_path, monkeypatch, budget, sample_slots
+):
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", budget)
+    path = tmp_path / "world.sqlite"
+    names = ["first", "second", "third"]
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        for name in names:
+            connection.execute(f"CREATE TABLE {name} (id INTEGER)")
+            connection.execute(f"INSERT INTO {name} VALUES (1)")
+
+    tables = _world_tables(path.read_bytes())
+    assert [table["name"] for table in tables] == names
+    for table in tables:
+        assert table["rows"] == 1
+        assert table["columns"] == ["id"]
+        assert table["types"] == {"id": "INTEGER"}
+    samples = [table["sample"] for table in tables if "sample" in table]
+    assert samples == [[] for _ in range(sample_slots)]
+    assert sum(len(json.dumps(sample).encode()) for sample in samples) <= budget
+
+
+def test_world_preview_serializes_binary_cells_as_null(tmp_path, monkeypatch):
+    expected = [[None, "available"]]
+    budget = len(json.dumps(expected).encode())
+    monkeypatch.setattr(harness_releases, "_WORLD_SAMPLE_BYTES", budget)
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE items (body BLOB, label TEXT)")
+        connection.execute("INSERT INTO items VALUES (?, ?)", (b"\xff", "available"))
+    release = _template_release(path.read_bytes(), monkeypatch)
+
+    outputs, _ = harness_releases._world_outputs([release])
+    preview = json.loads(json.dumps(outputs, allow_nan=False))
+    (table,) = preview[0]["data"]["tables"]
+    assert table["sample"] == expected
+    assert table["rows"] == 1
+
+
+def test_world_preview_keeps_jsonb_storable_siblings(tmp_path, monkeypatch):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute("CREATE TABLE items (amount REAL, note TEXT, label TEXT)")
+        connection.execute(
+            "INSERT INTO items VALUES (?, ?, ?)", (float("inf"), "a\x00b", "available")
+        )
+    release = _template_release(path.read_bytes(), monkeypatch)
+
+    outputs, _ = harness_releases._world_outputs([release])
+    validate_jsonb_strings(outputs, field="Stage outputs")
+    (table,) = outputs[0]["data"]["tables"]
+    assert table["sample"] == [[None, None, "available"]]
+    assert table["rows"] == 1
+
+
+def test_world_preview_is_refused_whole_when_a_cell_exceeds_the_length_limit(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute('CREATE TABLE items (body TEXT, "item""name" TEXT)')
+        connection.execute('CREATE INDEX labels ON items ("item""name")')
+        connection.executemany(
+            "INSERT INTO items VALUES (?, ?)",
+            [("x" * (1024 * 1024 + 1), "z"), ("short", "a")],
+        )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _world_tables(path.read_bytes())
+    assert refused.value.code == "release_invalid"
+    assert isinstance(refused.value.__cause__, sqlite3.DataError)
+    assert refused.value.__cause__.sqlite_errorcode == sqlite3.SQLITE_TOOBIG
+
+    # No partial preview: the release shows no world, only what it can still read.
+    release = _template_release(path.read_bytes(), monkeypatch)
+    assert harness_releases._world_outputs([release]) == ([], [])
+
+
+def test_world_preview_preserves_without_rowid_records_across_index_orders(tmp_path):
+    path = tmp_path / "world.sqlite"
+    with closing(sqlite3.connect(path, isolation_level=None)) as connection:
+        connection.execute(
+            "CREATE TABLE items (kind TEXT COLLATE NOCASE, seq INTEGER, "
+            "label TEXT, qty INTEGER, PRIMARY KEY (kind COLLATE BINARY, seq DESC)) "
+            "WITHOUT ROWID"
+        )
+        connection.execute("CREATE INDEX labels ON items (label)")
+        connection.executemany(
+            "INSERT INTO items VALUES (?, ?, ?, ?)",
+            [("a", 1, "a", 10), ("A", 1, "m", 20), ("A", 2, "z", 30)],
+        )
+
+    (table,) = _world_tables(path.read_bytes())
+    assert table["rows"] == 3
+    assert table["sample"] == [["A", 2, "z", 30], ["A", 1, "m", 20], ["a", 1, "a", 10]]
+
+
+@pytest.mark.parametrize(
+    "reader", ["preview", "template", "review", "starting_records"]
+)
+def test_world_readers_apply_shared_limits(tmp_path, monkeypatch, reader):
+    world = _odd_world(tmp_path / "world.sqlite")
+    release = _template_release(world, monkeypatch)
+    settings = []
+    table_names = world_sqlite.table_names
+
+    def checked_names(connection, *, virtual=True):
+        settings.append(
+            (
+                connection.getlimit(sqlite3.SQLITE_LIMIT_LENGTH),
+                connection.getlimit(sqlite3.SQLITE_LIMIT_COLUMN),
+                connection.execute("PRAGMA trusted_schema").fetchone()[0],
+                connection.execute("PRAGMA query_only").fetchone()[0],
+            )
+        )
+        return table_names(connection, virtual=virtual)
+
+    monkeypatch.setattr(harness_releases, "table_names", checked_names)
+    monkeypatch.setattr(world_sqlite, "table_names", checked_names)
+    readers = {
+        "preview": lambda: _world_tables(world),
+        "template": lambda: harness_releases.template_source_columns(release),
+        "review": lambda: review_items._world_tables("world/world.sqlite", world),
+        "starting_records": lambda: _starting_tables(world),
+    }
+    readers[reader]()
+    assert settings == [(1024 * 1024, 64, 0, 1)]
 
 
 def test_open_world_rejects_non_innocuous_view_functions_and_writes(tmp_path):
@@ -233,19 +968,12 @@ def test_every_reader_ignores_a_view_planted_as_sqlite_master(tmp_path, monkeypa
 
     # SQLite refuses the file as malformed or reads its own schema table; the
     # planted view never decides which tables are read.
-    try:
-        names = [table["name"] for table in _world_tables(world)]
-    except sqlite3.DatabaseError:
-        names = None
-    assert names in (None, ["items", "planted"])
-    try:
-        columns = harness_releases.template_source_columns(
-            _template_release(world, monkeypatch)
-        )
-    except sqlite3.DatabaseError:
-        columns = None
+    names = _outcome(lambda: [table["name"] for table in _world_tables(world)])
+    assert names in ("release_invalid", ["items", "planted"])
+    release = _template_release(world, monkeypatch)
+    columns = _outcome(lambda: harness_releases.template_source_columns(release))
     assert columns in (
-        None,
+        "release_invalid",
         {
             "items": [("sku", "TEXT", 1), ("qty", "INTEGER", 0)],
             "planted": [("v", "TEXT", 0)],
@@ -380,6 +1108,9 @@ def _template_release(body, monkeypatch):
         manifest=manifest,
         digest=harness_releases._release_digest(manifest),
         object_key=object_key,
+        name=manifest["name"],
+        tools=[],
+        policy={},
     )
 
 
@@ -593,11 +1324,11 @@ def test_every_reader_ends_cleanly_on_a_world_file_naming_a_table_with_a_nul(
     assert names in (None, ([_NUL_NAME, "plain"], ["plain"]))
     read = names is not None
     preview = _outcome(lambda: _world_tables(world))
-    assert preview == ("release_invalid" if read else None)
+    assert preview == "release_invalid"
     # Template columns read only the ordinary tables, so the row is never quoted there.
     release = _template_release(world, monkeypatch)
     template = _outcome(lambda: harness_releases.template_source_columns(release))
     plain = {"plain": [("id", "INTEGER", 1), ("label", "TEXT", 0)]}
-    assert template == (plain if read else None)
+    assert template == (plain if read else "release_invalid")
     assert review_items._world_tables("world/world.sqlite", world) is None
     assert _starting_tables(world) == (None, harness_starting_records._UNREADABLE)

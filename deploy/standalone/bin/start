@@ -128,8 +128,9 @@ fi
 # object storage runs as its own unprivileged `objects` user: /data is 0710
 # root:objects (objects can traverse into /data/objects without listing /data,
 # and sandbox has no access at all).
-mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
-chown -R appuser:appuser /data/temporal /data/collector /data/telemetry 2>/dev/null || true
+mkdir -p /data/temporal /data/objects /data/objects-meta /data/collector /data/telemetry /app/backend/tfc/logs
+touch /app/backend/tfc/logs/wsgi.log
+chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
 chmod 700 /data/temporal /data/collector /data/telemetry
 if id -u objects >/dev/null 2>&1; then
   if ! chown root:objects /data 2>/dev/null; then
@@ -144,11 +145,18 @@ if id -u objects >/dev/null 2>&1; then
   if ! find /data/objects \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
     fail "cannot set ownership of /data/objects to objects:objects; check /data volume mount permissions"
   fi
-  chmod 700 /data/objects || fail "cannot set permissions 0700 on /data/objects"
+  if ! find /data/objects-meta \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
+    fail "cannot set ownership of /data/objects-meta to objects:objects; check /data volume mount permissions"
+  fi
+  chmod 700 /data/objects /data/objects-meta || fail "cannot set permissions 0700 on /data/objects"
 else
-  chown appuser:appuser /data /data/objects 2>/dev/null || true
-  chmod 700 /data /data/objects
+  chown appuser:appuser /data /data/objects /data/objects-meta 2>/dev/null || true
+  chmod 700 /data /data/objects /data/objects-meta
 fi
+# Bridge Standalone S3 credentials for the bundled VersityGW process.
+export ROOT_ACCESS_KEY_ID="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
+export ROOT_SECRET_ACCESS_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"
+
 # Ensure API/worker log directory and wsgi.log belong to appuser before bootstrap writes logs as root.
 if [ -d /app/backend/tfc ]; then
   install -d -m 0755 /app/backend/tfc/logs

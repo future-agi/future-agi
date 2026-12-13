@@ -222,7 +222,8 @@ func TestRevokedExpiredIPKeys401(t *testing.T) {
 		name, key, remote, xff, code string
 	}{
 		{"revoked", m8KeyRevoked, "192.0.2.10:5000", "", AuthInvalidAPIKey},
-		{"expired", m8KeyExpired, "192.0.2.10:5000", "", AuthKeyExpired},
+		// An expired key is answered as an unknown one.
+		{"expired", m8KeyExpired, "192.0.2.10:5000", "", AuthInvalidAPIKey},
 		{"outside the key's addresses", m8KeyIP, "192.0.2.10:5000", "", AuthIPNotAllowed},
 		// With no trusted proxy the client is
 		// the TCP peer, so a caller outside the key's addresses cannot name
@@ -329,6 +330,51 @@ func TestRevokedExpiredIPKeys401(t *testing.T) {
 		requireAuthError(t, postMCP(t, s, toolsListMsg(), h), AuthInvalidAPIKey, "tools/list after the key was revoked")
 		requireAuthError(t, mcpRequest(s, http.MethodGet, h), AuthInvalidAPIKey, "GET after the key was revoked")
 	})
+}
+
+// An expired key's 401 is an unknown key's, field for field: the HTTP status,
+// the challenge, and the JSON-RPC code, message and data, on every method, so
+// the answer never tells that the key exists.
+func TestExpiredKeyAnsweredAsUnknownKey(t *testing.T) {
+	s, _ := newIdentityServer(t, false)
+
+	type answer struct {
+		status    int
+		challenge string
+		rpcCode   int
+		message   string
+		data      string
+	}
+	read := func(w *httptest.ResponseRecorder, what string) answer {
+		t.Helper()
+		var msg Message
+		if err := json.Unmarshal(w.Body.Bytes(), &msg); err != nil || msg.Error == nil {
+			t.Fatalf("%s: body is not a JSON-RPC error (%v): %s", what, err, w.Body.String())
+		}
+		return answer{w.Code, w.Header().Get("WWW-Authenticate"), msg.Error.Code, msg.Error.Message, string(msg.Error.Data)}
+	}
+
+	const unknownKey = "m8-test-key-unknown"
+	for _, h := range []func(string) map[string]string{
+		bearer,
+		func(key string) map[string]string { return map[string]string{"x-api-key": key} },
+	} {
+		expired := read(postMCP(t, s, toolsListMsg(), h(m8KeyExpired)), "POST with the expired key")
+		unknown := read(postMCP(t, s, toolsListMsg(), h(unknownKey)), "POST with an unknown key")
+		if expired != unknown {
+			t.Fatalf("POST: the expired key got %+v, an unknown key %+v; want the same answer", expired, unknown)
+		}
+		if expired.status != http.StatusUnauthorized {
+			t.Fatalf("POST with the expired key: status %d, want 401", expired.status)
+		}
+		for _, method := range []string{http.MethodGet, http.MethodDelete} {
+			expired := read(mcpRequest(s, method, h(m8KeyExpired)), method+" with the expired key")
+			unknown := read(mcpRequest(s, method, h(unknownKey)), method+" with an unknown key")
+			if expired != unknown {
+				t.Fatalf("%s: the expired key got %+v, an unknown key %+v; want the same answer", method, expired, unknown)
+			}
+		}
+	}
 }
 
 // fakeVerifier is a Deps.BearerVerifier: it accepts the tokens in accept,

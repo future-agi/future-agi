@@ -7,6 +7,7 @@ import { Navigate, useLocation, useRoutes } from "react-router-dom";
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";
 import { dashboardRoutes } from "./dashboard";
+import { omegaStandaloneRoutes } from "./omega";
 import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
 import { SplashScreen } from "src/components/loading-screen";
@@ -18,6 +19,7 @@ import {
 import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
+import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
@@ -52,10 +54,15 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
-    () => dashboardRoutes(user, currentWorkspaceRole, { isCloud }),
-    [user, currentWorkspaceRole, isCloud],
+    () =>
+      dashboardRoutes(user, currentWorkspaceRole, {
+        isCloud,
+        omega: { enabled: omegaEnabled, pending: omegaPending },
+      }),
+    [user, currentWorkspaceRole, isCloud, omegaEnabled, omegaPending],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
@@ -77,7 +84,11 @@ export default function Router() {
     () => [
       {
         path: "/",
-        element: <Navigate to={rootTarget} replace />,
+        element: omegaPending ? (
+          <SplashScreen />
+        ) : (
+          <Navigate to={rootTarget} replace />
+        ),
       },
       {
         path: paths.ossSetup,
@@ -119,6 +130,9 @@ export default function Router() {
       // Auth routes
       ...authRoutes,
 
+      // Standalone Omega routes
+      ...omegaStandaloneRoutes({ enabled: omegaEnabled, pending: omegaPending }),
+
       // Dashboard routes
       ...dashboardRoutesArray,
 
@@ -138,7 +152,7 @@ export default function Router() {
       // No match 404
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
-    [rootTarget, dashboardRoutesArray],
+    [rootTarget, dashboardRoutesArray, omegaEnabled, omegaPending],
   );
   const element = useRoutes(routes);
 

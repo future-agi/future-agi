@@ -1219,7 +1219,14 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     setScalingError("");
     setScalingNotice("");
     try {
-      const updated = await api.updateScaling(deployment.id, nextScaling);
+      const scalePayload = {
+        min: nextScaling.minReplicas,
+        max: nextScaling.maxReplicas,
+        ...(deployment.generation !== undefined
+          ? { expectedGeneration: deployment.generation }
+          : {}),
+      };
+      const updated = await api.updateScaling(deployment.id, scalePayload);
       if (updated?.id) {
         queryClient.setQueryData(deploymentKeys.one(scope, deployment.id), updated);
       }
@@ -1295,6 +1302,7 @@ export function DeploymentEnvSecretsPane({ deployment }) {
         <ScalingControlsSection
           value={scalingDraft}
           onChange={setScalingDraft}
+          editableReplicaPolicy={false}
           onSave={handleSaveScaling}
           saving={scalingSaving}
           dirty={scalingDirty}
@@ -1405,7 +1413,7 @@ export function DeploymentEnvSecretsPane({ deployment }) {
           </Typography>
           <Typography typography="s3" color="text.secondary" sx={{ mb: 1.5 }}>
             Injected at container boot from the encrypted Workspace Vault (values never leave the
-            control plane).
+            deployment service).
           </Typography>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
             {secrets.map((name) => (

@@ -13,8 +13,6 @@ from ee.usage.models.managed_credits import (
     ManagedCreditEntry,
 )
 
-authorized_scope = pytest.importorskip("accounts.services.hard_erase").authorized_scope
-
 Kind = ManagedCreditEntry.Kind
 
 
@@ -198,6 +196,9 @@ class TestManagedCreditEntryIsAppendOnly:
         )
 
     def test_deleting_the_creator_keeps_the_entry(self, organization, user):
+        authorized_scope = pytest.importorskip(
+            "accounts.services.hard_erase"
+        ).authorized_scope
         entry = _entry(organization, created_by=user)
 
         # Deleting a user grants no organization authority: the hard-erase

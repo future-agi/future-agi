@@ -169,7 +169,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
                 <Iconify icon="solar:close-linear" color="text.primary" />
               </IconButton>
             </Box>
-            <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine - tuning." />
+            <HelperText text="Datasets can be used for prompt experimentation, evaluation, and fine-tuning." />
           </DialogTitle>
           <DialogContent sx={{ padding: 0 }}>
             <Box sx={{ paddingTop: "20px" }}>
@@ -264,7 +264,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
               </IconButton>
             </Box>
             <Box sx={{}}>
-              <HelperText text="Datasets can be used to for evals, prompt experimentation, or fine-tuning." />
+              <HelperText text="Datasets can be used for prompt experimentation, evaluation, and fine-tuning." />
             </Box>
           </Box>
           {isPending ? (

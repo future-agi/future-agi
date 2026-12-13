@@ -11,6 +11,7 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccEmailAlert.encrypted_config``
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
+  - ``tracer.ProjectOtlpForwarding.headers_encrypted``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
@@ -27,8 +28,12 @@ Covers every store sharing this key set across installed apps:
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
   - ``tracer.ExternalEvalConfig.credentials["langfuse_secret_key"]``
 - Any additional installed ``BinaryField``, ``TextField``, ``CharField``
-  columns prefixed with ``encrypted_`` or using ``EncryptedDeliveryField``
-  that share this key set.
+  columns prefixed with ``encrypted_`` or suffixed with ``_encrypted``, or
+  using ``EncryptedDeliveryField``, that share this key set.
+
+Ensure external readers sharing this key set (for example the span collector
+decrypting ``tracer.ProjectOtlpForwarding.headers_encrypted``) hold the new
+key before retiring the previous key.
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
 ``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and
@@ -70,6 +75,7 @@ from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.models.external_eval_config import ExternalEvalConfig
 from tracer.models.monitor import EncryptedDeliveryField, UserAlertMonitor
+from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
 log = logging.getLogger("integrations.reencrypt")
 
@@ -91,6 +97,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (RlSession, ("sandbox_token",)),
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
+    (ProjectOtlpForwarding, ("headers_encrypted",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.
@@ -264,15 +271,23 @@ def _rows(model, cols, after, chunk: int, *, using: str):
     return list(qs.order_by("pk").only("pk", *cols)[:chunk])
 
 
+def _column_name(model, col: str) -> str:
+    field = model._meta.get_field(col)
+    column = getattr(field, "column", None)
+    if not isinstance(column, str):
+        raise TypeError(f"{model._meta.label}.{col} has no concrete database column")
+    return column
+
+
 def _raw_delivery_rows(model, cols, after, chunk: int, *, using: str):
     """Fetch raw database strings for EncryptedDeliveryField columns with row locks."""
     conn = connections[using]
     tbl_ident = sql.Identifier(model._meta.db_table)
     pk_ident = sql.Identifier(model._meta.pk.column)
-    col_idents = [sql.Identifier(model._meta.get_field(col).column) for col in cols]
+    col_idents = [sql.Identifier(_column_name(model, col)) for col in cols]
     select_cols = sql.SQL(", ").join([pk_ident, *col_idents])
     params: list = []
-    where = sql.SQL("")
+    where: sql.Composable = sql.SQL("")
     if after is not None:
         where = sql.SQL(" WHERE {pk} > %s").format(pk=pk_ident)
         params.append(after)
@@ -306,7 +321,7 @@ def _count_delivery_columns(
         tbl_ident = sql.Identifier(model._meta.db_table)
         for col in cols:
             key_name = f"{model._meta.db_table}.{col}"
-            col_ident = sql.Identifier(model._meta.get_field(col).column)
+            col_ident = sql.Identifier(_column_name(model, col))
             rem_count = 0
             undec_count = 0
             with conn.cursor() as cursor:
@@ -371,12 +386,13 @@ def _rotate_delivery_columns(
                             continue
                         updates[col] = ENC_V1_PREFIX + rotated.decode("utf-8")
                     if updates:
-                        assignments = sql.SQL(", ").join(
+                        assignment_parts: list[sql.Composable] = [
                             sql.SQL("{col} = %s").format(
-                                col=sql.Identifier(model._meta.get_field(c).column)
+                                col=sql.Identifier(_column_name(model, c))
                             )
                             for c in updates
-                        )
+                        ]
+                        assignments = sql.SQL(", ").join(assignment_parts)
                         with conn.cursor() as cursor:
                             cursor.execute(
                                 sql.SQL(

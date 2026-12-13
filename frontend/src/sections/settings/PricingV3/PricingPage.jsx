@@ -76,6 +76,22 @@ function formatCompact(n) {
   return n.toLocaleString();
 }
 
+// Storage is metered on the data ingested each month, so its rate reads per GB/mo.
+function rateUnit(dimKey, pricing) {
+  const unit = pricing.display_unit || dimKey;
+  return dimKey === "storage" ? `${unit}/mo` : unit;
+}
+
+function storageBillingNote(storage) {
+  const included = storage?.tiers?.find(
+    (tier) => tier.price_per_unit === 0 && tier.up_to,
+  );
+  const paid = storage?.tiers?.find((tier) => tier.price_per_unit > 0);
+  if (!included || !paid) return null;
+  const unit = storage.display_unit || "GB";
+  return `Storage is billed monthly on the data ingested. The first ${formatCompact(included.up_to)} ${unit} each month are included; above that, tiered rates start at ${fCurrency(paid.price_per_unit, true)} per ${unit}.`;
+}
+
 // Constants imported from ./constants.js
 
 // ── Tier Card (Free / PAYG) ────────────────────────────────────────────────
@@ -125,7 +141,7 @@ function TierCard({
           fullWidth
           onClick={() => onUpgrade(tier.key)}
         >
-          {isFree ? "Switch to Free" : "Upgrade to PAYG"}
+          {isFree ? "Switch to Developer" : "Upgrade to PAYG"}
         </Button>
       )}
       {isCurrent && (
@@ -913,7 +929,7 @@ export default function PricingPage() {
   const downgradeMutation = useMutation({
     mutationFn: () => axios.post(endpoints.settings.v2.downgradeToFree, {}),
     onSuccess: () => {
-      enqueueSnackbar("Downgraded to Free plan", { variant: "success" });
+      enqueueSnackbar("Downgraded to Developer plan", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
     },
     onError: (err) =>
@@ -938,7 +954,7 @@ export default function PricingPage() {
   };
 
   const handleUpgradeConfirm = () => {
-    if (previewState.loading) return;
+    if (previewState.loading || previewState.error || !previewState.data) return;
     upgradeMutation.mutate({
       plan: upgradeDialog.plan,
       billingInterval: isAnnual ? "annual" : "monthly",
@@ -946,6 +962,7 @@ export default function PricingPage() {
   };
 
   const handleDowngradeConfirm = () => {
+    if (previewState.loading || previewState.error || !previewState.data) return;
     if (currentPlan !== "free" && currentPlan !== "payg") {
       removeMutation.mutate(currentPlan);
     } else if (currentPlan === "payg") {
@@ -962,22 +979,27 @@ export default function PricingPage() {
     [fetchPlanPreview, isAnnual],
   );
 
-  const handleRemoveAddon = useCallback((plan) => {
-    setAddonDialog({ open: true, plan, action: "remove" });
-  }, []);
+  const handleRemoveAddon = useCallback(
+    (plan) => {
+      setAddonDialog({ open: true, plan, action: "remove" });
+      fetchPlanPreview("payg", isAnnual ? "annual" : "monthly");
+    },
+    [fetchPlanPreview, isAnnual],
+  );
 
   const handleReinstateAddon = useCallback(() => {
     reinstateMutation.mutate();
   }, [reinstateMutation]);
 
   const handleDialogConfirm = useCallback(() => {
+    if (previewState.loading || previewState.error || !previewState.data) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
       addonMutation.mutate(plan);
     } else if (action === "remove") {
       removeMutation.mutate(plan);
     }
-  }, [addonDialog.plan, addonDialog.action]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addonDialog.plan, addonDialog.action, previewState.loading, previewState.error, previewState.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: customBilling } = useCustomBillingSummary(
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
@@ -1051,6 +1073,7 @@ export default function PricingPage() {
     : addons.find((a) => a.key === currentPlan);
   const dialogAddon = addons.find((a) => a.key === addonDialog.plan);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
+  const storageNote = storageBillingNote(data?.pricing?.storage);
 
   // Build plan data map for feature matrix
   const plansData = {};
@@ -1090,7 +1113,7 @@ export default function PricingPage() {
           >
             <Stack direction="row" alignItems="center" spacing={2}>
               <Iconify
-                icon="mdi:diamond"
+                icon="solar:stars-minimalistic-linear"
                 width={28}
                 sx={{ color: "info.main" }}
               />
@@ -1246,7 +1269,7 @@ export default function PricingPage() {
                                 }}
                               >
                                 {fCurrency(tier.rate, true)} per{" "}
-                                {dim.display_unit}
+                                {rateUnit(dimKey, dim)}
                               </TableCell>
                             </TableRow>
                           )),
@@ -1448,6 +1471,16 @@ export default function PricingPage() {
             calls pass through at 0.0% markup; RL Environments &amp; Simulate
             bill active sandbox compute + model credits + Evals.
           </Typography>
+          {storageNote && (
+            <Typography
+              variant="s1"
+              component="p"
+              color="text.secondary"
+              mb={2}
+            >
+              {storageNote}
+            </Typography>
+          )}
 
           <TableContainer
             component={Paper}
@@ -1583,7 +1616,7 @@ export default function PricingPage() {
                               variant="caption"
                               color="text.secondary"
                             >
-                              per {pricing.display_unit}
+                              per {rateUnit(dimKey, pricing)}
                             </Typography>
                           </Stack>
                         </TableCell>
@@ -1608,6 +1641,7 @@ export default function PricingPage() {
         actionButton="Confirm upgrade"
         color="primary"
         onClickAction={handleUpgradeConfirm}
+        isData={Boolean(previewState.data) && !previewState.error}
         loading={upgradeMutation.isPending || previewState.loading}
         preTitleIcon="solar:arrow-up-linear"
       >
@@ -1728,7 +1762,13 @@ export default function PricingPage() {
                 )}
             </Stack>
           ) : (
-            <Alert severity="info" sx={{ my: 1 }}>
+            <Alert
+              severity={previewState.error ? "error" : "info"}
+              sx={{ my: 1 }}
+              data-testid={
+                previewState.error ? "upgrade-preview-error" : "upgrade-preview-fallback"
+              }
+            >
               {previewState.error ||
                 "Confirming will open secure Stripe Checkout to finalize your upgrade."}
             </Alert>
@@ -1810,7 +1850,8 @@ export default function PricingPage() {
         }
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
-        loading={isDialogLoading}
+        isData={Boolean(previewState.data) && !previewState.error}
+        loading={isDialogLoading || previewState.loading}
         preTitleIcon={
           ADDON_ICONS[addonDialog.plan] ||
           (addonDialog.action === "add"
@@ -1854,7 +1895,16 @@ export default function PricingPage() {
                   my: 2,
                 }}
               >
-                {previewState.data ? (
+                {previewState.loading ? (
+                  <Stack spacing={1}>
+                    <Skeleton variant="rounded" height={24} />
+                    <Skeleton variant="rounded" height={18} />
+                  </Stack>
+                ) : previewState.error ? (
+                  <Alert severity="error" data-testid="addon-preview-error">
+                    {previewState.error}
+                  </Alert>
+                ) : previewState.data ? (
                   <Stack spacing={0.5} data-testid="addon-proration-preview">
                     <Typography variant="body2" fontWeight={600}>
                       Estimated charge today:{" "}
@@ -1889,18 +1939,75 @@ export default function PricingPage() {
                 bgcolor: (theme) => alpha(theme.palette.warning.main, 0.06),
                 border: (theme) =>
                   `1px solid ${alpha(theme.palette.warning.main, 0.12)}`,
-                p: 1,
+                p: 1.5,
                 my: 2,
               }}
             >
-              <Typography
-                typography="s2_1"
-                color="text.secondary"
-                fontWeight={"500"}
-              >
-                Your add-on will remain active until the end of the current
-                billing period
-              </Typography>
+              {previewState.loading ? (
+                <Stack spacing={1}>
+                  <Skeleton variant="rounded" height={24} />
+                  <Skeleton variant="rounded" height={18} />
+                </Stack>
+              ) : previewState.error ? (
+                <Alert severity="error" data-testid="addon-remove-preview-error">
+                  {previewState.error}
+                </Alert>
+              ) : previewState.data ? (
+                <Stack spacing={0.75} data-testid="addon-remove-preview">
+                  <Typography
+                    typography="s2_1"
+                    color="text.secondary"
+                    fontWeight={"500"}
+                  >
+                    Your add-on will remain active until{" "}
+                    {previewState.data.effective_date ||
+                      previewState.data.next_renewal_date ||
+                      "the end of the current billing period"}
+                    .
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Charged today:{" "}
+                    {fCurrency(previewState.data.estimated_charge_today_usd ?? 0)}
+                    {previewState.data.next_renewal_date
+                      ? ` · Next billing date: ${previewState.data.next_renewal_date}`
+                      : ""}
+                  </Typography>
+                  {previewState.data.proration_note && (
+                    <Typography variant="caption" color="text.secondary">
+                      {previewState.data.proration_note}
+                    </Typography>
+                  )}
+                  {Array.isArray(previewState.data.removed_addons) &&
+                    previewState.data.removed_addons.length > 0 && (
+                      <Stack spacing={0.25} data-testid="addon-remove-preview-items">
+                        {previewState.data.removed_addons.map((addon) => (
+                          <Typography
+                            key={addon.addon || addon.display_name}
+                            variant="caption"
+                            color="text.secondary"
+                            display="block"
+                          >
+                            {addon.display_name}
+                            {addon.effective_date ||
+                            previewState.data.effective_date
+                              ? ` — ends ${addon.effective_date || previewState.data.effective_date}`
+                              : ""}
+                            {addon.reason ? ` (${addon.reason})` : ""}
+                          </Typography>
+                        ))}
+                      </Stack>
+                    )}
+                </Stack>
+              ) : (
+                <Typography
+                  typography="s2_1"
+                  color="text.secondary"
+                  fontWeight={"500"}
+                >
+                  Your add-on will remain active until the end of the current
+                  billing period
+                </Typography>
+              )}
             </Box>
           )}
           {dialogAddon && (

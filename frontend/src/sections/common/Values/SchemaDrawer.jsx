@@ -24,7 +24,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import axios from "src/utils/axios";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { apiPath } from "src/api/contracts/api-surface";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { useGetDatasetDetail } from "src/api/develop/develop-detail";
 import { useDevelopDetailContext } from "src/sections/develop-detail/Context/DevelopDetailContext";
@@ -153,7 +153,7 @@ const InferredRow = ({ entry, depth = 0, expandable, open, onToggle }) => (
         <Box sx={{ width: 14, flexShrink: 0, display: "flex" }}>
           {expandable && (
             <Iconify
-              icon={open ? "eva:chevron-down-fill" : "eva:chevron-right-fill"}
+              icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
               width={14}
             />
           )}
@@ -356,7 +356,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
     /** @param {{ declared: object, enforce: string, preset?: string }} next */
     mutationFn: (next) =>
       axios.put(
-        apiPath("/model-hub/datasets/{dataset_id}/schema/", {
+        uncontractedApiPath("/model-hub/datasets/{dataset_id}/schema/", {
           dataset_id: datasetId,
         }),
         {
@@ -508,7 +508,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           variant="text"
           color="inherit"
           disabled={isFetching}
-          startIcon={<Iconify icon="mdi:refresh" width={16} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
           onClick={() => {
             setRefreshedAt(Date.now());
             refetch();
@@ -518,7 +518,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
           Refresh
         </Button>
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="mdi:close" width={18} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Stack>
       {isError && (
@@ -729,7 +729,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 size="small"
                 variant="text"
                 color="inherit"
-                startIcon={<Iconify icon="mdi:download-outline" width={16} />}
+                startIcon={<Iconify icon="solar:download-linear" width={16} />}
                 onClick={() =>
                   downloadJson(`${name}-schema.json`, {
                     $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -810,8 +810,8 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                   <Iconify
                     icon={
                       failing.length
-                        ? "mdi:alert-outline"
-                        : "mdi:check-circle-outline"
+                        ? "solar:danger-triangle-linear"
+                        : "solar:check-circle-linear"
                     }
                     width={16}
                     sx={{ color: failing.length ? "amber.500" : "green.600" }}

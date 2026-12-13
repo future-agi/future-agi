@@ -501,6 +501,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     source_scenario_key = serializers.SerializerMethodField()
     harness_outcome_status = serializers.SerializerMethodField()
     trial_index = serializers.SerializerMethodField()
+    persona_attribution = serializers.SerializerMethodField()
 
     # New fields for simulator and agent definition used in this execution
     simulator_agent_name = serializers.CharField(
@@ -595,6 +596,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "source_scenario_key",
             "trial_index",
             "harness_outcome_status",
+            "persona_attribution",
             "scenario_graph",
             "scenario_graph_id",
             # Conversation metrics fields
@@ -662,6 +664,10 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_trial_index(self, obj):
         return (obj.call_metadata or {}).get("harness_trial_index")
+
+    def get_persona_attribution(self, obj):
+        metadata = obj.call_metadata if isinstance(obj.call_metadata, dict) else {}
+        return metadata.get("persona_attribution")
 
     def get_session_id(self, obj):
         """
@@ -1224,6 +1230,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         # For grouped results, return empty dict as scenario columns are not available
         if isinstance(obj, dict) and "count" in obj:
             return {}
+
+        # Reconciled external calls must never leak unrelated template row cells.
+        if call_metadata.get("persona_attribution") in ("mapped", "unknown"):
+            row_data = call_metadata.get("row_data")
+            return dict(row_data) if isinstance(row_data, dict) else {}
 
         # Prefer the authoritative FK column over call_metadata: a rerun wipes
         # call_metadata (to drop the ALK batch claim), which used to blank these

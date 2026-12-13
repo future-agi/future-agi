@@ -388,6 +388,7 @@ def _read_ledger(filters: Mapping[str, Any]) -> dict[str, Any]:
             "total_rows": None,
             "last_run_at": None,
         }
+    raw_row_results = raw.get("row_results")
     return {
         "scored_row_ids": [
             str(rid) for rid in (raw.get("scored_row_ids") or []) if rid is not None
@@ -396,9 +397,7 @@ def _read_ledger(filters: Mapping[str, Any]) -> dict[str, Any]:
             str(rid) for rid in (raw.get("failed_row_ids") or []) if rid is not None
         ],
         "row_results": (
-            dict(raw.get("row_results"))
-            if isinstance(raw.get("row_results"), Mapping)
-            else {}
+            dict(raw_row_results) if isinstance(raw_row_results, Mapping) else {}
         ),
         "total_rows": raw.get("total_rows"),
         "last_run_at": raw.get("last_run_at"),
@@ -606,7 +605,7 @@ def score_dataset_for_task(
                 else {"value": eval_result},
             }
             newly_scored += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate per-row scorer failures so remaining rows still run
             failed_set.add(row_id)
             scored_set.discard(row_id)
             row_results[row_id] = {

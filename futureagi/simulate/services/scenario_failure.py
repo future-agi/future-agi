@@ -8,6 +8,7 @@ credential, so it is safe to show to anyone who can open the scenario. The
 detail of what went wrong stays in the server log.
 """
 
+import contextlib
 import json
 
 import structlog
@@ -51,7 +52,7 @@ UNEXPECTED_ERROR = (
 # exception in the cause chain and on each class's bases, so the litellm,
 # openai, google-auth and httpx classes of one name all count without
 # importing them. The first cause that matches wins.
-_CAUSES = (
+_CAUSES: tuple[tuple[str, frozenset[str], tuple[str, ...]], ...] = (
     (
         NO_MODEL_PROVIDER,
         frozenset(
@@ -119,7 +120,7 @@ _MAX_CHAIN = 20
 
 def _chain(error):
     """``error`` and the exceptions it was raised from or while handling."""
-    seen = set()
+    seen: set[int] = set()
     while error is not None and id(error) not in seen and len(seen) < _MAX_CHAIN:
         seen.add(id(error))
         yield error
@@ -188,7 +189,8 @@ def apply_failure_reason(scenario, error=None) -> bool:
         logger.warning("scenario_failure_reason_not_recorded", exc_info=True)
         return False
     is_exception = isinstance(error, BaseException)
-    try:
+    # Logging must never raise inside scenario failure handlers.
+    with contextlib.suppress(Exception):
         logger.warning(
             "scenario_generation_failed",
             scenario_id=str(scenario.id),
@@ -196,8 +198,6 @@ def apply_failure_reason(scenario, error=None) -> bool:
             error_type=type(error).__name__ if is_exception else None,
             exc_info=error if is_exception else None,
         )
-    except Exception:
-        pass
     return True
 
 

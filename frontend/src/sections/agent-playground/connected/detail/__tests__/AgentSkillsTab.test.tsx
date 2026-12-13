@@ -495,7 +495,7 @@ describe("AgentSkillsTab", () => {
       within(dialog).getByRole("heading", { name: /^Attach skill/ }),
     ).toBeInTheDocument();
     expect(
-      within(dialog).getByText("Attach skill", { selector: "p" }),
+      within(dialog).getByText("Attach skill", { selector: "h2" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Attach library skill")).not.toBeInTheDocument();
     fireEvent.click(

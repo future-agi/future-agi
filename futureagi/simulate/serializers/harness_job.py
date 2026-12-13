@@ -537,6 +537,8 @@ class HarnessAgentSerializer(serializers.Serializer):
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             HOSTED_AGENT,
@@ -734,6 +736,19 @@ class HarnessAgentSerializer(serializers.Serializer):
                 # Dialing policy also checks country-specific national lengths.
                 if error := phone_number_error(config.get("phone_number")):
                     raise serializers.ValidationError({"config": error})
+            return attrs
+        if connector in {"http", "chat_endpoint"}:
+            if mode is not None and mode != "connect_only":
+                raise serializers.ValidationError(
+                    {"mode": "HTTP chat endpoint targets support connect_only only"}
+                )
+            endpoint_url = str(
+                config.get("url") or config.get("endpoint_url") or ""
+            ).strip()
+            if not endpoint_url.startswith(("http://", "https://")):
+                raise serializers.ValidationError(
+                    {"config": "url must be an http:// or https:// endpoint"}
+                )
             return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
@@ -1658,6 +1673,10 @@ class HarnessRunWarningSerializer(serializers.Serializer):
         required=False,
         help_text="Every scenario the warning is about, when it names scenarios.",
     )
+    details = serializers.DictField(
+        required=False,
+        help_text="Optional structured warning metadata such as documentation paths.",
+    )
 
 
 class HarnessCapabilityExcludedSerializer(serializers.Serializer):
@@ -2209,6 +2228,7 @@ class HarnessScenarioAmendSerializer(serializers.Serializer):
 
 SCENARIO_AMEND_CODES = (
     "applied",
+    "unchanged",
     "fault_invalid",
     "needs_rework",
     "not_editable",
@@ -2241,7 +2261,8 @@ class HarnessScenarioAmendReceiptSerializer(serializers.Serializer):
     why = serializers.CharField()
     code = serializers.ChoiceField(
         choices=SCENARIO_AMEND_CODES,
-        help_text="applied (also when queued); fault_invalid: the test world cannot apply the test condition; "
+        help_text="applied (also when queued); unchanged: the field already had that value (outcome applied); "
+        "fault_invalid: the test world cannot apply the test condition; "
         "needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: "
         "the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
     )

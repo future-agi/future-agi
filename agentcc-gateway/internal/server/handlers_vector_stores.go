@@ -85,10 +85,12 @@ func (h *Handlers) proxyVectorStoresChecked(w http.ResponseWriter, r *http.Reque
 		return statusCode, nil
 	})
 	if err != nil {
-		models.WriteErrorFromError(w, providerFailure(rc, err))
+		// An error quoting a credential goes out with the fixed message (see
+		// withheldProviderError), named for its provider as any other.
+		models.WriteErrorFromError(w, providerFailure(rc, withheldProviderError(rc, statusCode, err)))
 		return
 	}
-	if failure := nativeProviderFailure(rc, statusCode, respBody); failure != nil {
+	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.setAgentccHeaders(w, rc)
 		models.WriteError(w, failure)
 		return
@@ -102,10 +104,11 @@ func (h *Handlers) proxyVectorStoresChecked(w http.ResponseWriter, r *http.Reque
 	forwardAssistantsHeaders(w, rc, respHeaders)
 
 	// A failed run, run step or vector store file carries the upstream's
-	// last_error: served with its URL credentials removed.
+	// last_error: served with its credentials removed, the request's own
+	// provider credentials and every registered value included.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(redactAnswerErrors(respBody))
+	w.Write(redactAnswerErrors(respBody, rc.ProviderSecrets()...))
 }
 
 // ===========================================================================

@@ -133,24 +133,35 @@ func TestFrontierModelsBundledCompletenessAndPricing(t *testing.T) {
 	for _, item := range FrontierCatalog() {
 		catByID[item.ID] = item
 	}
-	for _, depID := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gpt-5", "o3"} {
+	for _, depID := range []string{"gemini-2.5-pro", "gemini-2.5-flash", "gpt-5", "o3", "grok-4"} {
 		if catByID[depID] == nil || catByID[depID].DeprecationDate == "" {
 			t.Errorf("FrontierCatalog[%q] missing deprecation_date", depID)
 		}
 	}
 
-	// Verify provider-qualified fallback aliases resolve cleanly.
+	// Verify primary provider-qualified aliases resolve cleanly and fallback
+	// chains remain available via ResolveFallbackChain without synthesizing
+	// unsourced third-party prices.
 	for _, qualified := range []string{
-		"bedrock/claude-sonnet-4-5",
-		"vertex/gemini-3-pro",
-		"azure/gpt-5",
-		"together/qwen3-235b",
-		"fireworks/llama-4-maverick",
-		"groq/llama-3.3-70b",
+		"anthropic/claude-sonnet-4-5",
+		"gemini/gemini-3-pro",
+		"openai/gpt-5",
 		"deepseek/deepseek-r1",
 	} {
 		if info, ok := db.Get(qualified); !ok || !info.Pricing.HasPricing() {
-			t.Errorf("qualified alias %q missing or unpriced", qualified)
+			t.Errorf("primary qualified alias %q missing or unpriced", qualified)
+		}
+	}
+	// Unsourced fallback aliases must NOT inherit first-party prices.
+	rawLite, err := parseLiteLLM(liteLLMData)
+	if err != nil {
+		t.Fatalf("parseLiteLLM: %v", err)
+	}
+	for _, alias := range []string{"openrouter/grok-4", "azure/grok-4"} {
+		if _, inLite := rawLite[alias]; !inLite {
+			if info, ok := BundledModels[alias]; ok && info.Pricing.HasPricing() {
+				t.Errorf("fallback alias %q inherited unsourced pricing %+v", alias, info.Pricing)
+			}
 		}
 	}
 

@@ -132,7 +132,7 @@ export default function PublishAndPin({
             color="primary"
             disabled={disabled}
             onClick={() => setOpen(true)}
-            startIcon={<Iconify icon="mdi:rocket-launch-outline" width={16} />}
+            startIcon={<Iconify icon="solar:rocket-linear" width={16} />}
             data-testid="iterate-banner-publish"
             data-gate={gate ?? (disabled ? undefined : "ready")}
             aria-describedby={why ? reasonId : undefined}

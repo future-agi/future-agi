@@ -18,6 +18,9 @@ the tree under test, so the release-please pull request must follow a train merg
 
 A release line, `release/vX.Y`, names no commit, so a release-please pull request
 that follows the merge of a release line is refused until pairing it is designed.
+A pull request from a release line into main is refused too: the satellites have
+branches of the same name, and pairing by name could test commits the release
+never recorded.
 
 Every other event or head prints an empty pointer, which leaves the existing
 resolution order unchanged. Writes `pointer=<name or empty>` to GITHUB_OUTPUT.
@@ -72,6 +75,11 @@ def parents(repo: Path, commit: str) -> list[str]:
 
 def derive(repo: Path, event: str, head: str, base: str, tested: str, *, fetch: bool = True) -> str:
     """Return the pointer branch name, or "" when the existing order applies."""
+    if event == "pull_request" and base == "main" and RELEASE_LINE.fullmatch(head or ""):
+        raise PointerError(
+            f"{head} into main pairs its satellites only at the commits its release recorded, "
+            "which is not designed yet, so it is refused rather than paired by branch name."
+        )
     if event != "pull_request" or not is_release_head(head) or base != "main":
         return ""
     if not SHA.fullmatch(tested or ""):
