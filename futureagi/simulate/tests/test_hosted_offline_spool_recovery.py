@@ -619,3 +619,55 @@ async def test_gateway_workflow_cancels_cleanly_during_chunked_offline_recovery(
     assert result.state == "canceled"
     assert acts.cancel_calls == 1
     assert acts.recovery_calls < 10
+
+
+@pytest.mark.django_db(transaction=True)
+def test_offline_recovery_activity_heartbeat_snapshot_is_thread_safe(
+    monkeypatch,
+    organization,
+):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="activity-hb-thread-safe-key"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    attempt = capability.attempt
+    attempt.provider_ref = "sandbox-hb-stress"
+    attempt.save(update_fields=["provider_ref", "updated_at"])
+
+    seen_limits: list[int] = []
+
+    def _stress_chunk(self, _att, *, heartbeat=None, max_entries=None, stop_event=None):
+        seen_limits.append(int(max_entries))
+        for idx in range(2000):
+            if heartbeat is not None:
+                heartbeat(
+                    {"phase": "receipts", "processed": idx + 1, "entry": f"r-{idx}"}
+                )
+        return True, False
+
+    monkeypatch.setattr(
+        HostedHarnessGateway,
+        "__init__",
+        lambda self, *args, **kwargs: setattr(self, "client", SimpleNamespace()),
+    )
+    monkeypatch.setattr(
+        HostedHarnessGateway,
+        "recover_offline_delivery_chunk",
+        _stress_chunk,
+    )
+
+    heartbeats: list[dict] = []
+    rec_env = ActivityEnvironment()
+    rec_env.on_heartbeat = lambda *details: heartbeats.extend(details)
+    out = asyncio.run(
+        rec_env.run(
+            recover_hosted_harness_offline_delivery,
+            HostedHarnessOfflineRecoveryInput(
+                attempt_id=str(attempt.id), max_entries=0
+            ),
+        )
+    )
+    assert out == HostedHarnessOfflineRecoveryOutput(completed=True, has_more=False)
+    assert seen_limits == [1]
+    assert len(heartbeats) >= 1
+    assert all(isinstance(hb, dict) and "phase" in hb for hb in heartbeats)

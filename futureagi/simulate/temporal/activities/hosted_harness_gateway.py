@@ -210,16 +210,15 @@ async def recover_hosted_harness_offline_delivery(
     loop = asyncio.get_running_loop()
     stop_event = threading.Event()
     wakeup = asyncio.Event()
-    progress: dict[str, Any] = {"phase": "starting"}
+    latest_progress: list[dict[str, Any]] = [{"phase": "starting"}]
 
     def _on_progress(details: dict[str, Any]) -> None:
-        progress.clear()
-        progress.update(details)
+        latest_progress[0] = dict(details)
         loop.call_soon_threadsafe(wakeup.set)
 
     async def _heartbeat_loop() -> None:
         while True:
-            activity.heartbeat(dict(progress))
+            activity.heartbeat(latest_progress[0])
             wakeup.clear()
             try:
                 await asyncio.wait_for(wakeup.wait(), timeout=15.0)
@@ -231,7 +230,7 @@ async def recover_hosted_harness_offline_delivery(
             "job", "job__organization"
         ).get(id=input.attempt_id)
         chunk_limit = (
-            input.max_entries
+            max(1, int(input.max_entries))
             if input.max_entries is not None
             else _OFFLINE_RECOVERY_CHUNK_ENTRIES
         )
