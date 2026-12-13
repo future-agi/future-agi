@@ -161,6 +161,7 @@ class AgentLoop:
         return load_mcp_tools(
             organization=self.tool_context.organization,
             workspace=self.tool_context.workspace,
+            user=self.tool_context.user,
         )
 
     async def _load_mcp_tools(self):
