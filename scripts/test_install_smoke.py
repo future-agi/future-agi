@@ -1,13 +1,24 @@
 """scripts/install-smoke.sh, sourced in bash against a stand-in `docker` on PATH."""
 
+import base64
+import json
 import os
+import re
 import subprocess
 import tempfile
 import textwrap
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 SMOKE = Path(__file__).with_name("install-smoke.sh")
+OBJECT_READS = (
+    Path(__file__).resolve().parents[1]
+    / "deploy"
+    / "tests"
+    / "standalone-object-reads.sh"
+)
 
 # Answers `docker compose ps -q SERVICE` and `docker inspect --format ... ID`
 # from the containers file: one "service id image" line per container.
@@ -98,6 +109,163 @@ class ServicesRunTag(unittest.TestCase):
             ["frontend f1 localhost:5000/futureagi/frontend"], "frontend"
         )
         self.assertEqual(result.returncode, 1)
+
+
+# Answers `docker compose exec ...`: the seeding call prints FAKE_SEED_OUTPUT
+# and exits FAKE_SEED_STATUS; the call removing the seeded objects succeeds.
+FAKE_DOCKER_EXEC = textwrap.dedent(
+    """\
+    #!/bin/sh
+    case "$1 $2" in
+      "compose exec")
+        for arg in "$@"; do
+          case $arg in *remove_object*) exit 0 ;; esac
+        done
+        cat "$FAKE_SEED_OUTPUT"
+        exit "${FAKE_SEED_STATUS:-0}" ;;
+      *) echo "unexpected docker call: $*" >&2; exit 64 ;;
+    esac
+    """
+)
+
+SEED = "7"
+BODY = b"futureagi object reads 7"
+PUBLIC = "/futureagi/object-reads/7.txt"
+PRIVATE = "/futureagi/agent-fix/object-reads/7.txt"
+IMAGE = "/futureagi/images/object-reads-7/0b8e"
+
+
+def _seeded_png():
+    """The PNG the check uploads, as its script spells it."""
+    (spelled,) = re.findall(r"(?m)^png=(\S+)$", OBJECT_READS.read_text())
+    return base64.b64decode(spelled)
+
+
+class _ObjectStorage(BaseHTTPRequestHandler):
+    """Answers like the bundled object storage: agent-fix/ only when signed,
+    unless the server is told to let it out."""
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        found = self.server.objects.get(path)
+        signed = "X-Amz-Signature=" in query
+        if found is None:
+            self.send_response(404)
+            self.end_headers()
+            return
+        if path.startswith("/futureagi/agent-fix/") and not (
+            signed or self.server.agent_fix_open
+        ):
+            self.send_response(403)
+            self.send_header("Content-Type", "application/xml")
+            self.end_headers()
+            self.wfile.write(b"<Error><Code>AccessDenied</Code></Error>")
+            return
+        content_type, body = found
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class ObjectReads(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), _ObjectStorage)
+        self.server.objects = {
+            PUBLIC: ("text/plain", BODY),
+            PRIVATE: ("text/plain", BODY),
+            IMAGE: ("image/png", _seeded_png()),
+        }
+        self.server.agent_fix_open = False
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def seeded(self, base=None):
+        base = base or self.base
+        return "booting\nOBJECT_READS " + json.dumps(
+            {
+                "keys": ["object-reads/7.txt"],
+                "public": base + PUBLIC,
+                "private": base + PRIVATE,
+                "presigned": base + PRIVATE + "?X-Amz-Signature=0f",
+                "image": base + IMAGE,
+            }
+        )
+
+    def run_check(self, seed_output, seed_status=0):
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp) / "docker"
+            docker.write_text(FAKE_DOCKER_EXEC)
+            docker.chmod(0o755)
+            output = Path(tmp) / "seed-output"
+            output.write_text(seed_output + "\n")
+            env = {
+                **os.environ,
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "RUNNER_TEMP": tmp,
+                "FAKE_SEED_OUTPUT": str(output),
+                "FAKE_SEED_STATUS": str(seed_status),
+                "OBJECT_READS_BASE": self.base,
+                "OBJECT_READS_SEED": SEED,
+            }
+            return subprocess.run(
+                ["bash", "-c", '. "$0"; smoke_object_reads', SMOKE],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=120,
+            )
+
+    def test_every_read_answers_as_a_browser_needs(self):
+        result = self.run_check(self.seeded())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("PASS  "), 4, result.stdout)
+
+    def test_an_agent_fix_object_readable_without_a_signature_fails(self):
+        self.server.agent_fix_open = True
+        result = self.run_check(self.seeded())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "agent-fix/ object, unsigned: answered 200, wanted 403", result.stderr
+        )
+
+    def test_reads_that_do_not_return_what_was_stored_fail(self):
+        self.server.objects[PUBLIC] = ("text/plain", b"other")
+        del self.server.objects[IMAGE]
+        result = self.run_check(self.seeded())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "public object, unsigned: answered 200 with other content", result.stderr
+        )
+        self.assertIn(
+            "dataset image, unsigned: answered 404, wanted 200", result.stderr
+        )
+
+    def test_a_url_off_the_published_port_fails(self):
+        result = self.run_check(self.seeded(base="http://minio:9000"))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.count("is not under"), 4, result.stderr)
+        self.assertNotIn("X-Amz-Signature", result.stderr)
+
+    def test_seeding_that_fails_shows_why(self):
+        result = self.run_check(
+            "BucketPolicyError: Storage refused the access policy", seed_status=1
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Storage refused the access policy", result.stderr)
+
+    def test_seeding_that_prints_no_urls_fails(self):
+        result = self.run_check("booting")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("printed no URLs", result.stderr)
 
 
 if __name__ == "__main__":

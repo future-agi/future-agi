@@ -84,6 +84,15 @@ smoke_trace_readable() {
   grep -q '"llm.call"' "$RUNNER_TEMP/spans.json" && grep -q 'Paris' "$RUNNER_TEMP/spans.json"
 }
 
+# Standalone only, in the install's directory: stored files read from this
+# host through the published object-storage port, as a browser reads them. A
+# public object answers, an agent-fix/ object answers only when presigned, and
+# a dataset image loads (deploy/tests/standalone-object-reads.sh). Names each
+# read that did not on stderr.
+smoke_object_reads() {
+  bash "$(dirname "${BASH_SOURCE[0]}")/../deploy/tests/standalone-object-reads.sh"
+}
+
 # tag, service...: every running container of each service (docker compose ps
 # in the install's directory) was created from an image with that tag. Names
 # the first one that was not on stderr.
