@@ -437,15 +437,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             try:
                 uuid.UUID(str(conversation_id))
             except (TypeError, ValueError):
-                await self.send_json(
-                    {
-                        "type": "error",
-                        "data": {
-                            "error": "Conversation not found",
-                            "conversation_id": conversation_id,
-                        },
-                    }
-                )
+                await self._refuse_workspace_unavailable(content)
                 return
             # Recovery can reconnect to a new landing while a client still names
             # the old chat. Authorize that target before skills, files or URL work.

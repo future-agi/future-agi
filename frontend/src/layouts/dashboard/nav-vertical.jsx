@@ -11,9 +11,9 @@ import { usePathname } from "src/routes/hooks";
 import { useResponsive } from "src/hooks/use-responsive";
 import { useAuthContext } from "src/auth/hooks";
 
-import Logo from "src/components/logo";
 import Scrollbar from "src/components/scrollbar";
 import { NavSectionVertical } from "src/components/nav-section";
+import NavBrandRow from "src/sections/omega/shell/NavBrandRow";
 
 import { NAV } from "../config-layout";
 import {
@@ -95,7 +95,7 @@ export default function NavVertical({ openNav, onCloseNav }) {
           pt: "8px",
         }}
       >
-        <Logo sx={{ mb: 0 }} />
+        <NavBrandRow showCollapse={lgUp} />
         <WorkspaceSwitcher />
         <NavSectionVertical
           data={navDashboardData}

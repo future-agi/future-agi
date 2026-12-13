@@ -18,7 +18,7 @@ import {
 import Iconify from "src/components/iconify";
 
 const CACHE_SETUP_DOCS_URL =
-  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
+  "https://github.com/future-agi/future-agi/blob/release/2026-12-11/INSTALLATION.md#gateway-response-cache";
 
 // ---------- Collapsible section ----------
 const CollapsibleSection = ({

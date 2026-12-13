@@ -116,9 +116,9 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.getByText("Prod Key")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText("View logs"));
+    fireEvent.click(screen.getAllByText("View logs")[0]);
     expect(mockNavigate).toHaveBeenCalledWith(
-      "/dashboard/gateway/logs?account_pool_id=acc_codex_1",
+      "/dashboard/gateway/logs?account_pool_id=acc_codex_1&range=7d",
     );
   });
 
