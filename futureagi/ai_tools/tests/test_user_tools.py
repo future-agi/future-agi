@@ -3074,6 +3074,8 @@ def test_a_revoke_keeps_a_deletion_committed_after_its_lookup(tool_context, mock
 def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     tool_context, mocker, django_capture_on_commit_callbacks
 ):
+    from accounts.models.user import OrgApiKey
+
     key = _someone_elses_key(tool_context)
     publish = mocker.patch("accounts.key_cache.publish_key_revocation")
 
@@ -3085,7 +3087,36 @@ def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     publish.assert_called_once_with(key.api_key, key.secret_key)
     key.refresh_from_db()
     assert key.enabled is False
-    assert key.deleted is False
+    assert key.deleted is True
+    assert key.deleted_at is not None
+    assert not OrgApiKey.no_workspace_objects.filter(pk=key.pk).exists()
+
+
+def test_revoked_key_is_soft_deleted_and_cannot_be_reenabled(tool_context):
+    from rest_framework.test import APIClient
+
+    from accounts.models.user import OrgApiKey
+
+    key = _someone_elses_key(tool_context)
+    result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    stored = OrgApiKey.all_objects.get(pk=key.pk)
+    assert stored.enabled is False
+    assert stored.deleted is True
+    assert stored.deleted_at is not None
+
+    client = APIClient()
+    client.force_authenticate(user=tool_context.user)
+    resp = client.post(
+        "/accounts/key/enable_key/",
+        {"key_id": str(key.id)},
+        format="json",
+    )
+    assert resp.status_code == 400
+    stored.refresh_from_db()
+    assert stored.enabled is False
+    assert stored.deleted is True
 
 
 def test_a_revoke_rereads_the_key_under_a_row_lock(tool_context):
