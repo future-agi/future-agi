@@ -74,7 +74,7 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             any(
                 e["key"] == "app.kubernetes.io/component"
                 and e["operator"] == "In"
-                and set(e["values"]) == {"backend", "worker"}
+                and set(e["values"]) == {"backend", "worker", "test"}
                 for e in ce_exprs
             )
         )
