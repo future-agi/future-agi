@@ -173,9 +173,9 @@ export default function AddPoolAccountDialog({
           (typeof window !== "undefined" ? window.location.origin : ""),
   ).replace(/\/+$/, "");
   const callbackUri = `${apiBase}/agentcc/account-pools/oauth/callback`;
-  const cliCommand =
-    selectedProviderMeta.cliCommand ||
-    `omega login ${selectedProviderMeta.id}`;
+  // Never fabricate `omega login <id>` when a provider has no supported CLI
+  // subscription-token handoff (OME-1519).
+  const cliCommand = selectedProviderMeta.cliCommand || null;
 
   const resetAndClose = () => {
     setErrorMsg("");
@@ -225,7 +225,7 @@ export default function AddPoolAccountDialog({
     setErrorMsg("");
     if (!callbackSupported) {
       setErrorMsg(
-        `Browser OAuth sign-in for ${selectedProviderMeta.shortName} requires a public HTTPS HOST_API (or localhost). Configure HTTPS for HOST_API, use OpenAI Codex manual sign-in, or connect via Terminal / CLI.`,
+        `Browser OAuth sign-in for ${selectedProviderMeta.shortName} requires a public HTTPS HOST_API (or localhost). Configure HTTPS for HOST_API, ${cliCommand ? "use OpenAI Codex manual sign-in, or connect via Terminal / CLI." : "or use OpenAI Codex manual sign-in."}`,
       );
       return;
     }
@@ -314,7 +314,7 @@ export default function AddPoolAccountDialog({
       setErrorMsg(
         extractPoolError(
           err,
-          "Workspace OAuth client is not configured yet — add a Custom OAuth Client below or connect via Terminal / CLI.",
+          cliCommand ? "Workspace OAuth client is not configured yet — add a Custom OAuth Client below or connect via Terminal / CLI." : "Workspace OAuth client is not configured yet — add a Custom OAuth Client below.",
         ),
       );
     }
@@ -574,8 +574,7 @@ export default function AddPoolAccountDialog({
               >
                 Browser sign-in for {selectedProviderMeta.shortName} requires a
                 public HTTPS callback URL (or localhost). Configure a public
-                HTTPS HOST_API, sign in with OpenAI Codex (manual callback), or
-                connect via Terminal / CLI below.
+                HTTPS HOST_API or sign in with OpenAI Codex (manual callback){cliCommand ? ", or connect via Terminal / CLI below" : ""}.
               </Alert>
             )}
 
@@ -724,7 +723,8 @@ export default function AddPoolAccountDialog({
 
           {/* Quiet Collapsible Secondary Options */}
           <Stack spacing={1}>
-            {/* Connect via Terminal / CLI */}
+            {/* Connect via Terminal / CLI (shown only when the provider has a supported CLI subscription handoff) */}
+            {cliCommand && (
             <Box
               sx={{
                 borderRadius: "8px",
@@ -848,6 +848,7 @@ export default function AddPoolAccountDialog({
                 </Stack>
               </Collapse>
             </Box>
+            )}
 
             {/* Custom OAuth Client */}
             <Box

@@ -300,32 +300,60 @@ def reconcile_monitor_delivery_credentials(
 
     qs = UserAlertMonitor._base_manager.using(using)
     conn = connections[using]
-    tbl_ident = sql.Identifier(UserAlertMonitor._meta.db_table)
+    table_name = UserAlertMonitor._meta.db_table
+    tbl_ident = sql.Identifier(table_name)
     pk_ident = sql.Identifier(UserAlertMonitor._meta.pk.column)
+    candidate_fields = getattr(
+        monitor_mod,
+        "MONITOR_DELIVERY_CREDENTIAL_FIELDS",
+        (
+            "slack_webhook_url",
+            "webhook_url",
+            "pagerduty_routing_key",
+            "dynatrace_api_token",
+        ),
+    )
+    with conn.cursor() as cursor:
+        existing_cols = {
+            col.name
+            for col in conn.introspection.get_table_description(cursor, table_name)
+        }
+    cred_fields = tuple(f for f in candidate_fields if f in existing_cols)
+    if not cred_fields:
+        return {"monitor_rows_encrypted": 0, "status": "clean"}
+
+    col_idents = sql.SQL(", ").join(sql.Identifier(f) for f in cred_fields)
+    prefix_like = f"{resolved_prefix}%"
+    plaintext_where = sql.SQL(" OR ").join(
+        sql.SQL("({col} IS NOT NULL AND {col} <> '' AND {col} NOT LIKE %s)").format(
+            col=sql.Identifier(f)
+        )
+        for f in cred_fields
+    )
+
     with conn.cursor() as cursor:
         cursor.execute(
-            sql.SQL(
-                "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                "WHERE slack_webhook_url IS NOT NULL OR webhook_url IS NOT NULL"
-            ).format(pk=pk_ident, tbl=tbl_ident)
+            sql.SQL("SELECT {pk}, {cols} FROM {tbl} WHERE {where}").format(
+                pk=pk_ident,
+                cols=col_idents,
+                tbl=tbl_ident,
+                where=plaintext_where,
+            ),
+            [prefix_like] * len(cred_fields),
         )
         raw_rows = cursor.fetchall()
 
     pending: list[tuple[Any, dict[str, str]]] = []
-    for pk, slack_raw, webhook_raw in raw_rows:
+    for raw_row in raw_rows:
+        pk = raw_row[0]
         updates: dict[str, str] = {}
-        if (
-            isinstance(slack_raw, str)
-            and slack_raw
-            and not slack_raw.startswith(resolved_prefix)
-        ):
-            updates["slack_webhook_url"] = slack_raw
-        if (
-            isinstance(webhook_raw, str)
-            and webhook_raw
-            and not webhook_raw.startswith(resolved_prefix)
-        ):
-            updates["webhook_url"] = webhook_raw
+        for field, raw_val in zip(cred_fields, raw_row[1:], strict=True):
+            if (
+                isinstance(raw_val, str)
+                and raw_val
+                and not raw_val.startswith(resolved_prefix)
+            ):
+                updates[field] = raw_val
         if updates:
             pending.append((pk, updates))
 
@@ -347,13 +375,12 @@ def reconcile_monitor_delivery_credentials(
             with conn.cursor() as cursor:
                 cursor.execute(
                     sql.SQL(
-                        "SELECT {pk}, slack_webhook_url, webhook_url FROM {tbl} "
-                        "WHERE {pk} = ANY(%s) FOR UPDATE"
-                    ).format(pk=pk_ident, tbl=tbl_ident),
+                        "SELECT {pk}, {cols} FROM {tbl} WHERE {pk} = ANY(%s) FOR UPDATE"
+                    ).format(pk=pk_ident, cols=col_idents, tbl=tbl_ident),
                     [pks],
                 )
                 locked = {
-                    r[0]: {"slack_webhook_url": r[1], "webhook_url": r[2]}
+                    r[0]: dict(zip(cred_fields, r[1:], strict=True))
                     for r in cursor.fetchall()
                 }
             for pk, _ in chunk:
@@ -361,7 +388,7 @@ def reconcile_monitor_delivery_credentials(
                 if row is None:
                     continue
                 updates = {}
-                for field in ("slack_webhook_url", "webhook_url"):
+                for field in cred_fields:
                     val = row.get(field)
                     if (
                         isinstance(val, str)

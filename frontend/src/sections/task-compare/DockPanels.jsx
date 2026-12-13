@@ -71,7 +71,7 @@ export function FinalAnswers({ lanes }) {
               sx={{
                 border: "1px solid",
                 borderColor: "divider",
-                borderTop: "3px solid",
+                borderTop: "2px solid",
                 borderTopColor: l.color?.solid,
                 borderRadius: 1,
                 p: 1,
