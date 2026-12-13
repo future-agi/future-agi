@@ -240,7 +240,9 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    assert "chmod 700 /data " in start
+    # prepare_object_store_dirs, called with /data: 0700 without `objects`.
+    assert "prepare_object_store_dirs /data\n" in start
+    assert 'chmod 700 "$data" "${dirs[@]}"' in start
     assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
     assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
     assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start

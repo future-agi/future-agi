@@ -110,6 +110,49 @@ EOF
   chmod 0644 "$dst"
 }
 
+# Ownership and modes of the data directory ($1, /data) and of the object
+# store's directories in it (see the main section below).
+#
+# An objects directory that holds data written by the bundled MinIO store of
+# earlier releases (it has a .minio.sys, the check bin/objects-store makes)
+# stays exactly as it is, ownership and modes included, until
+# deploy/standalone/migrate-object-store moves it: the release it came from
+# reads it as it was. bin/objects-store runs as `objects`, which may not be
+# able to look inside it (v1.66.0 runs MinIO as root on a 0700 directory),
+# so FI_OBJECTS_LEGACY_MINIO=true tells it.
+prepare_object_store_dirs() {
+  local data="$1"
+  local dirs=("$data/objects" "$data/objects-meta")
+  FI_OBJECTS_LEGACY_MINIO=false
+  if [ -e "$data/objects/.minio.sys" ] || [ -L "$data/objects/.minio.sys" ]; then
+    FI_OBJECTS_LEGACY_MINIO=true
+    dirs=("$data/objects-meta")
+  fi
+  export FI_OBJECTS_LEGACY_MINIO
+  if id -u objects >/dev/null 2>&1; then
+    if ! chown root:objects "$data" 2>/dev/null; then
+      fail "cannot set ownership of $data to root:objects; check $data volume mount permissions (e.g. root_squash NFS or read-only mount)"
+    fi
+    if id -Gn appuser 2>/dev/null | tr " " "\n" | grep -qx objects; then
+      chmod 710 "$data" || fail "cannot set permissions 0710 on $data"
+    else
+      # Fallback for base images where appuser is not in group objects: allow traverse only.
+      chmod 711 "$data" || fail "cannot set permissions 0711 on $data"
+    fi
+    if [ "$FI_OBJECTS_LEGACY_MINIO" = false ] \
+      && ! find "$data/objects" \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
+      fail "cannot set ownership of $data/objects to objects:objects; check $data volume mount permissions"
+    fi
+    if ! find "$data/objects-meta" \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
+      fail "cannot set ownership of $data/objects-meta to objects:objects; check $data volume mount permissions"
+    fi
+    chmod 700 "${dirs[@]}" || fail "cannot set permissions 0700 on ${dirs[0]}"
+  else
+    chown appuser:appuser "$data" "${dirs[@]}" 2>/dev/null || true
+    chmod 700 "$data" "${dirs[@]}"
+  fi
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -127,32 +170,13 @@ fi
 # state private. Service dirs belong to non-root `appuser` (uid 1000) while
 # object storage runs as its own unprivileged `objects` user: /data is 0710
 # root:objects (objects can traverse into /data/objects without listing /data,
-# and sandbox has no access at all).
+# and sandbox has no access at all). A /data/objects with MinIO data from
+# earlier releases keeps its ownership and modes (prepare_object_store_dirs).
 mkdir -p /data/temporal /data/objects /data/objects-meta /data/collector /data/telemetry /app/backend/tfc/logs
 touch /app/backend/tfc/logs/wsgi.log
 chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
 chmod 700 /data/temporal /data/collector /data/telemetry
-if id -u objects >/dev/null 2>&1; then
-  if ! chown root:objects /data 2>/dev/null; then
-    fail "cannot set ownership of /data to root:objects; check /data volume mount permissions (e.g. root_squash NFS or read-only mount)"
-  fi
-  if id -Gn appuser 2>/dev/null | tr " " "\n" | grep -qx objects; then
-    chmod 710 /data || fail "cannot set permissions 0710 on /data"
-  else
-    # Fallback for base images where appuser is not in group objects: allow traverse only.
-    chmod 711 /data || fail "cannot set permissions 0711 on /data"
-  fi
-  if ! find /data/objects \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
-    fail "cannot set ownership of /data/objects to objects:objects; check /data volume mount permissions"
-  fi
-  if ! find /data/objects-meta \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
-    fail "cannot set ownership of /data/objects-meta to objects:objects; check /data volume mount permissions"
-  fi
-  chmod 700 /data/objects /data/objects-meta || fail "cannot set permissions 0700 on /data/objects"
-else
-  chown appuser:appuser /data /data/objects /data/objects-meta 2>/dev/null || true
-  chmod 700 /data /data/objects /data/objects-meta
-fi
+prepare_object_store_dirs /data
 # Bridge Standalone S3 credentials for the bundled VersityGW process.
 export ROOT_ACCESS_KEY_ID="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
 export ROOT_SECRET_ACCESS_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"

@@ -1596,11 +1596,18 @@ uploads work on this release. Distributed installs and installs on external
 S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
 
 Until it runs, object storage stays off and the rest of the app keeps running:
-the app container's health check fails, uploads fail, and its log shows
+uploads fail, and the app container's health check, which also probes object
+storage on `:9005`, fails, so Docker reports the container unhealthy once the
+check's start period ends. `./bin/update` does not run the migration or react
+to that health state: run the script yourself, as below. The container's log
+shows
 
 ```text
-object storage: /data/objects holds data written by the previous bundled object store (MinIO). Uploads stay unavailable until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading). Nothing under /data/objects was changed.
+object storage: /data/objects holds data written by the previous bundled object store (MinIO). Uploads stay unavailable, and the container's health check (it probes :9005) fails, until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading); ./bin/update does not run it. Nothing under /data/objects was changed.
 ```
+
+The new release leaves MinIO's files exactly as they are, ownership and modes
+included, until the script moves them.
 
 Run it on the Docker host, from the install's directory, with the release's
 compose files checked out. It needs Docker Compose v2, `python3` 3.9 or newer
