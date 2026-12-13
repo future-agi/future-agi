@@ -63,6 +63,7 @@ writer, holds:
 
 import copy
 import dataclasses
+import gzip
 import ipaddress
 import json
 import os
@@ -378,12 +379,17 @@ class CustomerPart:
     placeholder: str = ""
 
 
-def _host_match_problem(value: str, part: CustomerPart) -> str | None:
+def _host_match_problem(
+    value: str, part: CustomerPart, *, self_hosted: bool = False
+) -> str | None:
     """Why a host selector's ``value``, which the selector rule accepts, is
     not named the way the part's ``host_match`` says, or None: an exact part
     is one of its hosts, a subdomain part is under one and never the domain
-    itself (the connect form's check, connect-request.js). The reason names
-    the rule and the declared domains, never the value."""
+    itself (the connect form's check, connect-request.js), and a self-hosted
+    part accepts any customer FQDN validated by the host selector rule. The
+    reason names the rule and the declared domains, never the value."""
+    if self_hosted or part.host_match == "self_hosted":
+        return None
     host = value[len("https://") :].split("/", 1)[0].split(":", 1)[0].lower()
     domains = ", ".join(part.hosts)
     if part.host_match == "exact" and host not in part.hosts:
@@ -537,14 +543,18 @@ class CredentialPlan:
                     "characters with no space",
                 )
             if part.kind == mcp_credential_placement.HOST_SELECTOR:
+                is_self_hosted = part.host_match == "self_hosted"
                 rule = (
                     mcp_credential_placement.rest_host_selector_problem
                     if part.rest
                     else mcp_credential_placement.host_selector_problem
                 )
-                reason = rule(value, part.hosts, part.ports) or _host_match_problem(
-                    value, part
-                )
+                reason = rule(
+                    value,
+                    part.hosts,
+                    part.ports,
+                    self_hosted=is_self_hosted,
+                ) or _host_match_problem(value, part, self_hosted=is_self_hosted)
                 if reason:
                     raise ConnectorInvalid(
                         PART_VALUE_HOST_REFUSED, f"part_values.{name} {reason}"
@@ -1522,10 +1532,21 @@ _cache_lock = threading.Lock()
 _cache: tuple[tuple, Bundle] | None = None
 
 
+def _resolve_bundle_path(configured: Path) -> Path:
+    """Return ``configured`` when present, else its packaged ``.gz`` sibling."""
+    if configured.exists():
+        return configured
+    if configured.suffix != ".gz":
+        gz_candidate = configured.with_name(f"{configured.name}.gz")
+        if gz_candidate.exists():
+            return gz_candidate
+    return configured
+
+
 def load_bundle() -> Bundle:
-    """The bundle at ``BUNDLE_PATH``, cached by file and deployment options."""
+    """The bundle at ``BUNDLE_PATH`` (or its packaged ``.gz`` sibling), cached by file and deployment options."""
     global _cache  # noqa: PLW0603 - module-level lazy cache
-    path = Path(BUNDLE_PATH)
+    path = _resolve_bundle_path(Path(BUNDLE_PATH))
     try:
         stat = path.stat()
         from agentcc.services.connector_k2 import rest_runtime_url, runtime_url
@@ -1543,7 +1564,10 @@ def load_bundle() -> Bundle:
         with _cache_lock:
             if _cache is not None and _cache[0] == key:
                 return _cache[1]
-        raw = json.loads(path.read_bytes())
+        payload = path.read_bytes()
+        if path.suffix == ".gz":
+            payload = gzip.decompress(payload)
+        raw = json.loads(payload)
     except (OSError, ValueError) as exc:
         logger.warning(
             "connector_catalog_unavailable",
@@ -1862,7 +1886,7 @@ def catalog_for_org(
     active_vault_slots = managed_connector_catalog.active_managed_vault_slots()
     bundle_mtime = 0
     try:
-        bundle_mtime = BUNDLE_PATH.stat().st_mtime_ns
+        bundle_mtime = _resolve_bundle_path(Path(BUNDLE_PATH)).stat().st_mtime_ns
     except OSError:
         bundle_mtime = 0
 

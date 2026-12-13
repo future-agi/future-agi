@@ -1067,11 +1067,15 @@ export default function IntegrationsSection() {
     let workspaceCount = 0;
     let personalTools = 0;
     let workspaceTools = 0;
+    let hasUnknownTools = false;
     const connectedApps = [];
     for (const app of apps) {
       if (!isAppConnected(app, readinessByApp)) continue;
       const appScope = resolveConnectionScope(app);
-      const count = appToolCount(app) || 12;
+      const rawCount = appToolCount(app);
+      const count =
+        Number.isFinite(rawCount) && rawCount > 0 ? rawCount : null;
+      if (count === null) hasUnknownTools = true;
       connectedApps.push({
         id: app.id,
         name: app.name,
@@ -1081,10 +1085,10 @@ export default function IntegrationsSection() {
       });
       if (appScope === CONNECTION_SCOPES.PERSONAL) {
         personalCount += 1;
-        personalTools += count;
+        if (count !== null) personalTools += count;
       } else {
         workspaceCount += 1;
-        workspaceTools += count;
+        if (count !== null) workspaceTools += count;
       }
     }
     return {
@@ -1093,6 +1097,7 @@ export default function IntegrationsSection() {
       workspaceCount,
       personalTools,
       workspaceTools,
+      hasUnknownTools,
       connectedApps,
     };
   }, [apps, readinessByApp]);
@@ -2140,7 +2145,11 @@ export default function IntegrationsSection() {
         workspaceCount={connectedSummary.workspaceCount}
         personalTools={connectedSummary.personalTools}
         workspaceTools={connectedSummary.workspaceTools}
+        hasUnknownInventoryTools={connectedSummary.hasUnknownTools}
         mcpConfig={universalMcpConfigQuery.data?.mcp || null}
+        mcpConfigLoading={universalMcpConfigQuery.isPending}
+        mcpConfigError={universalMcpConfigQuery.isError}
+        clientOAuthEnabled={mcpStatus?.features?.oauth === true}
         gatewayKeys={universalMcpKeysQuery.data || []}
         connectedApps={connectedSummary.connectedApps}
         virtualServersEnabled={

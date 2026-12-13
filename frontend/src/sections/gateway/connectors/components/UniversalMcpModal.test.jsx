@@ -181,7 +181,7 @@ describe("UniversalMcpModal", () => {
       />,
     );
     expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
-      "Exposes 4 Personal + 3 Workspace apps · 142 tools",
+      "Effective exposure unknown at /mcp",
     );
     expect(screen.getByTestId("universal-mcp-url")).toHaveTextContent(
       "https://gw.example.com/mcp",
@@ -330,5 +330,148 @@ describe("UniversalMcpModal", () => {
     expect(buildMcpEndpointUrl({})).toBe(
       "https://YOUR_GATEWAY_URL/mcp",
     );
+  });
+});
+
+
+describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure", () => {
+  it("reports 3 meta-tools for a search-mode virtual bundle instead of raw member sum", () => {
+    const searchConfig = {
+      ...CATALOG_MCP_CONFIG,
+      virtual_servers: {
+        ...CATALOG_MCP_CONFIG.virtual_servers,
+        "docs-router": {
+          title: "Docs Router",
+          mode: "search",
+          members: ["aws-knowledge-mcp", "cloudflare-docs"],
+          access: { keys: ["key-bound-1"], default_for_org: false },
+        },
+      },
+    };
+    const res = resolveEffectiveMcpEndpoint({
+      mcpConfig: searchConfig,
+      selectedVirtualSlug: "docs-router",
+      connectedApps: CONNECTED_APPS,
+    });
+    expect(res.mode).toBe("virtual_endpoint");
+    expect(res.endpointPath).toBe("/mcp/v/docs-router");
+    expect(res.effectiveTools).toBe(3);
+  });
+
+  it("applies tools.include, tools.exclude, and key access.rules deny for filtered bundles", () => {
+    const filteredConfig = {
+      servers: {
+        github: {
+          enabled: true,
+          catalog_ref: "github/github@1.0.0",
+          tools: ["list_repos", "create_issue", "delete_repo", "secret_admin"],
+        },
+        linear: {
+          enabled: true,
+          catalog_ref: "linear/linear@1.0.0",
+          tools: ["list_issues", "delete_issue"],
+        },
+      },
+      virtual_servers: {
+        "eng-filtered": {
+          title: "Eng Filtered",
+          mode: "direct",
+          members: ["github", "linear"],
+          tools: {
+            include: ["github/*", "linear/*"],
+            exclude: ["github/secret_*"],
+          },
+          access: {
+            keys: ["key-eng"],
+            default_for_org: false,
+            rules: [
+              { match: { key_ids: ["key-eng"] }, deny: ["*/delete_*"] },
+            ],
+          },
+        },
+      },
+    };
+    const res = resolveEffectiveMcpEndpoint({
+      mcpConfig: filteredConfig,
+      selectedKeyId: "key-eng",
+      connectedApps: [],
+    });
+    expect(res.mode).toBe("key_bound");
+    // github: list_repos, create_issue (2); linear: list_issues (1) => 3 total
+    expect(res.effectiveTools).toBe(3);
+  });
+
+  it("reports unknown exposure instead of inventory count when mcpConfig is null or loading", () => {
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        personalCount={0}
+        workspaceCount={2}
+        personalTools={0}
+        workspaceTools={7}
+        mcpConfig={null}
+        mcpConfigLoading={true}
+      />,
+    );
+    const pill = screen.getByTestId("universal-mcp-exposure-pill");
+    expect(pill.textContent).toContain("Loading effective exposure");
+    expect(pill.textContent).not.toContain("7 tools");
+  });
+
+  it("reports unknown tool count for members with unknown counts without fabricating 12", () => {
+    const unknownConfig = {
+      servers: {
+        custom: { enabled: true, catalog_ref: "acme/custom@1.0.0" },
+      },
+      virtual_servers: {
+        "custom-vs": {
+          title: "Custom",
+          mode: "direct",
+          members: ["custom"],
+          access: { keys: [], default_for_org: true },
+        },
+      },
+    };
+    const res = resolveEffectiveMcpEndpoint({
+      mcpConfig: unknownConfig,
+      connectedApps: [{ id: "custom", serverIds: ["custom"], toolCount: null }],
+    });
+    expect(res.effectiveTools).toBeNull();
+  });
+
+  it("emits valid Omega CLI 1.0.1 commands and hides OAuth when clientOAuthEnabled is false", () => {
+    const tokenSnippet = buildUniversalClientSnippet({
+      clientId: "omega-cli",
+      mcpUrl: "https://gw.example.com/mcp/v/docs-direct",
+      authMode: "token",
+    });
+    expect(tokenSnippet).toContain("omega mcp add future-agi-mcp --url");
+    expect(tokenSnippet).toContain("--auth-token-env AGENTCC_API_KEY");
+    expect(tokenSnippet).toContain("omega mcp test future-agi-mcp");
+    expect(tokenSnippet).not.toContain("omega mcp connect");
+
+    const oauthSnippet = buildUniversalClientSnippet({
+      clientId: "omega-cli",
+      mcpUrl: "https://gw.example.com/mcp/v/docs-direct",
+      authMode: "oauth",
+    });
+    expect(oauthSnippet).toContain("omega mcp add future-agi-mcp --url");
+    expect(oauthSnippet).toContain("omega mcp login future-agi-mcp");
+    expect(oauthSnippet).not.toContain("omega mcp login --url");
+
+    renderMcp(
+      <UniversalMcpModal
+        open
+        onClose={() => {}}
+        baseUrl="https://gw.example.com"
+        mcpConfig={CATALOG_MCP_CONFIG}
+        connectedApps={CONNECTED_APPS}
+        clientOAuthEnabled={false}
+      />,
+    );
+    expect(screen.queryByTestId("universal-mcp-auth-oauth")).toBeNull();
+    expect(screen.getByTestId("universal-mcp-auth-token")).toBeTruthy();
   });
 });

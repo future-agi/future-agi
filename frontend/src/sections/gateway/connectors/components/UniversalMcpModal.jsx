@@ -144,11 +144,13 @@ claude mcp add --transport http ${serverName} "${mcpUrl}" \\
   if (clientId === "omega-cli") {
     return isOAuth
       ? `# Authenticate via browser OAuth & mount connected tools
-omega mcp login --url "${mcpUrl}"
-omega chat --mcp ${serverName}`
+omega mcp add ${serverName} --url "${mcpUrl}"
+omega mcp login ${serverName}
+omega mcp test ${serverName}`
       : `# Use a scoped gateway API key with Omega CLI
 export ${API_KEY_ENV}="sk-agentcc-..."
-omega mcp connect --url "${mcpUrl}" --auth bearer`;
+omega mcp add ${serverName} --url "${mcpUrl}" --auth-token-env ${API_KEY_ENV}
+omega mcp test ${serverName}`;
   }
 
   // Python / TS SDK
@@ -193,7 +195,11 @@ export default function UniversalMcpModal({
   workspaceCount = 0,
   personalTools = 0,
   workspaceTools = 0,
+  hasUnknownInventoryTools = false,
   mcpConfig = null,
+  mcpConfigLoading = false,
+  mcpConfigError = false,
+  clientOAuthEnabled = false,
   gatewayKeys = [],
   connectedApps = [],
   virtualServersEnabled = true,
@@ -238,19 +244,29 @@ export default function UniversalMcpModal({
   const inventoryTools = personalTools + workspaceTools;
 
   const inventorySummary = useMemo(() => {
-    const toolsText = `${inventoryTools.toLocaleString()} ${inventoryTools === 1 ? "tool" : "tools"}`;
+    const toolsText = hasUnknownInventoryTools
+      ? "unknown tools"
+      : `${inventoryTools.toLocaleString()} ${inventoryTools === 1 ? "tool" : "tools"}`;
     return `Connected inventory: ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
-  }, [personalCount, workspaceCount, inventoryTools]);
+  }, [personalCount, workspaceCount, inventoryTools, hasUnknownInventoryTools]);
 
   const exposedTools = hasGatewayConfig
-    ? resolvedEndpoint?.effectiveTools ?? 0
-    : inventoryTools;
+    ? (resolvedEndpoint?.effectiveTools ?? null)
+    : null;
 
   const exposureSummary = useMemo(() => {
-    const toolsText = `${exposedTools.toLocaleString()} ${exposedTools === 1 ? "tool" : "tools"}`;
     if (!hasGatewayConfig) {
-      return `Exposes ${personalCount} Personal + ${workspaceCount} Workspace apps · ${toolsText}`;
+      if (mcpConfigLoading) {
+        return "Loading effective exposure at /mcp…";
+      }
+      return mcpConfigError
+        ? "Effective exposure unknown (gateway config unavailable)"
+        : "Effective exposure unknown at /mcp";
     }
+    const toolsText =
+      exposedTools === null
+        ? "unknown tools"
+        : `${exposedTools.toLocaleString()} ${exposedTools === 1 ? "tool" : "tools"}`;
     const mode = resolvedEndpoint?.mode;
     const vs = resolvedEndpoint?.virtualServer;
     if (mode === "virtual_endpoint" && vs) {
@@ -268,20 +284,22 @@ export default function UniversalMcpModal({
     return `Exposes ${toolsText} at /mcp`;
   }, [
     hasGatewayConfig,
+    mcpConfigLoading,
+    mcpConfigError,
     resolvedEndpoint,
-    personalCount,
-    workspaceCount,
     exposedTools,
   ]);
+
+  const effectiveAuthMode = clientOAuthEnabled ? authMode : "token";
 
   const snippet = useMemo(
     () =>
       buildUniversalClientSnippet({
         clientId: clientTab,
         mcpUrl,
-        authMode,
+        authMode: effectiveAuthMode,
       }),
-    [clientTab, mcpUrl, authMode],
+    [clientTab, mcpUrl, effectiveAuthMode],
   );
 
   const copyText = async (key, text) => {
@@ -579,7 +597,7 @@ export default function UniversalMcpModal({
                     <MenuItem value="">Unified /mcp (key or org default)</MenuItem>
                     {resolvedEndpoint.virtualServerOptions.map((vs) => (
                       <MenuItem key={vs.slug} value={vs.slug}>
-                        {`${vs.title} (/mcp/v/${vs.slug} · ${vs.toolCount} ${vs.toolCount === 1 ? "tool" : "tools"})`}
+                        {`${vs.title} (/mcp/v/${vs.slug} · ${vs.toolCount === null ? "unknown tools" : `${vs.toolCount} ${vs.toolCount === 1 ? "tool" : "tools"}`})`}
                       </MenuItem>
                     ))}
                   </Select>
@@ -622,7 +640,7 @@ export default function UniversalMcpModal({
                       data-testid={`universal-mcp-pick-vs-${vs.slug}`}
                       onClick={() => setSelectedVirtualSlug(vs.slug)}
                     >
-                      {`Use /mcp/v/${vs.slug} (${vs.toolCount} ${vs.toolCount === 1 ? "tool" : "tools"})`}
+                      {`Use /mcp/v/${vs.slug} (${vs.toolCount === null ? "unknown tools" : `${vs.toolCount === null ? "unknown tools" : `${vs.toolCount} ${vs.toolCount === 1 ? "tool" : "tools"}`}`})`}
                     </Button>
                   ))}
                 {virtualServersEnabled &&
@@ -656,14 +674,18 @@ export default function UniversalMcpModal({
             }}
           >
             {[
-              {
-                id: "oauth",
-                title: "Sign in with OAuth (Recommended)",
-                icon: "solar:shield-keyhole-linear",
-                badge: "Browser login · Zero static keys",
-                description:
-                  "Paste just the MCP URL into Claude Code, Cursor, or Windsurf and sign in via browser OAuth 2.1.",
-              },
+              ...(clientOAuthEnabled
+                ? [
+                    {
+                      id: "oauth",
+                      title: "Sign in with OAuth (Recommended)",
+                      icon: "solar:shield-keyhole-linear",
+                      badge: "Browser login · Zero static keys",
+                      description:
+                        "Paste just the MCP URL into Claude Code, Cursor, or Windsurf and sign in via browser OAuth 2.1.",
+                    },
+                  ]
+                : []),
               {
                 id: "token",
                 title: "API Key / Scoped Token",
@@ -673,7 +695,7 @@ export default function UniversalMcpModal({
                   "Authenticate with a scoped Future AGI gateway key via Authorization: Bearer header.",
               },
             ].map((item) => {
-              const selected = authMode === item.id;
+              const selected = effectiveAuthMode === item.id;
               return (
                 <ButtonBase
                   key={item.id}
