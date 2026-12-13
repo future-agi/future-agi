@@ -1,17 +1,24 @@
 """tfc.settings.bundled_object_storage: a process deploy/standalone/bin/start
 did not launch (``docker compose exec``) signs with the keys bin/start gave the
-bundled object storage when its own keys are the compose defaults, and keeps
-keys an operator set."""
+bundled object storage when its own keys are shipped values (the compose
+defaults or the installer's CHANGEME- placeholders), and keeps keys an operator
+set."""
 
 from pathlib import Path
 
 import pytest
 
 from tfc.settings import bundled_object_storage
-from tfc.settings.bundled_object_storage import apply_bundled_store_keys, read_keys
+from tfc.settings.bundled_object_storage import (
+    apply_bundled_store_keys,
+    is_shipped_key,
+    read_keys,
+)
 
 ACCESS = "0123456789ABCDEF0123"
 SECRET = "0123456789abcdef0123456789abcdef01234567"
+# MINIO_ROOT_PASSWORD as .env.example ships it.
+ENV_EXAMPLE_PASSWORD = "CHANGEME-set-by-bin-install"
 KEY_NAMES = (
     *bundled_object_storage.ACCESS_KEY_NAMES,
     *bundled_object_storage.SECRET_KEY_NAMES,
@@ -56,8 +63,65 @@ def test_defaults_and_the_file_give_every_name_the_stores_keys(keys_file: Path):
 @pytest.mark.parametrize(
     "overrides",
     [
+        # `cp .env.example .env`: compose passes the placeholder as the
+        # password and S3_SECRET_KEY; the user stays the default.
+        {
+            "MINIO_ROOT_PASSWORD": ENV_EXAMPLE_PASSWORD,
+            "S3_SECRET_KEY": ENV_EXAMPLE_PASSWORD,
+        },
+        {
+            "MINIO_ROOT_USER": "CHANGEME-user",
+            "S3_ACCESS_KEY": "CHANGEME-user",
+            "MINIO_ROOT_PASSWORD": "CHANGEME-password",
+            "S3_SECRET_KEY": "CHANGEME-password",
+        },
+        {"S3_ACCESS_KEY": "CHANGEME-user"},
+        {"ROOT_SECRET_ACCESS_KEY": "CHANGEME-"},
+    ],
+)
+def test_placeholders_count_as_shipped_keys(keys_file: Path, overrides):
+    environ = compose_environment(**overrides)
+
+    assert apply_bundled_store_keys(environ, keys_file) is True
+
+    for name in bundled_object_storage.ACCESS_KEY_NAMES:
+        assert environ[name] == ACCESS, name
+    for name in bundled_object_storage.SECRET_KEY_NAMES:
+        assert environ[name] == SECRET, name
+
+
+@pytest.mark.parametrize(
+    ("value", "shipped"),
+    [
+        ("futureagi", True),
+        (ENV_EXAMPLE_PASSWORD, True),
+        ("CHANGEME-", True),
+        ("CHANGEME", False),
+        ("changeme-x", False),
+        ("Futureagi", False),
+        ("operator", False),
+    ],
+)
+def test_is_shipped_key_follows_bin_start(value: str, shipped: bool):
+    assert is_shipped_key(value) is shipped
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
         # ./bin/install's .env: a generated password, the default user.
         {"MINIO_ROOT_PASSWORD": "operator-password", "S3_SECRET_KEY": "op-pass"},
+        # An operator's user with the placeholder password.
+        {
+            "MINIO_ROOT_USER": "operator",
+            "S3_ACCESS_KEY": "operator",
+            "MINIO_ROOT_PASSWORD": ENV_EXAMPLE_PASSWORD,
+            "S3_SECRET_KEY": ENV_EXAMPLE_PASSWORD,
+        },
+        # Only the exact, upper-case CHANGEME- prefix is a placeholder, as in
+        # bin/lib/secrets.sh.
+        {"MINIO_ROOT_PASSWORD": "CHANGEME", "S3_SECRET_KEY": "CHANGEME"},
+        {"MINIO_ROOT_PASSWORD": "changeme-x", "S3_SECRET_KEY": "changeme-x"},
         {"MINIO_ROOT_USER": "operator", "S3_ACCESS_KEY": "operator"},
         {
             "S3_ACCESS_KEY": "operator",

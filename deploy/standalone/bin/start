@@ -147,18 +147,31 @@ standalone_read_object_storage_keys() {
   fi
 }
 
+# key: whether it is a value this repository ships rather than one chosen for
+# the install: the compose default "futureagi", or a placeholder starting with
+# "CHANGEME-" (.env.example ships
+# MINIO_ROOT_PASSWORD=CHANGEME-set-by-bin-install, which compose also passes
+# as S3_SECRET_KEY; bin/lib/secrets.sh counts any CHANGEME- value as unset).
+# tfc/settings/bundled_object_storage.py (is_shipped_key) applies the same
+# test.
+standalone_is_shipped_object_storage_key() {
+  [ "$1" = futureagi ] || [[ "$1" == CHANGEME-* ]]
+}
+
 # dir, group: the bundled object storage's (VersityGW's) root keys. They come
 # from ROOT_ACCESS_KEY_ID and ROOT_SECRET_ACCESS_KEY, else S3_ACCESS_KEY and
 # S3_SECRET_KEY, else MINIO_ROOT_USER and MINIO_ROOT_PASSWORD, as
 # docker-compose.yml passes them, and ./bin/install writes a random
-# MINIO_ROOT_PASSWORD to .env. When both resolve to the compose default
-# "futureagi", the store gets a random pair instead: written to
-# dir/object-storage on the first start and read back on every later one, so
-# the keys stay the same across restarts. The app gets the same pair when its
-# endpoint is this store; `docker compose exec` sessions read it from the file
-# (tfc/settings/bundled_object_storage.py). The file is owned by root and
-# group (the app's user), mode 0640, in a directory of mode 0750: no other
-# user, the code-evals one included, can read it. Keys an operator set are
+# MINIO_ROOT_PASSWORD to .env. When both resolve to shipped values (the
+# compose default "futureagi" or a CHANGEME- placeholder, such as the password
+# of an .env.example copied without ./bin/install), the store gets a random
+# pair instead: written to dir/object-storage on the first start and read
+# back on every later one, so the keys stay the same across restarts. The app
+# gets the same pair when its endpoint is this store; `docker compose exec`
+# sessions read it from the file (tfc/settings/bundled_object_storage.py),
+# which tells shipped values apart by the same test. The file is owned by
+# root and group (the app's user), mode 0640, in a directory of mode 0750: no
+# other user, the code-evals one included, can read it. Keys an operator set are
 # used as they are, and no file is written. The keys never reach a log or a
 # command line.
 resolve_standalone_object_storage_credentials() {
@@ -167,8 +180,8 @@ resolve_standalone_object_storage_credentials() {
   export ROOT_ACCESS_KEY_ID="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
   export ROOT_SECRET_ACCESS_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"
   if [ "${STORAGE_BUNDLED_SERVER:-}" != versitygw ] \
-    || [ "$ROOT_ACCESS_KEY_ID" != futureagi ] \
-    || [ "$ROOT_SECRET_ACCESS_KEY" != futureagi ]; then
+    || ! standalone_is_shipped_object_storage_key "$ROOT_ACCESS_KEY_ID" \
+    || ! standalone_is_shipped_object_storage_key "$ROOT_SECRET_ACCESS_KEY"; then
     return 0
   fi
   mkdir -p "$dir" || fail "cannot create $dir for the object storage keys"
@@ -187,7 +200,7 @@ resolve_standalone_object_storage_credentials() {
     mv -f "$tmp" "$file" || fail "cannot write the object storage keys to $file"
     standalone_read_object_storage_keys "$file"
     [ -n "$access" ] || fail "cannot read the object storage keys back from $file"
-    echo "[start] MINIO_ROOT_USER and MINIO_ROOT_PASSWORD are the defaults: the bundled object storage uses keys generated for this install, kept in $file" >&2
+    echo "[start] MINIO_ROOT_USER and MINIO_ROOT_PASSWORD are the defaults or CHANGEME- placeholders: the bundled object storage uses keys generated for this install, kept in $file" >&2
   fi
   if chown "root:$group" "$file" 2>/dev/null; then
     chmod 0640 "$file" || fail "cannot set permissions 0640 on $file"

@@ -160,7 +160,7 @@ what breaks.
     keys = ["MINIO_ROOT_PASSWORD"]
     default = "`futureagi` (`.env.example` ships the placeholder `CHANGEME-set-by-bin-install`, which the installer replaces)"
     setups = ["S", "D", "H"]
-    text = "Object storage password: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. A `CHANGEME-` value next to existing volumes makes the installer stop and ask. Standalone: when this and `MINIO_ROOT_USER` are both the default, the bundled object storage and the app use a random key pair made on the first start and kept in `/data/secrets/object-storage` (root and the app's user only)."
+    text = "Object storage password: datasets, exports, media. Compose derives `S3_SECRET_KEY` from it. A `CHANGEME-` value next to existing volumes makes the installer stop and ask. Standalone: when this and `MINIO_ROOT_USER` are each the default or a `CHANGEME-` placeholder (as in an `.env.example` copied without the installer), the bundled object storage and the app use a random key pair made on the first start and kept in `/data/secrets/object-storage` (root and the app's user only)."
 
     [[part.section.row]]
     keys = ["AGENTCC_INTERNAL_API_KEY"]

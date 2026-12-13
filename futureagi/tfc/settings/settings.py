@@ -2027,8 +2027,9 @@ UPLOAD_BUCKET_NAME = os.getenv(
 STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3")
 # Standalone: processes deploy/standalone/bin/start did not launch (`docker
 # compose exec app python manage.py shell`) sign with the keys it gave the
-# bundled object storage, not the compose defaults. Every object-storage client
-# reads S3_ACCESS_KEY and S3_SECRET_KEY when it is made, after this.
+# bundled object storage, not the compose defaults or .env.example's CHANGEME-
+# placeholder. Every object-storage client reads S3_ACCESS_KEY and S3_SECRET_KEY
+# when it is made, after this.
 apply_bundled_store_keys()
 GCS_HMAC_ACCESS_KEY = os.getenv("GCS_HMAC_ACCESS_KEY", "")
 GCS_HMAC_SECRET_KEY = os.getenv("GCS_HMAC_SECRET_KEY", "")

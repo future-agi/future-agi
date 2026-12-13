@@ -1,11 +1,12 @@
 """deploy/standalone/bin/start: the bundled object storage's root keys.
 
 With the compose defaults (MINIO_ROOT_USER and MINIO_ROOT_PASSWORD unset, so
-every key is "futureagi"), the store gets a random pair kept in one file under
-/data, the same on every start, and the app gets it too. Keys an operator set
-are used as they are. The function runs from the sourced script against a
-temporary directory; `chown` is a stub that records its arguments, since the
-tests do not run as root.
+every key is "futureagi"), or with .env.example copied as it ships (its
+CHANGEME- placeholder as the password), the store gets a random pair kept in
+one file under /data, the same on every start, and the app gets it too. Keys an
+operator set are used as they are. The function runs from the sourced script
+against a temporary directory; `chown` is a stub that records its arguments,
+since the tests do not run as root.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 START_SCRIPT = ROOT / "deploy" / "standalone" / "bin" / "start"
 SETTINGS = ROOT / "futureagi" / "tfc" / "settings" / "settings.py"
 SETTINGS_HOOK = SETTINGS.with_name("bundled_object_storage.py")
+ENV_EXAMPLE = ROOT / ".env.example"
 
 KEY_NAMES = (
     "ROOT_ACCESS_KEY_ID",
@@ -43,6 +45,15 @@ COMPOSE_DEFAULTS = {
     "S3_ACCESS_KEY": "futureagi",
     "S3_SECRET_KEY": "futureagi",
 }
+
+
+def env_example_password() -> str:
+    """MINIO_ROOT_PASSWORD as .env.example ships it."""
+    for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
+        if line.startswith("MINIO_ROOT_PASSWORD="):
+            return line.split("=", 1)[1]
+    raise AssertionError(".env.example sets no MINIO_ROOT_PASSWORD")
+
 
 PROBE = (
     'source "$1"; resolve_standalone_object_storage_credentials "$2" appuser; '
@@ -165,10 +176,72 @@ class ObjectStorageCredentialsTests(unittest.TestCase):
             second["ROOT_SECRET_ACCESS_KEY"], first["ROOT_SECRET_ACCESS_KEY"]
         )
 
+    def test_env_example_copied_as_it_ships_gets_a_generated_pair(self):
+        # `cp .env.example .env && docker compose up -d`: compose passes the
+        # placeholder as MINIO_ROOT_PASSWORD and S3_SECRET_KEY, and the user
+        # stays the default.
+        placeholder = env_example_password()
+        self.assertTrue(placeholder.startswith("CHANGEME-"), placeholder)
+        env = {
+            **COMPOSE_DEFAULTS,
+            "MINIO_ROOT_PASSWORD": placeholder,
+            "S3_SECRET_KEY": placeholder,
+        }
+
+        values, stderr = self.start(**env)
+
+        self.assertEqual(self.mode(self.keys_file), 0o640)
+        access, secret = self.file_keys()
+        self.assertRegex(access, r"^[0-9A-F]{20}$")
+        self.assertRegex(secret, r"^[0-9a-f]{40}$")
+        self.assert_store_and_app_use(values, access, secret)
+        self.assertIn(str(self.keys_file), stderr)
+        self.assertNotIn(secret, stderr)
+
+        # The next start reads the same pair back.
+        content = self.keys_file.read_bytes()
+        again, stderr = self.start(**env)
+        self.assertEqual(again, values)
+        self.assertEqual(self.keys_file.read_bytes(), content)
+        self.assertEqual(stderr, "")
+
+    def test_placeholders_count_as_shipped_keys(self):
+        cases = [
+            {
+                "MINIO_ROOT_USER": "CHANGEME-user",
+                "S3_ACCESS_KEY": "CHANGEME-user",
+                "MINIO_ROOT_PASSWORD": "CHANGEME-password",
+                "S3_SECRET_KEY": "CHANGEME-password",
+            },
+            {"S3_ACCESS_KEY": "CHANGEME-user"},
+            {"ROOT_SECRET_ACCESS_KEY": "CHANGEME-"},
+        ]
+        for overrides in cases:
+            with self.subTest(overrides=overrides):
+                values, _ = self.start(**{**COMPOSE_DEFAULTS, **overrides})
+
+                access, secret = self.file_keys()
+                self.assertEqual(values["ROOT_ACCESS_KEY_ID"], access)
+                self.assertEqual(values["ROOT_SECRET_ACCESS_KEY"], secret)
+                self.assertEqual(values["S3_SECRET_KEY"], secret)
+                self.keys_file.unlink()
+
     def test_keys_an_operator_set_are_used_as_they_are(self):
+        placeholder = env_example_password()
         cases = [
             # ./bin/install's .env: a generated password, the default user.
             {"MINIO_ROOT_PASSWORD": "generated", "S3_SECRET_KEY": "generated"},
+            # An operator's user with the placeholder password.
+            {
+                "MINIO_ROOT_USER": "operator",
+                "S3_ACCESS_KEY": "operator",
+                "MINIO_ROOT_PASSWORD": placeholder,
+                "S3_SECRET_KEY": placeholder,
+            },
+            # Only the exact, upper-case CHANGEME- prefix is a placeholder, as
+            # in bin/lib/secrets.sh.
+            {"MINIO_ROOT_PASSWORD": "CHANGEME", "S3_SECRET_KEY": "CHANGEME"},
+            {"MINIO_ROOT_PASSWORD": "changeme-x", "S3_SECRET_KEY": "changeme-x"},
             {"MINIO_ROOT_USER": "operator", "S3_ACCESS_KEY": "operator"},
             {
                 "MINIO_ROOT_USER": "operator",
@@ -307,6 +380,13 @@ class ObjectStorageCredentialsWiringTests(unittest.TestCase):
         )
         settings = SETTINGS.read_text(encoding="utf-8")
         self.assertRegex(settings, r"(?m)^apply_bundled_store_keys\(\)$")
+
+    def test_start_and_settings_count_the_same_keys_as_shipped(self):
+        hook = SETTINGS_HOOK.read_text(encoding="utf-8")
+        self.assertRegex(hook, r'(?m)^DEFAULT_KEY = "futureagi"$')
+        self.assertRegex(hook, r'(?m)^PLACEHOLDER_PREFIX = "CHANGEME-"$')
+        script = START_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('[ "$1" = futureagi ] || [[ "$1" == CHANGEME-* ]]', script)
 
 
 if __name__ == "__main__":
