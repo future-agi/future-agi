@@ -10,9 +10,20 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 const { query } = vi.hoisted(() => ({ query: { current: {} } }));
-vi.mock("../hooks/useMCPConfig", () => ({
-  useMCPPrompts: () => query.current,
-}));
+vi.mock("../hooks/useMCPConfig", () => {
+  const idleMutation = {
+    mutate: vi.fn(),
+    reset: vi.fn(),
+    isPending: false,
+    isError: false,
+    data: undefined,
+    error: null,
+  };
+  return {
+    useMCPPrompts: () => query.current,
+    useGetMCPPrompt: () => idleMutation,
+  };
+});
 
 describe("PromptsTab", () => {
   it("lists prompts with their arguments, required ones marked", () => {
@@ -72,10 +83,20 @@ describe("PromptsTab", () => {
     expect(
       within(drawer).getByText("Summarize a ticket thread"),
     ).toBeInTheDocument();
-    expect(within(drawer).getByText("ticket_id")).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("ticket_id", { selector: "p" }),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole("textbox", { name: /^ticket_id/ }),
+    ).toBeInTheDocument();
     expect(within(drawer).getByText("Required")).toBeInTheDocument();
     expect(within(drawer).getByText("The ticket to read")).toBeInTheDocument();
-    expect(within(drawer).getByText("tone")).toBeInTheDocument();
+    expect(
+      within(drawer).getByText("tone", { selector: "p" }),
+    ).toBeInTheDocument();
+    expect(
+      within(drawer).getByRole("textbox", { name: "tone" }),
+    ).toBeInTheDocument();
   });
 
   it("explains an empty list", () => {

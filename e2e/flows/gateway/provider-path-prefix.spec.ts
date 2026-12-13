@@ -62,9 +62,6 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   // The prefix is deliberately not `/v1`: that is also the Django read default
   // (`views/gateway.py`) and the form default (`utils.js`), so the hydration
   // assertion below would pass off a default even if the seed never landed.
-  // `base_url` is the one public host under `e2e/flows/`; listing models from it
-  // is EXPECTED to fail, and that failure is load-bearing, because the "type
-  // manually" placeholder only renders while `modelOptions` is empty.
   const created = await actor.api.post<ProviderCredentialResponse>(
     '/agentcc/provider-credentials/',
     {
@@ -93,14 +90,21 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   await expect(editButton).toBeVisible({ timeout: UI_READY });
   await editButton.click();
 
+  // Wait for saved-model hydration (fetch_models with saved_models_only: true) before editing.
+  await expect(dialog.locator('.MuiAutocomplete-tag')).toHaveText([modelName], { timeout: UI_READY });
   await openAdvanced();
   const prefixInput = dialog.getByLabel('API path prefix');
   await expect(prefixInput).toHaveValue('/openai/v1', { timeout: UI_READY });
   await prefixInput.fill('');
   // A new prefix sends the stored key to a new path, so it is entered again.
   await dialog.getByLabel(/^API key/).fill(`e2e-key-next-${suffix}`);
-  await dialog.getByPlaceholder(/type manually/i).fill(manuallyAddedModel);
-  await dialog.getByPlaceholder(/type manually/i).press('Enter');
+  const modelInput = dialog.getByLabel('Model ID');
+  await modelInput.fill(manuallyAddedModel);
+  await modelInput.press('Enter');
+  await expect(dialog.locator('.MuiAutocomplete-tag')).toHaveText(
+    [modelName, manuallyAddedModel],
+    { timeout: UI_READY },
+  );
   await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeEnabled({ timeout: UI_READY });
 
   const updateResponse = page.waitForResponse(
@@ -110,6 +114,7 @@ test('GW-E2E-002: custom provider keeps an explicitly empty API path prefix', {
   );
   await dialog.getByRole('button', { name: 'Save changes' }).click();
   expect((await updateResponse).status()).toBe(200);
+  await expect(dialog).toBeHidden({ timeout: UI_READY });
 
   await editButton.click();
   await openAdvanced();

@@ -461,6 +461,7 @@ def test_receipt_replay_bills_platform_text_and_all_voice_minutes(
         "voice_sim_minutes": 2.25,
         "ai_credits": 0,
         "sandbox_seconds": 0,
+        "rl_environment_model_usd": 0.0,
     }
 
 

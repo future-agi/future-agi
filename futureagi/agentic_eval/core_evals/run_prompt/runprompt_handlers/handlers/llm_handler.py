@@ -124,94 +124,6 @@ class LLMHandler(BaseModelHandler):
     # Regular (Non-Streaming) Execution
     # -------------------------------------------------------------------------
 
-    def _gateway_extra_headers(self) -> dict[str, str]:
-        headers: dict[str, str] = {
-            "X-Org-Id": str(self.context.organization_id),
-            "X-Fi-Source": "run_prompt",
-        }
-        if self.context.workspace_id:
-            headers["X-Fi-Workspace-Id"] = str(self.context.workspace_id)
-        if self.context.run_type:
-            headers["X-Fi-Run-Type"] = str(self.context.run_type)
-        if self.context.template_id:
-            headers["X-Fi-Template-Id"] = str(self.context.template_id)
-        return headers
-
-    def _build_gateway_kwargs(self, payload: dict[str, Any]) -> dict[str, Any]:
-        allowed = (
-            "model",
-            "messages",
-            "temperature",
-            "max_tokens",
-            "top_p",
-            "frequency_penalty",
-            "presence_penalty",
-            "response_format",
-            "tools",
-            "tool_choice",
-        )
-        kwargs: dict[str, Any] = {
-            k: payload[k] for k in allowed if k in payload and payload[k] is not None
-        }
-        kwargs["extra_headers"] = self._gateway_extra_headers()
-        return kwargs
-
-    @staticmethod
-    def _is_gateway_policy_refusal(err: Exception) -> bool:
-        status = getattr(err, "status_code", None)
-        if status is None:
-            resp = getattr(err, "response", None)
-            status = getattr(resp, "status_code", None)
-        return status in (403, 429)
-
-    def _try_gateway_completion(self, payload: dict[str, Any]) -> Any:
-        if not (self.context.uses_saved_provider_key and self.context.organization_id):
-            return None
-        try:
-            from ee.usage.services.gateway_llm_client import get_gateway_client
-        except ImportError:
-            return None
-        client = get_gateway_client()
-        if client is None:
-            return None
-        try:
-            return client.chat.completions.create(**self._build_gateway_kwargs(payload))
-        except Exception as gw_err:
-            if self._is_gateway_policy_refusal(gw_err):
-                raise
-            logger.warning(
-                "run_prompt_gateway_fallback",
-                error=str(gw_err),
-                model=payload.get("model"),
-                organization_id=str(self.context.organization_id),
-            )
-            return None
-
-    async def _try_gateway_completion_async(self, payload: dict[str, Any]) -> Any:
-        if not (self.context.uses_saved_provider_key and self.context.organization_id):
-            return None
-        try:
-            from ee.usage.services.gateway_llm_client import get_async_gateway_client
-        except ImportError:
-            return None
-        client = get_async_gateway_client()
-        if client is None:
-            return None
-        try:
-            return await client.chat.completions.create(
-                **self._build_gateway_kwargs(payload)
-            )
-        except Exception as gw_err:
-            if self._is_gateway_policy_refusal(gw_err):
-                raise
-            logger.warning(
-                "run_prompt_async_gateway_fallback",
-                error=str(gw_err),
-                model=payload.get("model"),
-                organization_id=str(self.context.organization_id),
-            )
-            return None
-
     def _regular_execution(
         self, payload: Dict[str, Any], start_time: float
     ) -> HandlerResponse:
@@ -231,9 +143,7 @@ class LLMHandler(BaseModelHandler):
 
         response = None
         with litellm_try_except():
-            response = self._try_gateway_completion(payload)
-            if response is None:
-                response = litellm.completion(**payload, drop_params=True)
+            response = litellm.completion(**payload, drop_params=True)
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")

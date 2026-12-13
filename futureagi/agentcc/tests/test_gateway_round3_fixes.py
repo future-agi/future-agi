@@ -339,8 +339,6 @@ class TestRemoveGuardrailRule:
         assert resp_ok.data["result"]["version"] == 3
         assert cfg.guardrails["rules"] == []
 
-
-
     def test_removes_builtin_and_partner_rules_while_preserving_policy_checks(self):
         from agentcc.views.gateway import (
             _GuardrailRuleNotFound,

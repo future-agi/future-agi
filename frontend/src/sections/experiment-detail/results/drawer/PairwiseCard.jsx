@@ -306,7 +306,7 @@ export default function PairwiseCard({
           })}
         >
           <Iconify
-            icon="mdi:robot-outline"
+            icon="solar:bot-linear"
             width={16}
             sx={{ color: "info.main", mt: "2px", flexShrink: 0 }}
           />

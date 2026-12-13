@@ -14,7 +14,7 @@ from agentcc.serializers.api_key import AgentccAPIKeySerializer
 
 def _serialize_status(status: str, expires_at) -> str:
     serializer = AgentccAPIKeySerializer()
-    instance = SimpleNamespace(status=status, expires_at=expires_at)
+    instance = SimpleNamespace(status=status, expires_at=expires_at, metadata={})
     with mock.patch.object(
         serializers.ModelSerializer,
         "to_representation",

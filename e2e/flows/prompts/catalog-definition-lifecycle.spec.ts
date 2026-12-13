@@ -229,7 +229,7 @@ test('PROMPT-E2E-001: a mock-run prompt exposes its current evaluation configura
       const modelSave = page.waitForRequest(isModelSave, { timeout: UI_READY });
       const modelSaved = page.waitForResponse(r => isModelSave(r.request()), { timeout: UI_READY });
       await page.getByText('Select Model', { exact: true }).click();
-      await page.getByPlaceholder('Select model', { exact: true }).fill(MODEL);
+      await page.getByPlaceholder('Search models', { exact: true }).fill(MODEL);
       await page.getByText(MODEL, { exact: true }).click();
       // ModelContainer applies selection after model-params resolves; this is local state, not persistence.
       await expect(page.getByText('Select Model', { exact: true })).toHaveCount(0, { timeout: UI_READY });

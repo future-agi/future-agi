@@ -55,23 +55,22 @@ vi.mock("src/utils/rolePermissionMapping", () => ({
 
 const CURRENT_PATH = "/dashboard/develop";
 
-// The guard finishes the single sign-on round trip with a full page load
-// (window.location.href = ...), which jsdom cannot perform. A plain object
-// stands in for window.location and records every href assignment.
+// A plain object stands in for window.location and records every full page
+// load the guard could start (href assignment, assign or replace).
 let assigned;
 let origin;
 
-function stubLocation() {
+function stubLocation(search) {
   assigned = [];
   const stub = {
     origin,
     protocol: new URL(origin).protocol,
     host: new URL(origin).host,
     pathname: CURRENT_PATH,
-    search: "?sso_token=token-value",
+    search,
     hash: "",
     get href() {
-      return `${origin}${CURRENT_PATH}?sso_token=token-value`;
+      return `${origin}${CURRENT_PATH}${search}`;
     },
     set href(value) {
       assigned.push(value);
@@ -90,50 +89,59 @@ function renderGuard() {
   );
 }
 
-describe("auth guard stored return path after single sign-on", () => {
+// Single sign-on sessions start from the one-time handoff that main.jsx
+// redeems (src/auth/handoff-redeem.js, where the stored return path is
+// tested). The guard takes no tokens from the address.
+describe("auth guard with sign-in values in the address", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
     origin = window.location.origin;
-    stubLocation();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it.each(["/\\\\h", "/\\h", "/\t/h", "//h", "https://h"])(
-    "keeps the navigation target an in-app path (stored=%j)",
-    (stored) => {
-      localStorage.setItem("redirectUrl", stored);
-
-      renderGuard();
-
-      // The single sign-on branch ran: the token was kept and the stored
-      // value was consumed.
-      expect(localStorage.getItem("accessToken")).toBe("token-value");
-      expect(localStorage.getItem("redirectUrl")).toBeNull();
-      expect(localStorage.getItem("initial-render")).toBeNull();
-      expect(mocks.replace).not.toHaveBeenCalled();
-
-      // It reloaded the current in-app path instead of the stored value.
-      expect(assigned).toEqual([CURRENT_PATH]);
-      const target = new URL(assigned[0], origin);
-      expect(target.origin).toBe(origin);
-      expect(assigned[0]).toBe(target.pathname);
-    },
-  );
-
-  it("returns to a stored in-app path", () => {
+  it.each([
+    "?sso_token=token-value",
+    "?access_token=token-value&refresh_token=refresh-value&is_new_user=true",
+  ])("stores nothing from %s and sends the visitor to sign in", (search) => {
+    stubLocation(search);
     localStorage.setItem("redirectUrl", "/dashboard/observe?tab=runs");
 
     renderGuard();
 
-    expect(assigned).toEqual(["/dashboard/observe?tab=runs"]);
-    expect(localStorage.getItem("initial-render")).toBe("done");
-    expect(localStorage.getItem("redirectUrl")).toBeNull();
-    expect(localStorage.getItem("accessToken")).toBe("token-value");
+    expect(localStorage.getItem("accessToken")).toBeNull();
+    expect(localStorage.getItem("refreshToken")).toBeNull();
+    expect(localStorage.getItem("isNewOAuthSignup")).toBeNull();
+    // The stored return path stays for the next sign-in.
+    expect(localStorage.getItem("redirectUrl")).toBe(
+      "/dashboard/observe?tab=runs",
+    );
+    expect(localStorage.getItem("initial-render")).toBeNull();
+    expect(assigned).toEqual([]);
+    expect(mocks.initialize).not.toHaveBeenCalled();
+
+    // The login page gets the current address as its returnTo.
+    expect(mocks.replace).toHaveBeenCalledTimes(1);
+    const [href] = mocks.replace.mock.calls[0];
+    const target = new URL(href, origin);
+    expect(target.pathname).toBe("/auth/jwt/login");
+    expect(target.searchParams.get("returnTo")).toBe(
+      `${CURRENT_PATH}${search}`,
+    );
+  });
+
+  it("restores a stored session instead of redirecting", () => {
+    stubLocation("");
+    localStorage.setItem("accessToken", "stored-token");
+
+    renderGuard();
+
+    expect(mocks.initialize).toHaveBeenCalledTimes(1);
     expect(mocks.replace).not.toHaveBeenCalled();
+    expect(assigned).toEqual([]);
   });
 });

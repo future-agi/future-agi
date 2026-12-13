@@ -45,9 +45,13 @@ test.describe("Onboarding organization name reload recovery", () => {
     });
     expect(orgsResp.ok()).toBeTruthy();
     const orgsJson = await orgsResp.json();
-    const orgs = orgsJson?.result || orgsJson?.results || [];
+    // accounts/serializers/contracts.py:OrganizationSelectionListResponseSerializer
+    // returns { status: true, result: { organizations: [...], total_count } }.
+    const orgs: Array<{ name?: string; display_name?: string }> =
+      orgsJson?.result?.organizations ?? [];
+    expect(Array.isArray(orgs)).toBe(true);
     const matched = orgs.find(
-      (o: { name?: string; display_name?: string }) =>
+      (o) =>
         o.name === submittedOrgName && o.display_name === submittedOrgName,
     );
     expect(matched).toBeTruthy();

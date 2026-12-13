@@ -2,7 +2,12 @@
 {{- $ctx := dict "root" . "component" "backend" -}}
 {{- $image := include "futureagi.image" (dict "root" . "image" $b.image "digestKey" "backend") -}}
 {{- $pullPolicy := include "futureagi.imagePullPolicy" (dict "root" . "image" $b.image) -}}
-{{- $env := include "futureagi.env.python" (dict "root" . "component" (dict "SERVICE_TYPE" "backend" "STARTUP_SCHEMA_GUARD_ENABLED" "true") "overrides" $b.extraEnv) -}}
+{{- $componentEnv := dict "SERVICE_TYPE" "backend" "STARTUP_SCHEMA_GUARD_ENABLED" "true" -}}
+{{- $omegaIssuerEnv := include "futureagi.omega.issuer.env" . | fromYaml -}}
+{{- if $omegaIssuerEnv -}}
+{{- $componentEnv = merge $componentEnv $omegaIssuerEnv -}}
+{{- end -}}
+{{- $env := include "futureagi.env.python" (dict "root" . "component" $componentEnv "overrides" $b.extraEnv) -}}
 {{- $containerSecurity := include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $b.containerSecurityContext) -}}
 apiVersion: apps/v1
 kind: Deployment

@@ -54,6 +54,17 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
     -f "$ROOT/e2e/stack/docker-compose.error-feed-e2e.yml" -p futureagi-th8613-e2e)
 fi
 
+# The one Skills cohort that runs with PostHog on (e2e/README.md, "PostHog
+# feature flags"): its frontend gets a test PostHog key and a same-origin
+# /ingest/ route to the posthog-flags mock. Every other leg and cohort, and
+# Standalone, keeps PostHog off. CI sets SKILLS_COHORT in the job's env, so
+# `up` and every later command here pick the same files.
+POSTHOG_COHORT=campaign-installation-only
+if [[ "${E2E_STACK:-distributed}" == distributed && "${SKILLS_COHORT:-}" == "$POSTHOG_COHORT" ]]; then
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.posthog-e2e.yml")
+  SERVICES+=(posthog-flags)
+fi
+
 # Telemetry registration from an E2E stack always goes to loopback, whatever
 # the caller's shell exports (Compose prefers exported values over the env file).
 export FUTURE_AGI_TELEMETRY_DISABLED=true
@@ -219,7 +230,8 @@ build_target() {
                echo "built. run with: FRONTEND_VERSION=e2e-local bin/e2e up" ;;
     collector) docker build -t futureagi/fi-collector:e2e-local "$ROOT/fi-collector"
                echo "built. run with: E2E_FI_COLLECTOR_VERSION=e2e-local bin/e2e up" ;;
-    executor)  docker build -t futureagi/code-executor:e2e-local "$ROOT/futureagi/code-executor"
+    executor)  docker build -f "$ROOT/futureagi/code-executor/Dockerfile.base" -t futureagi/code-executor-base:e2e-local "$ROOT/futureagi/code-executor"
+               docker build --build-arg CODE_EXECUTOR_BASE=futureagi/code-executor-base:e2e-local -t futureagi/code-executor:e2e-local "$ROOT/futureagi/code-executor"
                echo "built. run with: CODE_EXECUTOR_VERSION=e2e-local bin/e2e up" ;;
     all)       build_target backend; build_target frontend; build_target collector; build_target executor
                echo "run with: FUTURE_AGI_VERSION=e2e-local FRONTEND_VERSION=e2e-local E2E_FI_COLLECTOR_VERSION=e2e-local CODE_EXECUTOR_VERSION=e2e-local bin/e2e up" ;;
@@ -237,7 +249,8 @@ build_target() {
       docker build --build-arg BASE_TAG="$tag" -t "futureagi/frontend:$tag" -f "$ROOT/e2e/stack/frontend/Dockerfile" "$ROOT"
       docker build -t "futureagi/fi-collector:$tag" "$ROOT/fi-collector"
       docker build -t "futureagi/agentcc-gateway:$tag" "$ROOT/agentcc-gateway"
-      docker build -t "futureagi/code-executor:$tag" "$ROOT/futureagi/code-executor"
+      docker build -f "$ROOT/futureagi/code-executor/Dockerfile.base" -t "futureagi/code-executor-base:$tag" "$ROOT/futureagi/code-executor"
+      docker build --build-arg CODE_EXECUTOR_BASE="futureagi/code-executor-base:$tag" -t "futureagi/code-executor:$tag" "$ROOT/futureagi/code-executor"
       (cd "$ROOT" && build_local_standalone_app "$tag")
       echo "built futureagi/standalone:$tag. run with: E2E_STACK=standalone bin/e2e up" ;;
     standalone-app)

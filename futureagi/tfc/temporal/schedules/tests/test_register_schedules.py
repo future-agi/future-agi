@@ -801,3 +801,26 @@ def test_the_webhooks_schedules_are_registered_once_on_the_webhooks_queue():
         built = _build_schedule_for_config(schedule)
         assert built.action.task_queue == QUEUE
         assert built.action.id == f"scheduled-{schedule_id}"
+
+
+def test_webhooks_schedules_are_opt_in_on_hosted(monkeypatch):
+    from tfc.temporal.schedules import get_all_schedules
+    from webhooks import config as webhooks_config
+
+    monkeypatch.delenv("WEBHOOKS_SCHEDULES_ENABLED", raising=False)
+    monkeypatch.setattr(webhooks_config, "is_hosted", lambda: True)
+
+    hosted_default_ids = {s.schedule_id for s in get_all_schedules()}
+    assert "webhooks-health" not in hosted_default_ids
+    assert "webhooks-retention" not in hosted_default_ids
+
+    monkeypatch.setenv("WEBHOOKS_SCHEDULES_ENABLED", "true")
+    hosted_opt_in_ids = {s.schedule_id for s in get_all_schedules()}
+    assert "webhooks-health" in hosted_opt_in_ids
+    assert "webhooks-retention" in hosted_opt_in_ids
+
+    monkeypatch.delenv("WEBHOOKS_SCHEDULES_ENABLED", raising=False)
+    monkeypatch.setattr(webhooks_config, "is_hosted", lambda: False)
+    self_hosted_ids = {s.schedule_id for s in get_all_schedules()}
+    assert "webhooks-health" in self_hosted_ids
+    assert "webhooks-retention" in self_hosted_ids

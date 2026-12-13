@@ -964,10 +964,22 @@ class TestEdgeCasesAndRaceConditions:
             format="json",
         )
 
-        # Should succeed (re-activates deactivated membership)
+        # Should succeed by creating a pending invite; membership stays off
+        # until the invite link is accepted.
         assert response.status_code in [status.HTTP_200_OK, status.HTTP_201_CREATED]
 
-        # Verify membership restored
+        from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+        membership.refresh_from_db()
+        assert membership.is_active is False
+        invite = OrganizationInvite.objects.get(
+            organization=org_a,
+            target_email=user.email,
+            status=InviteStatus.PENDING,
+        )
+        invite.accept(user)
+
+        # Verify membership restored after accepting the invite link
         membership.refresh_from_db()
         assert membership.is_active is True
 

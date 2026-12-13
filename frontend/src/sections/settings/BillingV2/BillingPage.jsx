@@ -504,7 +504,7 @@ const INVOICE_METER_DISPLAY_NAMES = {
   deployment_vcpu_hours: "Deployment Compute (vCPU-hr)",
   deployment_ram_gib_hours: "Deployment Memory (GiB-hr)",
   deployment_edge_requests: "Deployment Edge Requests",
-  rl_environment_model_usd: "RL Environments (1.2× model usage)",
+  rl_environment_model_usd: "RL environment model credits",
   mcp_byo_calls: "MCP Tool Calls",
   mcp_managed_calls: "Managed MCP Calls",
   retention_traces_gb_month: "Extended Trace Retention",

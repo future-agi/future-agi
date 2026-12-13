@@ -74,15 +74,23 @@ describe("callback markers before the SAML session bootstrap", () => {
     },
   );
 
-  it("retains the unmarked session bootstrap with the history guards installed", () => {
+  it("starts the redeemed session with the history guards installed", () => {
     window.history.replaceState(
       null,
       "",
-      "/auth/jwt/login?auth=saml&sso_token=new-access&next=%2Fdashboard%2Fobserve",
+      "/auth/jwt/login?auth=saml&sso_token=address-access",
     );
     installGuards();
 
-    expect(bootstrapSamlSession()).toBe(true);
+    // The address is never a source of tokens: only the handoff result is.
+    expect(bootstrapSamlSession()).toBe(false);
+    expect(localStorage.getItem("accessToken")).toBe("existing-access");
+    expect(
+      bootstrapSamlSession({
+        accessToken: "new-access",
+        next: "/dashboard/observe",
+      }),
+    ).toBe(true);
     expect(localStorage.getItem("accessToken")).toBe("new-access");
     expect(localStorage.getItem("refreshToken")).toBeNull();
     expect(sessionStorage.getItem("organizationId")).toBeNull();
@@ -91,6 +99,5 @@ describe("callback markers before the SAML session bootstrap", () => {
     expect(axios.defaults.headers.common.Authorization).toBe(
       "Bearer new-access",
     );
-    expect(window.location.search).toBe("");
   });
 });

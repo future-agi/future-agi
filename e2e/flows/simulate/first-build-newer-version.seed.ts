@@ -21,7 +21,12 @@ django.setup()
 
 from django.utils import timezone
 
-from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob, HostedHarnessSecret
+from simulate.models import (
+    HarnessAgentVersionRuntime,
+    HostedHarnessAttempt,
+    HostedHarnessJob,
+    HostedHarnessSecret,
+)
 from simulate.services.harness_agent_versions import create_agent_version
 from simulate.services.hosted_harness import BUILD_PIN_KEY
 
@@ -73,6 +78,9 @@ HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
         "message": "The agent did not answer its health check.",
         "retryable": True,
     },
+)
+HostedHarnessAttempt.no_workspace_objects.filter(job=environment).update(
+    cleanup_verified_at=timezone.now()
 )
 print(json.dumps({"v1": str(v1.id), "v2": str(v2.id), "v2Number": v2.version_number}))
 `;

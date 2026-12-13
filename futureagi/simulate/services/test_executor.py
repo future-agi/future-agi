@@ -4082,19 +4082,31 @@ class TestExecutor:
                 except ImportError:
                     emit = None
 
-                emit(
-                    UsageEvent(
-                        org_id=str(organization.id),
-                        event_type=BillingEventType.VOICE_CALL,
-                        amount=max(1, round(float(duration_minutes))),
-                        properties={
-                            "source": "simulate",
-                            "source_id": str(call_execution.id),
-                            "duration_seconds": call_execution.duration_seconds,
-                            "provider": call_execution.service_provider_call_id or "",
-                        },
-                    )
+                from simulate.services.harness_usage import (
+                    voice_billable_minutes,
+                    voice_billable_seconds,
+                    voice_call_usage_event_id,
                 )
+
+                billable_secs = voice_billable_seconds(call_execution.duration_seconds)
+                billable_mins = voice_billable_minutes(call_execution.duration_seconds)
+                if billable_secs > 0 and billable_mins > 0:
+                    emit(
+                        UsageEvent(
+                            event_id=voice_call_usage_event_id(call_execution.id),
+                            org_id=str(organization.id),
+                            event_type=BillingEventType.VOICE_CALL,
+                            amount=float(billable_mins),
+                            properties={
+                                "source": "simulate",
+                                "source_id": str(call_execution.id),
+                                "duration_seconds": call_execution.duration_seconds,
+                                "billable_seconds": billable_secs,
+                                "provider": call_execution.service_provider_call_id
+                                or "",
+                            },
+                        )
+                    )
             except Exception:
                 pass
 

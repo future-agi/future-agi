@@ -688,6 +688,10 @@ import type {
   GatewayHealthResponseApi,
   GatewayListResponseApi,
   GatewayMCPGuardrailsUpdateRequestApi,
+  GatewayMCPPromptGetRequestApi,
+  GatewayMCPPromptGetResponseApi,
+  GatewayMCPResourceReadRequestApi,
+  GatewayMCPResourceReadResponseApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
   GatewayMCPServerUpdateResponseApi,
@@ -984,6 +988,8 @@ import type {
   InviteCancelApi,
   InviteCreateApi,
   InviteCreateResponseApi,
+  InviteJoinPreviewResponseApi,
+  InviteJoinResponseApi,
   InviteResendApi,
   IssuedLicenseResponseApi,
   JudgeAgreementResponseApi,
@@ -1335,6 +1341,7 @@ import type {
   OptimizeDatasetPageRequestApi,
   OptimizeDatasetTemplateResultsResponseApi,
   OrgConfigBulkResponseApi,
+  OrgTwoFactorAffectedKeysResponseApi,
   OrgTwoFactorPolicyApi,
   OrgTwoFactorPolicyResponseApi,
   OrganizationBillingLegacyResponseApi,
@@ -4449,7 +4456,7 @@ export const getAccountsHandoffRedeemCreateUrl = () => {
 };
 
 /**
- * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SSO or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
  */
 export const accountsHandoffRedeemCreate = async (
   handoffRedeemRequestApi: HandoffRedeemRequestApi,
@@ -5747,6 +5754,86 @@ export const accountsOrganization2faPolicyUpdate = async (
   );
 };
 
+export type accountsOrganization2faPolicyAffectedKeysListResponse200 = {
+  data: OrgTwoFactorAffectedKeysResponseApi;
+  status: 200;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponseSuccess =
+  accountsOrganization2faPolicyAffectedKeysListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganization2faPolicyAffectedKeysListResponseError = (
+  | accountsOrganization2faPolicyAffectedKeysListResponse400
+  | accountsOrganization2faPolicyAffectedKeysListResponse401
+  | accountsOrganization2faPolicyAffectedKeysListResponse403
+  | accountsOrganization2faPolicyAffectedKeysListResponse404
+  | accountsOrganization2faPolicyAffectedKeysListResponse500
+  | accountsOrganization2faPolicyAffectedKeysListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganization2faPolicyAffectedKeysListResponse =
+  | accountsOrganization2faPolicyAffectedKeysListResponseSuccess
+  | accountsOrganization2faPolicyAffectedKeysListResponseError;
+
+export const getAccountsOrganization2faPolicyAffectedKeysListUrl = () => {
+  return `/accounts/organization/2fa-policy/affected-keys/`;
+};
+
+/**
+ * Lists the organization's usable personal API keys whose user has no second
+factor (no confirmed authenticator app and no passkey), with that user.
+Once the grace period ends these keys get ``2fa_required`` on the REST API
+and over Langfuse Basic auth; machine keys are never listed. Keys are listed
+whether or not the policy is on, so admins can preview it. Organization
+admins and owners only, from an organization-wide caller: a workspace-bound
+key and a support session cannot read it.
+ * @summary GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+ */
+export const accountsOrganization2faPolicyAffectedKeysList = async (
+  options?: RequestInit,
+): Promise<accountsOrganization2faPolicyAffectedKeysListResponse> => {
+  return apiMutator<accountsOrganization2faPolicyAffectedKeysListResponse>(
+    getAccountsOrganization2faPolicyAffectedKeysListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type accountsOrganizationInviteCreateResponse200 = {
   data: InviteCreateResponseApi;
   status: 200;
@@ -5898,6 +5985,187 @@ export const accountsOrganizationInviteCancelDelete = async (
       method: "DELETE",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(inviteCancelApi),
+    },
+  );
+};
+
+export type accountsOrganizationInviteJoinReadResponse200 = {
+  data: InviteJoinPreviewResponseApi;
+  status: 200;
+};
+
+export type accountsOrganizationInviteJoinReadResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganizationInviteJoinReadResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganizationInviteJoinReadResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganizationInviteJoinReadResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganizationInviteJoinReadResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganizationInviteJoinReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganizationInviteJoinReadResponseSuccess =
+  accountsOrganizationInviteJoinReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganizationInviteJoinReadResponseError = (
+  | accountsOrganizationInviteJoinReadResponse400
+  | accountsOrganizationInviteJoinReadResponse401
+  | accountsOrganizationInviteJoinReadResponse403
+  | accountsOrganizationInviteJoinReadResponse404
+  | accountsOrganizationInviteJoinReadResponse500
+  | accountsOrganizationInviteJoinReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganizationInviteJoinReadResponse =
+  | accountsOrganizationInviteJoinReadResponseSuccess
+  | accountsOrganizationInviteJoinReadResponseError;
+
+export const getAccountsOrganizationInviteJoinReadUrl = (
+  inviteId: string,
+  token: string,
+) => {
+  return `/accounts/organization/invite/join/${inviteId}/${token}/`;
+};
+
+/**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const accountsOrganizationInviteJoinRead = async (
+  inviteId: string,
+  token: string,
+  options?: RequestInit,
+): Promise<accountsOrganizationInviteJoinReadResponse> => {
+  return apiMutator<accountsOrganizationInviteJoinReadResponse>(
+    getAccountsOrganizationInviteJoinReadUrl(inviteId, token),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type accountsOrganizationInviteJoinCreateResponse200 = {
+  data: InviteJoinResponseApi;
+  status: 200;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsOrganizationInviteJoinCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsOrganizationInviteJoinCreateResponseSuccess =
+  accountsOrganizationInviteJoinCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsOrganizationInviteJoinCreateResponseError = (
+  | accountsOrganizationInviteJoinCreateResponse400
+  | accountsOrganizationInviteJoinCreateResponse401
+  | accountsOrganizationInviteJoinCreateResponse403
+  | accountsOrganizationInviteJoinCreateResponse404
+  | accountsOrganizationInviteJoinCreateResponse500
+  | accountsOrganizationInviteJoinCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsOrganizationInviteJoinCreateResponse =
+  | accountsOrganizationInviteJoinCreateResponseSuccess
+  | accountsOrganizationInviteJoinCreateResponseError;
+
+export const getAccountsOrganizationInviteJoinCreateUrl = (
+  inviteId: string,
+  token: string,
+) => {
+  return `/accounts/organization/invite/join/${inviteId}/${token}/`;
+};
+
+/**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const accountsOrganizationInviteJoinCreate = async (
+  inviteId: string,
+  token: string,
+  accountsEmptyRequestApi: AccountsEmptyRequestApi,
+  options?: RequestInit,
+): Promise<accountsOrganizationInviteJoinCreateResponse> => {
+  return apiMutator<accountsOrganizationInviteJoinCreateResponse>(
+    getAccountsOrganizationInviteJoinCreateUrl(inviteId, token),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountsEmptyRequestApi),
     },
   );
 };
@@ -15358,6 +15626,59 @@ export const agentccGatewaysMcpPrompts = async (
   );
 };
 
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse200 = {
+  data: GatewayMCPPromptGetResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess =
+  agentccGatewaysMcpPromptsGetMcpPromptResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseError = (
+  | agentccGatewaysMcpPromptsGetMcpPromptResponse400
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse =
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseError;
+
+export const getAgentccGatewaysMcpPromptsGetMcpPromptUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/mcp-prompts/get/`;
+};
+
+/**
+ * Render an MCP prompt through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpPromptsGetMcpPrompt = async (
+  id: string,
+  gatewayMCPPromptGetRequestApi: GatewayMCPPromptGetRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpPromptsGetMcpPromptResponse> => {
+  return apiMutator<agentccGatewaysMcpPromptsGetMcpPromptResponse>(
+    getAgentccGatewaysMcpPromptsGetMcpPromptUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPPromptGetRequestApi),
+    },
+  );
+};
+
 export type agentccGatewaysMcpResourcesResponse200 = {
   data: AgentccListResultResponseApi;
   status: 200;
@@ -15398,6 +15719,61 @@ export const agentccGatewaysMcpResources = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse200 = {
+  data: GatewayMCPResourceReadResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess =
+  agentccGatewaysMcpResourcesReadMcpResourceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseError = (
+  | agentccGatewaysMcpResourcesReadMcpResourceResponse400
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse =
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseError;
+
+export const getAgentccGatewaysMcpResourcesReadMcpResourceUrl = (
+  id: string,
+) => {
+  return `/agentcc/gateways/${id}/mcp-resources/read/`;
+};
+
+/**
+ * Read an MCP resource through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpResourcesReadMcpResource = async (
+  id: string,
+  gatewayMCPResourceReadRequestApi: GatewayMCPResourceReadRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpResourcesReadMcpResourceResponse> => {
+  return apiMutator<agentccGatewaysMcpResourcesReadMcpResourceResponse>(
+    getAgentccGatewaysMcpResourcesReadMcpResourceUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPResourceReadRequestApi),
     },
   );
 };
@@ -22065,6 +22441,49 @@ export const falconAiConversationsStreamStatusList = async (
 ): Promise<falconAiConversationsStreamStatusListResponse> => {
   return apiMutator<falconAiConversationsStreamStatusListResponse>(
     getFalconAiConversationsStreamStatusListUrl(conversationId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type falconAiFilesDownloadReadResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type falconAiFilesDownloadReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type falconAiFilesDownloadReadResponseSuccess =
+  falconAiFilesDownloadReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type falconAiFilesDownloadReadResponseError =
+  falconAiFilesDownloadReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type falconAiFilesDownloadReadResponse =
+  | falconAiFilesDownloadReadResponseSuccess
+  | falconAiFilesDownloadReadResponseError;
+
+export const getFalconAiFilesDownloadReadUrl = (token: string) => {
+  return `/falcon-ai/files/download/${token}/`;
+};
+
+/**
+ * Serve a private Falcon upload via short-lived signed token with safe headers.
+ */
+export const falconAiFilesDownloadRead = async (
+  token: string,
+  options?: RequestInit,
+): Promise<falconAiFilesDownloadReadResponse> => {
+  return apiMutator<falconAiFilesDownloadReadResponse>(
+    getFalconAiFilesDownloadReadUrl(token),
     {
       ...options,
       method: "GET",

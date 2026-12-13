@@ -1238,119 +1238,135 @@ def answer_build_question(
     """Answer an open **non-secret** typed build question (warm upload or parked resume)."""
     from simulate.services.harness_build_retry import (
         _parked_attempt_stopping,
+        _refuse_while_workflow_exits,
         resume_parked_build,
     )
 
-    with transaction.atomic():
-        locked_job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=conversation.job_id
-        )
-        locked_conv = HostedHarnessConversation._base_manager.select_for_update().get(
-            id=conversation.id
-        )
-        blocking = locked_conv.blocking_input or {}
-        if (
-            blocking.get("source") != "build"
-            or blocking.get("question_id") != question_id
-        ):
-            raise HostedHarnessError(
-                "build_question_not_found",
-                "No open build question matches this ID.",
-                status_code=409,
+    workflow_checked = False
+    while True:
+        need_workflow_check = False
+        with transaction.atomic():
+            locked_job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=conversation.job_id
             )
-        if blocking.get("secret"):
-            raise HostedHarnessError(
-                "secret_answer_requires_secure_field",
-                "Use the secure input field to submit this secret.",
-                status_code=400,
+            locked_conv = (
+                HostedHarnessConversation._base_manager.select_for_update().get(
+                    id=conversation.id
+                )
             )
-        is_parked = locked_job.state == HostedHarnessJob.State.PARKED
-        if is_parked and _parked_attempt_stopping(locked_job):
-            raise HostedHarnessError(
-                "build_still_stopping",
-                "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
+            blocking = locked_conv.blocking_input or {}
+            if (
+                blocking.get("source") != "build"
+                or blocking.get("question_id") != question_id
+            ):
+                raise HostedHarnessError(
+                    "build_question_not_found",
+                    "No open build question matches this ID.",
+                    status_code=409,
+                )
+            if blocking.get("secret"):
+                raise HostedHarnessError(
+                    "secret_answer_requires_secure_field",
+                    "Use the secure input field to submit this secret.",
+                    status_code=400,
+                )
+            is_parked = locked_job.state == HostedHarnessJob.State.PARKED
+            if is_parked and _parked_attempt_stopping(locked_job):
+                raise HostedHarnessError(
+                    "build_still_stopping",
+                    "This build is still pausing. Try again in a moment.",
+                    status_code=409,
+                    retryable=True,
+                )
+            payload = dict(locked_job.payload or {})
+            previous_payload = dict(payload)
+            metadata = dict(payload.get("metadata") or {})
+            admitted = (metadata.get("build_questions") or {}).get(question_id)
+            if not isinstance(admitted, Mapping) or admitted.get("secret"):
+                raise HostedHarnessError(
+                    "secret_answer_requires_secure_field"
+                    if isinstance(admitted, Mapping) and admitted.get("secret")
+                    else "build_question_not_found",
+                    "Use the secure input field to submit this secret."
+                    if isinstance(admitted, Mapping) and admitted.get("secret")
+                    else "No admitted build question matches this ID.",
+                    status_code=400 if isinstance(admitted, Mapping) else 409,
+                )
+
+            build_inputs = dict(metadata.get("build_inputs") or {})
+            if question_id in build_inputs:
+                raise HostedHarnessError(
+                    "build_question_already_answered",
+                    "This build question has already been answered.",
+                    status_code=409,
+                )
+
+            canonical_value, message_text = _validate_build_answer_value(
+                admitted, value
             )
-        payload = dict(locked_job.payload or {})
-        previous_payload = dict(payload)
-        metadata = dict(payload.get("metadata") or {})
-        admitted = (metadata.get("build_questions") or {}).get(question_id)
-        if not isinstance(admitted, Mapping) or admitted.get("secret"):
-            raise HostedHarnessError(
-                "secret_answer_requires_secure_field"
-                if isinstance(admitted, Mapping) and admitted.get("secret")
-                else "build_question_not_found",
-                "Use the secure input field to submit this secret."
-                if isinstance(admitted, Mapping) and admitted.get("secret")
-                else "No admitted build question matches this ID.",
-                status_code=400 if isinstance(admitted, Mapping) else 409,
-            )
+            if is_parked and not workflow_checked:
+                # Release row locks before asking Temporal whether the previous
+                # gateway workflow is still returning; then re-lock and re-validate.
+                need_workflow_check = True
+            else:
+                build_inputs[question_id] = {
+                    "type": str(admitted["type"]),
+                    "subject": str(admitted["subject"]),
+                    "value": canonical_value,
+                    "secret_ref_alias": None,
+                }
+                metadata["build_inputs"] = build_inputs
+                # Also mirror build overrides into build_overrides so resumed runs see them.
+                if admitted["type"] == "choose_build_override":
+                    overrides = dict(metadata.get("build_overrides") or {})
+                    overrides[str(admitted["subject"])] = canonical_value
+                    metadata["build_overrides"] = overrides
+                payload["metadata"] = metadata
+                locked_job.payload = payload
+                locked_job.save(update_fields=["payload", "updated_at"])
 
-        build_inputs = dict(metadata.get("build_inputs") or {})
-        if question_id in build_inputs:
-            raise HostedHarnessError(
-                "build_question_already_answered",
-                "This build question has already been answered.",
-                status_code=409,
-            )
+                resolved_reply_to = reply_to
+                if resolved_reply_to is None and blocking.get("message_id"):
+                    try:
+                        resolved_reply_to = uuid.UUID(str(blocking["message_id"]))
+                    except ValueError:
+                        resolved_reply_to = None
 
-        canonical_value, message_text = _validate_build_answer_value(admitted, value)
-
-        build_inputs[question_id] = {
-            "type": str(admitted["type"]),
-            "subject": str(admitted["subject"]),
-            "value": canonical_value,
-            "secret_ref_alias": None,
-        }
-        metadata["build_inputs"] = build_inputs
-        # Also mirror build overrides into build_overrides so resumed runs see them.
-        if admitted["type"] == "choose_build_override":
-            overrides = dict(metadata.get("build_overrides") or {})
-            overrides[str(admitted["subject"])] = canonical_value
-            metadata["build_overrides"] = overrides
-        payload["metadata"] = metadata
-        locked_job.payload = payload
-        locked_job.save(update_fields=["payload", "updated_at"])
-
-        resolved_reply_to = reply_to
-        if resolved_reply_to is None and blocking.get("message_id"):
-            try:
-                resolved_reply_to = uuid.UUID(str(blocking["message_id"]))
-            except ValueError:
-                resolved_reply_to = None
-
-        now = timezone.now()
-        msg = HostedHarnessConversationMessage.no_workspace_objects.create(
-            conversation=locked_conv,
-            client_request_id=client_request_id
-            or f"build-answer-{question_id}-{uuid.uuid4().hex[:8]}",
-            sequence=locked_conv.next_message_sequence,
-            role=HostedHarnessConversationMessage.Role.USER,
-            kind=HostedHarnessConversationMessage.Kind.MESSAGE,
-            state=HostedHarnessConversationMessage.State.COMPLETED,
-            stage=locked_conv.current_stage,
-            content=message_text,
-            payload={
-                "command_kind": "user_response",
-                "question_id": question_id,
-                "subject": str(admitted["subject"]),
-                "_author_id": str(getattr(user, "id", "") or ""),
-            },
-            reply_to=resolved_reply_to,
-        )
-        locked_conv.next_message_sequence += 1
-        locked_conv.last_activity_at = now
-        if not is_parked:
-            locked_conv.state = HostedHarnessConversation.State.RESPONDING
-        locked_conv.save(
-            update_fields=[
-                "next_message_sequence",
-                "last_activity_at",
-                "state",
-                "updated_at",
-            ]
-        )
+                now = timezone.now()
+                msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+                    conversation=locked_conv,
+                    client_request_id=client_request_id
+                    or f"build-answer-{question_id}-{uuid.uuid4().hex[:8]}",
+                    sequence=locked_conv.next_message_sequence,
+                    role=HostedHarnessConversationMessage.Role.USER,
+                    kind=HostedHarnessConversationMessage.Kind.MESSAGE,
+                    state=HostedHarnessConversationMessage.State.COMPLETED,
+                    stage=locked_conv.current_stage,
+                    content=message_text,
+                    payload={
+                        "command_kind": "user_response",
+                        "question_id": question_id,
+                        "subject": str(admitted["subject"]),
+                        "_author_id": str(getattr(user, "id", "") or ""),
+                    },
+                    reply_to=resolved_reply_to,
+                )
+                locked_conv.next_message_sequence += 1
+                locked_conv.last_activity_at = now
+                if not is_parked:
+                    locked_conv.state = HostedHarnessConversation.State.RESPONDING
+                locked_conv.save(
+                    update_fields=[
+                        "next_message_sequence",
+                        "last_activity_at",
+                        "state",
+                        "updated_at",
+                    ]
+                )
+                break
+        if need_workflow_check:
+            _refuse_while_workflow_exits(locked_job)
+            workflow_checked = True
 
     conversation.refresh_from_db()
     if is_parked:
@@ -1403,6 +1419,7 @@ def answer_build_secret(
     from simulate.services.harness_agent_versions import change_credentials
     from simulate.services.harness_build_retry import (
         _parked_attempt_stopping,
+        _refuse_while_workflow_exits,
         resume_parked_build,
     )
     from simulate.services.harness_credentials import mint_secret_refs
@@ -1429,158 +1446,169 @@ def answer_build_secret(
             status_code=404,
         )
 
-    with transaction.atomic():
-        locked_job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job.id
-        )
-        locked_conv = (
-            HostedHarnessConversation._base_manager.select_for_update()
-            .filter(job=locked_job)
-            .first()
-        )
-        blocking = (locked_conv.blocking_input or {}) if locked_conv else {}
-        if (
-            blocking.get("source") != "build"
-            or blocking.get("question_id") != question_id
-        ):
-            raise HostedHarnessError(
-                "build_question_not_found",
-                "No open secret build question matches this ID.",
-                status_code=404,
+    workflow_checked = False
+    while True:
+        need_workflow_check = False
+        with transaction.atomic():
+            locked_job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
             )
-        payload = dict(locked_job.payload or {})
-        metadata = dict(payload.get("metadata") or {})
-        admitted = (metadata.get("build_questions") or {}).get(question_id)
-        if not isinstance(admitted, Mapping):
-            raise HostedHarnessError(
-                "build_question_not_found",
-                "No open secret build question matches this ID.",
-                status_code=404,
+            locked_conv = (
+                HostedHarnessConversation._base_manager.select_for_update()
+                .filter(job=locked_job)
+                .first()
             )
-        if not blocking.get("secret") or not admitted.get("secret"):
-            raise HostedHarnessError(
-                "build_question_not_secret",
-                "This question does not expect a secret value.",
-                status_code=400,
-            )
-
-        is_parked = locked_job.state == HostedHarnessJob.State.PARKED
-        if is_parked and _parked_attempt_stopping(locked_job):
-            raise HostedHarnessError(
-                "build_still_stopping",
-                "This build is still pausing. Try again in a moment.",
-                status_code=409,
-                retryable=True,
-            )
-
-        previous_payload = dict(payload)
-        build_inputs = dict(metadata.get("build_inputs") or {})
-        if question_id in build_inputs:
-            raise HostedHarnessError(
-                "build_question_already_answered",
-                "This build question has already been answered.",
-                status_code=409,
-            )
-
-        env_name = str(admitted["subject"])
-        created_keys: list[str] = []
-        child_version = None
-        try:
-            refs = mint_secret_refs(
-                locked_job.organization, {env_name: value}, created=created_keys
-            )
-            if locked_job.agent_version_id and versioning_enabled():
-                child_version = change_credentials(
-                    locked_job,
-                    secret_values={env_name: value},
-                    user=user,
-                    activate=False,
+            blocking = (locked_conv.blocking_input or {}) if locked_conv else {}
+            if (
+                blocking.get("source") != "build"
+                or blocking.get("question_id") != question_id
+            ):
+                raise HostedHarnessError(
+                    "build_question_not_found",
+                    "No open secret build question matches this ID.",
+                    status_code=404,
                 )
-        except (
-            HostedHarnessError,
-            DatabaseError,
-            ValueError,
-            TypeError,
-            RuntimeError,
-            OSError,
-        ) as exc:
-            if created_keys:
-                HostedHarnessSecret.no_workspace_objects.filter(
-                    organization=locked_job.organization,
-                    name__in=created_keys,
-                ).delete()
-            logger.warning(
-                "build_secret_store_failed",
-                job_id=str(locked_job.id),
-                question_id=question_id,
-                error_type=type(exc).__name__,
-            )
-            raise HostedHarnessError(
-                "build_secret_store_failed",
-                "Could not store this secret securely. Try again.",
-                status_code=400,
-            ) from None
+            payload = dict(locked_job.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            admitted = (metadata.get("build_questions") or {}).get(question_id)
+            if not isinstance(admitted, Mapping):
+                raise HostedHarnessError(
+                    "build_question_not_found",
+                    "No open secret build question matches this ID.",
+                    status_code=404,
+                )
+            if not blocking.get("secret") or not admitted.get("secret"):
+                raise HostedHarnessError(
+                    "build_question_not_secret",
+                    "This question does not expect a secret value.",
+                    status_code=400,
+                )
 
-        agent = dict(payload.get("agent") or {})
-        secret_refs = dict(agent.get("secret_refs") or {})
-        secret_refs[env_name] = refs[env_name]
-        agent["secret_refs"] = secret_refs
-        payload["agent"] = agent
+            is_parked = locked_job.state == HostedHarnessJob.State.PARKED
+            if is_parked and _parked_attempt_stopping(locked_job):
+                raise HostedHarnessError(
+                    "build_still_stopping",
+                    "This build is still pausing. Try again in a moment.",
+                    status_code=409,
+                    retryable=True,
+                )
 
-        entry: dict[str, Any] = {
-            "type": str(admitted["type"]),
-            "subject": env_name,
-            "value": None,
-            "secret_ref_alias": env_name,
-        }
-        if child_version is not None:
-            entry["agent_version_id"] = str(child_version.id)
-            metadata["pending_agent_version_id"] = str(child_version.id)
-        build_inputs[question_id] = entry
-        metadata["build_inputs"] = build_inputs
-        payload["metadata"] = metadata
-        locked_job.payload = payload
-        locked_job.save(update_fields=["payload", "updated_at"])
-
-        created_msg_id = None
-        if locked_conv is not None:
-            reply_id = None
-            if blocking.get("message_id"):
+            previous_payload = dict(payload)
+            build_inputs = dict(metadata.get("build_inputs") or {})
+            if question_id in build_inputs:
+                raise HostedHarnessError(
+                    "build_question_already_answered",
+                    "This build question has already been answered.",
+                    status_code=409,
+                )
+            if is_parked and not workflow_checked:
+                # Release row locks before asking Temporal whether the previous
+                # gateway workflow is still returning; then re-lock and re-validate.
+                need_workflow_check = True
+            else:
+                env_name = str(admitted["subject"])
+                created_keys: list[str] = []
+                child_version = None
                 try:
-                    reply_id = uuid.UUID(str(blocking["message_id"]))
-                except ValueError:
-                    reply_id = None
-            now = timezone.now()
-            created_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
-                conversation=locked_conv,
-                client_request_id=f"build-secret-{question_id}-{uuid.uuid4().hex[:8]}",
-                sequence=locked_conv.next_message_sequence,
-                role=HostedHarnessConversationMessage.Role.USER,
-                kind=HostedHarnessConversationMessage.Kind.MESSAGE,
-                state=HostedHarnessConversationMessage.State.COMPLETED,
-                stage=locked_conv.current_stage,
-                content=f"Provided {env_name}",
-                payload={
-                    "command_kind": "build_secret_provided",
-                    "question_id": question_id,
+                    refs = mint_secret_refs(
+                        locked_job.organization, {env_name: value}, created=created_keys
+                    )
+                    if locked_job.agent_version_id and versioning_enabled():
+                        child_version = change_credentials(
+                            locked_job,
+                            secret_values={env_name: value},
+                            user=user,
+                            activate=False,
+                        )
+                except (
+                    HostedHarnessError,
+                    DatabaseError,
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                    OSError,
+                ) as exc:
+                    if created_keys:
+                        HostedHarnessSecret.no_workspace_objects.filter(
+                            organization=locked_job.organization,
+                            name__in=created_keys,
+                        ).delete()
+                    logger.warning(
+                        "build_secret_store_failed",
+                        job_id=str(locked_job.id),
+                        question_id=question_id,
+                        error_type=type(exc).__name__,
+                    )
+                    raise HostedHarnessError(
+                        "build_secret_store_failed",
+                        "Could not store this secret securely. Try again.",
+                        status_code=400,
+                    ) from None
+
+                agent = dict(payload.get("agent") or {})
+                secret_refs = dict(agent.get("secret_refs") or {})
+                secret_refs[env_name] = refs[env_name]
+                agent["secret_refs"] = secret_refs
+                payload["agent"] = agent
+
+                entry: dict[str, Any] = {
+                    "type": str(admitted["type"]),
                     "subject": env_name,
-                    "_author_id": str(getattr(user, "id", "") or ""),
-                },
-                reply_to=reply_id,
-            )
-            created_msg_id = created_msg.id
-            locked_conv.next_message_sequence += 1
-            locked_conv.last_activity_at = now
-            if locked_job.state != HostedHarnessJob.State.PARKED:
-                locked_conv.state = HostedHarnessConversation.State.RESPONDING
-            locked_conv.save(
-                update_fields=[
-                    "next_message_sequence",
-                    "last_activity_at",
-                    "state",
-                    "updated_at",
-                ]
-            )
+                    "value": None,
+                    "secret_ref_alias": env_name,
+                }
+                if child_version is not None:
+                    entry["agent_version_id"] = str(child_version.id)
+                    metadata["pending_agent_version_id"] = str(child_version.id)
+                build_inputs[question_id] = entry
+                metadata["build_inputs"] = build_inputs
+                payload["metadata"] = metadata
+                locked_job.payload = payload
+                locked_job.save(update_fields=["payload", "updated_at"])
+
+                created_msg_id = None
+                if locked_conv is not None:
+                    reply_id = None
+                    if blocking.get("message_id"):
+                        try:
+                            reply_id = uuid.UUID(str(blocking["message_id"]))
+                        except ValueError:
+                            reply_id = None
+                    now = timezone.now()
+                    created_msg = HostedHarnessConversationMessage.no_workspace_objects.create(
+                        conversation=locked_conv,
+                        client_request_id=f"build-secret-{question_id}-{uuid.uuid4().hex[:8]}",
+                        sequence=locked_conv.next_message_sequence,
+                        role=HostedHarnessConversationMessage.Role.USER,
+                        kind=HostedHarnessConversationMessage.Kind.MESSAGE,
+                        state=HostedHarnessConversationMessage.State.COMPLETED,
+                        stage=locked_conv.current_stage,
+                        content=f"Provided {env_name}",
+                        payload={
+                            "command_kind": "build_secret_provided",
+                            "question_id": question_id,
+                            "subject": env_name,
+                            "_author_id": str(getattr(user, "id", "") or ""),
+                        },
+                        reply_to=reply_id,
+                    )
+                    created_msg_id = created_msg.id
+                    locked_conv.next_message_sequence += 1
+                    locked_conv.last_activity_at = now
+                    if locked_job.state != HostedHarnessJob.State.PARKED:
+                        locked_conv.state = HostedHarnessConversation.State.RESPONDING
+                    locked_conv.save(
+                        update_fields=[
+                            "next_message_sequence",
+                            "last_activity_at",
+                            "state",
+                            "updated_at",
+                        ]
+                    )
+                break
+        if need_workflow_check:
+            _refuse_while_workflow_exits(locked_job)
+            workflow_checked = True
 
     job.payload = locked_job.payload
     if is_parked:

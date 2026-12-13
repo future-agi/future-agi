@@ -963,6 +963,7 @@ def test_native_spans_final_overrides_remain_tied_to_packaged_definitions():
         "013_attributes_extra_as_string.sql",
         "014_peerdb_is_deleted_back_compat.sql",
         "015_traces_and_trace_dict.sql",
+        "028_environment_release.sql",
         "039_environment_release_default_expr_and_indexes.sql",
     ):
         statements.extend(apply_schema.split_statements((root / name).read_text()))

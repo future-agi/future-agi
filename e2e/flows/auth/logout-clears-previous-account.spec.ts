@@ -20,6 +20,10 @@ const ORG_SETUP = '/accounts/team/users/';
 // frontend/src/utils/axios.js endpoints.errorFeed.list; its `search` param comes
 // from useErrorFeedStore.searchQuery (pages/dashboard/error-feed/store.js).
 const FEED = '/tracer/feed/issues/';
+// Error Feed is Enterprise-gated in OSS; use e2e-licensed-* accounts here
+// (e2e/stack/backend/settings_e2e.py) so both accounts can open and search
+// Error Feed while ordinary orgs stay locked for SET-E2E-009.
+const LICENSED_EMAIL_PREFIX = 'e2e-licensed-';
 const OSS_VALIDATION_DONE = 'oss_validation_done';
 const UI_READY = 60_000; // README Writing a flow: browser action/first-paint budget.
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1']);
@@ -62,8 +66,10 @@ test('AUTH-E2E-016: after a same-tab logout the next account sees none of the pr
 
   // ---- seed two accounts in two organizations -------------------------------
   const req = await pwRequest.newContext({ baseURL: E2E.apiUrl });
-  const a = await provisionActor(req, 'auth5a');
-  const b = await provisionActor(req, 'auth5b');
+  const a = await provisionActor(req, 'licensed-auth5a');
+  const b = await provisionActor(req, 'licensed-auth5b');
+  expect(a.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
+  expect(b.email.startsWith(LICENSED_EMAIL_PREFIX)).toBe(true);
   const probe = new StateProbe({ api: a.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
     chPassword: E2E.chPassword, pgUrl: E2E.pgUrl });
   const identities: Identity[] = [];

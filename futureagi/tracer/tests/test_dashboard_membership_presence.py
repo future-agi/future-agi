@@ -26,7 +26,6 @@ from tracer.services.clickhouse.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.clickhouse.query_builders.filters import thumbs_vote_sql_expr
 from tracer.services.clickhouse.schema import (
     CDC_USAGE_APICALLLOG,
     CH_EVAL_SCORE_EXPR,
@@ -155,14 +154,9 @@ def assert_annotation_presence(sql, kind, prefix="s_", index=0):
         expression = f"JSONExtract({alias}.value, 'selected', 'Array(String)')"
         assert f"notEmpty({expression})" in sql
         assert f"has({expression}," not in sql
-    elif kind == "thumbs_up_down":
-        # A thumbs score is present when its vote reads as up or down, from a
-        # {"value": …} payload or a bare API value, strings and booleans alike.
-        expression = thumbs_vote_sql_expr(f"{alias}.value")
-        assert f"{expression} IS NOT NULL" in sql
-        assert_nonempty(sql, expression)
     else:
-        expression = f"JSONExtract({alias}.value, 'text', 'Nullable(String)')"
+        key = "value" if kind == "thumbs_up_down" else "text"
+        expression = f"JSONExtract({alias}.value, '{key}', 'Nullable(String)')"
         assert f"{expression} IS NOT NULL" in sql
         assert_nonempty(sql, expression)
     assert f"{expression} IS NULL" not in sql

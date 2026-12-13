@@ -20,7 +20,8 @@ import (
 const (
 	// CostSourceUnpriced is written to Metadata["cost_source"] when the request
 	// used something billable (tokens, seconds of audio, characters of text) but
-	// no price is known for the model. The request is recorded without a cost.
+	// no price is known for the model, or when a token-billed provider response
+	// arrived without a usage object. The request is recorded without a cost.
 	// Budgets price requests from their own table, so this flag says nothing
 	// about whether a budget counted the request.
 	CostSourceUnpriced = string(models.CostSourceUnpriced)

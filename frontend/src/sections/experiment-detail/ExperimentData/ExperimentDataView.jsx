@@ -17,7 +17,12 @@ import { useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import EvaluationDrawer from "src/sections/common/EvaluationDrawer/EvaluationDrawer";
-import { useDatasetRuns, useExperimentDetail } from "src/api/develop/runs";
+import {
+  isCanonicalRunCatalogUnavailableError,
+  useDatasetRuns,
+  useExperimentDetail,
+} from "src/api/develop/runs";
+import ClassicExperimentDataView from "src/sections/experiment-detail-classic/ExperimentData/ClassicExperimentDataView";
 import { useEvalMovementRefusal } from "src/api/develop/eval-movement";
 import { isPhoneToastWidth } from "src/components/snackbar/toastPlacement";
 
@@ -147,10 +152,18 @@ function ExperimentDataView() {
     data: experiment,
     isLoading,
     isError,
+    error,
+    failureReason,
   } = useExperimentDetail(experimentId, {
+    retry: (count, err) =>
+      !isCanonicalRunCatalogUnavailableError(err) && count < 3,
+    meta: { errorHandled: true },
     refetchInterval: (query) =>
       pollIntervalFor(query.state.data?.data?.result?.runs ?? []),
   });
+  const useClassicResultsFallback =
+    isCanonicalRunCatalogUnavailableError(error) ||
+    isCanonicalRunCatalogUnavailableError(failureReason);
 
   const allRuns = useMemo(() => experiment?.runs ?? [], [experiment]);
   // The runs a link names, kept inside the experiment's readable catalog,
@@ -243,6 +256,9 @@ function ExperimentDataView() {
     refetchOnWindowFocus: false,
   });
 
+  if (useClassicResultsFallback) {
+    return <ClassicExperimentDataView />;
+  }
   if (isLoading || (!experiment && !isError)) {
     return (
       <Stack

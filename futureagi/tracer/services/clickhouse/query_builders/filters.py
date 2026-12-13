@@ -815,18 +815,18 @@ def build_numeric_filter_predicate(
 def thumbs_vote_sql_expr(column: str = "s.value") -> str:
     """Normalize a Score JSON value into 'up', 'down', or '' for thumbs_up_down.
 
-    Handles both object payloads ({"value": "down"}, {"value": false})
-    and bare JSON scalars written via the Scores API ("down", false).
+    Handles object string payloads ({"value": "down"}) and bare JSON scalars
+    written via the Scores API ("down", false), while rejecting non-string
+    object fields such as {"value": false} or {"value": 0}.
     """
     wrapped = f"lowerUTF8(JSONExtractString({column}, 'value'))"
     bare = f"lowerUTF8(JSONExtractString({column}))"
     return (
         "multiIf("
-        f"{wrapped} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
-        f"{wrapped} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
-        f"JSONType({column}, 'value') = 'Bool', if(JSONExtractBool({column}, 'value'), 'up', 'down'), "
-        f"{bare} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
-        f"{bare} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
+        f"JSONType({column}, 'value') = 'String' AND {wrapped} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
+        f"JSONType({column}, 'value') = 'String' AND {wrapped} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
+        f"JSONType({column}) = 'String' AND {bare} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
+        f"JSONType({column}) = 'String' AND {bare} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
         f"JSONType({column}) = 'Bool', if(JSONExtractBool({column}), 'up', 'down'), "
         "''"
         ")"

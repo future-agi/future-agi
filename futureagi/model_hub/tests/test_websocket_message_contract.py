@@ -4,8 +4,10 @@ import asyncio
 import errno
 import json
 import time
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, patch
+from uuid import UUID, uuid4
 
 import pytest
 import requests
@@ -20,6 +22,7 @@ from uvicorn.protocols.utils import ClientDisconnected
 from accounts.models import Organization, OrgApiKey, User
 from model_hub.utils import call_websocket
 from sockets.consumer import DataConsumer
+from sockets.targets import relay_delivery
 from tfc.middleware.jwt_auth import JWTAuthMiddleware
 from tfc.utils.websocket_relay_auth import (
     RELAY_SIGNATURE_HEADER,
@@ -173,6 +176,32 @@ async def receive_message(socket):
     return json.loads(event["text"])
 
 
+async def resolve_org(scope, user):
+    return user.organization_id
+
+
+@contextmanager
+def accessible_templates(*targets):
+    """Treat ``targets`` as prompt templates the subscriber may read.
+
+    A bare UUID subscription is authorized as a prompt template, on subscribe
+    and on membership revalidation. These sockets use stub users with no
+    template rows, so the lookup is stubbed; any other UUID is unknown.
+    """
+
+    allowed = {UUID(str(target)) for target in targets}
+
+    def access(_user_id, _organization_id, template_id):
+        return True if template_id in allowed else None
+
+    lookup = AsyncMock(side_effect=access)
+    with (
+        patch("sockets.consumer.template_workspace_access", lookup),
+        patch("sockets.membership.template_workspace_access", lookup),
+    ):
+        yield lookup
+
+
 # Channels closes old DB connections in a worker thread before dispatch, even
 # with mocked ORM lookups. Use transactional access for the real ASGI consumers.
 @pytest.mark.django_db(transaction=True)
@@ -182,9 +211,6 @@ def test_helper_messages_reach_only_authenticated_organization(message, targeted
 
 
 def assert_helper_delivery(message, targeted, target):
-    async def resolve_org(scope, user):
-        return user.organization_id
-
     async def run():
         # No auth_scope: cover ordinary non-SAML sessions, not just scoped ones.
         own = await connect_socket(ORG)
@@ -225,8 +251,48 @@ def assert_helper_delivery(message, targeted, target):
                 await socket.send_input({"type": "websocket.disconnect", "code": 1000})
                 await socket.wait()
 
-    with patch("sockets.consumer.resolve_socket_organization", side_effect=resolve_org):
+    # Both organizations' sockets subscribe to a template target they may
+    # read, so only the relay's organization scoping keeps them apart.
+    with (
+        patch("sockets.consumer.resolve_socket_organization", side_effect=resolve_org),
+        accessible_templates(target),
+    ):
         asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_unknown_uuid_target_is_denied():
+    unknown = str(uuid4())
+
+    async def run():
+        socket = await connect_socket(ORG)
+        try:
+            await socket.send_input(
+                {
+                    "type": "websocket.receive",
+                    "text": json.dumps({"type": "subscribe", "uuid": unknown}),
+                }
+            )
+            assert await receive_message(socket) == {
+                "type": "subscription_denied",
+                "uuid": unknown,
+                "reason": "unknown_target",
+                "message": "Subscription unavailable",
+            }
+            # No group was joined: a stream for that UUID is not delivered.
+            group, event = relay_delivery(ORG, {"marker": "synthetic"}, unknown)
+            await get_channel_layer().group_send(group, event)
+            assert await socket.receive_nothing(timeout=0.1)
+        finally:
+            await socket.send_input({"type": "websocket.disconnect", "code": 1000})
+            await socket.wait()
+
+    with (
+        patch("sockets.consumer.resolve_socket_organization", side_effect=resolve_org),
+        accessible_templates(TARGET) as lookup,
+    ):
+        asyncio.run(run())
+    lookup.assert_awaited_once_with(ORG, ORG, UUID(unknown))
 
 
 @pytest.mark.parametrize(

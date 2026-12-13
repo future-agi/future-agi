@@ -335,4 +335,82 @@ func TestOpenRouterRouting_ModelsFallbacksAndVariantSuffixes(t *testing.T) {
 			t.Fatalf("scoped key bypassed AllowedModels via models[] and received 200")
 		}
 	})
+
+	t.Run("models[] falls through on 404 model_not_found and provider 404 no endpoints", func(t *testing.T) {
+		notFoundProv := &scriptedChatProvider{
+			id:      "prov-404-model",
+			failErr: models.ErrNotFound("model_not_found", "model not found"),
+		}
+		noEndpointsProv := &scriptedChatProvider{
+			id:      "prov-404-no-endpoints",
+			failErr: models.ErrNotFound("provider_error", "No endpoints found for requested model"),
+		}
+		reg.RegisterProvider(notFoundProv.ID(), notFoundProv, []string{"no-such/upstream-model"})
+		reg.RegisterProvider(noEndpointsProv.ID(), noEndpointsProv, []string{"no-endpoints/model"})
+
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{
+				name: "unresolved missing model",
+				body: `{"models":["no-such/model","openai/gpt-4o-mini"],"messages":[{"role":"user","content":"hi"}]}`,
+			},
+			{
+				name: "upstream 404 model_not_found",
+				body: `{"model":"no-such/upstream-model","models":["no-such/upstream-model","openai/gpt-4o-mini"],"messages":[{"role":"user","content":"hi"}]}`,
+			},
+			{
+				name: "upstream 404 no endpoints",
+				body: `{"model":"no-endpoints/model","models":["no-endpoints/model","openai/gpt-4o-mini"],"messages":[{"role":"user","content":"hi"}]}`,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(tc.body))
+				req.Header.Set("Authorization", "Bearer "+rawKey)
+				rec := httptest.NewRecorder()
+				h.ChatCompletion(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("%s: status = %d, want 200; body=%s", tc.name, rec.Code, rec.Body.String())
+				}
+				if rec.Header().Get("x-agentcc-model-used") != "openai/gpt-4o-mini" {
+					t.Errorf("%s: model-used = %q, want openai/gpt-4o-mini", tc.name, rec.Header().Get("x-agentcc-model-used"))
+				}
+			})
+		}
+	})
+
+	t.Run("local 403 resolution denials never fall back via models[]", func(t *testing.T) {
+		rc := &models.RequestContext{}
+		rc.Routing.Models = []string{"blocked/model", "openai/gpt-4o-mini"}
+		blockedURLErr := &models.APIError{
+			Status:  http.StatusForbidden,
+			Code:    "provider_base_url_blocked",
+			Message: "provider base_url is not allowed",
+		}
+		modelDeniedErr := &models.APIError{
+			Status:  http.StatusForbidden,
+			Code:    "model_not_available",
+			Message: "model is not available for this key",
+		}
+		badCfgErr := &models.APIError{
+			Status:  http.StatusBadRequest,
+			Code:    "provider_configuration_error",
+			Message: "invalid provider configuration",
+		}
+		notFoundErr := models.ErrNotFound("model_not_found", "model not found")
+
+		if requestResolutionFallbackErr(rc, nil, blockedURLErr) {
+			t.Fatal("provider_base_url_blocked (403) must not trigger resolution fallback")
+		}
+		if requestResolutionFallbackErr(rc, nil, modelDeniedErr) {
+			t.Fatal("model_not_available (403) must not trigger resolution fallback")
+		}
+		if requestResolutionFallbackErr(rc, nil, badCfgErr) {
+			t.Fatal("provider_configuration_error (400) must not trigger resolution fallback")
+		}
+		if !requestResolutionFallbackErr(rc, nil, notFoundErr) {
+			t.Fatal("404 model_not_found must still trigger resolution fallback when models[] is set")
+		}
+	})
 }

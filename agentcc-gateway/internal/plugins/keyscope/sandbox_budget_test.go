@@ -43,7 +43,17 @@ func TestSandboxEphemeralKeyBudgetAndScopeEnforced(t *testing.T) {
 		t.Fatalf("expected Create to return a minted sandbox key")
 	}
 
-	// Key gate admits POST /v1/chat/completions and refuses POST /mcp.
+	// Key gate admits POST /v1/chat/completions, POST /v1/messages, and POST /v1/messages/count_tokens, and refuses POST /mcp.
+	for _, modelPath := range []string{"/v1/messages", "/v1/messages/count_tokens"} {
+		msgGate := middleware.KeyAuthScoped(store, true, nil, middleware.KeyScopes{MCPRoot: "/mcp"})
+		msgRec := httptest.NewRecorder()
+		msgGate(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		})).ServeHTTP(msgRec, withKey(httptest.NewRequest(http.MethodPost, modelPath, nil), rawKey))
+		if msgRec.Code != http.StatusOK {
+			t.Fatalf("expected models-only sandbox key on POST %s to get 200, got %d", modelPath, msgRec.Code)
+		}
+	}
 	ctx := admitted(t, store, rawKey)
 	mcpGate := middleware.KeyAuthScoped(store, true, nil, middleware.KeyScopes{MCPRoot: "/mcp"})
 	mcpRec := httptest.NewRecorder()
