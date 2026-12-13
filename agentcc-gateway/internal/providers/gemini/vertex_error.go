@@ -29,9 +29,22 @@ func vertexRefusalStatus(status int) bool {
 // access token or a configured Authorization header), either an HTTP or a
 // mapped 401/403 calls for a gateway-owned message. The mapped status still
 // determines the public error code, including for mid-stream events.
+func (p *Provider) shouldWithholdError(status int, body []byte, sentSecret string) bool {
+	if strings.TrimSpace(sentSecret) == "" {
+		return false
+	}
+	oversized := p.vertexAI && len(body) > maxVertexErrorInspectionBytes
+	if oversized {
+		body = body[:maxVertexErrorInspectionBytes]
+	}
+	effectiveStatus := effectiveGeminiErrorStatus(status, body)
+	withholdAuthStatus := p.vertexAI && (vertexRefusalStatus(status) || vertexRefusalStatus(effectiveStatus))
+	return oversized || withholdAuthStatus || errorBodyEchoesSecret(body, sentSecret)
+}
+
 func (p *Provider) parseError(status int, body []byte, sentSecret string) *models.APIError {
 	if strings.TrimSpace(sentSecret) == "" {
-		return parseGeminiError(status, body)
+		return parseGeminiError(status, body, p.apiKey)
 	}
 	oversized := p.vertexAI && len(body) > maxVertexErrorInspectionBytes
 	if oversized {
@@ -46,7 +59,7 @@ func (p *Provider) parseError(status int, body []byte, sentSecret string) *model
 		)
 		return models.UpstreamRejection(effectiveStatus)
 	}
-	return parseGeminiError(status, body)
+	return parseGeminiError(status, body, p.apiKey)
 }
 
 // effectiveGeminiErrorStatus maps a Gemini/Vertex error status when present in

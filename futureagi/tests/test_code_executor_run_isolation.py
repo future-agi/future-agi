@@ -433,9 +433,12 @@ def test_nsjail_isolates_network_namespace_by_default(monkeypatch):
 
 
 @pytest.mark.parametrize("flag_value", ["true", "1", "yes"])
-def test_nsjail_allows_network_only_when_explicitly_enabled(monkeypatch, flag_value):
+def test_nsjail_allows_network_only_when_explicitly_enabled(
+    executor, monkeypatch, flag_value
+):
     monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", flag_value)
-    executor = load_executor()
+    assert executor._allow_network_from_env() is True
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
     argv = executor._nsjail_command(
         "/sandbox/runs/run-1",
         [],

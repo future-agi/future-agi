@@ -590,7 +590,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 			data := strings.TrimPrefix(line, "data: ")
 
-			if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+			if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) && p.shouldWithholdError(http.StatusBadGateway, []byte(data), sentSecret) {
 				apiErr := p.parseError(http.StatusBadGateway, []byte(data), sentSecret)
 				if apiErr.Status == http.StatusUnauthorized && p.tokenProvider != nil {
 					p.tokenProvider.Invalidate(sentToken(httpReq))
@@ -603,6 +603,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			if err != nil {
 				var apiErr *models.APIError
 				if errors.As(err, &apiErr) {
+					if (apiErr.Status == http.StatusUnauthorized || apiErr.UpstreamStatus == http.StatusUnauthorized) && p.tokenProvider != nil {
+						p.tokenProvider.Invalidate(sentToken(httpReq))
+					}
 					errs <- apiErr
 					return
 				}
@@ -685,6 +688,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
+	sentSecret := sentToken(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -699,6 +703,12 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentSecret)
+		}
+		if p.shouldWithholdError(resp.StatusCode, respBody, sentSecret) {
+			return nil, resp.StatusCode, p.parseError(resp.StatusCode, respBody, sentSecret)
+		}
 		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
 	}
 
@@ -720,6 +730,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 	}
 
 	p.setNativeGenAIHeaders(httpReq, headers)
+	sentSecret := sentToken(httpReq)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -735,6 +746,12 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}
 	if resp.StatusCode >= 400 {
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentSecret)
+		}
+		if p.shouldWithholdError(resp.StatusCode, respBody, sentSecret) {
+			return nil, resp.StatusCode, nil
+		}
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
