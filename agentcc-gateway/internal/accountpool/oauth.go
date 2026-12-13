@@ -584,7 +584,16 @@ func (m *OAuthManager) StartAuthorization(caller Caller, req OAuthStartRequest) 
 	q := u.Query()
 	if provKey == "openrouter-oauth" {
 		if redirectURI != "" {
-			q.Set("callback_url", redirectURI)
+			cbWithState := redirectURI
+			if parsedCB, cbErr := url.Parse(redirectURI); cbErr == nil {
+				cbQ := parsedCB.Query()
+				if cbQ.Get("state") == "" {
+					cbQ.Set("state", state)
+					parsedCB.RawQuery = cbQ.Encode()
+				}
+				cbWithState = parsedCB.String()
+			}
+			q.Set("callback_url", cbWithState)
 		}
 		q.Set("code_challenge", challenge)
 		q.Set("code_challenge_method", "S256")

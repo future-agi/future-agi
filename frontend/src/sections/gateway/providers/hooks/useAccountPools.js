@@ -2,6 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import {
+  extractPoolError,
+  hasSavedOAuthClient,
+  isBrowserOAuthCallbackSupported,
+  isLoopbackHostname,
+  normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
+} from "../accountPoolOAuthUtils";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
@@ -21,82 +29,14 @@ const SILENT_POOL_REQUEST_CONFIG = { ...POOL_REQUEST_CONFIG, _retry: true };
 const poolConfig = (silent) =>
   silent ? SILENT_POOL_REQUEST_CONFIG : POOL_REQUEST_CONFIG;
 
-function isPrivateOrBlockedHost(hostname) {
-  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (!host) return true;
-  if (host === "metadata.google.internal" || host === "0.0.0.0" || host === "::") {
-    return true;
-  }
-  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
-    return true;
-  }
-  const m172 = /^172\.(\d+)\./.exec(host);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
-    return true;
-  }
-  return false;
-}
-
-export function isLoopbackHostname(hostname) {
-  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "127.0.0.1" ||
-    host === "::1"
-  );
-}
-
-/**
- * Validates whether a browser OAuth redirect_uri can be used for subscription sign-in.
- * Mirrors gateway isSafeOAuthRedirectURI: allows https on public hosts and http/https
- * on loopback (localhost / 127.0.0.1 / ::1) per RFC 8252 §7.3; rejects plain http on
- * private/LAN/public hosts and non-HTTP schemes.
- */
-export function isBrowserOAuthCallbackSupported(uri) {
-  const raw = String(uri || "").trim();
-  if (!raw) return false;
-  try {
-    const parsed = new URL(raw);
-    const protocol = parsed.protocol.toLowerCase();
-    if (protocol !== "https:" && protocol !== "http:") return false;
-    if (!parsed.hostname) return false;
-    if (isLoopbackHostname(parsed.hostname)) return true;
-    if (protocol !== "https:") return false;
-    return !isPrivateOrBlockedHost(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
-
-export function extractPoolError(err, fallback = "Account pool request failed") {
-  const code = String(
-    err?.error?.code || err?.response?.data?.error?.code || "",
-  ).toLowerCase();
-  const raw = String(
-    err?.error?.message ||
-      err?.response?.data?.error?.message ||
-      err?.message ||
-      "",
-  ).trim();
-  const lowered = raw.toLowerCase();
-
-  if (code === "oauth_client_not_configured") {
-    return "Workspace OAuth client is not configured yet. Add a Custom OAuth Client below before signing in.";
-  }
-  if (
-    lowered.includes("redirect_uri") &&
-    (lowered.includes("https") || lowered.includes("public host"))
-  ) {
-    return "Browser OAuth sign-in requires a public HTTPS HOST_API (or localhost). Configure HTTPS for HOST_API, use OpenAI Codex manual sign-in, or connect via Terminal / CLI.";
-  }
-  if (lowered.startsWith("invalid input:")) {
-    const cleaned = raw.slice("invalid input:".length).trim();
-    if (!cleaned) return fallback;
-    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-  }
-  return raw || fallback;
-}
+export {
+  extractPoolError,
+  hasSavedOAuthClient,
+  isBrowserOAuthCallbackSupported,
+  isLoopbackHostname,
+  normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
+};
 
 // `queryClient` lets callers outside a QueryClientProvider pass an inert
 // client (react-query v5's optional second argument).
@@ -320,6 +260,7 @@ export function useRefreshPoolModels() {
 
 export default function useAccountPoolsState() {
   const [accounts, setAccounts] = useState([]);
+  const [oauthClientConfigs, setOauthClientConfigs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -329,8 +270,11 @@ export default function useAccountPoolsState() {
     try {
       const { data } = await axios.get(apiPath("/agentcc/account-pools/"));
       setAccounts(Array.isArray(data?.accounts) ? data.accounts : []);
+      setOauthClientConfigs(
+        Array.isArray(data?.oauth_client_configs) ? data.oauth_client_configs : [],
+      );
     } catch (err) {
-      setError(err?.error?.message || err?.message || "Failed to load connected accounts.");
+      setError(extractPoolError(err, "Failed to load connected accounts."));
     } finally {
       setLoading(false);
     }
@@ -341,14 +285,37 @@ export default function useAccountPoolsState() {
   }, [fetchAccounts]);
 
   const startOAuth = useCallback(async ({ provider, label, scope = "personal", redirectUri }) => {
-    const { data } = await axios.post(apiPath("/agentcc/account-pools/oauth/start/"), {
+    const normalized = normalizeOAuthProviderId(provider);
+    const payload = {
       provider,
       label,
       scope,
-      redirect_uri: redirectUri || `${window.location.origin}/dashboard/gateway/accounts`,
-    });
+    };
+    if (redirectUri) {
+      payload.redirect_uri = redirectUri;
+    } else if (normalized !== "openai-codex") {
+      payload.redirect_uri = `${window.location.origin}/dashboard/gateway/accounts`;
+    }
+    const { data } = await axios.post(apiPath("/agentcc/account-pools/oauth/start/"), payload);
     return data;
   }, []);
+
+  const exchangeOAuth = useCallback(
+    async ({ code, state, provider, label, scope = "personal", redirectUri }) => {
+      const payload = {
+        code,
+        state,
+        ...(provider ? { provider } : {}),
+        ...(label ? { label } : {}),
+        ...(scope ? { scope } : {}),
+        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
+      };
+      const { data } = await axios.post(apiPath("/agentcc/account-pools/oauth/exchange/"), payload);
+      await fetchAccounts();
+      return data;
+    },
+    [fetchAccounts],
+  );
 
   const togglePaused = useCallback(
     async (accountId, paused) => {
@@ -382,10 +349,34 @@ export default function useAccountPoolsState() {
     [fetchAccounts],
   );
 
-  const saveOAuthClient = useCallback(async (config) => {
-    const { data } = await axios.put(apiPath("/agentcc/account-pools/oauth/client-config/"), config);
-    return data;
-  }, []);
+  const saveOAuthClient = useCallback(
+    async (config) => {
+      const { data } = await axios.put(
+        apiPath("/agentcc/account-pools/oauth/client-config/"),
+        config,
+      );
+      const savedProvider = normalizeOAuthProviderId(data?.provider || config?.provider);
+      const savedClientId = String(data?.client_id || config?.client_id || "").trim();
+      if (savedProvider && savedClientId) {
+        setOauthClientConfigs((prev) => {
+          const rest = prev.filter(
+            (item) => normalizeOAuthProviderId(item?.provider) !== savedProvider,
+          );
+          return [
+            ...rest,
+            {
+              provider: savedProvider,
+              client_id: savedClientId,
+              configured: true,
+              has_secret: Boolean(config?.client_secret),
+            },
+          ];
+        });
+      }
+      return data;
+    },
+    [],
+  );
 
   const removeAccount = useCallback(
     async (accountId) => {
@@ -399,10 +390,12 @@ export default function useAccountPoolsState() {
 
   return {
     accounts,
+    oauthClientConfigs,
     loading,
     error,
     refetch: fetchAccounts,
     startOAuth,
+    exchangeOAuth,
     togglePaused,
     updateAccount,
     saveOAuthClient,
