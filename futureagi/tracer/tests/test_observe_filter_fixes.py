@@ -13,6 +13,13 @@ from tracer.services.clickhouse.query_builders.filters import (
     build_annotation_value_predicate,
     thumbs_vote_sql_expr,
 )
+from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
+    UnsupportedFilterShapeError,
+    compile_span_filter_plans,
+    compile_trace_filter_plans,
+    partition_span_filter_plans,
+    partition_trace_filter_plans,
+)
 from tracer.services.clickhouse.v2.adapter import (
     CH_INSERT_COLUMNS,
     adapt,
@@ -205,6 +212,32 @@ def test_v2_environment_and_release_filters_read_otel_attributes():
     assert "toString(release)" not in rel_sql
     assert "release != ''" not in rel_sql
     assert "r1" in rel_params.values()
+
+
+@pytest.mark.parametrize("col_id", ["environment", "release"])
+def test_list_planner_hands_environment_and_release_to_the_filter_builder(col_id):
+    # The bounded span and trace lists plan most leaves themselves. Environment
+    # and release are read from several OTEL keys, so the planner leaves them to
+    # the filter builder's system-metric condition (the residual compiler)
+    # instead of matching one attribute key of the same name.
+    leaf = _trace_filter(col_id, "equals", "prod")
+    assert partition_span_filter_plans(leaf) == ([], leaf)
+    assert partition_trace_filter_plans(
+        leaf, filter_builder_cls=ClickHouseFilterBuilderV2
+    ) == ([], leaf)
+    with pytest.raises(UnsupportedFilterShapeError):
+        compile_span_filter_plans(leaf)
+    with pytest.raises(UnsupportedFilterShapeError):
+        compile_trace_filter_plans(leaf, filter_builder_cls=ClickHouseFilterBuilderV2)
+
+
+def test_list_planner_keeps_a_span_attribute_named_environment():
+    leaf = _trace_filter(
+        "environment", "equals", "prod", col_type="SPAN_ATTRIBUTE", ftype="text"
+    )
+    plans, residual = partition_span_filter_plans(leaf)
+    assert residual == []
+    assert len(plans) == 1
 
 
 def test_span_list_collapse_packs_no_028_column_for_env_release_filters():

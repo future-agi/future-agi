@@ -2,11 +2,12 @@
 
 The span writers stored a span's environment and release from its own
 attributes first and its resource's attributes second, trimmed, first
-non-blank value wins. The Observe span list filter and the public metrics
-group-by now read the same values straight from ``attrs_string`` and
-``resource_attrs``, through the latest-state collapse that packs those columns
-into the winner tuple. These cases run that SQL on ClickHouse, including
-values only the resource carries and a date-shaped resource value.
+non-blank value wins. The Observe span and trace list filters and the public
+metrics group-by now read the same values straight from ``attrs_string`` and
+``resource_attrs``: the lists through the filter builder's system-metric
+condition, the metrics through the latest-state collapse that packs those
+columns into the winner tuple. These cases run that SQL on ClickHouse,
+including values only the resource carries and a date-shaped resource value.
 """
 
 import json
@@ -17,12 +18,13 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.services.public_query.service import metrics_query
-from tracer.tests._ch_seed import seed_ch_spans
+from tracer.tests._ch_seed import seed_ch_spans, seed_ch_traces
 from tracer.tests.integration._seed import _NOW
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow, pytest.mark.django_db]
 
 _SPAN_LIST_URL = "/tracer/observation-span/list_spans_observe/"
+_TRACE_LIST_URL = "/tracer/trace/list_traces_of_session/"
 
 _WINDOW_FILTER = {
     "column_id": "created_at",
@@ -139,10 +141,60 @@ def _stored_resource_types(ch, spans):
 
 
 def _total_rows(body) -> int:
+    # Same reading as test_list_endpoints_filter_count._read_total.
     payload = body.get("result", body)
     metadata = payload.get("metadata")
-    assert isinstance(metadata, dict) and "total_rows" in metadata, body
-    return int(metadata["total_rows"])
+    total = metadata.get("total_rows") if isinstance(metadata, dict) else None
+    if total is None:
+        total = payload.get("count")
+    if total is None:
+        table = (
+            payload.get("table") or payload.get("data") or payload.get("results") or []
+        )
+        total = len(table)
+    return int(total)
+
+
+def _seed_traces(ch, spans):
+    """Curated ``traces`` rows for the minted root spans, as the corpus seeds."""
+    seed_ch_traces(
+        [
+            {
+                "id": span["trace_id"],
+                "project_id": span["project_id"],
+                "project_version_id": None,
+                "name": span["name"],
+                "session_id": None,
+                "external_id": None,
+                "tags": "[]",
+                "metadata": "{}",
+                "input": "",
+                "output": "",
+                "error": "",
+                "error_analysis_status": "PENDING",
+                "created_at": span["start_time"],
+                "updated_at": span["start_time"],
+                "is_deleted": 0,
+            }
+            for span in spans
+        ]
+    )
+    ch.command("SYSTEM RELOAD DICTIONARY trace_dict")
+
+
+def _env_release_filters(column, value):
+    return [
+        {
+            "column_id": column,
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": value,
+            },
+        },
+        _WINDOW_FILTER,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -190,6 +242,40 @@ def test_observe_span_list_filters_environment_and_release_from_attributes(
     assert resp.status_code == 200, getattr(resp, "content", resp)
     # Exactly one minted span reads as each value. ``res`` and ``rel`` also sit
     # on the second span's resource, where the span's own keys win.
+    assert _total_rows(resp.data) == 1, _stored_resource_types(ch_schema, spans)
+
+
+@pytest.mark.parametrize(
+    ("column", "value_name"),
+    [
+        ("environment", "res"),
+        ("environment", "span"),
+        ("release", "rel"),
+        ("release", "date"),
+    ],
+)
+def test_observe_trace_list_filters_environment_and_release_from_attributes(
+    ch_schema, auth_client, seeded_corpus, ch_routes_on, column, value_name
+):
+    # The Observe environment picker filters the trace list: a trace matches
+    # when one of its spans reads as the value. Each minted span is its own
+    # trace, so exactly one trace matches each value.
+    values = _values(uuid.uuid4().hex[:10])
+    spans = _minted_spans(seeded_corpus.project.id, values)
+    seed_ch_spans(spans)
+    _seed_traces(ch_schema, spans)
+
+    resp = auth_client.get(
+        _TRACE_LIST_URL,
+        {
+            "project_id": str(seeded_corpus.project.id),
+            "page_number": 0,
+            "page_size": 100,
+            "filters": json.dumps(_env_release_filters(column, values[value_name])),
+        },
+    )
+
+    assert resp.status_code == 200, getattr(resp, "content", resp)
     assert _total_rows(resp.data) == 1, _stored_resource_types(ch_schema, spans)
 
 

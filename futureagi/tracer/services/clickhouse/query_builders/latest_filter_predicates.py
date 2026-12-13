@@ -2165,6 +2165,10 @@ def _system_metric_plan(
         raise UnsupportedFilterShapeError(
             "end-user string metric needs residual lookup"
         )
+    if key in _OTEL_ATTRIBUTE_SYSTEM_METRICS:
+        raise UnsupportedFilterShapeError(
+            "environment and release read the OTEL attributes in the residual compiler"
+        )
 
     filter_type = str(
         config.get("filter_type") or config.get("filterType") or ""
@@ -2416,6 +2420,12 @@ def compile_span_filter_plans(
     return plans
 
 
+# Environment and release are read from several span and resource OTEL keys
+# (the first non-blank value wins; "default" and "" count as unset). The filter
+# builder's system-metric condition reads them that way, so these leaves go to
+# the residual compiler rather than to a single typed-map key.
+_OTEL_ATTRIBUTE_SYSTEM_METRICS = frozenset({"environment", "release"})
+
 _CANDIDATE_RESIDUAL_KEYS = {
     "annotator",
     "end_user_id",
@@ -2423,6 +2433,7 @@ _CANDIDATE_RESIDUAL_KEYS = {
     "has_eval",
     "my_annotations",
     *ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS,
+    *_OTEL_ATTRIBUTE_SYSTEM_METRICS,
 }
 _CANDIDATE_RESIDUAL_TYPES = {"ANNOTATION", "EVAL_METRIC", "SKILL"}
 
