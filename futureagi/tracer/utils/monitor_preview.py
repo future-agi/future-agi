@@ -153,7 +153,7 @@ def get_threshold_preview(monitor, *, now=None, deadline=None):
             )
             if first_timestamp is None:
                 rows = []
-            elif can_use_rolling:
+            elif can_use_rolling and callable(build_rolling_daily):
                 scan_start = (
                     first_timestamp + timedelta(seconds=seconds) - timedelta(days=1)
                 )
