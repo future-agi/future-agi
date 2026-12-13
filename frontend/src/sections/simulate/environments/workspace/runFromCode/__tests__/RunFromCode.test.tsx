@@ -424,9 +424,13 @@ describe("Run from code", () => {
         environmentId: ENV.id,
       }),
     );
-    expect(
-      await within(panel).findByText(/FI_RL_API_KEY="fi_rl_test_api_key"/),
-    ).toBeVisible();
+    const mintedSnippet = await within(panel).findByText(
+      /FI_RL_API_KEY="fi_rl_test_api_key"/,
+    );
+    expect(mintedSnippet).toBeVisible();
+    const blockedContainer = mintedSnippet.closest(".ph-no-capture");
+    expect(blockedContainer).not.toBeNull();
+    expect(blockedContainer).toHaveAttribute("data-sentry-block");
   });
 
   it("generates Open Reward Python example using real front-door routes and SSE reward parsing", () => {

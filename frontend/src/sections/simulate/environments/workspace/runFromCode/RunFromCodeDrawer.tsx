@@ -24,6 +24,7 @@ import {
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
 import { paths } from "src/routes/paths";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 
 import SideDrawer from "../../components/SideDrawer";
 import {
@@ -280,7 +281,7 @@ function RlTrainPanelContent({
           </Box>
           {mintError && <Alert severity="error">{mintError}</Alert>}
           {mintedKey && (
-            <Stack spacing={1}>
+            <Stack spacing={1} className={REPLAY_BLOCK_CLASS} data-sentry-block>
               <Alert severity="success">
                 Save these credentials now — the secret key is shown once.
               </Alert>
