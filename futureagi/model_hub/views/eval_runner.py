@@ -2054,12 +2054,6 @@ class EvaluationRunner:
             self._effective_config_cache = None
             self._effective_config_cache_key = None
 
-            if not self.organization_id and eval_template.organization:
-                self.organization_id = eval_template.organization.id
-                self.workspace_id = (
-                    eval_template.workspace.id if eval_template.workspace else None
-                )
-
         effective_config = self._get_effective_eval_config()
 
         if self.eval_template and self.futureagi_eval:
@@ -2370,16 +2364,6 @@ class EvaluationRunner:
     def format_output(self, result_data, row=None, eval_template=None):
         if not self.eval_template:
             self.eval_template = self._prepare_template(eval_template)
-
-            if (
-                eval_template
-                and not self.organization_id
-                and eval_template.organization
-            ):
-                self.organization_id = eval_template.organization.id
-                self.workspace_id = (
-                    eval_template.workspace.id if eval_template.workspace else None
-                )
 
         # Non-dataset callers: delegate to the extracted pure function
         if row is None:
@@ -3033,20 +3017,13 @@ class EvaluationRunner:
                 _uem_di or effective_config.get("data_injection", {})
             )
             config["summary"] = effective_config.get("summary", {"type": "concise"})
-            # Pass org/workspace context for tool resolution
+            # Pass caller org/workspace context for tool resolution — never a
+            # stored template's tenant.
             config["organization_id"] = (
-                str(self.eval_template.organization.id)
-                if self.eval_template.organization
-                else str(self.organization_id)
-                if self.organization_id
-                else None
+                str(self.organization_id) if self.organization_id else None
             )
             config["workspace_id"] = (
-                str(self.eval_template.workspace.id)
-                if getattr(self.eval_template, "workspace", None)
-                else str(self.workspace_id)
-                if self.workspace_id
-                else None
+                str(self.workspace_id) if self.workspace_id else None
             )
 
         elif eval_type_id == "CustomPromptEvaluator":
@@ -3081,8 +3058,8 @@ class EvaluationRunner:
                 # provider the saved credentials belong to.
                 config["api_key"] = self._get_api_key(
                     config["model"],
-                    organization_id=self.eval_template.organization.id,
-                    workspace_id=getattr(self.eval_template, "workspace_id", None),
+                    organization_id=self.organization_id,
+                    workspace_id=self.workspace_id,
                 )
                 credential_provider = getattr(self, "_credential_provider", None)
                 if credential_provider:
