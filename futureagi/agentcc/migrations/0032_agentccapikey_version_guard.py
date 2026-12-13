@@ -41,7 +41,8 @@ UPDATE_SAFETY = {
 VERSION_LOCK_CLASS = 0x4147574B
 
 BACKFILL_NOTIFIED_SQL = (
-    "UPDATE agentcc_api_key SET gateway_notified_version = sync_version"
+    "UPDATE agentcc_api_key SET gateway_notified_version = sync_version "
+    "WHERE gateway_notified_version < sync_version"
 )
 
 CREATE_FUNCTION_SQL = f"""
@@ -113,6 +114,8 @@ DROP_FUNCTION_SQL = "DROP FUNCTION IF EXISTS agentcc_api_key_version_guard()"
 
 
 class Migration(migrations.Migration):
+    atomic = False
+
     dependencies = [
         ("prism", "0031_agentccapikey_gateway_versions"),
     ]
