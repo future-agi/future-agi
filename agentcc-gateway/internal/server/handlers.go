@@ -1548,8 +1548,10 @@ func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.
 	if target == "" {
 		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
 	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
 	var allowed, denied []string
-	if orgLock != nil {
+	if orgLock != nil && orgLock.Enabled {
 		allowed = orgLock.AllowedProviders
 		denied = orgLock.DenyProviders
 	}

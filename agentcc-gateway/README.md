@@ -958,6 +958,8 @@ lock, normal routing applies.
 A nonempty organization `allowed_providers` list narrows the global
 provider-lock allow list for that organization (targets must satisfy both the
 global allow list, when configured, and any nonempty organization allow list).
+Organization `allowed_providers` and `deny_providers` apply only when the
+organization's `provider_lock.enabled` is true.
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 

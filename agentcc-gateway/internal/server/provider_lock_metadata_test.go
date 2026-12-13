@@ -76,7 +76,9 @@ func TestProviderLockRoutingPerOrganization(t *testing.T) {
 		{"org cannot widen global allowlist when org disabled", true, []string{"a"}, false, []string{"b"}, "b", http.StatusForbidden},
 		{"org excludes global target", true, []string{"a"}, true, []string{"b"}, "a", http.StatusForbidden},
 		{"org narrows multi-provider global allowlist", true, []string{"a", "b"}, true, []string{"b"}, "b", http.StatusOK},
-		{"org narrows open global allowlist", true, nil, false, []string{"b"}, "b", http.StatusOK},
+		{"org narrows open global allowlist", true, nil, true, []string{"b"}, "b", http.StatusOK},
+		{"org narrowing excludes open global target", true, nil, true, []string{"b"}, "a", http.StatusForbidden},
+		{"org list ignored when org lock disabled", true, nil, false, []string{"b"}, "a", http.StatusOK},
 		{"empty org list inherits global allowlist", true, []string{"a"}, true, nil, "b", http.StatusForbidden},
 		{"global list with no org override", true, []string{"a"}, false, nil, "a", http.StatusOK},
 	} {
