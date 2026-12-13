@@ -30,7 +30,7 @@ type ResourceStats struct {
 // PII redaction is on, and returns the number of spans it walked:
 //
 //   - resource and span attributes, under the ID rule for end-user IDs
-//     and the content-key rule for other attributes;
+//     and the content-key and whole-value-key rules for other attributes;
 //   - every span's status message, as a content attribute string;
 //   - every span event's attributes, every value;
 //   - flattened metadata key suffixes on resources, spans and events.
@@ -190,7 +190,7 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 			idBudget += c.byBudget - budget
 			idCap += c.byCap - cap
 			dropIdentity = dropIdentity || drop
-		case event || IsContentKey(k):
+		case event || isScrubbedAttributeKey(k):
 			st.Unscannable += valueScrubSelected(v, c, k)
 		}
 		if !oversized {
@@ -269,9 +269,10 @@ type ProjectDemand struct {
 
 // Add returns the estimated scan work that rs adds to the groups already
 // added. It selects what the walk selects: resource and span attribute
-// values under the ID and content-key rules, every span event attribute value, and
-// every status message. Only flattened metadata suffixes count from top-level
-// names; nested map keys count too. Call-number strings do not count. An
+// values under the ID, content-key and whole-value-key rules, every span event
+// attribute value, and every status message. Only flattened metadata suffixes
+// count from top-level names; nested map keys count too. Call-number strings
+// do not count. An
 // integer counts its decimal digits only when the walk scans it as a number,
 // and a media data URI counts only its header. Text the walk masks without a
 // candidate search counts nothing.

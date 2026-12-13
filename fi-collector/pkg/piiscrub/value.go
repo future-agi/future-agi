@@ -41,14 +41,16 @@ func ScrubValue(v pcommon.Value, c *Cache) error {
 	return nil
 }
 
-// ScrubContentAttributes scrubs only content values, keeping attribute names.
-// It does not apply the end-user ID rule. Use ScrubResourceSpans for resource
-// and span attributes. It returns an error only for a nil cache.
+// ScrubContentAttributes scrubs the values of content attributes
+// (IsContentKey) and of whole-value attributes (IsWholeValueKey), keeping
+// attribute names. It does not apply the end-user ID rule. Use
+// ScrubResourceSpans for resource and span attributes. It returns an error
+// only for a nil cache.
 func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
 	}
-	valueScrubAttributes(m, c, IsContentKey)
+	valueScrubAttributes(m, c, isScrubbedAttributeKey)
 	return nil
 }
 
@@ -107,7 +109,7 @@ func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 					return true
 				}
 				mode = scanIDContentPhones
-			} else if !IsContentKey(k) {
+			} else if !isScrubbedAttributeKey(k) {
 				return true
 			}
 		}
