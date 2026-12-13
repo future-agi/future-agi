@@ -151,6 +151,10 @@ refused=(
   "an LLM gateway host shared with the API|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=api.example.com"
   "an LLM gateway host shared with the app|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=app.example.com"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
+  "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
+  "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
+  "production on external postgres without a public API URL|production install with external postgres requires a public API URL|--set postgres.mode=external --set postgres.external.host=pg --set urls.app=https://app.example.com"
+  "production on external postgres without a public UI URL|production install with external postgres requires a public UI URL|--set postgres.mode=external --set postgres.external.host=pg --set urls.api=https://api.example.com"
 )
 for case in "${refused[@]}"; do
   IFS='|' read -r name expected args <<<"$case"
@@ -171,6 +175,21 @@ for case in "${refused[@]}"; do
   echo "ok   $name"
 done
 rm -f "$out/refused.txt"
+
+echo "== opt-outs: wildcard hosts and origins, no NetworkPolicies, only when asked"
+# The defaults name the hosts and origins and render NetworkPolicies
+# (rendered_checks.py); an evaluation behind a port-forward may still ask for
+# the old allow-all behaviour explicitly.
+"$helm" template futureagi "$chart" -f "$chart/examples/bundled.yaml" --set-string 'config.allowedHosts=*' \
+  --set-string 'config.corsAllowedOrigins=*' --set networkPolicy.enabled=false >"$out/opt-out.txt" 2>&1 || {
+  cat "$out/opt-out.txt" >&2
+  fail "explicit '*' hosts and origins with networkPolicy.enabled=false did not render"
+}
+grep -q 'kind: NetworkPolicy' "$out/opt-out.txt" && fail "networkPolicy.enabled=false still renders NetworkPolicies"
+grep -A1 -- '- name: ALLOWED_HOSTS$' "$out/opt-out.txt" | grep -qF 'value: "*"' || fail "config.allowedHosts=* is not ALLOWED_HOSTS=*"
+grep -q -- '- name: CORS_ALLOWED_ORIGINS$' "$out/opt-out.txt" && fail "config.corsAllowedOrigins=* still sets CORS_ALLOWED_ORIGINS"
+rm -f "$out/opt-out.txt"
+echo "ok   allowedHosts=* corsAllowedOrigins=* networkPolicy.enabled=false"
 
 echo "== gateway reload intervals the gateway accepts render"
 for interval in 30s 1.5s 0.5s 500ms 500us 1m 1m0s 0.5m 59.999s 1m0ms; do
