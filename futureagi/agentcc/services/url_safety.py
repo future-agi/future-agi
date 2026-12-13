@@ -149,13 +149,19 @@ def ensure_mcp_or_a2a_upstream_url_allowed(
 ) -> None:
     """Validate an MCP server or A2A agent upstream URL at save time.
 
-    Rejects non-http(s) schemes, blocked internal service ports, localhost and
-    cloud metadata hostnames, IP literals in private/loopback/link-local/metadata
-    ranges (including IPv4-mapped IPv6 and decimal IPv4), and any DNS host that
-    resolves to one or more non-public IP addresses (including dual-A-record
-    responses). Unresolvable non-localhost/non-metadata hostnames are permitted
-    at save time because outbound connections enforce dial-time egress checks.
+    Rejects non-http(s) schemes, blocked internal service ports, cloud metadata
+    hostnames, and any address that is not public: an IP literal (including
+    IPv4-mapped IPv6 and decimal IPv4) or every address a DNS host resolves to
+    (including dual-A-record responses). A private or loopback address is
+    accepted when the operator's ``AGENTCC_MCP_EGRESS_PRIVATE_ALLOW``
+    (``mcp.egress.private_allow``) lists it, the same list the gateway and the
+    MCP fetch dial by; a link-local or metadata address never is. A localhost
+    name that does not resolve is rejected; any other unresolvable host name is
+    accepted at save time, because outbound connections check each address
+    when they dial.
     """
+    from agentcc.services import mcp_safe_fetch
+
     suffix = MCP_A2A_URL_ERROR.removeprefix("Upstream URL ")
     error_message = f"{label} {suffix}"
     if not isinstance(url, str) or not url.strip():
@@ -172,18 +178,23 @@ def ensure_mcp_or_a2a_upstream_url_allowed(
         raise ValueError(error_message)
     if port and port in BLOCKED_PORTS:
         raise ValueError(error_message)
-    if (
-        hostname == "localhost"
-        or hostname.endswith(".localhost")
-        or hostname == "localhost.localdomain"
-        or hostname in METADATA_HOSTNAMES
-    ):
+    if hostname in METADATA_HOSTNAMES:
         raise ValueError(error_message)
+    dial_port = port or (80 if scheme == "http" else 443)
+    allow = mcp_safe_fetch.private_allow()
+
+    def check(address: str) -> None:
+        ip = ipaddress.ip_address(address)
+        if mcp_safe_fetch.classify(ip) == mcp_safe_fetch.FORBIDDEN:
+            raise ValueError(error_message)
+        if classify_ip(address) is IPClass.PUBLIC:
+            return
+        if not any(entry.matches(hostname, ip, dial_port) for entry in allow):
+            raise ValueError(error_message)
 
     literal = _parse_literal_ip(hostname)
     if literal is not None:
-        if classify_ip(literal) is not IPClass.PUBLIC:
-            raise ValueError(error_message)
+        check(literal)
         return
 
     try:
@@ -191,12 +202,16 @@ def ensure_mcp_or_a2a_upstream_url_allowed(
             hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
         )
     except socket.gaierror:
+        if (
+            hostname == "localhost"
+            or hostname.endswith(".localhost")
+            or hostname == "localhost.localdomain"
+        ):
+            raise ValueError(error_message) from None
         return
 
     for _, _, _, _, sockaddr in resolved:
-        address = str(sockaddr[0])
-        if classify_ip(address) is not IPClass.PUBLIC:
-            raise ValueError(error_message)
+        check(str(sockaddr[0]).split("%", 1)[0])
 
 
 def ensure_public_http_url(

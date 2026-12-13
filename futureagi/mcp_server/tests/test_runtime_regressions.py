@@ -693,7 +693,8 @@ def test_legacy_template_without_a_workspace_drafts_only_for_org_admins(user):
     # this view answers with 404.
     response = _open_without_a_workspace(member, template)
     assert response.status_code == 404, response.data
-    assert "No PromptTemplate matches" in str(response.data)
+    assert "Not found." in str(response.data)
+    assert "PromptTemplate" not in str(response.data)
     assert not _versions(template).exists()
 
     response = _open_without_a_workspace(admin, admin_template)
