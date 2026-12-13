@@ -457,8 +457,8 @@ class InviteUsersTool(BaseTool):
                     # as one the inviter may change. Any other such row is a
                     # member removed from this organization, at their last
                     # level, whether the account is active or not yet
-                    # activated. The invite written below would make it
-                    # active, on accept here or through the link, so the
+                    # activated. The invite written below makes it active
+                    # once the account follows its link, so the
                     # inviter must pass Reactivate's own level rule: an
                     # Owner, or strictly above that last level (an Admin
                     # does not bring back a removed Admin). Otherwise the
@@ -577,22 +577,20 @@ class InviteUsersTool(BaseTool):
                         workspace_access=workspace_access,
                     )
                     invite.refresh_expiration()
-                    # The invite is accepted here only where a Members page
-                    # invite makes the membership active at once: an account
-                    # this run made, an active member here, or an active
-                    # account removed from here and not waiting on an
-                    # earlier invite (allowed by the rule above). Any other
-                    # account joins only from the link in the invite email:
-                    # one not yet activated, one whose membership here waits
-                    # on an earlier invite or was taken away when its invite
-                    # was cancelled, and one with no membership here.
+                    # The invite is accepted here only for an account this
+                    # run made or an active member here, whose access the
+                    # invite only changes. Any other account joins only from
+                    # the link in the invite email: one not yet activated,
+                    # one with no membership here, and one whose membership
+                    # here is inactive, whether it waits on an earlier
+                    # invite or was removed (allowed by the rule above).
+                    # Bringing a removed member back without the link is the
+                    # Members page's Reactivate.
                     active_here = any(
                         row.is_active and not row.deleted for row in membership_rows
                     )
                     joins_now = target_user.is_active and (
-                        status == "created"
-                        or active_here
-                        or (removed is not None and not waiting)
+                        status == "created" or active_here
                     )
                     if joins_now:
                         invite.accept(target_user)

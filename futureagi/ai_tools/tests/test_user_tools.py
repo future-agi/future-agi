@@ -2493,13 +2493,15 @@ def _removed_member(tool_context, org_role):
         ("Owner", "Owner", True),
     ],
 )
-def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
-    tool_context, actor_role, removed_role, allowed
+def test_an_invite_sends_a_removed_member_the_link_only_as_reactivate_would(
+    tool_context, mocker, actor_role, removed_role, allowed
 ):
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     actor = _actor_at(tool_context, actor_role)
     removed = _removed_member(tool_context, removed_role)
 
@@ -2508,9 +2510,12 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
     membership = _org_membership_of(removed, tool_context.organization)
     if allowed:
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
-        assert membership.is_active
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        # The removed member comes back only by following the emailed link.
+        _assert_sent_the_join_link(tool_context, removed, send, accept, actor.user)
+        assert membership.is_active is False
         return
+    send.assert_not_called()
     assert result.data["results"] == [], result.content
     assert [e["email"] for e in result.data["errors"]] == [removed.email]
     assert "Reactivate on the Members page" in result.data["errors"][0]["error"]
@@ -2536,13 +2541,14 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
         ("Admin", "Viewer"),
     ],
 )
-def test_a_removed_member_comes_back_at_the_invites_level(
-    tool_context, actor_role, removed_role
+def test_a_removed_member_comes_back_at_the_invites_level_from_the_link(
+    tool_context, mocker, actor_role, removed_role
 ):
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    mocker.patch("accounts.utils.send_invite_email")
     actor = _actor_at(tool_context, actor_role)
     removed = _removed_member(tool_context, removed_role)
 
@@ -2552,11 +2558,21 @@ def test_a_removed_member_comes_back_at_the_invites_level(
     assert result.data["errors"] == [], result.content
     [reported] = result.data["results"]
     assert (reported["status"], reported["organization_role"]) == (
-        "existing",
+        "pending",
         "Member",
     )
-    # The membership Reactivate would restore is active again at the
-    # invite's level, Member, not at the last level it held.
+    # Nothing is active until the removed member follows the link.
+    assert not _org_membership_of(removed, tool_context.organization).is_active
+    pending = OrganizationInvite.objects.get(
+        organization=tool_context.organization,
+        target_email__iexact=removed.email,
+        status=InviteStatus.PENDING,
+    )
+    # Following the link accepts the invite, as the join link's POST does.
+    pending.accept(removed)
+
+    # The membership comes back at the invite's level, Member, not at the
+    # last level it held.
     membership = _org_membership_of(removed, tool_context.organization)
     assert (membership.role, membership.level, membership.is_active) == (
         "Member",
