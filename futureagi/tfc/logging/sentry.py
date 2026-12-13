@@ -685,9 +685,11 @@ def _span_structure(span: dict) -> dict:
             result["data"] = {"exception.type": _scrub_text(error_type)}
         # The SDK's http.server transactions and http.client spans record the
         # response code here. An integer in range carries no request text.
-        code = _http_status_code({"status_code": data.get("http.response.status_code")})
-        if code is not None:
-            result.setdefault("data", {})["http.response.status_code"] = code
+        status_code = _http_status_code(
+            {"status_code": data.get("http.response.status_code")}
+        )
+        if status_code is not None:
+            result.setdefault("data", {})["http.response.status_code"] = status_code
     return result
 
 
