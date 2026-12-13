@@ -2,7 +2,7 @@
   "schema": "connector-oss-registry/v1",
   "bundle": {
     "version": "2026.12.13.0",
-    "sha256": "f8c986e0d1774edce3441b796ce3b5a49926610fd409d1139fdb7b5e5eebb59a"
+    "sha256": "4b0c650a9623508fe2eba4dab07f1dae17f5bd8695eca957b4ab236511758d43"
   },
   "servers": [
     {

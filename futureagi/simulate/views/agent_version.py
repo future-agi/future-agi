@@ -222,7 +222,14 @@ class CreateAgentVersionView(APIView):
                             if isinstance(exc.detail, list) and exc.detail
                             else exc.detail
                         )
-                        return Response(build_error_envelope("Invalid data for agent update", status_code=status.HTTP_400_BAD_REQUEST, details={"livekit_url": [str(detail)]}), status=status.HTTP_400_BAD_REQUEST)
+                        return Response(
+                            build_error_envelope(
+                                "Invalid data for agent update",
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                details={"livekit_url": [str(detail)]},
+                            ),
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
                 plan = plan_write(source, data, copying=True)
                 typed_keys = keys_typed_in(validated)
                 provider_before = agent.provider

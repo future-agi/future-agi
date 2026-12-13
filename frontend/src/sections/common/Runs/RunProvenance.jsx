@@ -208,7 +208,7 @@ function Rows({ rows }) {
             {r.note ? (
               <CustomTooltip show size="small" title={r.note}>
                 <Iconify
-                  icon="mdi:information-outline"
+                  icon="solar:info-circle-linear"
                   width={14}
                   sx={{ color: "text.disabled" }}
                 />
@@ -366,7 +366,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
                     title="Has side effects (changes a real system)"
                   >
                     <Iconify
-                      icon="mdi:alert-octagon-outline"
+                      icon="solar:danger-circle-linear"
                       width={13}
                       sx={{ color: "warning.main" }}
                     />
@@ -704,7 +704,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
               <Button
                 size="small"
                 variant="outlined"
-                startIcon={<Iconify icon="mdi:restart" width={16} />}
+                startIcon={<Iconify icon="solar:restart-linear" width={16} />}
                 onClick={rerun}
                 disabled={!runId}
                 sx={{ whiteSpace: "nowrap", flexShrink: 0, height: 28 }}
@@ -731,7 +731,7 @@ export function ProvenanceCard({ run, compareTo, onRerun, tries, sx }) {
             size="small"
             component={RouterLink}
             to={`/dashboard/observe/${traceProject}/llm-tracing`}
-            endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
             sx={{ height: 28, whiteSpace: "nowrap", flexShrink: 0 }}
           >
             Trace project

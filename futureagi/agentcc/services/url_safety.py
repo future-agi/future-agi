@@ -13,9 +13,7 @@ from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
 
 logger = structlog.get_logger(__name__)
 
-BLOCKED_PORTS = {
-    22, 25, 2375, 2376, 2379, 3306, 5432, 6379, 9000, 9200, 11211, 27017
-}
+BLOCKED_PORTS = {22, 25, 2375, 2376, 2379, 3306, 5432, 6379, 9000, 9200, 11211, 27017}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
 
 # Lets provider base URLs point at private and LAN addresses (a local Ollama
@@ -122,8 +120,6 @@ def _raise_if_unsafe_url(
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
     )
-
-
 
 
 MCP_A2A_URL_ERROR = (
