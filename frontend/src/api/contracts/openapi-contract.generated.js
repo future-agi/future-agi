@@ -49339,6 +49339,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               maximum: 200,
             },
           },
+          lock: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
         },
         responses: {
           200: {
@@ -49455,6 +49462,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/RlUiSupport",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-ui/workspace/runs/": {
+      get: {
+        operationId: "simulate_api_rl-ui_workspace_runs_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          page: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+              maximum: 200,
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiWorkspaceRunList",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -49662,6 +49702,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/rl-ui/{environment_id}/locks/": {
+      get: {
+        operationId: "simulate_api_rl-ui_locks_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlUiLockList",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/rl-ui/{environment_id}/pass-rules/": {
       get: {
         operationId: "simulate_api_rl-ui_pass-rules_list",
@@ -49712,6 +49769,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "integer",
               minimum: 1,
               maximum: 200,
+            },
+          },
+          lock: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
             },
           },
         },
@@ -120061,6 +120125,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RlUiHeldOut: {
       required: [
         "evaluation_id",
+        "lock",
         "checkpoint",
         "trains",
         "run_ref",
@@ -120084,6 +120149,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           format: "uuid",
+        },
+        lock: {
+          title: "Lock",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         checkpoint: {
           title: "Checkpoint",
@@ -120225,6 +120296,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlUiLockList: {
+      required: ["results"],
+      type: "object",
+      properties: {
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiLockRef",
+          },
+        },
+      },
+    },
     RlUiPassRuleList: {
       required: ["results"],
       type: "object",
@@ -120244,6 +120327,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trains",
         "name",
         "state",
+        "lock",
         "tiles",
         "by_round",
         "held_out",
@@ -120274,6 +120358,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "State",
           type: "string",
           minLength: 1,
+        },
+        lock: {
+          $ref: "#/definitions/RlUiLockRef",
         },
         tiles: {
           $ref: "#/definitions/RlUiRunTiles",
@@ -120383,6 +120470,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         held_out: {
           $ref: "#/definitions/RlUiHeldOutSupport",
+        },
+      },
+    },
+    RlUiWorkspaceRunList: {
+      required: ["count", "page", "page_size", "results"],
+      type: "object",
+      properties: {
+        count: {
+          title: "Count",
+          type: "integer",
+        },
+        page: {
+          title: "Page",
+          type: "integer",
+        },
+        page_size: {
+          title: "Page size",
+          type: "integer",
+        },
+        results: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlUiWorkspaceRunRow",
+          },
         },
       },
     },
@@ -173468,6 +173579,36 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlUiLockRef: {
+      description:
+        "The lock the run's first attempt was played on; null before any attempt.",
+      required: ["id", "label", "locked_at", "unlocked_at"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        locked_at: {
+          title: "Locked at",
+          type: "string",
+          format: "date-time",
+        },
+        unlocked_at: {
+          title: "Unlocked at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
     RlUiPassRuleRow: {
       required: [
         "rule",
@@ -173571,6 +173712,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RlUiRunHeldOutItem: {
       required: [
         "evaluation_id",
+        "lock",
         "checkpoint",
         "state",
         "pass_rate",
@@ -173583,6 +173725,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           format: "uuid",
+        },
+        lock: {
+          title: "Lock",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         checkpoint: {
           title: "Checkpoint",
@@ -173654,6 +173802,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "trains",
         "name",
         "state",
+        "lock",
         "rounds",
         "last_checkpoint",
         "attempts",
@@ -173694,6 +173843,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "State",
           type: "string",
           minLength: 1,
+        },
+        lock: {
+          $ref: "#/definitions/RlUiLockRef",
         },
         rounds: {
           title: "Rounds",
@@ -173941,6 +174093,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       "x-nullable": true,
+    },
+    RlUiWorkspaceRunRow: {
+      required: ["environment_id", "environment_name", "active_lock", "run"],
+      type: "object",
+      properties: {
+        environment_id: {
+          title: "Environment id",
+          type: "string",
+          format: "uuid",
+        },
+        environment_name: {
+          title: "Environment name",
+          type: "string",
+          minLength: 1,
+        },
+        active_lock: {
+          $ref: "#/definitions/RlUiLockRef",
+        },
+        run: {
+          $ref: "#/definitions/RlUiRunRow",
+        },
+      },
     },
     AnalyticsExecution: {
       required: ["id", "name", "started_at", "completed_at"],
@@ -207263,6 +207437,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
     RlUiHeldOutSummary: {
       required: [
         "evaluation_id",
+        "lock",
         "state",
         "checkpoint",
         "pass_rate",
@@ -207275,6 +207450,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Evaluation id",
           type: "string",
           format: "uuid",
+        },
+        lock: {
+          title: "Lock",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
         state: {
           title: "State",
