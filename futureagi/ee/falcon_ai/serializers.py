@@ -192,7 +192,7 @@ class MessageSerializer(serializers.ModelSerializer):
                     and str(ff.organization_id) == str(org_id)
                     and (ws_id is None or str(ff.workspace_id) == str(ws_id))
                 )
-                if in_scope:
+                if ff is not None and in_scope:
                     entry["url"] = build_falcon_file_download_url(request, ff)
                 else:
                     # Omit unresolved storage URLs when no backing FalconFile exists.
