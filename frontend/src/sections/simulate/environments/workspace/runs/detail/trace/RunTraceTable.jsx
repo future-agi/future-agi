@@ -789,7 +789,14 @@ export default function RunTraceTable({
     () =>
       columns
         .filter((c) => c.group === "Sub-goal Results")
-        .map((c) => ({ id: c.key, name: c.label })),
+        .map((c) => ({
+          id: c.key,
+          name: c.label,
+          kind: "sub_goal",
+          ...(c.subjectKind ? { subjectKind: c.subjectKind } : {}),
+          ...(c.subject ? { subject: c.subject } : {}),
+          ...(c.workerId ? { workerId: c.workerId } : {}),
+        })),
     [columns],
   );
 
@@ -1085,7 +1092,8 @@ export default function RunTraceTable({
             flexWrap="wrap"
             useFlexGap
             justifyContent="space-between"
-            sx={{ columnGap: 2, rowGap: 1.25 }}
+            // The run's tabs above already leave a gap; no top padding on top of it.
+            sx={{ columnGap: 2, rowGap: 1.25, pt: 0 }}
           >
             {title}
             {action}

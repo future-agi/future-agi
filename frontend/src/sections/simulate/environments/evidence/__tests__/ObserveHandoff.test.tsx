@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
 import { projectDetailQueryKey } from "src/api/project/project-detail";
+import { EVIDENCE_REQUEST_TIMEOUT_MS } from "src/api/simulate-environments/evidenceImports";
 import { observeSelection } from "src/api/simulate-environments/evidenceReview";
 import { PROJECT, renderWithQuery, serve } from "./evidenceTestKit";
 
@@ -99,6 +100,8 @@ describe("ObserveHandoff", () => {
     );
     expect(get).toHaveBeenCalledWith(LIST, {
       params: { project_id: PROJECT, limit: 50 },
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
     });
     expect(screen.queryByRole("menu")).toBeNull();
   });

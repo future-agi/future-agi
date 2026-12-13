@@ -227,7 +227,7 @@ TRUSTED_REPO = "future-agi/future-agi"
 # The most merge commits a group's chain from what has landed on dev can hold:
 # the dev queue's max_entries_to_build (merge-queue/dev.ruleset.json;
 # test_gce_route.py pins it). A longer chain is hosted, unread.
-MAX_GROUP_PRS = 10
+MAX_GROUP_PRS = 16
 # The fork check's REST calls: one comparison of dev with the group's head,
 # then one pull request read per merge commit on the chain.
 FORK_CHECK_CALLS = 1 + MAX_GROUP_PRS
@@ -408,8 +408,8 @@ ACTION_CALLS = {"relay": 2}
 ACTION_RETRIES_UNCOUNTED = {"listing": 5, "download": 0}
 # The whole routed group's budget, routed_group_call_budget(), stays at or
 # under this (and so does group_call_budget(), a part of it). 50 before
-# route's fork check; that check adds FORK_CHECK_CALLS (11) to route's cap.
-GROUP_CALL_LIMIT = 61
+# route's fork check; that check adds FORK_CHECK_CALLS (17) to route's cap.
+GROUP_CALL_LIMIT = 67
 # Terminal parity (futureagi/.ci/check_collected_ids.py) after a hosted
 # rerun reads this run's listings as well as the GCE run's: one round
 # (RERUN_SETTLE_PAUSES is empty; a fixed wait before it costs no call), one
@@ -866,12 +866,12 @@ def find_run(api, repo, sha, name):
     listing = api.get(
         f"/repos/{repo}/actions/workflows/{GCE_WORKFLOW}/runs?event=workflow_dispatch&head_sha={sha}&per_page=100"
     )
+    # No check of the run's "name": GitHub reports the run-name there (the
+    # same text as display_title), not the workflow's GCE_NAME.
     runs = [
         run
         for run in listing.get("workflow_runs") or []
-        if run.get("display_title") == name
-        and run.get("name") == GCE_NAME
-        and (run.get("path") or "").endswith("/" + GCE_WORKFLOW)
+        if run.get("display_title") == name and (run.get("path") or "").endswith("/" + GCE_WORKFLOW)
     ]
     if len(runs) > 1:
         raise Undecidable(f"{len(runs)} GCE runs carry {name!r}")
@@ -1599,14 +1599,32 @@ def capacity(api, env, say=print):
     if maximum is None:
         say("GCE_MAX_CONCURRENT is unset or invalid: the pool takes no group.")
         return no
+    if not NUMBER.fullmatch(own):
+        say("::warning title=GCE capacity::invalid run id; shards stay hosted")
+        return no
+    own_id = int(own)
     try:
-        others = 0
+        # Deterministic oldest-wins tie-breaking: count only active GCE runs
+        # with id < own_id (deduplicated across queued and in_progress) so
+        # simultaneous merge-queue dispatches do not mutually cancel one
+        # another out. If a listing page is truncated or contains a malformed
+        # run id, fail closed by counting the unlisted/unparseable entries.
+        older_ids = set()
+        extra_others = 0
         for status in ("queued", "in_progress"):
             listing = api.get(f"/repos/{repo}/actions/workflows/{GCE_WORKFLOW}/runs?status={status}&per_page=100")
             count, runs = listing.get("total_count"), listing.get("workflow_runs")
             if type(count) is not int or not isinstance(runs, list):
                 raise ApiError(f"no {status} GCE run count")
-            others += count - sum(1 for run in runs if str(run.get("id")) == own)
+            if count > len(runs):
+                extra_others += count - len(runs)
+            for run in runs:
+                rid = run.get("id") if isinstance(run, dict) else None
+                if type(rid) is not int:
+                    extra_others += 1
+                elif rid < own_id:
+                    older_ids.add(rid)
+        others = len(older_ids) + extra_others
     except (ApiError, KeyError, TypeError) as err:
         say(f"::warning title=GCE capacity::{err}; shards stay hosted")
         return no

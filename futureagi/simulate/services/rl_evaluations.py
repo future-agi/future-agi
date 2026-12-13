@@ -1,7 +1,7 @@
 """Score a trainer's checkpoint on an environment's test split, blind.
 
-A trainer key starts an evaluation and reads back counts and a range, never a task, transcript,
-judge reason or per-task outcome.
+A trainer key starts an evaluation and reads back counts, a range, and (once terminal) per-task
+counts keyed by an opaque task id; never a task name, transcript, or judge reason.
 
 * ``hosted_agent`` (a Path B checkpoint): the organization's own source-built chat agent runs
   the whole test split as one hosted run, its model calls relayed to the checkpoint, each trial
@@ -17,6 +17,7 @@ every result.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import uuid
 from collections import Counter
@@ -307,7 +308,7 @@ def start_evaluation(
             422,
         )
     policy = body["policy"]
-    base_url, api_key = rl_runs._policy(policy)
+    base_url, api_key, *_ = rl_runs._policy(policy)
     model = str(policy.get("model") or "").strip()
     if mode == POLICY_ONLY and not model:
         raise _refuse(
@@ -507,13 +508,53 @@ def _launch_hosted(
 
 
 @dataclass
+class TaskCounts:
+    passed: int = 0
+    failed: int = 0
+    ungraded: int = 0
+
+    def add(self, reward: float | None) -> None:
+        if reward is None:
+            self.ungraded += 1
+        elif reward >= 1.0:
+            self.passed += 1
+        else:
+            self.failed += 1
+
+    def as_dict(self, task_id: str) -> dict[str, int | str]:
+        return {
+            "task_id": task_id,
+            "trials": self.passed + self.failed + self.ungraded,
+            "passed": self.passed,
+            "failed": self.failed,
+            "ungraded": self.ungraded,
+        }
+
+
+def _opaque_task_id(evaluation: RlEvaluation, task_key: str) -> str:
+    """Stable opaque identifier for a test task within the same evaluation target."""
+    secret = str(settings.SECRET_KEY).encode()
+    msg = f"{evaluation.target_key}:{task_key}".encode()
+    return hmac.new(secret, msg, hashlib.sha256).hexdigest()[:24]
+
+
+@dataclass
 class Counts:
     graded: int = 0
     passed: int = 0
     failed: int = 0
     ungraded_by: Counter = field(default_factory=Counter)
+    per_task: dict[str, TaskCounts] = field(default_factory=dict)
 
-    def add(self, reward: float | None, code: str | None) -> None:
+    def add(
+        self,
+        reward: float | None,
+        code: str | None,
+        *,
+        task_key: str | None = None,
+    ) -> None:
+        if task_key is not None:
+            self.per_task.setdefault(task_key, TaskCounts()).add(reward)
         if reward is None:
             self.ungraded_by[code or "not_graded"] += 1
             return
@@ -535,13 +576,22 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
     counts = Counts()
     run = evaluation.run
     if run is None:
+        if (
+            evaluation.state in _TERMINAL_STATES
+            and evaluation.locked_version_id is not None
+        ):
+            for task_key in sorted(
+                locked_version_splits(evaluation.locked_version_id).test_keys
+            ):
+                counts.per_task[task_key] = TaskCounts(ungraded=evaluation.trials)
         return counts
     live = run.state not in TERMINAL_JOB_STATES
     played: set[str] = set()
     for execution in run.scenario_executions.select_related(
         "source_scenario", "receipt"
     ):
-        played.add(execution.source_scenario.scenario_key)
+        task_key = execution.source_scenario.scenario_key
+        played.add(task_key)
         receipt = getattr(execution, "receipt", None)
         if receipt is None:
             if not live:
@@ -550,6 +600,7 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
                     "canceled"
                     if run.state == HostedHarnessJob.State.CANCELED
                     else "not_graded",
+                    task_key=task_key,
                 )
             continue
         body = receipt.body or {}
@@ -557,17 +608,25 @@ def _hosted_counts(evaluation: RlEvaluation) -> Counts:
         failure = body.get("failure") or {}
         if failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
             if not live:
-                counts.add(None, "sandbox_failed")
+                counts.add(None, "sandbox_failed", task_key=task_key)
             # While live, the platform lost this attempt and the run will play it again.
             continue
         value, code = rl_runs.reward(
             receipt.status, call.get("policy_calls"), call.get("reward_definition")
         )
-        counts.add(value, code)
+        counts.add(value, code, task_key=task_key)
     if played or not live:
         left_out = max(0, evaluation.test_tasks - len(played)) * evaluation.trials
         if left_out:
             counts.ungraded_by["task_unservable"] += left_out
+    if (
+        not live or evaluation.state in _TERMINAL_STATES
+    ) and evaluation.locked_version_id is not None:
+        test_keys = locked_version_splits(evaluation.locked_version_id).test_keys
+        for unplayed_key in sorted(test_keys - played):
+            counts.per_task.setdefault(
+                unplayed_key, TaskCounts()
+            ).ungraded += evaluation.trials
     return counts
 
 
@@ -726,19 +785,25 @@ def evaluation_of(request, evaluation_id: str) -> RlEvaluation:
     return cast(RlEvaluation, evaluation)
 
 
-def _counts_of(evaluation: RlEvaluation) -> Counts:
-    if evaluation.state in _TERMINAL_STATES:
-        return Counts(
-            graded=evaluation.graded,
-            passed=evaluation.passed,
-            failed=evaluation.failed,
-            ungraded_by=Counter(evaluation.ungraded_by or {}),
-        )
+def _live_counts(evaluation: RlEvaluation) -> Counts:
     if evaluation.mode == HOSTED_AGENT:
         return _hosted_counts(evaluation)
     from simulate.services.rl_test_trials import counts
 
     return cast(Counts, counts(evaluation))
+
+
+def _counts_of(evaluation: RlEvaluation) -> Counts:
+    if evaluation.state in _TERMINAL_STATES:
+        live = _live_counts(evaluation)
+        return Counts(
+            graded=evaluation.graded,
+            passed=evaluation.passed,
+            failed=evaluation.failed,
+            ungraded_by=Counter(evaluation.ungraded_by or {}),
+            per_task=live.per_task,
+        )
+    return _live_counts(evaluation)
 
 
 def exposures_of(evaluation: RlEvaluation) -> int:
@@ -769,8 +834,8 @@ def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
 
 
 def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
-    """What a trainer reads: counts, a rate and a range. Never a task, transcript, judge reason
-    or per-task outcome."""
+    """What a trainer reads: counts, a rate, a range, and (once terminal) opaque per-task pass
+    counts. Never task names, transcripts, or judge reasons."""
     from simulate.services.run_compare import wilson_interval
 
     counts = _counts_of(evaluation)
@@ -818,6 +883,17 @@ def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:
         # this evaluation's parallelism. Always 0 for hosted_agent.
         "waiting": waiting,
         "ungraded_by": dict(sorted(counts.ungraded_by.items())),
+        "per_task": (
+            [
+                task_counts.as_dict(_opaque_task_id(evaluation, task_key))
+                for task_key, task_counts in sorted(
+                    counts.per_task.items(),
+                    key=lambda item: _opaque_task_id(evaluation, item[0]),
+                )
+            ]
+            if terminal
+            else []
+        ),
         "pass_rate": pass_rate,
         "pass_rate_wilson_95": interval,
         "coverage_too_low": coverage_too_low,

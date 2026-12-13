@@ -15,7 +15,6 @@ from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from accounts.authentication import is_browser_session
 from simulate.authentication import AgentFixEngineAuthentication
@@ -129,12 +128,17 @@ from tfc.utils.api_serializers import (
     ApiErrorWithDetailsResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.async_views import AsyncAPIView
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
 def _error_response(exc):
     if isinstance(exc, HostedHarnessError):
-        return Response(exc.as_dict(), status=exc.status_code)
+        headers = None
+        retry_after = (exc.details or {}).get("retry_after_seconds")
+        if exc.status_code == 429 and retry_after is not None:
+            headers = {"Retry-After": str(retry_after)}
+        return Response(exc.as_dict(), status=exc.status_code, headers=headers)
     if isinstance(exc, PydanticValidationError):
         # The fields stay in the details for a machine; the message is for a person.
         return _error_response(
@@ -467,6 +471,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             agent_version_id=data["agent_version_id"],
             summary=data["summary"],
             user=request.user,
+            notify_me=data["notify_me"],
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),
@@ -666,14 +671,15 @@ class AgentFixRunViewSet(viewsets.ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="continue")
     def continue_run(self, request, pk=None):
-        """Continue an out-of-budget Epoch with a higher total lineage budget."""
+        """Resume a paused Epoch in place with added credits or time."""
         fix_run = self._fix_run(request, pk)
         if fix_run is None:
             return _not_found()
         data = request.validated_data
         continued = continue_fix_run(
             fix_run,
-            budget_credits=data["budget_credits"],
+            budget_credits=data.get("budget_credits"),
+            extra_minutes=data.get("extra_minutes"),
             user=request.user,
             notify_me=bool(data.get("notify_me")),
         )
@@ -957,7 +963,7 @@ class _GatewayReply(BaseContentNegotiation):
         return renderers[0], renderers[0].media_type
 
 
-class AgentFixModelView(APIView):
+class AgentFixModelView(AsyncAPIView):
     """The engine's model calls, at the path an OpenAI-compatible client builds from its
     base URL: no trailing slash, so it is routed on its own, not by the router."""
 
@@ -976,8 +982,8 @@ class AgentFixModelView(APIView):
         runtime_request_validation=True,
         responses={200: "the gateway's reply, as it sent it"},
     )
-    def post(self, request, pk=None):
-        reply = agent_fix_models.complete(request.auth, request.body)
+    async def post(self, request, pk=None):
+        reply = await agent_fix_models.async_complete(request.auth, request.body)
         return HttpResponse(
             reply.body, status=reply.status_code, content_type=reply.content_type
         )

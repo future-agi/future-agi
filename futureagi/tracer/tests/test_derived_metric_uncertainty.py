@@ -249,12 +249,12 @@ def test_uncertainty_expression_tree_does_not_expand_recursively(metric_ch):
     formula = compile_formula("mean(y)", ["y"])
     source = "SELECT * FROM derived_metric_inputs"
     query = aggregate_select(source, formula, rollup="overall")
-    # EXPLAIN emits plan metadata, not result rows. Its output budget is the
-    # structural bound below; the production query still has its 101-row cap.
+    # EXPLAIN QUERY TREE requires the new analyzer (enable_analyzer=1) and emits
+    # plan metadata, not result rows. The production query still uses QUERY_SETTINGS.
     tree = metric_ch.execute(
         "EXPLAIN QUERY TREE " + query,
         formula.parameters,
-        settings={**QUERY_SETTINGS, "max_result_rows": 10_000},
+        settings={**QUERY_SETTINGS, "enable_analyzer": 1, "max_result_rows": 10_000},
     )
     plan = metric_ch.execute(
         "EXPLAIN PLAN " + query, formula.parameters, settings=QUERY_SETTINGS

@@ -388,6 +388,24 @@ describe("storedAgentRows", () => {
       behaviour,
       gaps: ["flow_not_described"],
     });
+    expect(rows.Gaps.value).toBe("None");
+  });
+
+  it("keeps other gaps on a multi-agent reading", () => {
+    const rows = byLabel(
+      storedAgentRows({
+        ...details,
+        agent: {
+          ...details.agent,
+          behaviour: [
+            { id: "main", instructions: "Greet the caller." },
+            { id: "refund", instructions: "Handle the refund." },
+          ],
+          gaps: ["flow_not_described", "states_not_described"],
+        },
+      }),
+    );
+    expect(rows.Gaps.items).toEqual(["States not described"]);
   });
 
   it("has no provider block for a code agent", () => {

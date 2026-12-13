@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
@@ -27,11 +28,13 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
     restored_workspace_context,
     restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
+from tfc.routers import force_primary
 
 
 def ensure_urlconf_loaded() -> None:
@@ -42,8 +45,9 @@ def ensure_urlconf_loaded() -> None:
     during that import. Django's HTTP path clears the workspace context before
     resolving; the MCP path binds the caller's workspace first, so a cold worker
     whose first request is an MCP call would pin those querysets to one tenant.
+    A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None:
+    if get_current_workspace() is not None or no_workspace_access_bound():
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -55,15 +59,25 @@ def load_urlconf_outside_workspace() -> None:
     In-process callers such as Falcon bind the caller's workspace before each
     tool call, so they cannot use ``ensure_urlconf_loaded`` directly.
     """
-    saved = (get_current_workspace(), get_current_organization(), get_current_user())
-    if saved[0] is None:
+    saved = (
+        get_current_workspace(),
+        get_current_organization(),
+        get_current_user(),
+        no_workspace_access_bound(),
+    )
+    if saved[0] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
     try:
         ensure_urlconf_loaded()
     finally:
-        set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
+        set_workspace_context(
+            workspace=saved[0],
+            organization=saved[1],
+            user=saved[2],
+            no_workspace_access=saved[3],
+        )
 
 
 _NAME_ONLY_VALIDATORS = frozenset(
@@ -231,6 +245,7 @@ class DjangoAPIExecutor:
             workspace=get_current_workspace(),
             organization=get_current_organization(),
             user=get_current_user(),
+            no_workspace_access=no_workspace_access_bound(),
         ):
             return await sync_to_async(self.execute_sync, thread_sensitive=True)(
                 tool, arguments, context
@@ -280,10 +295,9 @@ class DjangoAPIExecutor:
 
         request_kwargs: dict[str, Any] = {
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
-            "HTTP_X_WORKSPACE_ID": (
-                str(context.workspace.id) if context.workspace is not None else ""
-            ),
         }
+        if context.workspace is not None:
+            request_kwargs["HTTP_X_WORKSPACE_ID"] = str(context.workspace.id)
         for name, header in parameter_map.get("headers", {}).items():
             if arguments.get(name) is not None:
                 request_kwargs["HTTP_" + header.upper().replace("-", "_")] = str(
@@ -344,27 +358,30 @@ class DjangoAPIExecutor:
         if context.api_key is not None:
             cast(Any, request).org_api_key = context.api_key
         try:
-            self._require_tenant_access(context)
-            authentication = APIKeyAuthentication()
-            authentication._set_workspace_context(request, context.user)
-            self._require_authenticated_tenant(request, context)
-            # Some legacy GET APIs create a workbench draft. Their catalog
-            # write classification must not bypass Django's write-role check.
-            if (
-                method in {"GET", "HEAD", "OPTIONS"}
-                and not tool.annotations["readOnlyHint"]
-                # This view checks write access itself, only where it would
-                # create the first draft, so viewers can open saved templates.
-                and tool.name != "get_prompt_template"
-                and request.workspace
-                and not authentication._can_write_to_workspace(
-                    context.user, request.workspace
-                )
-                and not (
-                    read_detail and self._is_queue_member_for_item(context, arguments)
-                )
-            ):
-                raise workspace_write_denied(request)
+            with force_primary() if context.api_key is not None else nullcontext():
+                self._require_tenant_access(context)
+                authentication = APIKeyAuthentication()
+                authentication._set_workspace_context(request, context.user)
+                self._require_authenticated_tenant(request, context)
+                # Some legacy GET APIs create a workbench draft. Django's
+                # write-role check applies to them whatever their catalog
+                # write classification says.
+                if (
+                    method in {"GET", "HEAD", "OPTIONS"}
+                    and not tool.annotations["readOnlyHint"]
+                    # This view checks write access itself, only where it would
+                    # create the first draft, so viewers can open saved templates.
+                    and tool.name != "get_prompt_template"
+                    and request.workspace
+                    and not authentication._can_write_to_workspace(
+                        context.user, request.workspace
+                    )
+                    and not (
+                        read_detail
+                        and self._is_queue_member_for_item(context, arguments)
+                    )
+                ):
+                    raise workspace_write_denied(request)
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
@@ -446,14 +463,7 @@ class DjangoAPIExecutor:
 
     @staticmethod
     def _require_authenticated_tenant(request, context: MCPRequestContext) -> None:
-        """Refuse to execute anywhere other than the authenticated tenant.
-
-        ``APIKeyAuthentication._set_workspace_context`` is written for browser
-        sessions: when the requested organization or workspace is unavailable
-        it quietly falls back to whatever the user can still reach. For an MCP
-        credential that fallback would run the tool in a different tenant than
-        the one the caller was granted, so treat any drift as a denial.
-        """
+        """Require the resolved context to match the one granted to this tool."""
         organization = getattr(request, "organization", None)
         if organization is None or organization.id != context.organization.id:
             raise PermissionDenied("Access denied to this organization")

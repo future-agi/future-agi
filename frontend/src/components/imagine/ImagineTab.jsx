@@ -27,6 +27,7 @@ import {
   consolidateAnalysisPrompts,
   stripTraceContent,
 } from "./consolidatePrompts";
+import { showsInView } from "./widgetOrigin";
 
 // Applies one Falcon widget event to a tab's widgets. A widget whose content
 // comes with the event is stamped with the trace and project its request was
@@ -89,10 +90,13 @@ export default function ImagineTab({
   // reset that started it.
   const draftId = useImagineStore((s) => s.draftId);
   const viewKey = savedViewId ?? `draft-${draftId}`;
-  const viewWidgets = () =>
-    (savedViewId
-      ? savedWidgets
-      : useImagineStore.getState().getDraft(draftId)) ?? [];
+  // A draft another open tab is showing is that tab's: this one starts empty.
+  const viewWidgets = () => {
+    if (savedViewId) return savedWidgets ?? [];
+    const { viewOwners, getDraft } = useImagineStore.getState();
+    if (viewOwners[viewKey]?.mounted) return [];
+    return getDraft(draftId) ?? [];
+  };
   const [widgets, setWidgets] = useState(viewWidgets);
   const [shownViewKey, setShownViewKey] = useState(viewKey);
   // Install the opened view's widgets, an empty view's included, in the same
@@ -108,10 +112,47 @@ export default function ImagineTab({
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
 
+  // This tab's claim on its view's requests (see useImagineStore.viewOwners),
+  // and whether it holds the view's own token or, opened beside another tab
+  // showing the same view, one of its own.
+  const [owner, setOwner] = useState({
+    viewKey: null,
+    token: null,
+    ownsView: false,
+  });
+  useEffect(() => {
+    const { claimViewOwner, releaseViewOwner } = useImagineStore.getState();
+    const token = claimViewOwner(viewKey);
+    const holdsView =
+      useImagineStore.getState().viewOwners[viewKey]?.token === token;
+    setOwner({ viewKey, token, ownsView: holdsView });
+    return () => releaseViewOwner(viewKey, token);
+  }, [viewKey]);
+  // The claim is the previous view's in the render that opens another view,
+  // until this tab claims the one it opened.
+  const requestOwner = owner.viewKey === viewKey ? owner.token : null;
+  const ownsView = owner.viewKey === viewKey && owner.ownsView;
+
   // An unsaved draft survives its host remounting this tab.
   useEffect(() => {
-    if (!savedViewId) useImagineStore.getState().keepDraft(draftId, widgets);
-  }, [savedViewId, draftId, widgets]);
+    if (!savedViewId && ownsView) {
+      useImagineStore.getState().keepDraft(draftId, widgets);
+    }
+  }, [savedViewId, draftId, widgets, ownsView]);
+
+  // What this view shows and saves: one rule for both, so a save never writes
+  // a widget the view did not show. See widgetOrigin.showsInView.
+  const shownWidgets = useMemo(
+    () =>
+      widgets.filter((widget) =>
+        showsInView(widget, {
+          traceId,
+          projectId,
+          saved: Boolean(savedViewId),
+        }),
+      ),
+    [widgets, traceId, projectId, savedViewId],
+  );
 
   // A saved view brings its own conversation, or none, so chatting on it
   // never continues another view's thread. A draft's is set by reset() and
@@ -167,7 +208,7 @@ export default function ImagineTab({
 
   // Auto-generate a name from widget titles + first user message
   const suggestedName = useMemo(() => {
-    const titles = widgets.map((w) => w.title).filter(Boolean);
+    const titles = shownWidgets.map((w) => w.title).filter(Boolean);
     if (titles.length) {
       return titles.slice(0, 3).join(", ");
     }
@@ -175,11 +216,11 @@ export default function ImagineTab({
     const firstUserMsg = messages.find((m) => m.role === "user")?.content;
     if (firstUserMsg) return firstUserMsg;
     return `Imagine View — ${new Date().toLocaleDateString()}`;
-  }, [widgets]);
+  }, [shownWidgets]);
 
   const handleSaveClick = useCallback(
     (e) => {
-      if (!widgets.length) {
+      if (!shownWidgets.length) {
         enqueueSnackbar("Nothing to save — build some visualizations first", {
           variant: "info",
         });
@@ -188,7 +229,7 @@ export default function ImagineTab({
       setSaveName(suggestedName);
       setSaveAnchorEl(e.currentTarget);
     },
-    [widgets, suggestedName],
+    [shownWidgets, suggestedName],
   );
 
   const handleSaveConfirm = useCallback(() => {
@@ -199,9 +240,16 @@ export default function ImagineTab({
       setSaveAnchorEl(null);
       return;
     }
+    if (!shownWidgets.length) {
+      enqueueSnackbar("Nothing to save — build some visualizations first", {
+        variant: "info",
+      });
+      setSaveAnchorEl(null);
+      return;
+    }
     const name = saveName.trim() || suggestedName;
     const consolidatedWidgets = stripTraceContent(
-      consolidateAnalysisPrompts(widgets, getOwnMessages()),
+      consolidateAnalysisPrompts(shownWidgets, getOwnMessages()),
     );
 
     createSavedView(
@@ -226,7 +274,14 @@ export default function ImagineTab({
         },
       },
     );
-  }, [saveName, suggestedName, widgets, projectId, createSavedView, onSaved]);
+  }, [
+    saveName,
+    suggestedName,
+    shownWidgets,
+    projectId,
+    createSavedView,
+    onSaved,
+  ]);
 
   // Empty state with suggested prompts
   const emptyState = (
@@ -309,7 +364,7 @@ export default function ImagineTab({
         {/* Save View */}
         <ButtonBase
           onClick={handleSaveClick}
-          disabled={isSaving || !widgets.length}
+          disabled={isSaving || !shownWidgets.length}
           sx={{
             display: "inline-flex",
             alignItems: "center",
@@ -321,7 +376,7 @@ export default function ImagineTab({
             borderColor: "border.hover",
             fontSize: 12,
             fontWeight: 500,
-            color: widgets.length ? "text.primary" : "text.disabled",
+            color: shownWidgets.length ? "text.primary" : "text.disabled",
             "&:hover": {
               bgcolor: "action.hover",
               borderColor: "border.active",
@@ -371,7 +426,7 @@ export default function ImagineTab({
         {/* Widget Canvas — takes remaining space */}
         <Box sx={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
           <WidgetCanvas
-            widgets={widgets}
+            widgets={shownWidgets}
             traceData={traceData}
             emptyState={emptyState}
             traceId={traceId}
@@ -427,6 +482,7 @@ export default function ImagineTab({
               <ImagineChatPanel
                 key={viewKey}
                 viewKey={viewKey}
+                requestOwner={requestOwner}
                 ref={chatRef}
                 traceId={traceId}
                 projectId={projectId}

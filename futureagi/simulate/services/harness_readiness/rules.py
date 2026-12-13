@@ -33,7 +33,9 @@ from simulate.services.harness_readiness.evidence import (
     readings,
 )
 from simulate.services.harness_readiness.findings import (
+    _watched_tools,
     agent_findings,
+    has_tool_certification,
     preflight_findings,
     structural_findings,
     watched_in_run,
@@ -127,7 +129,7 @@ def rows(
     preflight = preflight_findings(pairing.runtime)
     named = failed_actions(bundle)
     stale = _stale(pairing, evidence)
-    structural = _structural(pairing, contract=contract)
+    structural = _structural(pairing, contract=contract, evidence=evidence)
     gap = _agent_gap(pairing, agent_tools, contract=contract)
     rows: list[RowView] = []
     statuses: dict[str, Status] = {}
@@ -958,14 +960,28 @@ def answer(
     }
 
 
-def _structural(pairing: Pairing, *, contract: Mapping[str, Any] | None = None) -> Any:
+def _structural(
+    pairing: Pairing,
+    *,
+    contract: Mapping[str, Any] | None = None,
+    evidence: Evidence | None = None,
+) -> Any:
     """What the contract alone says blocks tool routing, with the tools the build certified as watched in the
     run excused; None when nothing does."""
     documents = pairing.environment_version.documents or {}
     resolved = contract_of(pairing) if contract is None else contract
+    watched = watched_in_run(documents)
+    if (
+        not has_tool_certification(documents)
+        and evidence is not None
+        and not evidence.unreadable
+        and evidence.made_for is None
+        and evidence.source != "none"
+    ):
+        watched = _watched_tools(evidence.tools)
     return structural_findings(
         resolved if isinstance(resolved, Mapping) else None,
-        watched_in_run(documents),
+        watched,
     )
 
 
@@ -978,7 +994,7 @@ def _measured(
     """Each measured row's reading; the contract's finding outranks the certificate's
     on tool routing."""
     found = readings(pairing, evidence)
-    structural = _structural(pairing, contract=contract)
+    structural = _structural(pairing, contract=contract, evidence=evidence)
     if structural is not None:
         found["tool_routing"] = Reading(
             "failed",

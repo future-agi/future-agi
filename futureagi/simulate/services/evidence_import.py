@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -174,19 +175,31 @@ def create_evidence_import(
     evidence: dict[str, SourceEvidence] | None = None,
     settings: ImportSettings | None = None,
     selection: dict | None = None,
+    repeat_reads: RepeatReads | None = None,
 ) -> tuple[EvidenceImport, dict[str, SourceEvidence]]:
     """Freeze ``source_ids`` as an import for ``environment``. The first batch is
     read now, each source with a fingerprint of what it holds (blank when part of
     it could not be read); the rest are read when their batch drafts.
     ``source_issue`` is the Error Feed issue they are traces of, when an epoch is
     run from it. Returns the import and the evidence it was made from, so the
-    caller can show it without reading Observe again."""
+    caller can show it without reading Observe again.
+
+    ``repeat_reads`` is what the sources of the cases this import may repeat hold
+    now (``read_repeat_candidates``). A caller that already holds the environment's
+    lock reads them before taking it and passes them in; otherwise they are read
+    here, before the lock."""
     first = source_ids[:DRAFT_BATCH]
     require_production_scenarios_allowed(
         environment, source_kind=source_kind, project=project
     )
     if evidence is None:
         evidence = import_evidence(project, source_kind, first)
+    if repeat_reads is None:
+        repeat_reads = read_repeat_candidates(
+            environment.id,
+            keys=[(source_kind, project.id, one) for one in source_ids],
+            evidence=evidence,
+        )
     with transaction.atomic():
         environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(
@@ -209,6 +222,7 @@ def create_evidence_import(
                 else _unread(evidence_import, position, source_id)
                 for position, source_id in enumerate(source_ids)
             ],
+            reads=repeat_reads,
         )
         _add_variants(evidence_import)
     return evidence_import, evidence
@@ -274,6 +288,13 @@ def create_error_feed_import(
 
     fields = (settings or ImportSettings()).fields()
     fields["goal"] = EvidenceImport.Goal.REPRODUCE
+    repeat_reads = read_repeat_candidates(
+        environment.id,
+        keys=[
+            (_feed_unit(pick.unit), project.id, pick.source_id) for pick in unique_picks
+        ],
+        evidence=evidence,
+    )
     with transaction.atomic():
         environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(
@@ -304,7 +325,7 @@ def create_error_feed_import(
             case.source_issue_id = issue.id
             case.source_ref = issue.cluster_id[:SOURCE_REF_CHARS]
             cases.append(case)
-        _store_cases(evidence_import, cases)
+        _store_cases(evidence_import, cases, reads=repeat_reads)
     return evidence_import, evidence
 
 
@@ -431,11 +452,18 @@ def read_batch(
     evidence_import: EvidenceImport,
     cases: list[EvidenceImportCase],
     evidence: dict[str, SourceEvidence],
+    *,
+    reads: RepeatReads | None = None,
 ) -> None:
     """Record what a batch's sources not read yet hold (``evidence``, read just
     before), and mark each conversation the environment already holds a
     duplicate, so it is not drafted again: the content match a source-key match
-    at import could not make. Under the environment's lock, as storing cases is."""
+    at import could not make. Under the environment's lock, as storing cases is;
+    ``reads`` is what the sources of the cases it may repeat held before the lock
+    (``read_repeat_candidates``), so none is read under it. A caller that holds
+    the lock must pass them, empty when nothing was read ahead: a case with no
+    read is then taken as unchanged. Without ``reads`` each is read here, which
+    only a caller that holds no lock may do."""
     unread = [case for case in cases if case.parts is None]
     if not unread:
         return
@@ -454,7 +482,11 @@ def read_batch(
         and case.status != EvidenceImportCase.Status.UNAVAILABLE
     ]
     held = _held(
-        evidence_import, sources, _REPEATED_STATUSES, leaving=[c.id for c in cases]
+        evidence_import,
+        sources,
+        _REPEATED_STATUSES,
+        leaving=[c.id for c in cases],
+        reads=reads,
     ).by_digest
     for case in sources:
         if originals := held.get(case.content_digest):
@@ -565,6 +597,11 @@ def create_dataset_import(
     evidence = import_rows(dataset, columns, row_ids[:DRAFT_BATCH])
     fields = (settings or ImportSettings()).fields()
     fields["goal"] = EvidenceImport.Goal.REPRODUCE
+    repeat_reads = read_repeat_candidates(
+        environment.id,
+        keys=[(EvidenceImport.SourceKind.DATASET, dataset.id, one) for one in row_ids],
+        evidence=evidence,
+    )
     with transaction.atomic():
         environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(
@@ -593,6 +630,7 @@ def create_dataset_import(
                 else _unread(evidence_import, position, row_id)
                 for position, row_id in enumerate(row_ids)
             ],
+            reads=repeat_reads,
         )
     return evidence_import, evidence
 
@@ -659,6 +697,15 @@ def create_transcript_import(
         [(one.name, read) for one, read in zip(transcripts, parsed, strict=True)]
     )
     own_ids = redacted_texts([_own_id(one) for one in transcripts])
+    # A transcript has no source to match, only its conversation: a case of the
+    # environment holding the same one is a repeat, whatever its source.
+    repeat_reads = read_repeat_candidates(
+        environment.id,
+        digests=[
+            content_digest(transcript_evidence(one, f"transcript-{position + 1}"))
+            for position, one in enumerate(stored)
+        ],
+    )
     with transaction.atomic():
         environment = lock_import_environment(environment.id)
         evidence_import = EvidenceImport.objects.create(
@@ -690,6 +737,7 @@ def create_transcript_import(
                     zip(stored, own_ids, strict=True)
                 )
             ],
+            reads=repeat_reads,
         )
         _add_variants(evidence_import)
     return evidence_import
@@ -877,11 +925,7 @@ def _source_key(
         run_id = case.source_run_id if case is not None else None
         return ("failing_case", run_id, source_id)
     if kind == EvidenceImport.SourceKind.ERROR_FEED:
-        unit = (
-            case.source_unit
-            if case is not None and case.source_unit in ("session", "call", "trace")
-            else "trace"
-        )
+        unit = _feed_unit(case.source_unit if case is not None else "")
         return (unit, evidence_import.project_id, source_id)
     scope = (
         evidence_import.dataset_id
@@ -889,6 +933,195 @@ def _source_key(
         else evidence_import.project_id
     )
     return (kind, scope, source_id)
+
+
+def _feed_unit(unit: str) -> str:
+    """The Observe unit an Error Feed case reads its source as."""
+    return unit if unit in ("session", "call", "trace") else "trace"
+
+
+def source_keys(
+    evidence_import: EvidenceImport, cases: Iterable[EvidenceImportCase]
+) -> list[tuple]:
+    """What names the source of each of ``cases`` (``_source_key``), for
+    ``read_repeat_candidates``: the originals of a generated variant are never
+    repeats, so only the cases that are sources themselves are named."""
+    return [
+        key
+        for case in cases
+        if case.variant == 0
+        and (key := _source_key(evidence_import, case.source_id, case=case))
+    ]
+
+
+def _same_source(keyed) -> Q:
+    """The cases of the sources ``keyed`` names (``_source_key``): a dataset row by
+    its dataset, a failing case by its run, an Observe source by its project, in a
+    direct import of it or an Error Feed import of the same unit."""
+    same_source = Q()
+    for kind, scope, source_id in keyed:
+        if kind == EvidenceImport.SourceKind.DATASET:
+            same_source |= Q(
+                evidence_import__source_kind=kind,
+                evidence_import__dataset_id=scope,
+                source_id=source_id,
+            )
+        elif kind == EvidenceImport.SourceKind.FAILING_CASE:
+            same_source |= Q(
+                evidence_import__source_kind=kind,
+                source_run_id=scope,
+                source_id=source_id,
+            )
+        else:
+            # Match both direct Observe imports and Error Feed imports of the same Observe source.
+            same_source |= Q(
+                evidence_import__project_id=scope,
+                source_id=source_id,
+            ) & (
+                Q(evidence_import__source_kind=kind)
+                | Q(
+                    evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
+                    source_unit=kind,
+                )
+            )
+    return same_source
+
+
+@dataclass
+class RepeatReads:
+    """What the sources of cases a new case may repeat hold now, by case id: a
+    source that is gone reads as None. ``failed`` holds the cases whose source
+    could not be read. Read before the environment's lock is taken, so a slow read
+    of Observe never holds it (``read_repeat_candidates``)."""
+
+    evidence: dict[Any, SourceEvidence | None] = field(default_factory=dict)
+    failed: set[Any] = field(default_factory=set)
+
+
+def _read_originals(
+    originals: Iterable[EvidenceImportCase], reads: RepeatReads
+) -> None:
+    """Read each import's originals from its own source, as it was imported. An
+    Observe read that fails is best effort: its originals count as changed."""
+    by_import = defaultdict(list)
+    for case in originals:
+        by_import[case.evidence_import_id].append(case)
+    for group in by_import.values():
+        owner = group[0].evidence_import
+        if owner.source_kind == EvidenceImport.SourceKind.DATASET:
+            current = current_evidence(owner, group)
+        else:
+            try:
+                with transaction.atomic():
+                    current = current_evidence(owner, group)
+            except Exception as exc:  # noqa: BLE001 - historical Observe reads are best effort
+                logger.warning(
+                    "evidence_observe_read_failed",
+                    import_id=str(owner.id),
+                    error_type=type(exc).__name__,
+                )
+                reads.failed.update(case.id for case in group)
+                continue
+        for case in group:
+            reads.evidence[case.id] = current.get(case.source_id)
+
+
+def _needs_read(case: EvidenceImportCase) -> bool:
+    """Whether a held case's source is read again to tell if it changed: a source
+    not read yet has no fingerprint to go stale, and a transcript is stored."""
+    return (
+        case.evidence_import.source_kind != EvidenceImport.SourceKind.TRANSCRIPT
+        and case.parts is not None
+    )
+
+
+def read_repeat_candidates(
+    environment_id,
+    *,
+    keys: Iterable[tuple] = (),
+    evidence: Mapping[str, SourceEvidence | None] | None = None,
+    digests: Iterable[str] = (),
+    exclude_ids: Iterable[Any] = (),
+) -> RepeatReads:
+    """Read, outside the environment's lock, what the sources of the environment's
+    cases hold now, for each case a new case could repeat: one of the same source
+    (``keys``, as ``_source_key`` names them: the source's kind, its project,
+    dataset or run, and its id), or of the same conversation (``digests``, and the
+    content digest of each of ``evidence``). It reads the cases ``_held`` would
+    hold for them, and no other: the same source scope, and without the drafts
+    gone stale and the added cases gone from the suite, as the environment is now.
+    Storing cases under the lock tells a repeat from a case whose source changed
+    with these, and reads nothing itself.
+
+    A copy of a candidate, in another import, is read here too: a discard or a
+    rejection of the candidate's import may promote it to a case to draft before
+    the lock is taken, and it is then held like the candidate was.
+
+    A case with no read here is taken as unchanged under the lock, for want of a
+    read. Three kinds remain: one that became a candidate after this read (saved,
+    or unrejected); one this read left out as a stale draft or an added case gone
+    from the suite, which the environment has since made current; and a copy
+    promoted that way after this read whose original was not a candidate here
+    (one left out as the second kind, say). ``exclude_ids`` are cases to leave
+    out, as ``_held``'s ``leaving``. Call it before taking the lock, or in a
+    transaction that has not locked it."""
+    wanted = {one for one in digests if one}
+    wanted.update(
+        digest
+        for one in (evidence or {}).values()
+        if one is not None and (digest := content_digest(one))
+    )
+    keyed = set(keys)
+    reads = RepeatReads()
+    if not keyed and not wanted:
+        return reads
+    environment = HostedHarnessJob.no_workspace_objects.filter(
+        id=environment_id
+    ).first()
+    if environment is None:
+        return reads
+    leaving = list(exclude_ids)
+    originals = list(
+        EvidenceImportCase.objects.filter(
+            _same_source(keyed) | Q(content_digest__in=wanted),
+            evidence_import__environment_id=environment_id,
+            evidence_import__deleted=False,
+            status__in=_REPEATED_STATUSES,
+            duplicate_of__isnull=True,
+            variant=0,
+        )
+        .exclude(pk__in=leaving)
+        .exclude(_stale_drafts(environment))
+        .exclude(_gone_from_suite(environment))
+        .select_related("evidence_import")
+        .order_by("evidence_import__created_at", "position")
+    )
+    # The copies of those, in other imports: a discard or a rejection of the
+    # original's import may promote one to a case to draft before the lock is
+    # taken, and under the lock it is then an original like these.
+    import_of = {case.id: case.evidence_import_id for case in originals}
+    promotable = (
+        EvidenceImportCase.objects.filter(
+            duplicate_of__in=list(import_of),
+            status=EvidenceImportCase.Status.DUPLICATE,
+            evidence_import__environment_id=environment_id,
+            evidence_import__deleted=False,
+            variant=0,
+        )
+        .exclude(pk__in=leaving)
+        .select_related("evidence_import")
+        .order_by("evidence_import__created_at", "position")
+    )
+    copies = [
+        case
+        for case in promotable
+        if case.duplicate_of_id is not None
+        and case.evidence_import_id != import_of[case.duplicate_of_id]
+    ]
+    _read_originals(
+        [case for case in [*originals, *copies] if _needs_read(case)], reads
+    )
+    return reads
 
 
 @dataclass
@@ -916,11 +1149,19 @@ def _held(
     statuses,
     *,
     leaving=(),
+    reads: RepeatReads | None = None,
 ) -> _Held:
     """The environment's cases in ``statuses`` (in imports still kept, no repeat
     themselves, no stale draft, and no added case the suite no longer holds) that
     hold the source or the conversation of
-    ``cases``."""
+    ``cases``. Whether a held case's source changed since is told from ``reads``,
+    made before the environment's lock (``read_repeat_candidates``, which reads
+    the same cases); without them each source is read here, so a caller that
+    holds the lock passes them. A held case with no read in them is taken as
+    unchanged: one saved or unrejected since the read, one the read left out as a
+    stale draft or an added case gone from the suite that the environment has
+    made current since, and a duplicate a discard or a rejection promoted to a
+    case to draft since, whose original was not read as a candidate."""
     held = _Held(by_source={}, by_digest={})
     digests = {case.content_digest for case in cases if case.content_digest}
     keyed = {
@@ -930,35 +1171,9 @@ def _held(
     }
     if not digests and not keyed:
         return held
-    same_source = Q()
-    for kind, scope, source_id in keyed:
-        if kind == EvidenceImport.SourceKind.DATASET:
-            same_source |= Q(
-                evidence_import__source_kind=kind,
-                evidence_import__dataset_id=scope,
-                source_id=source_id,
-            )
-        elif kind == EvidenceImport.SourceKind.FAILING_CASE:
-            same_source |= Q(
-                evidence_import__source_kind=kind,
-                source_run_id=scope,
-                source_id=source_id,
-            )
-        else:
-            # Match both direct Observe imports and Error Feed imports of the same Observe source.
-            same_source |= Q(
-                evidence_import__project_id=scope,
-                source_id=source_id,
-            ) & (
-                Q(evidence_import__source_kind=kind)
-                | Q(
-                    evidence_import__source_kind=EvidenceImport.SourceKind.ERROR_FEED,
-                    source_unit=kind,
-                )
-            )
     found = (
         EvidenceImportCase.objects.filter(
-            same_source | Q(content_digest__in=digests),
+            _same_source(keyed) | Q(content_digest__in=digests),
             evidence_import__environment_id=evidence_import.environment_id,
             evidence_import__deleted=False,
             status__in=statuses,
@@ -976,45 +1191,43 @@ def _held(
     # Only originals that would hold a new case need a fresh fingerprint.
     stale: set[Any] = set()
     if statuses == _REPEATED_STATUSES:
-        by_import = defaultdict(list)
-        for case in found:
-            # A source not read yet has no fingerprint to go stale: it holds its
-            # source until its batch reads it.
+        # A source not read yet has no fingerprint to go stale: it holds its
+        # source until its batch reads it.
+        originals = [case for case in found if _needs_read(case)]
+        if reads is None:
+            # No read made ahead: read here, under whatever lock the caller holds.
+            # A caller that holds the environment's lock must pass ``reads``; this
+            # is for one that holds none. The one that holds it and passes none is
+            # ``_promote_duplicates``, whose cases depend on rows locked first.
+            reads = RepeatReads()
+            _read_originals(originals, reads)
+        for original in originals:
+            if original.id in reads.failed:
+                stale.add(original.id)
+                continue
+            if original.id not in reads.evidence:
+                # Not read ahead: a case saved since, whose fingerprint is as fresh
+                # as a read now would take; one brought back to a repeated status
+                # since (an unrejected draft), whose fingerprint may be old; one the
+                # read left out as stale or gone from the suite that is current now;
+                # or a duplicate a discard or a rejection promoted to a case to
+                # draft since (read ahead when its original was a candidate, but not
+                # when it was not). Nothing is read under the lock, so it is taken
+                # as unchanged.
+                continue
+            source = reads.evidence[original.id]
             if (
-                case.evidence_import.source_kind != EvidenceImport.SourceKind.TRANSCRIPT
-                and case.parts is not None
+                source is None
+                or not original.digest
+                or evidence_digest(source) != original.digest
             ):
-                by_import[case.evidence_import_id].append(case)
-        for originals in by_import.values():
-            owner = originals[0].evidence_import
-            if owner.source_kind == EvidenceImport.SourceKind.DATASET:
-                current = current_evidence(owner, originals)
-            else:
-                try:
-                    with transaction.atomic():
-                        current = current_evidence(owner, originals)
-                except Exception as exc:  # noqa: BLE001 - historical Observe reads are best effort
-                    logger.warning(
-                        "evidence_observe_read_failed",
-                        import_id=str(owner.id),
-                        error_type=type(exc).__name__,
-                    )
-                    stale.update(original.id for original in originals)
-                    continue
-            for original in originals:
-                source = current.get(original.source_id)
+                stale.add(original.id)
+                owner = original.evidence_import
                 if (
-                    source is None
-                    or not original.digest
-                    or evidence_digest(source) != original.digest
+                    original.status == EvidenceImportCase.Status.PENDING
+                    and _source_key(owner, original.source_id, case=original) in keyed
                 ):
-                    stale.add(original.id)
-                    if (
-                        original.status == EvidenceImportCase.Status.PENDING
-                        and _source_key(owner, original.source_id, case=original)
-                        in keyed
-                    ):
-                        held.superseded.add(original.id)
+                    held.superseded.add(original.id)
     for case in found:
         if case.id in stale:
             continue
@@ -1026,7 +1239,10 @@ def _held(
 
 
 def _store_cases(
-    evidence_import: EvidenceImport, cases: list[EvidenceImportCase]
+    evidence_import: EvidenceImport,
+    cases: list[EvidenceImportCase],
+    *,
+    reads: RepeatReads | None = None,
 ) -> None:
     """Saves ``cases``, each one the environment already holds marked a duplicate
     of that case: the same source, or the same conversation (content digest), in
@@ -1036,11 +1252,13 @@ def _store_cases(
     whatever the kind of either source) supersedes it: the blocked case is
     discarded as retried, only once the new case is saved, and the cases that
     repeated it repeat the new case instead. Run in the caller's transaction,
-    under the environment's lock."""
+    under the environment's lock: ``reads`` (``read_repeat_candidates``, made
+    before the lock) says whether a held case's source changed, so no source is
+    read under the lock. Without them each is read there."""
     readable = [
         case for case in cases if case.status == EvidenceImportCase.Status.PENDING
     ]
-    repeated = _held(evidence_import, readable, _REPEATED_STATUSES)
+    repeated = _held(evidence_import, readable, _REPEATED_STATUSES, reads=reads)
     blocked = _held(evidence_import, readable, (EvidenceImportCase.Status.BLOCKED,))
     # Each blocked case retried, and the new case that retries it.
     retried: dict = {}
@@ -1193,9 +1411,19 @@ def _promotion_candidates(duplicates):
         yield preferred, group
 
 
-def _promote_duplicates(evidence_import: EvidenceImport, leaving) -> None:
-    """Relink repeats to a surviving original or promote one remaining version."""
-    duplicates = (
+def _promote_duplicates(
+    evidence_import: EvidenceImport, leaving, *, relink_own_repeats: bool = False
+) -> set[str]:
+    """Relink repeats or promote a copy, returning the original ids it replaced.
+
+    With ``relink_own_repeats`` (a rejection, which keeps the import), the import's
+    own repeats of a case another import's copy replaced repeat that copy from then
+    on, so adding it records their sources too. A discard takes them away with the
+    import. An own repeat is never promoted: its import rejected that conversation,
+    and a later discard of the copy's import relinks it, at most, but never makes
+    it a case to draft. A repeat is relinked only to a case holding the same
+    conversation, or to the copy this promotion made the case to draft."""
+    candidates = (
         EvidenceImportCase.objects.select_for_update(of=("self",))
         .filter(duplicate_of__in=leaving)
         .exclude(evidence_import=evidence_import)
@@ -1203,9 +1431,20 @@ def _promote_duplicates(evidence_import: EvidenceImport, leaving) -> None:
         .select_related("evidence_import")
         .order_by("evidence_import__created_at", "position")
     )
+    duplicates, rejected_repeats = [], []
+    for case in candidates:
+        if str(case.id) in _relinked_on_reject(case.evidence_import):
+            rejected_repeats.append(case)
+        else:
+            duplicates.append(case)
     by_import = defaultdict(list)
     for case in duplicates:
         by_import[case.evidence_import_id].append(case)
+    # Unlike storing cases, this still reads sources under the environment's lock:
+    # here ``_held`` is given no reads, and ``_promotion_candidates`` reads the
+    # sources of competing fingerprints. Which cases they read depend on rows
+    # this call locks first (the copies of the departing cases, found above), so
+    # they cannot be known, or read, before the lock is taken.
     held = {
         owner: _held(
             cases[0].evidence_import, cases, _REPEATED_STATUSES, leaving=leaving
@@ -1214,6 +1453,8 @@ def _promote_duplicates(evidence_import: EvidenceImport, leaving) -> None:
     }
     by_departing: dict[Any, Any] = {}
     by_digest: dict[Any, Any] = {}
+    replaced = set()
+    promoted = set()
     now = timezone.now()
     for preferred, group in _promotion_candidates(duplicates):
         current = held[preferred.evidence_import_id].of(
@@ -1231,12 +1472,60 @@ def _promote_duplicates(evidence_import: EvidenceImport, leaving) -> None:
             by_digest.setdefault(preferred.content_digest, first)
         for case in group:
             if first is case:
+                replaced.add(str(case.duplicate_of_id))
+                promoted.add(case.id)
                 case.status = EvidenceImportCase.Status.PENDING
                 case.duplicate_of_id = None
             else:
                 case.duplicate_of_id = first.id
             case.updated_at = now
             case.save(update_fields=["status", "duplicate_of", "updated_at"])
+    # Repeats a Reject relinked stay repeats: they follow a replacement of the
+    # same conversation, or keep pointing where they did.
+    for case in rejected_repeats:
+        replacement = by_departing.get(case.duplicate_of_id)
+        if replacement is not None and _same_conversation(replacement, case, promoted):
+            case.duplicate_of_id = replacement.id
+            case.updated_at = now
+            case.save(update_fields=["duplicate_of", "updated_at"])
+    if relink_own_repeats and by_departing:
+        own_repeats = (
+            EvidenceImportCase.objects.select_for_update(of=("self",))
+            .filter(
+                evidence_import=evidence_import,
+                duplicate_of__in=list(by_departing),
+            )
+            .exclude(id__in=leaving)
+        )
+        relinked = []
+        for case in own_repeats:
+            replacement = by_departing[case.duplicate_of_id]
+            if not _same_conversation(replacement, case, promoted):
+                continue
+            case.duplicate_of_id = replacement.id
+            case.updated_at = now
+            case.save(update_fields=["duplicate_of", "updated_at"])
+            relinked.append(str(case.id))
+        if relinked:
+            evidence_import.refresh_from_db(using="default", fields=["selection"])
+            selection = evidence_import.selection or {}
+            evidence_import.selection = {
+                **selection,
+                _RELINKED_ON_REJECT: sorted(
+                    set(selection.get(_RELINKED_ON_REJECT, [])) | set(relinked)
+                ),
+            }
+            evidence_import.save(update_fields=["selection", "updated_at"])
+    return replaced
+
+
+def _same_conversation(replacement, case, promoted) -> bool:
+    """Whether ``case`` may repeat ``replacement``: a case holding the same
+    conversation, or, with no fingerprint to compare, the copy this promotion
+    made the case to draft."""
+    if replacement.content_digest and case.content_digest:
+        return bool(replacement.content_digest == case.content_digest)
+    return replacement.id in promoted
 
 
 def add_to_suite(
@@ -1584,10 +1873,8 @@ def _label(
 def _locked_cases(
     evidence_import: EvidenceImport, case_ids: list[str], statuses
 ) -> list[EvidenceImportCase]:
-    """``case_ids`` of the import, held until the transaction commits, under the
-    environment's lock as every change of a case's status is. Refused unless
-    every one is in ``statuses``."""
-    lock_import_environment(evidence_import.environment_id)
+    """With the environment already locked, lock the requested cases until commit.
+    Refused unless every one belongs to the import and is in ``statuses``."""
     cases = list(
         EvidenceImportCase.objects.select_for_update()
         .filter(evidence_import=evidence_import, id__in=case_ids, status__in=statuses)
@@ -1603,6 +1890,22 @@ def _locked_cases(
     return cases
 
 
+_PROMOTED_ON_REJECT = "promoted_on_reject_case_ids"
+# An import's own repeats a Reject relinked to another import's copy.
+_RELINKED_ON_REJECT = "relinked_on_reject_case_ids"
+
+
+def _relinked_on_reject(evidence_import: EvidenceImport) -> set[str]:
+    return set((evidence_import.selection or {}).get(_RELINKED_ON_REJECT, []))
+
+
+def _replaced_on_reject(evidence_import: EvidenceImport) -> set[str]:
+    # The request may have read this import before another Reject took the lock.
+    # Read it from the primary, where the lock and the record's writes are.
+    evidence_import.refresh_from_db(using="default", fields=["selection"])
+    return set((evidence_import.selection or {}).get(_PROMOTED_ON_REJECT, []))
+
+
 def reject_cases(
     evidence_import: EvidenceImport, case_ids: list[str], *, reason: str
 ) -> None:
@@ -1610,11 +1913,23 @@ def reject_cases(
     Preserves ``reason_code`` for blocked cases so Undo restores them losslessly.
     A rejected case holds its source back from no later import."""
     with transaction.atomic():
+        lock_import_environment(evidence_import.environment_id)
         cases = _locked_cases(
             evidence_import,
             case_ids,
             (EvidenceImportCase.Status.DRAFTED, EvidenceImportCase.Status.BLOCKED),
         )
+        rejected = [case.id for case in cases]
+        # As a discard does: "Already imported" never points at a rejected case.
+        if replaced := _promote_duplicates(
+            evidence_import, rejected, relink_own_repeats=True
+        ):
+            previous = _replaced_on_reject(evidence_import)
+            evidence_import.selection = {
+                **(evidence_import.selection or {}),
+                _PROMOTED_ON_REJECT: sorted(previous | replaced),
+            }
+            evidence_import.save(update_fields=["selection", "updated_at"])
         now = timezone.now()
         for case in cases:
             if case.status == EvidenceImportCase.Status.DRAFTED:
@@ -1628,9 +1943,17 @@ def reject_cases(
 
 
 def unreject_cases(evidence_import: EvidenceImport, case_ids: list[str]) -> None:
-    """Restore previously rejected cases back to drafted (when a draft proposal
-    exists) or blocked (otherwise)."""
+    """Unless a rejection promoted a copy, restore the cases to drafted (when a
+    draft proposal exists) or blocked (otherwise)."""
     with transaction.atomic():
+        lock_import_environment(evidence_import.environment_id)
+        if _replaced_on_reject(evidence_import).intersection(case_ids):
+            raise HostedHarnessError(
+                "case_copy_promoted",
+                "A copy of this case is now the one to draft, so this rejection "
+                "can't be undone.",
+                status_code=409,
+            )
         cases = _locked_cases(
             evidence_import,
             case_ids,
@@ -1657,13 +1980,19 @@ def merge_cases(
     """A person says drafted cases are the same situation: ``keep`` stays, and
     the others are merged into it, so adding it records their sources too."""
     with transaction.atomic():
+        lock_import_environment(evidence_import.environment_id)
         cases = _locked_cases(
             evidence_import, case_ids, (EvidenceImportCase.Status.DRAFTED,)
         )
-        EvidenceImportCase.objects.filter(
-            id__in=[case.id for case in cases if str(case.id) != keep]
-        ).update(
+        merged = [case.id for case in cases if str(case.id) != keep]
+        now = timezone.now()
+        # A repeat of a merged case repeats the kept one, and counts as one more
+        # source of it once it is added.
+        EvidenceImportCase.objects.filter(duplicate_of_id__in=merged).update(
+            duplicate_of_id=keep, updated_at=now
+        )
+        EvidenceImportCase.objects.filter(id__in=merged).update(
             status=EvidenceImportCase.Status.MERGED,
             merged_into_id=keep,
-            updated_at=timezone.now(),
+            updated_at=now,
         )
