@@ -76,7 +76,7 @@ const CreateScenarioDefaultSchema = {
   customInstructionDisabled: z.boolean().default(false),
   customInstruction: z.string().optional(),
   noOfRows: z
-    .number({ invalid_type_error: "Number of scenarios is required" })
+    .number({ error: "Number of scenarios is required" })
     .int("Number of scenarios must be a whole number")
     .min(10, "Minimum 10 Rows are required")
     .max(20000, "Maximum 20000 Rows are allowed"),

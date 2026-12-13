@@ -96,7 +96,7 @@ const generateValidationSchema = (
       case "string":
         configSchema[key] = z
           .string({
-            invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+            error: `${camelCaseToTitleCase(key)} is required.`,
           })
           .min(1, `${camelCaseToTitleCase(key)} is required.`);
         break;
@@ -108,7 +108,7 @@ const generateValidationSchema = (
           .pipe(
             z
               .number({
-                invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+                error: `${camelCaseToTitleCase(key)} is required.`,
               })
               .int(),
           );
@@ -120,7 +120,7 @@ const generateValidationSchema = (
           .transform((val) => Number.parseFloat(val))
           .pipe(
             z.number({
-              invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+              error: `${camelCaseToTitleCase(key)} is required.`,
             }),
           );
         break;
@@ -130,7 +130,7 @@ const generateValidationSchema = (
       case "option":
         configSchema[key] = z
           .string({
-            invalid_type_error: `${camelCaseToTitleCase(key)} is required.`,
+            error: `${camelCaseToTitleCase(key)} is required.`,
           })
           .min(1, `${camelCaseToTitleCase(key)} is required.`);
         break;
@@ -189,7 +189,7 @@ const generateValidationSchema = (
         break;
       case "code":
         configSchema[key] = z
-          .string({ invalid_type_error: "Code is required" })
+          .string({ error: "Code is required" })
           .min(1, "Code is required")
           .transform((val) => {
             return allColumns?.reduce((acc, col) => {

@@ -3,7 +3,7 @@ import { z } from "zod";
 export const UploadFileValidationSchema = z.object({
   name: z.string().min(1, { message: "Name is required" }),
   modelType: z
-    .string({ required_error: "Model type is required" })
+    .string({ error: "Model type is required" })
     .min(1, { message: "Model type is required" }),
   file: z.any().refine((val) => val !== null, {
     message: "File is required",
@@ -13,7 +13,7 @@ export const UploadFileValidationSchema = z.object({
 export const ManuallyCreateDatasetValidationSchema = z.object({
   name: z.string().min(1, { message: "Name is required" }),
   modelType: z
-    .string({ required_error: "Model type is required" })
+    .string({ error: "Model type is required" })
     .min(1, { message: "Model type is required" }),
   number_of_rows: z
     .number({ message: "Number of rows is required" })
@@ -61,10 +61,10 @@ export const ManuallyCreateDatasetValidationSchema2 = z.object({
 export const CloneDevelopDatasetValidationSchema = z.object({
   name: z.string().min(1, { message: "Name is required" }),
   model_type: z
-    .string({ required_error: "Model type is required" })
+    .string({ error: "Model type is required" })
     .min(1, { message: "Model type is required" }),
   new_dataset_id: z
-    .string({ required_error: "Dataset is required" })
+    .string({ error: "Dataset is required" })
     .min(1, { message: "Dataset is required" }),
 });
 
@@ -76,7 +76,7 @@ export const HuggingFaceDatasetValidationSchema = z.object({
     .string()
     .min(1, { message: "Split is required" }),
   model_type: z
-    .string({ required_error: "Model type is required" })
+    .string({ error: "Model type is required" })
     .min(1, { message: "Model type is required" }),
   new_dataset_name: z.string().min(1, { message: "Name is required" }),
 });
@@ -91,7 +91,7 @@ export const HuggingFaceDatasetValidationSchema1 = z.object({
   name: z.string().min(1, { message: "Name is required" }),
   num_rows: z.coerce
     .number({
-      invalid_type_error: "Number of rows is required",
+      error: "Number of rows is required",
     })
     .min(1, { message: "Number of rows must be at least 1" }),
 });
@@ -105,7 +105,7 @@ export const HuggingFaceDatasetValidationSchema2 = z.object({
     .min(1, { message: "Split is required" }),
   num_rows: z.coerce
     .number({
-      invalid_type_error: "Number of rows is required",
+      error: "Number of rows is required",
     })
     .min(1, { message: "Number of rows must be at least 1" }),
 });

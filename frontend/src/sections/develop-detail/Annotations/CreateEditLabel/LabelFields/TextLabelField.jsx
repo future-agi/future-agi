@@ -69,7 +69,7 @@ const TextLabelField = ({ control, label, fieldName, settings, error }) => {
       } catch (zodError) {
         return {
           success: false,
-          error: zodError.errors[0]?.message || "Validation error",
+          error: zodError.issues?.[0]?.message || "Validation error",
         };
       }
     },

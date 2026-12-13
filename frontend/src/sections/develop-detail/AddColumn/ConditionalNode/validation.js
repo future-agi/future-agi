@@ -3,7 +3,7 @@ import { messageSuperRefineFunction } from "../../Common/validation";
 
 const stringToIntSchema = (errorMessage) => {
   return z.string({
-    required_error: errorMessage,
+    error: errorMessage,
   });
 };
 

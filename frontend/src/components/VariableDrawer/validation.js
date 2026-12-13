@@ -4,9 +4,7 @@ import { z } from "zod";
 const messageSchema = z
   .object({
     type: z.enum(["text", "audio_url", "pdf_url", "image_url"], {
-      errorMap: () => ({
-        message: "type must be one of: text, audio_url, pdf_url, image_url",
-      }),
+      error: "type must be one of: text, audio_url, pdf_url, image_url",
     }),
     message: z.string().optional(),
     file_name: z.string().optional(),

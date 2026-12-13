@@ -7,7 +7,7 @@ export const ClassificationValidationSchema = (
   return z.object({
     column_id: z
       .string({
-        required_error: "Column is required",
+        error: "Column is required",
       })
       .min(1, {
         message: "Column is required",
@@ -23,7 +23,7 @@ export const ClassificationValidationSchema = (
       .transform((t) => t.map((e) => e.value)),
     language_model_id: z
       .string({
-        required_error: "Language Model is required",
+        error: "Language Model is required",
       })
       .min(1, {
         message: "Language Model is required",
@@ -34,7 +34,7 @@ export const ClassificationValidationSchema = (
         ? z.string().optional()
         : z
             .string({
-              required_error: "New Column Name is required",
+              error: "New Column Name is required",
             })
             .min(1, {
               message: "New Column Name is required",

@@ -3,17 +3,19 @@ import { z } from "zod";
 
 export const CreateUserFormValidation = z.object({
   userName: z
-    .string({ required_error: "User Name is required." })
+    .string({ error: "User Name is required." })
     .min(1, "User Name is required."),
   email: z
     .string({
-      invalid_type_error: "Email is required.",
-      required_error: "Email is required",
+      error: (iss) =>
+        iss.input === undefined ? "Email is required" : "Email is required.",
     })
     .email("Invalid email address"),
   organization_role: z.string({
-    invalid_type_error: "Organization Role is required.",
-    required_error: "Organization Role is required",
+    error: (iss) =>
+      iss.input === undefined
+        ? "Organization Role is required"
+        : "Organization Role is required.",
   }),
 });
 
@@ -25,7 +27,7 @@ export const AddFundsFormValidation = z.object({
       return isNaN(parsedValue) ? undefined : parsedValue; // Return undefined if not a number
     },
     z
-      .number({ required_error: "Amount is required." })
+      .number({ error: "Amount is required." })
       .min(1, "Amount must be at least 1."),
   ),
 });
@@ -38,7 +40,7 @@ export const EditAutoReloadSettingsFormValidation = z
         return isNaN(parsedValue) ? undefined : parsedValue;
       },
       z
-        .number({ required_error: "Threshold is required." })
+        .number({ error: "Threshold is required." })
         .min(1, "Threshold must be at least 1."),
     ),
 
@@ -48,7 +50,7 @@ export const EditAutoReloadSettingsFormValidation = z
         return isNaN(parsedValue) ? undefined : parsedValue;
       },
       z
-        .number({ required_error: "Amount is required." })
+        .number({ error: "Amount is required." })
         .min(1, "Amount must be at least 1."),
     ),
   })
@@ -81,7 +83,7 @@ export const BillingInfoFormValidation = z.object({
 
 export const FullNameFormValidation = z.object({
   name: z
-    .string({ required_error: "Full Name is required." })
+    .string({ error: "Full Name is required." })
     .min(1, "Full Name is required."),
 });
 

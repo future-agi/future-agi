@@ -65,7 +65,7 @@ const inviteFormSchema = (existingEmails) =>
               };
             },
           ),
-        orgLevel: z.number({ required_error: "Organization role is required" }),
+        orgLevel: z.number({ error: "Organization role is required" }),
         wsLevel: z.number().optional().nullable(),
         workspaceIds: z.array(z.string()).optional(),
       })

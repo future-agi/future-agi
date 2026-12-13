@@ -3,7 +3,7 @@ import { z } from "zod";
 // const stringToIntSchema = (errorMessage) => {
 //   return z
 //     .string({
-//       required_error: errorMessage,
+//       error: errorMessage,
 //     })
 //     .transform((val) => parseInt(val))
 //     .refine((val) => !isNaN(val) && val >= 1, {
