@@ -2790,14 +2790,29 @@ def relay_buffered(
     """A call whose answer names the session: read whole, so the caller can answer with
     the trainer's session id instead of the sandbox's. ``query`` is an already-vetted query
     string (a test evaluation asks for its tools in one format)."""
-    upstream = _upstream(session, method, path, body, stream=False, query=query)
-    if len(upstream.content) > MAX_RESPONSE_BYTES:
-        raise _too_large()
-    return (
-        upstream.status_code,
-        upstream.content,
-        upstream.headers.get("Content-Type", "application/json"),
-    )
+    upstream = _upstream(session, method, path, body, stream=True, query=query)
+    # Bounded reads: an oversized answer is cut at the limit, never held whole.
+    try:
+        try:
+            declared = int(upstream.headers.get("Content-Length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        parts: list[bytes] = []
+        total = 0
+        for chunk in upstream.iter_content(chunk_size=65536):
+            total += len(chunk)
+            if total > MAX_RESPONSE_BYTES:
+                raise _too_large()
+            parts.append(chunk)
+        return (
+            upstream.status_code,
+            b"".join(parts),
+            upstream.headers.get("Content-Type", "application/json"),
+        )
+    finally:
+        upstream.close()
 
 
 # --- the episode's record ----------------------------------------------------------------
