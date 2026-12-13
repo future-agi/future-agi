@@ -263,3 +263,25 @@ def test_the_shared_base_lies_under_the_directory_each_jail_replaces():
     assert binds == ["/", f"{run_dir}:/sandbox"]
     # The old directory every run shared is gone.
     assert "/sandbox/scripts" not in SERVER.read_text()
+
+
+def test_nsjail_isolates_network_namespace_by_default(monkeypatch):
+    monkeypatch.delenv("CODE_EXECUTOR_ALLOW_NETWORK", raising=False)
+    executor = load_executor()
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1", [], ["python", "/sandbox/eval.py"]
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" not in jail_args
+    assert "--disable_clone_newnet" not in jail_args
+
+
+@pytest.mark.parametrize("flag_value", ["true", "1", "yes"])
+def test_nsjail_allows_network_only_when_explicitly_enabled(monkeypatch, flag_value):
+    monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", flag_value)
+    executor = load_executor()
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1", [], ["python", "/sandbox/eval.py"]
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" in jail_args

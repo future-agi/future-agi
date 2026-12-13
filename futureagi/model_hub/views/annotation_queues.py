@@ -3708,8 +3708,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     recording_gate=recording_gate,
                 )
             except SourceRecordingsUnavailable:
-                # No recording verdict was reached for an item's span or trace:
-                # the export is unavailable, as the span export is, never
+                # No recording verdict was reached for an item's span, trace or
+                # call: the export is unavailable, as the span export is, never
                 # served with that item's recordings.
                 return self._gm.custom_error_response(
                     status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -6885,8 +6885,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         try:
             payload = serializer.data
         except SourceRecordingsUnavailable:
-            # No recording verdict was reached for the item's span or trace:
-            # it is unavailable, not served without one.
+            # No recording verdict was reached for the item's span, trace or
+            # call: it is unavailable, not served without one.
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Item details are temporarily unavailable. Please retry.",
