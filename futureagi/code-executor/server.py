@@ -230,16 +230,56 @@ def _write_script(run_dir: str, name: str, script: str) -> str:
     return f"{JAIL_SANDBOX_DIR}/{name}"
 
 
-def _cgroupv2_pids_flags() -> list[str]:
-    """Return per-jail cgroup v2 pids limit flags when cgroup v2 is writable."""
-    controllers = os.path.join(CGROUPV2_MOUNT, "cgroup.controllers")
-    if not (os.path.isfile(controllers) and os.access(CGROUPV2_MOUNT, os.W_OK)):
-        return []
+def _ensure_cgroupv2_pids_ready(mount: str) -> bool:
+    """Return True only when ``mount`` can accept per-jail cgroup v2 pids limits
+    without failing with EBUSY (e.g. root cgroup still containing server PIDs)."""
+    controllers = os.path.join(mount, "cgroup.controllers")
+    if not (os.path.isfile(controllers) and os.access(mount, os.W_OK)):
+        return False
     try:
         with open(controllers) as f:
             if "pids" not in f.read().split():
-                return []
+                return False
     except OSError:
+        return False
+
+    subtree_control = os.path.join(mount, "cgroup.subtree_control")
+    try:
+        if os.path.isfile(subtree_control):
+            with open(subtree_control) as f:
+                if "pids" in f.read().split():
+                    return True
+            # If the cgroup still contains live processes (such as the server),
+            # enabling +pids directly would fail with EBUSY unless we move them
+            # into a leaf cgroup first.
+            procs_path = os.path.join(mount, "cgroup.procs")
+            if os.path.isfile(procs_path):
+                with open(procs_path) as f:
+                    pids = [p.strip() for p in f.read().splitlines() if p.strip()]
+                if pids:
+                    leaf = os.path.join(mount, "server")
+                    os.makedirs(leaf, exist_ok=True)
+                    leaf_procs = os.path.join(leaf, "cgroup.procs")
+                    for pid in pids:
+                        with open(leaf_procs, "w") as lf:
+                            lf.write(pid)
+            with open(subtree_control, "w") as sf:
+                sf.write("+pids")
+            with open(subtree_control) as f:
+                return "pids" in f.read().split()
+    except OSError as exc:
+        logging.warning(
+            "cgroup v2 pids delegation unavailable at %s (%s); relying on non-root RLIMIT_NPROC",
+            mount,
+            exc,
+        )
+        return False
+    return True
+
+
+def _cgroupv2_pids_flags() -> list[str]:
+    """Return per-jail cgroup v2 pids limit flags when cgroup v2 pids is ready."""
+    if not _ensure_cgroupv2_pids_ready(CGROUPV2_MOUNT):
         return []
     return [
         "--use_cgroupv2",
@@ -253,14 +293,17 @@ def _cgroupv2_pids_flags() -> list[str]:
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
     flags, `argv` the interpreter command run inside the jail."""
+    # Map inside:outside explicitly to a real non-root uid/gid so the kernel
+    # enforces RLIMIT_NPROC (skipped for kernel uid 0) and chowned run_dir
+    # files remain readable inside the jail.
     return [
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
         "-Q",  # Really quiet (only fatal logs)
         "-u",
-        str(NSJAIL_RUN_UID),
+        f"{NSJAIL_RUN_UID}:{NSJAIL_RUN_UID}",
         "-g",
-        str(NSJAIL_RUN_GID),
+        f"{NSJAIL_RUN_GID}:{NSJAIL_RUN_GID}",
         *_cgroupv2_pids_flags(),
         *limits,
         *(["-N"] if CODE_EXECUTOR_ALLOW_NETWORK else []),

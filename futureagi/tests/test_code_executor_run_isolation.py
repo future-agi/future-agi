@@ -291,10 +291,14 @@ def test_nsjail_runs_map_unprivileged_uid_and_gid(executor, language):
     (call,) = jail.calls
     argv = call["argv"]
     assert "-u" in argv and "-g" in argv, argv
-    uid_val = int(argv[argv.index("-u") + 1])
-    gid_val = int(argv[argv.index("-g") + 1])
-    assert uid_val > 0
-    assert gid_val > 0
+    uid_spec = argv[argv.index("-u") + 1]
+    gid_spec = argv[argv.index("-g") + 1]
+    assert ":" in uid_spec, f"nsjail -u must specify inside:outside non-root mapping, got {uid_spec!r}"
+    assert ":" in gid_spec, f"nsjail -g must specify inside:outside non-root mapping, got {gid_spec!r}"
+    uid_in, uid_out = (int(x) for x in uid_spec.split(":", 1))
+    gid_in, gid_out = (int(x) for x in gid_spec.split(":", 1))
+    assert uid_in > 0 and uid_out > 0
+    assert gid_in > 0 and gid_out > 0
 
 
 def test_nsjail_adds_cgroupv2_pids_limit_when_writable(executor, tmp_path, monkeypatch):

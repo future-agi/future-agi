@@ -668,6 +668,8 @@ def build_falcon_file_download_url(request, falcon_file: FalconFile) -> str:
         }
     )
     path = reverse("falcon-file-download", kwargs={"token": token})
+    if request is None:
+        return path
     return str(request.build_absolute_uri(path))
 
 
