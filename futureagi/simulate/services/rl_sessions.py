@@ -3595,6 +3595,8 @@ def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage
     else:
         match_q = Q(session_id=str(session.id))
 
+    from django.core.exceptions import ValidationError
+
     try:
         from agentcc.models.request_log import AgentccRequestLog
 
@@ -3615,7 +3617,7 @@ def _resolve_platform_gateway_usage(session: RlSession) -> _PlatformGatewayUsage
                 key_id=key_id,
                 source="gateway_ledger",
             )
-    except (DatabaseError, ImportError, ValueError, TypeError):
+    except (DatabaseError, ImportError, ValidationError, ValueError, TypeError):
         logger.warning(
             "rl_platform_gateway_ledger_lookup_failed",
             session_id=str(session.id),
