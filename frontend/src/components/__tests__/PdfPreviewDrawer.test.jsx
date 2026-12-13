@@ -522,3 +522,25 @@ describe("PDF preview rendering", () => {
     expect(viewer.props).toBeNull();
   });
 });
+
+describe("PdfPreviewDrawer text preview replay blocking", () => {
+  it("marks plain text previews with replay block attributes", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => "Document text preview content",
+    });
+    try {
+      preview.open = true;
+      preview.type = "txt";
+      preview.url = "https://files.example.test/doc/notes.txt?version=1";
+      render(<PdfPreviewDrawer />);
+      const textNode = await screen.findByText("Document text preview content");
+      const blocked = textNode.closest(`[${REPLAY_BLOCK_ATTRIBUTE}]`);
+      expect(blocked).not.toBeNull();
+      expect(blocked.classList.contains(REPLAY_BLOCK_CLASS)).toBe(true);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});

@@ -7,6 +7,7 @@ import { replayBlockProps } from "../replay-block";
 import {
   FILTERED_URL_MARKER,
   notePreviewedDocument,
+  scrubBlockedUiBreadcrumb,
 } from "../replay-link-events";
 import { createSentryReplay } from "../sentry-replay";
 
@@ -329,5 +330,19 @@ describe("previewed document addresses in Replay events", () => {
     const recorded = record(fetchSpan(signed));
     close();
     expect(JSON.stringify(recorded)).not.toContain(signature);
+  });
+});
+
+describe("scrubBlockedUiBreadcrumb attribute-only block", () => {
+  it("scrubs UI breadcrumbs inside elements marked only with data-sentry-block", () => {
+    const host = document.createElement("div");
+    host.setAttribute("data-sentry-block", "");
+    const btn = document.createElement("button");
+    host.appendChild(btn);
+    const result = scrubBlockedUiBreadcrumb(
+      { category: "ui.click", message: "div > button.doc-link" },
+      { event: { target: btn } },
+    );
+    expect(result.message).toBe("div");
   });
 });

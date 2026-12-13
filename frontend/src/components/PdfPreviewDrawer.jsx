@@ -141,6 +141,7 @@ const PdfPreviewDrawer = () => {
             }}
           >
             <Section
+              {...replayBlockProps()}
               variant="panel"
               sx={{
                 width: "100%",

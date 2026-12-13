@@ -380,3 +380,29 @@ describe("PostHog stored values with one-time link codes", () => {
     expect(store.register).toHaveBeenCalledOnce();
   });
 });
+
+describe("PostHog previewed document address filtering", () => {
+  it("replaces previewed document URLs inside PostHog events", async () => {
+    const { notePreviewedDocument, FILTERED_URL_MARKER } = await import(
+      "src/utils/replay-link-events"
+    );
+    const send = await beforeSend();
+    const docUrl = "https://files.example.test/doc/report.pdf?version=42";
+    const close = notePreviewedDocument(docUrl);
+    try {
+      const event = send({
+        event: "$pageview",
+        properties: {
+          $current_url: docUrl,
+          viewer: `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(docUrl)}`,
+        },
+      });
+      expect(event.properties.$current_url).toBe(FILTERED_URL_MARKER);
+      expect(event.properties.viewer).toBe(
+        `https://view.officeapps.live.com/op/embed.aspx?src=${FILTERED_URL_MARKER}`,
+      );
+    } finally {
+      close();
+    }
+  });
+});

@@ -132,7 +132,7 @@ export function scrubBlockedUiBreadcrumb(breadcrumb, hint) {
     const target = hint?.event?.target;
     if (
       typeof target?.closest === "function" &&
-      target.closest(`.${REPLAY_BLOCK_CLASS}`)
+      target.closest(`.${REPLAY_BLOCK_CLASS}, [data-sentry-block]`)
     ) {
       const outermost = breadcrumb.message.match(TAG_AND_CLASSES)[0];
       return { ...breadcrumb, message: outermost };
