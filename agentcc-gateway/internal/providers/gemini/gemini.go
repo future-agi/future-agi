@@ -187,9 +187,15 @@ func (p *Provider) bearerToken() string {
 	return p.apiKey
 }
 
-// sentToken is the access token a request carried, so a rejection invalidates only that token.
+// sentToken is the access token a request carried after all headers are set, so
+// token invalidation and Vertex error withholding inspect the exact credential
+// sent on the wire.
 func sentToken(req *http.Request) string {
-	return strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	auth := strings.TrimSpace(req.Header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "Bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return auth
 }
 
 // maxRedirects is what net/http's own default policy allows.
@@ -443,6 +449,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	for k, v := range p.headers {
 		httpReq.Header.Set(k, v)
 	}
+	sentSecret := sentToken(httpReq)
 
 	logToolPolicyDrops(req)
 	resp, err := p.httpClient.Do(httpReq)
@@ -463,7 +470,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		apiErr := parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		apiErr := p.parseError(resp.StatusCode, respBody, sentSecret)
 		if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 				apiErr.RetryAfter = ra
@@ -534,6 +541,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		for k, v := range p.headers {
 			httpReq.Header.Set(k, v)
 		}
+		sentSecret := sentToken(httpReq)
 
 		logToolPolicyDrops(req)
 		resp, err := p.httpClient.Do(httpReq)
@@ -557,7 +565,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			apiErr := parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+			apiErr := p.parseError(resp.StatusCode, respBody, sentSecret)
 			if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 				if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 					apiErr.RetryAfter = ra
@@ -571,7 +579,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-		state := newStreamState(model, p.apiKey)
+		state := newStreamState(model, p.apiKey, sentSecret)
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -581,6 +589,16 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			}
 
 			data := strings.TrimPrefix(line, "data: ")
+
+			if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+				if apiErr := p.withheldVertexError(http.StatusBadGateway, []byte(data), sentSecret); apiErr != nil {
+					if apiErr.Status == http.StatusUnauthorized && p.tokenProvider != nil {
+						p.tokenProvider.Invalidate(sentToken(httpReq))
+					}
+					errs <- apiErr
+					return
+				}
+			}
 
 			chunk, err := state.parseStreamData(data)
 			if err != nil {
@@ -667,7 +685,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		return nil, 0, models.ErrInternal("gemini: streaming request could not be built")
 	}
 
-	p.setNativeGenAIHeaders(httpReq, headers)
+	sentSecret := p.setNativeGenAIHeaders(httpReq, headers)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -682,6 +700,12 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentToken(httpReq))
+		}
+		if withheld := p.withheldVertexError(resp.StatusCode, respBody, sentSecret); withheld != nil {
+			return nil, resp.StatusCode, withheld
+		}
 		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
 	}
 
@@ -702,7 +726,7 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		return nil, 0, models.ErrInternal("gemini: native request could not be built")
 	}
 
-	p.setNativeGenAIHeaders(httpReq, headers)
+	sentSecret := p.setNativeGenAIHeaders(httpReq, headers)
 
 	resp, err := p.httpClient.Do(httpReq)
 	if err != nil {
@@ -718,6 +742,12 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}
 	if resp.StatusCode >= 400 {
+		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
+			p.tokenProvider.Invalidate(sentToken(httpReq))
+		}
+		if p.withheldVertexError(resp.StatusCode, respBody, sentSecret) != nil {
+			return nil, resp.StatusCode, nil
+		}
 		respBody = p.redactNativeErrorBody(respBody)
 	}
 
@@ -759,7 +789,7 @@ func (p *Provider) buildNativeURL(model string, action string) string {
 // Gemini API and on Vertex AI alike. Caller headers are limited to the ones
 // genaifmt allows, and the credential is set after every other header, so no
 // caller header can replace it or travel next to it.
-func (p *Provider) setNativeGenAIHeaders(req *http.Request, headers map[string]string) {
+func (p *Provider) setNativeGenAIHeaders(req *http.Request, headers map[string]string) string {
 	req.Header.Set("Content-Type", "application/json")
 
 	// Forward allowed caller-provided headers (e.g., x-goog-api-client).
@@ -777,6 +807,7 @@ func (p *Provider) setNativeGenAIHeaders(req *http.Request, headers map[string]s
 	}
 
 	p.setAPIKey(req)
+	return sentToken(req)
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.

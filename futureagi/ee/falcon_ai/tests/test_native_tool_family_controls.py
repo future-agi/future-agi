@@ -170,6 +170,7 @@ def test_tracing_span_active_interactive_member_succeeds(active_context, monkeyp
         attrs_number={},
         attrs_bool={},
         attributes_extra={},
+        resource_attrs={},
         span_events=[],
     )
     # Only ClickHouse transport is replaced; the PostgreSQL trace scope is real.

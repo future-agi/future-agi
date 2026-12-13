@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import random
 import re
 import shlex
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any
@@ -22,12 +25,71 @@ from .base import (
     SandboxPreview,
     SandboxProviderConfigurationError,
     SandboxProviderError,
+    SandboxProviderRetryableError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
 )
 from .command_env import hosted_command_env
 
 logger = structlog.get_logger(__name__)
+
+
+_ACTIVE_SANDBOX_LOCK = threading.Lock()
+_ACTIVE_SANDBOX_SLOTS: set[str] = set()
+
+
+def _platform_concurrency_cap() -> int:
+    raw = getattr(settings, "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", 0)
+    try:
+        return max(0, int(raw or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _reserve_platform_slot(slot_id: str) -> bool:
+    cap = _platform_concurrency_cap()
+    if cap <= 0:
+        return False
+    with _ACTIVE_SANDBOX_LOCK:
+        if len(_ACTIVE_SANDBOX_SLOTS) >= cap:
+            raise SandboxProviderRetryableError(
+                f"E2B platform concurrency cap reached ({cap})",
+                status_code=429,
+            )
+        _ACTIVE_SANDBOX_SLOTS.add(slot_id)
+    return True
+
+
+def _rekey_platform_slot(old_id: str, new_id: str) -> None:
+    if not new_id or old_id == new_id:
+        return
+    with _ACTIVE_SANDBOX_LOCK:
+        if old_id in _ACTIVE_SANDBOX_SLOTS:
+            _ACTIVE_SANDBOX_SLOTS.discard(old_id)
+            _ACTIVE_SANDBOX_SLOTS.add(new_id)
+
+
+def _release_platform_slot(slot_id: str) -> None:
+    if not slot_id:
+        return
+    with _ACTIVE_SANDBOX_LOCK:
+        _ACTIVE_SANDBOX_SLOTS.discard(slot_id)
+
+
+def _extract_retry_after(exc: Exception) -> float | None:
+    raw = getattr(exc, "retry_after", None)
+    if raw is None:
+        resp = getattr(exc, "response", None)
+        headers = getattr(resp, "headers", None)
+        if headers and hasattr(headers, "get"):
+            raw = headers.get("retry-after") or headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
@@ -38,19 +100,57 @@ def _translate_error(exc: Exception) -> SandboxProviderError | None:
         return SandboxNotFoundError(str(exc), status_code=status_code)
     if isinstance(exc, FileNotFoundException):
         return SandboxFileNotFoundError(str(exc), status_code=status_code)
+    is_rate_limited = type(exc).__name__ == "RateLimitException" or status_code == 429
+    is_server_error = isinstance(status_code, int) and 500 <= status_code < 600
+    if is_rate_limited or is_server_error:
+        return SandboxProviderRetryableError(
+            str(exc),
+            status_code=status_code if isinstance(status_code, int) else 429,
+            retry_after=_extract_retry_after(exc),
+        )
     if isinstance(exc, SandboxException):
         return SandboxProviderError(str(exc), status_code=status_code)
     return None
 
 
+def _retry_delay_seconds(attempt: int, retry_after: float | None) -> float:
+    base = float(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS", 0.5))
+    cap = float(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_MAX_SECONDS", 15.0))
+    if retry_after is not None:
+        return min(cap, max(0.0, retry_after))
+    if base <= 0:
+        return 0.0
+    backoff = min(cap, base * (2.0**attempt))
+    return float(backoff * random.uniform(0.5, 1.5))
+
+
 def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    try:
-        return operation(*args, **kwargs)
-    except Exception as exc:
-        translated = _translate_error(exc)
-        if translated is None:
-            raise
-        raise translated from exc
+    attempts = max(
+        1, int(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 4) or 1)
+    )
+    for attempt in range(attempts):
+        try:
+            return operation(*args, **kwargs)
+        except Exception as exc:
+            translated = _translate_error(exc)
+            if translated is None:
+                raise
+            if (
+                isinstance(translated, SandboxProviderRetryableError)
+                and attempt + 1 < attempts
+            ):
+                delay = _retry_delay_seconds(attempt, translated.retry_after)
+                logger.warning(
+                    "e2b.retryable_error",
+                    attempt=attempt + 1,
+                    max_attempts=attempts,
+                    status_code=translated.status_code,
+                    delay_seconds=round(delay, 3),
+                )
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            raise translated from exc
 
 
 class E2BFilesystem:
@@ -452,17 +552,27 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             if spec.runtime_name and spec.runtime_name != self.template_reference
             else needs_template
         )
-        sandbox = _call(
-            Sandbox.create,
-            template=template,
-            timeout=spec.ttl_seconds,
-            secure=True,
-            allow_internet_access=True,
-            network=network,
-            metadata=spec.labels,
-            api_key=self.api_key,
-            request_timeout=timeout,
-        )
+        pending_slot = f"pending-{uuid.uuid4().hex}"
+        reserved = _reserve_platform_slot(pending_slot)
+        try:
+            sandbox = _call(
+                Sandbox.create,
+                template=template,
+                timeout=spec.ttl_seconds,
+                secure=True,
+                allow_internet_access=True,
+                network=network,
+                metadata=spec.labels,
+                api_key=self.api_key,
+                request_timeout=timeout,
+            )
+        except Exception:
+            if reserved:
+                _release_platform_slot(pending_slot)
+            raise
+        sandbox_id = str(getattr(sandbox, "sandbox_id", "") or "")
+        if reserved:
+            _rekey_platform_slot(pending_slot, sandbox_id)
         try:
             initialized = _call(
                 sandbox.commands.run,
@@ -487,6 +597,8 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                     status_code=502,
                 )
         except Exception:
+            if reserved:
+                _release_platform_slot(sandbox_id or pending_slot)
             try:
                 _call(sandbox.kill)
             except Exception:
@@ -510,7 +622,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
 
     def delete(self, sandbox: E2BSandbox, *, timeout: int, wait: bool) -> bool:
         del timeout, wait
-        return bool(_call(sandbox._sandbox.kill))
+        try:
+            return bool(_call(sandbox._sandbox.kill))
+        finally:
+            _release_platform_slot(str(getattr(sandbox, "id", "") or ""))
 
     def create_preview_url(
         self, sandbox: E2BSandbox, port: int, *, expires_in_seconds: int

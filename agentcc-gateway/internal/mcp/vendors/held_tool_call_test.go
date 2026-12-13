@@ -34,7 +34,7 @@ const (
 func heldServers(f *hostedFixture) map[string]any {
 	return map[string]any{
 		"outlook":    pilotEntry(f.runtime+"/microsoft-outlook/mcp", "microsoft-outlook", shippedVersion("microsoft-outlook")),
-		"gmail":      pilotEntry(f.runtime+"/gmail/mcp", "gmail", "1.0.0"),
+		"gmail":      pilotEntry(f.runtime+"/gmail/mcp", "gmail", shippedVersion("gmail")),
 		"gmail-team": map[string]any{"url": f.plainURL, "credential": map[string]any{"mode": "per_user"}},
 	}
 }
