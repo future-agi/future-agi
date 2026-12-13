@@ -1385,13 +1385,16 @@ class AgentccGatewayViewSet(ViewSet):
 
                 before = measure_org_payload(org.id)
                 if cred is not None:
+                    update_fields = list(defaults.keys())
                     for k, v in defaults.items():
                         setattr(cred, k, v)
                     if new_cred_values or migrated:
                         cred.encrypted_credentials = CredentialManager.encrypt(
                             credentials
                         )
-                    cred.save()
+                        update_fields.append("encrypted_credentials")
+                    update_fields.append("updated_at")
+                    cred.save(update_fields=update_fields)
                 else:
                     # Encrypt even an empty dict: config push decrypts every
                     # provider row, including a keyless Generic endpoint.
