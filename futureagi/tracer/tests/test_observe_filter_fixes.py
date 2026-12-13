@@ -14,9 +14,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     thumbs_vote_sql_expr,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
-    UnsupportedFilterShapeError,
     compile_span_filter_plans,
-    compile_trace_filter_plans,
     partition_span_filter_plans,
     partition_trace_filter_plans,
 )
@@ -215,20 +213,59 @@ def test_v2_environment_and_release_filters_read_otel_attributes():
 
 
 @pytest.mark.parametrize("col_id", ["environment", "release"])
-def test_list_planner_hands_environment_and_release_to_the_filter_builder(col_id):
-    # The bounded span and trace lists plan most leaves themselves. Environment
-    # and release are read from several OTEL keys, so the planner leaves them to
-    # the filter builder's system-metric condition (the residual compiler)
-    # instead of matching one attribute key of the same name.
+@pytest.mark.parametrize("trace_mode", [False, True])
+def test_list_planner_plans_environment_and_release_from_otel_attributes(
+    col_id, trace_mode
+):
+    # The bounded span, trace and session lists plan these leaves in the
+    # latest-state election, which reads the raw attribute columns, using the
+    # filter builder's OTEL expression rather than one attribute key.
     leaf = _trace_filter(col_id, "equals", "prod")
-    assert partition_span_filter_plans(leaf) == ([], leaf)
-    assert partition_trace_filter_plans(
-        leaf, filter_builder_cls=ClickHouseFilterBuilderV2
-    ) == ([], leaf)
-    with pytest.raises(UnsupportedFilterShapeError):
-        compile_span_filter_plans(leaf)
-    with pytest.raises(UnsupportedFilterShapeError):
-        compile_trace_filter_plans(leaf, filter_builder_cls=ClickHouseFilterBuilderV2)
+    if trace_mode:
+        plans, residual = partition_trace_filter_plans(
+            leaf, filter_builder_cls=ClickHouseFilterBuilderV2
+        )
+    else:
+        plans, residual = partition_span_filter_plans(leaf)
+    assert residual == []
+    (plan,) = plans
+    expected_expr = (
+        ClickHouseFilterBuilderV2._environment_expr()
+        if col_id == "environment"
+        else ClickHouseFilterBuilderV2._release_expr()
+    )
+    aggregate = " ".join(plan.aggregates)
+    assert expected_expr in aggregate
+    assert "resource_attrs" in aggregate
+    assert f"attrs_string['{col_id}']" in aggregate
+    assert plan.source_metric == col_id
+    assert plan.scope == ("any" if trace_mode else "span")
+    assert "prod" in plan.params.values()
+
+
+@pytest.mark.parametrize("col_id", ["environment", "release"])
+def test_legacy_trace_reader_keeps_the_legacy_plan_without_v2_columns(col_id):
+    # A v1 trace reader runs against the legacy spans table, which has no
+    # resource_attrs column, so it keeps the legacy plan.
+    leaf = _trace_filter(col_id, "equals", "prod")
+    plans, residual = partition_trace_filter_plans(
+        leaf, filter_builder_cls=ClickHouseFilterBuilder
+    )
+    assert residual == []
+    (plan,) = plans
+    assert "resource_attrs" not in " ".join(plan.aggregates)
+    assert plan.source_metric != col_id
+
+
+@pytest.mark.parametrize("col_id", ["environment", "release"])
+def test_list_planner_null_ops_treat_unset_like_the_filter_builder(col_id):
+    unset = "('', 'default')" if col_id == "environment" else "('')"
+    for op in ("is_null", "is_not_null"):
+        (plan,) = compile_span_filter_plans(_trace_filter(col_id, op, None))
+        assert f"IN {unset}, NULL" in " ".join(plan.aggregates)
+    # A comparison keeps "default" as a value, as the filter builder does.
+    (plan,) = compile_span_filter_plans(_trace_filter(col_id, "equals", "default"))
+    assert ", NULL," not in " ".join(plan.aggregates)
 
 
 def test_list_planner_keeps_a_span_attribute_named_environment():

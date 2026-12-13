@@ -2,12 +2,12 @@
 
 The span writers stored a span's environment and release from its own
 attributes first and its resource's attributes second, trimmed, first
-non-blank value wins. The Observe span and trace list filters and the public
-metrics group-by now read the same values straight from ``attrs_string`` and
-``resource_attrs``: the lists through the filter builder's system-metric
-condition, the metrics through the latest-state collapse that packs those
-columns into the winner tuple. These cases run that SQL on ClickHouse,
-including values only the resource carries and a date-shaped resource value.
+non-blank value wins. The Observe span, trace and session list filters and the
+public metrics group-by now read the same values straight from ``attrs_string``
+and ``resource_attrs``: the lists in the filter planner's latest-state election,
+the metrics through the latest-state collapse that packs those columns into the
+winner tuple. These cases run that SQL on ClickHouse, including values only the
+resource carries, a date-shaped resource value, negatives and unset values.
 """
 
 import json
@@ -18,13 +18,18 @@ from types import SimpleNamespace
 import pytest
 
 from tracer.services.public_query.service import metrics_query
-from tracer.tests._ch_seed import seed_ch_spans, seed_ch_traces
+from tracer.tests._ch_seed import (
+    seed_ch_spans,
+    seed_ch_trace_sessions,
+    seed_ch_traces,
+)
 from tracer.tests.integration._seed import _NOW
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow, pytest.mark.django_db]
 
 _SPAN_LIST_URL = "/tracer/observation-span/list_spans_observe/"
 _TRACE_LIST_URL = "/tracer/trace/list_traces_of_session/"
+_SESSION_LIST_URL = "/tracer/trace-session/list_sessions/"
 
 _WINDOW_FILTER = {
     "column_id": "created_at",
@@ -46,6 +51,8 @@ def _root_span(project_id, minute, *, span_attributes=None, resource_attributes=
     return {
         "id": str(uuid.uuid4()),
         "trace_id": str(uuid.uuid4()),
+        # Each minted span is its own trace and its own session.
+        "trace_session_id": str(uuid.uuid4()),
         "project_id": str(project_id),
         "parent_span_id": None,
         "name": "environment-release",
@@ -156,7 +163,19 @@ def _total_rows(body) -> int:
 
 
 def _seed_traces(ch, spans):
-    """Curated ``traces`` rows for the minted root spans, as the corpus seeds."""
+    """Curated ``traces`` and ``trace_sessions`` rows for the minted root spans,
+    as the corpus seeder writes them, then the dictionaries the lists read."""
+    seed_ch_trace_sessions(
+        [
+            SimpleNamespace(
+                project_id=span["project_id"],
+                id=span["trace_session_id"],
+                name=f"session-{span['trace_session_id'][:8]}",
+                created_at=span["start_time"],
+            )
+            for span in spans
+        ]
+    )
     seed_ch_traces(
         [
             {
@@ -164,7 +183,7 @@ def _seed_traces(ch, spans):
                 "project_id": span["project_id"],
                 "project_version_id": None,
                 "name": span["name"],
-                "session_id": None,
+                "session_id": span["trace_session_id"],
                 "external_id": None,
                 "tags": "[]",
                 "metadata": "{}",
@@ -179,7 +198,8 @@ def _seed_traces(ch, spans):
             for span in spans
         ]
     )
-    ch.command("SYSTEM RELOAD DICTIONARY trace_dict")
+    for dictionary in ("trace_dict", "trace_sessions_dict"):
+        ch.command(f"SYSTEM RELOAD DICTIONARY {dictionary}")
 
 
 def _env_release_filters(column, value):
@@ -277,6 +297,99 @@ def test_observe_trace_list_filters_environment_and_release_from_attributes(
 
     assert resp.status_code == 200, getattr(resp, "content", resp)
     assert _total_rows(resp.data) == 1, _stored_resource_types(ch_schema, spans)
+
+
+@pytest.mark.parametrize(
+    ("column", "value_name"),
+    [
+        ("environment", "res"),
+        ("environment", "span"),
+        ("release", "rel"),
+    ],
+)
+def test_observe_session_list_filters_environment_and_release_from_attributes(
+    ch_schema, auth_client, seeded_corpus, ch_routes_on, column, value_name
+):
+    # Each minted span is its own session, so exactly one session matches.
+    values = _values(uuid.uuid4().hex[:10])
+    spans = _minted_spans(seeded_corpus.project.id, values)
+    seed_ch_spans(spans)
+    _seed_traces(ch_schema, spans)
+
+    resp = auth_client.get(
+        _SESSION_LIST_URL,
+        {
+            "project_id": str(seeded_corpus.project.id),
+            "page_number": 0,
+            "page_size": 100,
+            "filters": json.dumps(_env_release_filters(column, values[value_name])),
+        },
+    )
+
+    assert resp.status_code == 200, getattr(resp, "content", resp)
+    assert _total_rows(resp.data) == 1, _stored_resource_types(ch_schema, spans)
+
+
+@pytest.fixture
+def isolated_project(seeded_corpus):
+    """A project holding only the spans a test mints, so negative filters have
+    an exact expected count."""
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.project import Project
+
+    return Project.no_workspace_objects.create(
+        name=f"envrel-{uuid.uuid4().hex[:8]}",
+        organization=seeded_corpus.organization,
+        workspace=seeded_corpus.workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        metadata={},
+    )
+
+
+@pytest.mark.parametrize(
+    ("column", "op", "value_name", "expected"),
+    [
+        # Five spans read as res, span, pad, renv and "default" (unset).
+        ("environment", "not_equals", "res", 4),
+        ("environment", "is_null", None, 1),
+        ("environment", "is_not_null", None, 4),
+        # Five spans read as rel, srel, prel, date and "" (unset).
+        ("release", "not_equals", "rel", 4),
+        ("release", "is_null", None, 1),
+    ],
+)
+def test_observe_span_list_negative_and_null_environment_release_filters(
+    ch_schema, auth_client, isolated_project, ch_routes_on, column, op, value_name,
+    expected,
+):
+    values = _values(uuid.uuid4().hex[:10])
+    spans = _minted_spans(isolated_project.id, values)
+    seed_ch_spans(spans)
+    leaf = {
+        "column_id": column,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": values[value_name] if value_name else None,
+        },
+    }
+
+    resp = auth_client.get(
+        _SPAN_LIST_URL,
+        {
+            "project_id": str(isolated_project.id),
+            "page_number": 0,
+            "page_size": 100,
+            "filters": json.dumps([leaf, _WINDOW_FILTER]),
+        },
+    )
+
+    assert resp.status_code == 200, getattr(resp, "content", resp)
+    assert _total_rows(resp.data) == expected, _stored_resource_types(
+        ch_schema, spans
+    )
 
 
 @pytest.mark.parametrize(

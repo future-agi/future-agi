@@ -2134,6 +2134,72 @@ def _expression_plan(
     )
 
 
+# Environment and release are read from several span and resource OTEL keys
+# (ClickHouseFilterBuilderV2._environment_expr / _release_expr: the first
+# non-blank value wins, trimmed, span keys before resource keys). They are
+# planned in the latest-state election, where the raw attribute columns are
+# read, rather than as one typed-map key of the same name.
+_OTEL_ATTRIBUTE_SYSTEM_METRICS = frozenset({"environment", "release"})
+
+
+def _reads_v2_spans(
+    filter_builder_cls: type[ClickHouseFilterBuilder], *, trace_mode: bool
+) -> bool:
+    """Whether the plan's SQL runs against the v2 spans table.
+
+    The OTEL expression names v2 columns (attrs_string, resource_attrs). Span
+    plans are consumed only by v2 readers (the Observe span list always builds
+    SpanListQueryBuilderV2; exact graph reads rewrite to v2). Trace plans carry
+    the caller's filter builder, so a legacy (v1) trace reader keeps the
+    legacy single-key fallback rather than a v2 column it does not have.
+    """
+    if not trace_mode:
+        return True
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ClickHouseFilterBuilderV2,
+    )
+
+    return issubclass(filter_builder_cls, ClickHouseFilterBuilderV2)
+
+
+def _otel_attribute_metric_plan(
+    item: dict[str, Any],
+    *,
+    index: int,
+    key: str,
+    trace_mode: bool,
+) -> LatestFilterPredicate:
+    from tracer.services.clickhouse.v2.query_builders.filters import (
+        ClickHouseFilterBuilderV2,
+    )
+
+    expression = (
+        ClickHouseFilterBuilderV2._environment_expr()
+        if key == "environment"
+        else ClickHouseFilterBuilderV2._release_expr()
+    )
+    _, config = _parts(item)
+    operation = normalize_filter_op(
+        str(config.get("filter_op") or config.get("filterOp") or "")
+    )
+    if operation in {"is_null", "is_not_null"}:
+        # As in the filter builder, an unset value is "" (and "default" for
+        # environment); a comparison still sees "default" as a value.
+        unset = "('', 'default')" if key == "environment" else "('')"
+        expression = f"if({expression} IN {unset}, NULL, {expression})"
+    return replace(
+        _expression_plan(
+            item,
+            index=index,
+            expression=expression,
+            value_type="text",
+            nullable=True,
+            scope="any" if trace_mode else "span",
+        ),
+        source_metric=key,
+    )
+
+
 _NUMERIC_SYSTEM_COLUMNS = {
     "latency_ms",
     "cost",
@@ -2165,9 +2231,11 @@ def _system_metric_plan(
         raise UnsupportedFilterShapeError(
             "end-user string metric needs residual lookup"
         )
-    if key in _OTEL_ATTRIBUTE_SYSTEM_METRICS:
-        raise UnsupportedFilterShapeError(
-            "environment and release read the OTEL attributes in the residual compiler"
+    if key in _OTEL_ATTRIBUTE_SYSTEM_METRICS and _reads_v2_spans(
+        filter_builder_cls, trace_mode=trace_mode
+    ):
+        return _otel_attribute_metric_plan(
+            item, index=index, key=key, trace_mode=trace_mode
         )
 
     filter_type = str(
@@ -2420,12 +2488,6 @@ def compile_span_filter_plans(
     return plans
 
 
-# Environment and release are read from several span and resource OTEL keys
-# (the first non-blank value wins; "default" and "" count as unset). The filter
-# builder's system-metric condition reads them that way, so these leaves go to
-# the residual compiler rather than to a single typed-map key.
-_OTEL_ATTRIBUTE_SYSTEM_METRICS = frozenset({"environment", "release"})
-
 _CANDIDATE_RESIDUAL_KEYS = {
     "annotator",
     "end_user_id",
@@ -2433,7 +2495,6 @@ _CANDIDATE_RESIDUAL_KEYS = {
     "has_eval",
     "my_annotations",
     *ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS,
-    *_OTEL_ATTRIBUTE_SYSTEM_METRICS,
 }
 _CANDIDATE_RESIDUAL_TYPES = {"ANNOTATION", "EVAL_METRIC", "SKILL"}
 
