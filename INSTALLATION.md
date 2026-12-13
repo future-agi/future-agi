@@ -78,7 +78,7 @@ branch other than `main`, add `--from-source`; see
    [deployment telemetry](#telemetry-and-outbound-connections) sends and how
    to opt out.
 
-The first boot sets up the databases and takes a few minutes (on a slow or busy
+The first boot sets up the databases and typically takes 10–15 minutes (on a slow or busy
 host, its migrations alone can take over half an hour). In Standalone,
 <http://localhost:3000> meanwhile shows a **Future AGI is starting** page with the
 current phase, and the API answers `503` with

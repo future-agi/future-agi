@@ -103,9 +103,16 @@ const EvaluationStepExperimentCreation = ({
     // how to execute the eval (eval_type_id, rule_prompt, output, etc.)
     const templateConfig =
       evalConfig.config || evalConfig.evalTemplate?.config || {};
+    const codeParams =
+      evalConfig.params && Object.keys(evalConfig.params).length > 0
+        ? evalConfig.params
+        : templateConfig.params && Object.keys(templateConfig.params).length > 0
+          ? templateConfig.params
+          : undefined;
     const fullConfig = {
       ...templateConfig,
       mapping: translatedMapping,
+      ...(codeParams ? { params: codeParams } : {}),
     };
 
     const evalEntry = {
@@ -115,6 +122,7 @@ const EvaluationStepExperimentCreation = ({
       mapping: translatedMapping,
       model: evalConfig.model,
       config: fullConfig,
+      ...(codeParams ? { params: codeParams } : {}),
       templateDetails: evalConfig.evalTemplate,
       templateType: evalConfig.templateType,
       requiredKeys:

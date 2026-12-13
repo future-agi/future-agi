@@ -4732,9 +4732,9 @@ def _check_eval_entries_before_write(
     # Mapping translation to snapshot column ids keeps keys and empty values,
     # so checking the incoming mapping gives the same answer as the helpers.
     for entry in eval_entries:
-        _validate_eval_metric_mapping(
-            templates[str(entry["template_id"])], entry.get("config")
-        )
+        template = templates[str(entry["template_id"])]
+        _validate_eval_metric_mapping(template, entry.get("config"))
+        normalize_eval_runtime_config(template.config, entry.get("config"))
     return templates
 
 
@@ -4882,6 +4882,7 @@ def _create_eval_metrics_inline(
             }
 
         _validate_eval_metric_mapping(template, config)
+        config = normalize_eval_runtime_config(template.config, config)
 
         metric = UserEvalMetric.objects.create(
             name=entry["name"],

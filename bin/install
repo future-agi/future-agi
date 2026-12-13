@@ -1264,9 +1264,15 @@ while true; do
     migrations_applied=$(count_applied_migrations)
     if (( migrations_applied > last_migrations_applied )); then
       last_migrations_applied="$migrations_applied"
-      say "  ${DIM}migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window${RESET}"
       deadline=$(( now + ready_timeout ))
       (( deadline > hard_deadline )) && deadline=$hard_deadline
+      : "${last_migration_notice_at:=0}"
+      : "${wait_loop_started_at:=$now}"
+      if (( now - last_migration_notice_at >= 15 )); then
+        last_migration_notice_at="$now"
+        mig_elapsed=$(( now - wait_loop_started_at ))
+        say "  ${DIM}Phase: database migrations (${migrations_applied} applied, ${mig_elapsed}s elapsed; first boot typically takes 10-15 min)${RESET}"
+      fi
     fi
   fi
 
