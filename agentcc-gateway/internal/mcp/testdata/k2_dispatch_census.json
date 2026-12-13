@@ -35,10 +35,6 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/a2a/provider.go|*Provider.ChatCompletion|NewClient": {
-    "count": 1,
-    "reason": "Existing A2A client constructor, not an MCP personal-grant sender; exact constructor/count only."
-  },
   "internal/a2a/registry.go|*Registry.FetchCards|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."

@@ -3431,14 +3431,16 @@ class ClickHouseFilterBuilder:
             # (""lighthouse-birch""). Normalize JSON string scalars to match
             # the list projection.
             io_expr = (
-                f"if(startsWith({col_id}, '"') AND endsWith({col_id}, '"') "
+                f"if(startsWith({col_id}, '"
+                ") AND endsWith({col_id}, "
+                "') "
                 f"AND JSONType({col_id}) = 'String', "
                 f"JSONExtractString({col_id}), {col_id})"
             )
             if filter_op == "is_null":
-                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '""')"
+                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '')"
             elif filter_op == "is_not_null":
-                inner = f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '""')"
+                inner = f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '')"
             else:
                 # The stored column of a compacted side is a preview; this
                 # compiler has no logical rewrite for it (see

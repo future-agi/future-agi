@@ -1219,7 +1219,14 @@ export function DeploymentEnvSecretsPane({ deployment }) {
     setScalingError("");
     setScalingNotice("");
     try {
-      const updated = await api.updateScaling(deployment.id, nextScaling);
+      const scalePayload = {
+        min: nextScaling.minReplicas,
+        max: nextScaling.maxReplicas,
+        ...(deployment.generation !== undefined
+          ? { expectedGeneration: deployment.generation }
+          : {}),
+      };
+      const updated = await api.updateScaling(deployment.id, scalePayload);
       if (updated?.id) {
         queryClient.setQueryData(deploymentKeys.one(scope, deployment.id), updated);
       }
@@ -1295,6 +1302,7 @@ export function DeploymentEnvSecretsPane({ deployment }) {
         <ScalingControlsSection
           value={scalingDraft}
           onChange={setScalingDraft}
+          editableReplicaPolicy={false}
           onSave={handleSaveScaling}
           saving={scalingSaving}
           dirty={scalingDirty}

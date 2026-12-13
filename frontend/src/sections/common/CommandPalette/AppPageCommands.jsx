@@ -19,7 +19,6 @@ import {
 } from "src/layouts/dashboard/config-navigation";
 import { useShellNavData } from "src/layouts/dashboard/useShellNavData";
 import { getAllItems } from "src/layouts/common/searchbar/utils";
-import useGatewayCommands from "src/sections/gateway/hooks/useGatewayCommands";
 import { isOmegaConsoleEnabled } from "src/sections/omega/shell/flags";
 import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 import { OMEGA_PRODUCT } from "src/sections/omega/shell/rollout";
@@ -123,9 +122,10 @@ export default function AppPageCommands() {
     return once([
       ...pageCommandsOf([...home, ...main, ...resources], { role }),
       ...pageCommandsOf(settings, { role, area: "Settings" }),
+      ...pageCommandsOf(gateway, { role, area: "AI Gateway" }),
       ...(consoleOffered ? consoleLinks({ viewer: consoleViewer }) : []),
     ]);
-  }, [main, home, resources, settings, role, consoleOffered, consoleViewer]);
+  }, [main, home, resources, settings, gateway, role, consoleOffered, consoleViewer]);
 
   // The menu hooks hand back new arrays on every render, so the list is
   // registered again only when what it shows changes, and in place: the
@@ -141,7 +141,5 @@ export default function AppPageCommands() {
     () => () => useCommandStore.getState().unregister(APP_PAGES_SOURCE),
     [],
   );
-  // The AI Gateway's pages and actions, with the gateway's own ids and gates.
-  useGatewayCommands(gateway);
   return null;
 }

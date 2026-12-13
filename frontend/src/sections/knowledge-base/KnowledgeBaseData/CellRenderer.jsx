@@ -1,5 +1,5 @@
 import React from "react";
-import { Box } from "@mui/material";
+import { Box, Button, IconButton } from "@mui/material";
 import PropTypes from "prop-types";
 import { format } from "date-fns";
 import Iconify from "src/components/iconify";
@@ -22,7 +22,7 @@ const STATUS_ROLE = { Completed: "success" };
 export const kbStatusLabel = (value) =>
   value === "PartialCompleted" ? "Some files failed" : value;
 
-export const ProcessingStatusCell = ({ value, data }) => {
+export const ProcessingStatusCell = ({ value, data, onRetry }) => {
   const status = value === "PartialCompleted" ? "Failed" : value;
 
   return (
@@ -43,13 +43,29 @@ export const ProcessingStatusCell = ({ value, data }) => {
       />
       {status === "Failed" && data?.error && (
         <CustomTooltip show={true} title={data.error} arrow>
-          <Iconify
-            icon="solar:info-circle-linear"
-            color="text.secondary"
-            width={14}
-            height={14}
-          />
+          <IconButton
+            size="small"
+            aria-label={`Indexing error: ${data.error}`}
+            sx={{ p: 0.25 }}
+          >
+            <Iconify
+              icon="solar:info-circle-linear"
+              color="text.secondary"
+              width={14}
+              height={14}
+            />
+          </IconButton>
         </CustomTooltip>
+      )}
+      {status === "Failed" && typeof onRetry === "function" && (
+        <Button
+          size="small"
+          variant="text"
+          color="inherit"
+          onClick={() => onRetry(data)}
+        >
+          Retry
+        </Button>
       )}
     </Box>
   );
@@ -58,6 +74,7 @@ export const ProcessingStatusCell = ({ value, data }) => {
 ProcessingStatusCell.propTypes = {
   value: PropTypes.string,
   data: PropTypes.object,
+  onRetry: PropTypes.func,
 };
 
 export const DateFormat = ({ value }) => {

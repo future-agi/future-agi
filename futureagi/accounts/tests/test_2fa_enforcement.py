@@ -301,9 +301,7 @@ class TestOrgTwoFactorEnforcement:
         assert response.get("X-2FA-Required") == "grace-period"
         assert response.get("X-2FA-Grace-Ends")
 
-    def test_drf_non_require_2fa_org_unaffected(
-        self, signed_in_client, organization
-    ):
+    def test_drf_non_require_2fa_org_unaffected(self, signed_in_client, organization):
         """Members in orgs without Require-2FA are never blocked or warned."""
         organization.require_2fa = False
         organization.require_2fa_enforced_at = None

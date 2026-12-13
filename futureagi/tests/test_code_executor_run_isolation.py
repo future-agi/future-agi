@@ -300,10 +300,15 @@ def test_nsjail_runs_map_unprivileged_uid_and_gid(executor, language):
 def test_nsjail_adds_cgroupv2_pids_limit_when_writable(executor, tmp_path, monkeypatch):
     (tmp_path / "cgroup.controllers").write_text("cpu memory pids\n")
     monkeypatch.setattr(executor, "CGROUPV2_MOUNT", str(tmp_path))
-    argv = executor._nsjail_command("/sandbox/runs/r1", [], ["python", "/sandbox/eval.py"])
+    argv = executor._nsjail_command(
+        "/sandbox/runs/r1", [], ["python", "/sandbox/eval.py"]
+    )
     assert "--use_cgroupv2" in argv
     assert "--cgroup_pids_max" in argv
-    assert int(argv[argv.index("--cgroup_pids_max") + 1]) == executor.FALLBACK_MAX_PROCESSES
+    assert (
+        int(argv[argv.index("--cgroup_pids_max") + 1])
+        == executor.FALLBACK_MAX_PROCESSES
+    )
 
 
 def test_contained_fallback_enforces_real_rlimit_nproc_cap():

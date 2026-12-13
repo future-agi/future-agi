@@ -2283,7 +2283,9 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = replaced
         merged["persona_name"] = submitted_name or "Unknown persona"
         merged["persona_attribution"] = "mapped"
-        existing_row_id = getattr(call_execution, "row_id", None) or merged.get("row_id")
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
         if existing_row_id and "template_row_id_replaced" not in merged:
             merged["template_row_id_replaced"] = str(existing_row_id)
         merged.pop("row_id", None)
@@ -2307,7 +2309,9 @@ def _reconcile_template_row_attribution(
         merged["row_data"] = {"persona": "Unknown persona"}
         merged["persona_name"] = "Unknown persona"
         merged["persona_attribution"] = "unknown"
-        existing_row_id = getattr(call_execution, "row_id", None) or merged.get("row_id")
+        existing_row_id = getattr(call_execution, "row_id", None) or merged.get(
+            "row_id"
+        )
         if existing_row_id and "template_row_id_replaced" not in merged:
             merged["template_row_id_replaced"] = str(existing_row_id)
         merged.pop("row_id", None)
