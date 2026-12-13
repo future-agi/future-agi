@@ -754,6 +754,8 @@ frontend:
   replicas: 1
   # -- [VITE_HELP_LINK] where the sidebar Help entry points. Empty: the community Discord.
   helpLink: ""
+  # -- [VITE_OMEGA_CONSOLE_URL] Optional URL for the embedded Omega Console iframe (e.g. `https://console.example.com/omega/console/?embed=1` in production or `/omega/console/?embed=1` behind a reverse proxy). Empty: defaults to `/omega/console/?embed=1`.
+  omegaConsoleUrl: ""
   tls:
     # -- Serve native HTTPS on the dashboard [FRONTEND_TLS_ENABLED]. Requires existingSecret and an HTTPS API URL (except localhost).
     enabled: false

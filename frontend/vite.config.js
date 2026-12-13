@@ -190,6 +190,19 @@ export default defineConfig({
     hmr: {
       overlay: false,
     },
+    proxy: {
+      "/omega/console": {
+        target:
+          process.env.VITE_OMEGA_CONSOLE_PROXY_TARGET || "http://127.0.0.1:8089",
+        changeOrigin: true,
+      },
+      "/omega/api": {
+        target:
+          process.env.VITE_OMEGA_GATEWAY_PROXY_TARGET || "http://127.0.0.1:8088",
+        changeOrigin: true,
+        ws: true,
+      },
+    },
     // Polling watcher — Docker bind mounts on macOS/Windows don't deliver
     // inotify events to the container, so chokidar's default (FS events)
     // misses host edits. Enabled only when VITE_USE_POLLING is set so

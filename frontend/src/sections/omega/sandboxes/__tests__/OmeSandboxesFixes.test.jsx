@@ -241,6 +241,12 @@ describe("OME-1384: Honest Sandboxes KPI strip (no fabricated totals, cold start
     expect(screen.getByTestId("sandbox-kpi-cold-start")).toHaveTextContent(
       "Last 1h · 2 sandboxes",
     );
+    expect(screen.getByTestId("sandbox-kpi-compute")).toHaveTextContent(
+      "Compute active",
+    );
+    expect(screen.getByTestId("sandbox-kpi-cold-start")).toHaveTextContent(
+      "Avg cold start",
+    );
   });
 });
 

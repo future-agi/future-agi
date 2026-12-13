@@ -1278,7 +1278,7 @@ Caddy). Choose one of two supported setups:
    `OMEGA_CONSOLE_PORT=8089`, `OMEGA_CONSOLE_STATIC_DIR=/srv/omega-console`,
    and `OMEGA_CONSOLE_FRAME_ANCESTORS=https://app.example.com` (or
    `http://localhost:3080`), then set
-   `VITE_OMEGA_CONSOLE_URL=https://console.example.com/omega/console/?embed=1`
+   `VITE_OMEGA_CONSOLE_URL=https://console.example.com/omega/console/?embed=1` (or `--set frontend.omegaConsoleUrl=https://console.example.com/omega/console/?embed=1` when installing with the Helm chart)
    in Future AGI's `.env` (on Kubernetes, the Helm chart wires this when
    `omega.gateway.console.enabled=true`).
 2. **Prefix-preserving self-host reverse proxy (nginx or Caddy):** Start the

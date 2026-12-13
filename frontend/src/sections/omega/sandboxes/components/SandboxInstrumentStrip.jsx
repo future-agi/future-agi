@@ -255,7 +255,7 @@ export default function SandboxInstrumentStrip({
     },
     {
       id: "compute",
-      label: "Compute Active",
+      label: "Compute active",
       value: computeText,
       sub: computeSub,
       dotColor: "primary.main",
@@ -269,7 +269,7 @@ export default function SandboxInstrumentStrip({
       coldStartEntries.length;
     cards.push({
       id: "cold-start",
-      label: "Avg Cold Start",
+      label: "Avg cold start",
       value: formatDurationMs(avgMs),
       sub: `${observedWindow} · ${coldStartEntries.length} sandbox${coldStartEntries.length === 1 ? "" : "es"}`,
       dotColor: "info.main",

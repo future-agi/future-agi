@@ -2012,6 +2012,10 @@
           "type": "string",
           "description": "[VITE_HELP_LINK] where the sidebar Help entry points. Empty: the community Discord."
         },
+        "omegaConsoleUrl": {
+          "type": "string",
+          "description": "[VITE_OMEGA_CONSOLE_URL] Optional URL for the embedded Omega Console iframe (e.g. `https://console.example.com/omega/console/?embed=1` in production or `/omega/console/?embed=1` behind a reverse proxy). Empty: defaults to `/omega/console/?embed=1`."
+        },
         "tls": {
           "type": "object",
           "additionalProperties": false,
