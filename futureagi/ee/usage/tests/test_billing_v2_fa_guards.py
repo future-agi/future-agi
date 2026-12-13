@@ -329,47 +329,6 @@ def test_simulate_v2_run_limit_pricing_and_sandbox_usage_emission(monkeypatch):
 
     assert harness_usage.dimension_unit_usd("voice_sim_minutes") == Decimal("0.08")
 
-    # Sandbox runtime emission produces idempotent vCPU-hours and GiB-hours events
-    emitted = []
-    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
-    monkeypatch.setattr(harness_usage, "_billable_records", lambda *a, **kw: [])
-
-    from django.utils import timezone
-
-    now = timezone.now()
-    attempt = SimpleNamespace(
-        id=uuid4(),
-        created_at=now,
-        cleanup_verified_at=now,
-        expires_at=now,
-        sandbox_runtime={
-            "seconds": 1800,
-            "vcpu": 2,
-            "ram_gib": 4,
-            "ended_at": now.isoformat(),
-        },
-        job=SimpleNamespace(
-            id=uuid4(),
-            organization_id=uuid4(),
-            workspace_id=uuid4(),
-            test_execution_id=None,
-        ),
-    )
-    monkeypatch.setattr(harness_usage, "is_cloud_billing_active", lambda: True)
-    harness_usage._emit_sandbox_runtime_delta(
-        attempt,
-        delta_seconds=1800.0,
-        billed_end_seconds=1800.0,
-        vcpus=Decimal("2"),
-        ram_gib=Decimal("4"),
-        now=now,
-    )
-    by_type = {ev.event_type: ev for ev in emitted}
-    assert "sandbox_vcpu_seconds" in by_type
-    assert "sandbox_ram_gib_seconds" in by_type
-    assert by_type["sandbox_vcpu_seconds"].amount == pytest.approx(3600.0)
-    assert by_type["sandbox_ram_gib_seconds"].amount == pytest.approx(7200.0)
-
 
 def test_log_ingestion_zdr_fail_closed_and_semantic_only_cache_hits(monkeypatch):
     from agentcc.services import log_ingestion

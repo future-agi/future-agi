@@ -951,6 +951,8 @@ def mask_mcp_diff_pair(old, new, shown_old, shown_new):
 
 
 def _is_guardrail_secret_key(key: object) -> bool:
+    if isinstance(key, str) and key.lower().replace("_", "-") == "secret-detection":
+        return False
     if not isinstance(key, str):
         return False
     if key in SENSITIVE_KEYS or is_secret_name(key):
