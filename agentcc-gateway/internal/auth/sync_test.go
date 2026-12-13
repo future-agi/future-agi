@@ -88,3 +88,149 @@ func TestSyncKeysFromControlPlane_LeavesOutMalformedKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncKeysFromControlPlane_AuthoritativeEmptyClearsSyncedPreservesConfig(t *testing.T) {
+	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config", KeyType: "internal"}))
+	ks.SyncFromHashes([]SyncedKey{
+		{ID: "key_synced", Name: "synced", KeyHash: HashKey("sk-agentcc-synced")},
+	})
+	if ks.Authenticate("sk-agentcc-synced") == nil {
+		t.Fatal("precondition: synced key should authenticate")
+	}
+
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"status": true,
+			"result": []map[string]any{},
+		})
+	}))
+	defer controlPlane.Close()
+
+	if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "", ks); err != nil {
+		t.Fatalf("SyncKeysFromControlPlane(authoritative empty): %v", err)
+	}
+	if ks.Authenticate("sk-agentcc-synced") != nil {
+		t.Fatal("revoked synced key must be cleared by an authoritative empty snapshot")
+	}
+	if k := ks.Authenticate("sk-agentcc-config"); k == nil || k.ID != "cfg_1" {
+		t.Fatalf("config key = %+v, want cfg_1 preserved", k)
+	}
+}
+
+func TestSyncKeysFromControlPlane_AllRejectedAndMissingResultPreserveLastGood(t *testing.T) {
+	cases := []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "all rejected by contract validation",
+			body: map[string]any{
+				"status": true,
+				"result": []map[string]any{
+					{"name": "missing-id", "key_hash": HashKey("sk-agentcc-bad1")},
+					{"id": "key_bad_hash", "key_hash": "not-a-sha256"},
+				},
+			},
+		},
+		{
+			name: "missing result field",
+			body: map[string]any{
+				"status": true,
+			},
+		},
+		{
+			name: "null result field",
+			body: map[string]any{
+				"status": true,
+				"result": nil,
+			},
+		},
+		{
+			name: "status false",
+			body: map[string]any{
+				"status": false,
+				"result": []map[string]any{},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config", KeyType: "internal"}))
+			ks.SyncFromHashes([]SyncedKey{
+				{ID: "key_good", Name: "good", KeyHash: HashKey("sk-agentcc-good")},
+			})
+
+			controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				json.NewEncoder(w).Encode(tc.body)
+			}))
+			defer controlPlane.Close()
+
+			if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "", ks); err == nil {
+				t.Fatalf("SyncKeysFromControlPlane(%s) = nil, want error", tc.name)
+			}
+			if k := ks.Authenticate("sk-agentcc-good"); k == nil || k.ID != "key_good" {
+				t.Fatalf("last-good synced key = %+v, want key_good preserved", k)
+			}
+			if k := ks.Authenticate("sk-agentcc-config"); k == nil || k.ID != "cfg_1" {
+				t.Fatalf("config key = %+v, want cfg_1 preserved", k)
+			}
+		})
+	}
+}
+
+func TestSyncKeysFromControlPlane_FailedFetchPreservesLastGood(t *testing.T) {
+	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config", KeyType: "internal"}))
+	ks.SyncFromHashes([]SyncedKey{
+		{ID: "key_good", Name: "good", KeyHash: HashKey("sk-agentcc-good")},
+	})
+
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "upstream unavailable", http.StatusServiceUnavailable)
+	}))
+	defer controlPlane.Close()
+
+	if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "", ks); err == nil {
+		t.Fatal("SyncKeysFromControlPlane(503) = nil, want error")
+	}
+	if ks.Authenticate("sk-agentcc-good") == nil {
+		t.Fatal("last-good synced key must remain after failed fetch")
+	}
+	if ks.Authenticate("sk-agentcc-config") == nil {
+		t.Fatal("config key must remain after failed fetch")
+	}
+}
+
+func TestSyncKeysFromControlPlane_StaleSnapshotDoesNotReactivateRevokedKey(t *testing.T) {
+	ks := NewKeyStore(authCfg(config.AuthKeyConfig{Name: "config-key", Key: "sk-agentcc-config", KeyType: "internal"}))
+	ks.SyncFromHashes([]SyncedKey{
+		{ID: "key_victim", Name: "victim", KeyHash: HashKey("sk-agentcc-victim")},
+		{ID: "key_keep", Name: "keep", KeyHash: HashKey("sk-agentcc-keep")},
+	})
+
+	// Simulate a revocation arriving while the control-plane full pull is in flight.
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ks.Revoke("key_victim")
+		json.NewEncoder(w).Encode(map[string]any{
+			"status": true,
+			"result": []map[string]any{
+				{"id": "key_victim", "name": "victim", "key_hash": HashKey("sk-agentcc-victim")},
+				{"id": "key_keep", "name": "keep", "key_hash": HashKey("sk-agentcc-keep")},
+			},
+		})
+	}))
+	defer controlPlane.Close()
+
+	if err := SyncKeysFromControlPlane(context.Background(), controlPlane.URL, "", ks); err != nil {
+		t.Fatalf("SyncKeysFromControlPlane(stale snapshot): %v", err)
+	}
+	if ks.Authenticate("sk-agentcc-victim") != nil {
+		t.Fatal("stale full-sync snapshot must not reactivate a key revoked while the pull was in flight")
+	}
+	if k := ks.Authenticate("sk-agentcc-keep"); k == nil || k.ID != "key_keep" {
+		t.Fatalf("unrevoked key = %+v, want key_keep active", k)
+	}
+	if k := ks.Authenticate("sk-agentcc-config"); k == nil || k.ID != "cfg_1" {
+		t.Fatalf("config key = %+v, want cfg_1 preserved", k)
+	}
+}
