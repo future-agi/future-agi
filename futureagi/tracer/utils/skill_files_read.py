@@ -130,21 +130,23 @@ def _without_file_evidence(attributes, prefix=""):
 _MAX_WALK_DEPTH = 64
 
 
-def _without_nested_file_evidence_list(values, depth=0):
+def _without_nested_file_evidence_list(values, depth=0, outer=""):
     """Clean the maps, lists and text inside an ordinary list read from storage.
 
     Items keep their places: a map that loses every key stays as ``{}``, and
-    text that cannot be shown free of evidence stays as ``""``."""
+    text that cannot be shown free of evidence stays as ``""``. *outer* is the
+    dotted path of the ordinary keys above the list (see
+    ``_without_nested_file_evidence``)."""
     if depth > _MAX_WALK_DEPTH:
         return _unread(values, [])
     result = values
     for index, value in enumerate(values):
         if isinstance(value, dict):
-            cleaned = _without_nested_file_evidence(value, depth=depth + 1)
+            cleaned = _without_nested_file_evidence(value, depth=depth + 1, outer=outer)
         elif isinstance(value, list):
-            cleaned = _without_nested_file_evidence_list(value, depth + 1)
+            cleaned = _without_nested_file_evidence_list(value, depth + 1, outer)
         elif isinstance(value, str):
-            cleaned = _without_nested_file_evidence_text(value, depth + 1)
+            cleaned = _without_nested_file_evidence_text(value, depth + 1, outer)
         else:
             continue
         if cleaned is value:
@@ -173,7 +175,7 @@ def _looks_like_json(text):
     return text[:1] == "[" and bool(_JSON_VALUE_START.match(text[1:].lstrip()))
 
 
-def _without_nested_file_evidence_text(text, depth=0):
+def _without_nested_file_evidence_text(text, depth=0, outer=""):
     """Ordinary text read from storage, checked as container text is.
 
     Text that does not name the namespace is returned as it is, and is never
@@ -190,9 +192,9 @@ def _without_nested_file_evidence_text(text, depth=0):
         return text
     decoded, repeated = _decoded_flagged(text)
     if isinstance(decoded, dict):
-        cleaned = _without_nested_file_evidence(decoded, depth=depth)
+        cleaned = _without_nested_file_evidence(decoded, depth=depth, outer=outer)
     elif isinstance(decoded, list):
-        cleaned = _without_nested_file_evidence_list(decoded, depth)
+        cleaned = _without_nested_file_evidence_list(decoded, depth, outer)
     elif _looks_like_json(text):
         return ""
     else:
@@ -202,7 +204,7 @@ def _without_nested_file_evidence_text(text, depth=0):
     return _json_text(cleaned)
 
 
-def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
+def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0, outer=""):
     """Remove evidence keys at any depth of a map read from storage.
 
     The ingestion sanitizer above only understands the shapes it receives at
@@ -216,7 +218,12 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
     (with no prefix), so a key in another namespace keeps its value, and it
     stays, as ``{}`` when evidence was all it held. Ordinary text that names
     the namespace is read as container text is, and stays text. Keys in
-    *keep* are left for the caller at this level."""
+    *keep* are left for the caller at this level.
+
+    *outer* is the dotted path of the ordinary keys above this map. It only
+    decides whether a key is reserved: ``{"x.fi.skill": {"files_read": ...}}``
+    names the namespace once its keys are joined, though neither key does on
+    its own. It never makes an ordinary map a container."""
     if depth > _MAX_WALK_DEPTH:
         return _unread(attributes, {})
     below = depth + 1
@@ -227,7 +234,8 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
         # As stored: COPY drops NUL characters from jsonb keys.
         name = key.replace("\x00", "") if isinstance(key, str) else key
         path = f"{prefix}{key}".replace("\x00", "")
-        if reserved(key) or reserved(path):
+        dotted = f"{outer}{name}"
+        if reserved(key) or reserved(path) or (outer and reserved(dotted)):
             cleaned = None
         elif path in CONTAINER_KEYS or name in CONTAINER_KEYS:
             container = f"{path if path in CONTAINER_KEYS else name}."
@@ -266,9 +274,9 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
         elif isinstance(value, dict | list):
             # An ordinary map or list: walked on its own, and kept.
             cleaned = (
-                _without_nested_file_evidence(value, depth=below)
+                _without_nested_file_evidence(value, depth=below, outer=f"{dotted}.")
                 if isinstance(value, dict)
-                else _without_nested_file_evidence_list(value, below)
+                else _without_nested_file_evidence_list(value, below, f"{dotted}.")
             )
             if cleaned is not value:
                 if result is attributes:
@@ -277,7 +285,7 @@ def _without_nested_file_evidence(attributes, prefix="", keep=(), depth=0):
             continue
         elif isinstance(value, str):
             # Ordinary text: checked as container text is, and kept as text.
-            cleaned = _without_nested_file_evidence_text(value, below)
+            cleaned = _without_nested_file_evidence_text(value, below, f"{dotted}.")
             if cleaned is value:
                 continue
         else:

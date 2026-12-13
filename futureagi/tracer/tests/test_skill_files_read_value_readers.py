@@ -4,10 +4,13 @@ served cleaned, or not at all, before any count, cursor or search reads it."""
 
 import json
 
+import pytest
+
 from tracer.services.clickhouse.attribute_reads import _withhold_file_evidence_values
 from tracer.services.clickhouse.v2.property_catalog.value_reader import (
     _holds_file_evidence,
 )
+from tracer.utils.skill_files_read import nonspan_attributes, stored_file_attributes
 
 PRIVATE_PATH = "/Users/example/private/notes.md"
 EVIDENCE = json.dumps({"fi.skill.files_read.path": PRIVATE_PATH, "load": "kept"})
@@ -105,3 +108,33 @@ def test_the_property_catalog_serves_values_without_evidence():
     assert not _holds_file_evidence(("a", "b"))
     assert not _holds_file_evidence(3)
     assert not _holds_file_evidence(True)
+
+
+# Keys that name the namespace only once the ordinary keys above them are
+# joined with dots.
+JOINED_PATHS = [
+    {"x.fi.skill": {"files_read": {"path": PRIVATE_PATH}}, "kept": "yes"},
+    {"x": {"y.fi.skill.files_read": {"path": PRIVATE_PATH}}, "kept": "yes"},
+    {"x.fi.skill": [{"files_read": {"path": PRIVATE_PATH}}], "kept": "yes"},
+    {"x.fi.skill": json.dumps({"files_read": {"path": PRIVATE_PATH}}), "kept": "yes"},
+]
+
+
+@pytest.mark.parametrize("attributes", JOINED_PATHS)
+def test_a_key_that_names_the_namespace_once_joined_is_not_served(attributes):
+    for read in (nonspan_attributes, stored_file_attributes):
+        served = read(attributes)
+        assert PRIVATE_PATH not in json.dumps(served)
+        assert served["kept"] == "yes"
+
+
+def test_ordinary_keys_that_only_resemble_the_namespace_once_joined_are_kept():
+    attributes = {
+        "a.fi": {"skill": {"files_read_count": 3}},
+        "x.fi.skill": {"files_reader": "kept"},
+        "fi.skill": {"load": {"files_read": 1}},
+        "custom": {"files_read": "note"},
+        "kept": "yes",
+    }
+
+    assert nonspan_attributes(attributes) == attributes
