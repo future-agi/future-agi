@@ -101,8 +101,6 @@ def _principal_is_active_on_fresh_connection(
     without this a connection the database has dropped is reused and fails."""
     close_old_connections()
     try:
-        if session_hash is None:
-            return _principal_is_active(user_id, organization_id)
         return _principal_is_active(user_id, organization_id, session_hash)
     finally:
         close_old_connections()
@@ -505,6 +503,31 @@ class FutureAGIOAuthProvider:
         # but they carry the same principal. The atomic delete below still allows
         # only one submission to exchange the code; a losing replay cannot
         # change the owner's identity.
+        # Verify the principal is still active and its session hash still matches
+        # before consuming the authorization code or minting tokens.
+        try:
+            active = await sync_to_async(_principal_is_active_on_fresh_connection)(
+                authorization_code.user_id,
+                authorization_code.organization_id,
+                authorization_code.session_hash,
+            )
+        except (DatabaseError, InterfaceError) as e:
+            logger.error(
+                "oauth_code_principal_check_unavailable",
+                user_id=authorization_code.user_id,
+                error_type=type(e).__name__,
+            )
+            raise AccountCheckUnavailable("the account could not be checked") from e
+        if not active:
+            logger.warning(
+                "oauth_code_principal_invalid",
+                user_id=authorization_code.user_id,
+            )
+            raise TokenError(
+                error="invalid_grant",
+                error_description="authorization code is no longer valid",
+            )
+
         consumed = await sync_to_async(cache.delete)(code_key)
         if not consumed:
             logger.warning(

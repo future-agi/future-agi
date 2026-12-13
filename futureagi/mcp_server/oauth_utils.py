@@ -139,15 +139,13 @@ def generate_refresh_token(
     return encrypted.decode()
 
 
-def session_hash_matches(user, token_session_hash: str | None) -> bool:
+def session_hash_matches(user, token_session_hash: object) -> bool:
     """Whether a token's bound session auth hash still matches ``user``.
 
     A password change or reset rotates ``user.get_session_auth_hash()``, so any
     grant carrying a pre-reset hash stops matching.
     """
-    if not token_session_hash:
-        return True
-    if not isinstance(token_session_hash, str):
+    if not isinstance(token_session_hash, str) or not token_session_hash:
         return False
     current = user.get_session_auth_hash()
     return bool(current) and hmac.compare_digest(current, token_session_hash)

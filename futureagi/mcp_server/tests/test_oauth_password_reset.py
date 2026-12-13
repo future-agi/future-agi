@@ -16,13 +16,17 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_provider import (
     CODE_PREFIX,
+    REFRESH_PREFIX,
     FutureAGIAuthorizationCode,
     FutureAGIOAuthProvider,
+    FutureAGIRefreshToken,
 )
 from mcp_server.oauth_utils import (
     generate_authorization_code,
+    generate_refresh_token,
     hash_client_secret,
 )
+from mcp_server.views.oauth import LEGACY_CODE_SESSION_PREFIX
 
 pytestmark = [pytest.mark.django_db]
 
@@ -121,6 +125,11 @@ def test_legacy_refresh_and_access_token_stop_working_after_password_reset(
         redirect_uri="https://app.example.com/callback",
         scope=["traces"],
     )
+    cache.set(
+        f"{LEGACY_CODE_SESSION_PREFIX}{code_str}",
+        user.get_session_auth_hash(),
+        600,
+    )
 
     api = APIClient()
     exchange = api.post(
@@ -175,3 +184,139 @@ def test_legacy_refresh_and_access_token_stop_working_after_password_reset(
     assert MCPConnection.no_workspace_objects.filter(
         user=user, oauth_refresh_token_encrypted=refresh_token
     ).exists()
+
+
+def test_unbound_sdk_refresh_token_is_refused(user, organization, workspace):
+    provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+    async_to_sync(provider.register_client)(CLIENT)
+    refresh = FutureAGIRefreshToken(
+        token="unbound-sdk-refresh",
+        client_id=CLIENT.client_id,
+        scopes=["read"],
+        user_id=str(user.id),
+        organization_id=str(organization.id),
+        workspace_id=str(workspace.id),
+        session_hash=None,
+    )
+    cache.set(f"{REFRESH_PREFIX}{refresh.token}", refresh.model_dump(mode="json"), 300)
+    loaded = async_to_sync(provider.load_refresh_token)(CLIENT, refresh.token)
+    assert loaded is not None
+    with pytest.raises(TokenError) as exc_info:
+        async_to_sync(provider.exchange_refresh_token)(CLIENT, loaded, ["read"])
+    assert exc_info.value.error == "invalid_grant"
+
+
+def test_unbound_legacy_refresh_token_is_refused(user, organization, workspace):
+    client_secret = "unbound-legacy-secret"
+    oauth_client = MCPOAuthClient.objects.create(
+        client_id="unbound-legacy-client",
+        name="Unbound Legacy Client",
+        client_secret_hash=hash_client_secret(client_secret),
+        redirect_uris=["https://app.example.com/callback"],
+        is_active=True,
+    )
+    refresh_token = generate_refresh_token(
+        user_id=user.id,
+        org_id=organization.id,
+        client_id=oauth_client.client_id,
+        scope=["traces"],
+        session_hash=None,
+    )
+    MCPConnection.no_workspace_objects.create(
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        is_active=True,
+        oauth_refresh_token_encrypted=refresh_token,
+    )
+    api = APIClient()
+    response = api.post(
+        "/mcp/oauth/token/",
+        {
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token,
+            "client_id": oauth_client.client_id,
+            "client_secret": client_secret,
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert response.data["error"] == "invalid_grant"
+
+
+def test_pre_reset_sdk_authorization_code_is_refused_after_password_reset(
+    user, organization, workspace
+):
+    user.set_password("before-code-reset")
+    user.save(update_fields=["password"])
+    provider = FutureAGIOAuthProvider(frontend_url="https://app.example.com")
+    async_to_sync(provider.register_client)(CLIENT)
+    auth_code = FutureAGIAuthorizationCode(
+        code="pre-reset-sdk-code",
+        scopes=["read"],
+        expires_at=time.time() + 300,
+        client_id=CLIENT.client_id,
+        code_challenge="challenge",
+        redirect_uri="https://app.example.com/callback",
+        redirect_uri_provided_explicitly=True,
+        user_id=str(user.id),
+        organization_id=str(organization.id),
+        workspace_id=str(workspace.id),
+        session_hash=user.get_session_auth_hash(),
+    )
+    cache.set(f"{CODE_PREFIX}{auth_code.code}", auth_code.model_dump(mode="json"), 300)
+
+    user.set_password("after-code-reset")
+    user.save(update_fields=["password"])
+
+    with pytest.raises(TokenError) as exc_info:
+        async_to_sync(provider.exchange_authorization_code)(CLIENT, auth_code)
+    assert exc_info.value.error == "invalid_grant"
+
+
+def test_pre_reset_legacy_authorization_code_is_refused_after_password_reset(
+    user, organization, workspace
+):
+    user.set_password("before-legacy-code-reset")
+    user.save(update_fields=["password"])
+    client_secret = "pre-reset-legacy-code-secret"
+    oauth_client = MCPOAuthClient.objects.create(
+        client_id="pre-reset-legacy-code-client",
+        name="Pre Reset Legacy Code Client",
+        client_secret_hash=hash_client_secret(client_secret),
+        redirect_uris=["https://app.example.com/callback"],
+        is_active=True,
+    )
+    code_str = generate_authorization_code()
+    MCPOAuthCode.objects.create(
+        code=code_str,
+        client=oauth_client,
+        user=user,
+        organization=organization,
+        workspace=workspace,
+        redirect_uri="https://app.example.com/callback",
+        scope=["traces"],
+    )
+    cache.set(
+        f"{LEGACY_CODE_SESSION_PREFIX}{code_str}",
+        user.get_session_auth_hash(),
+        600,
+    )
+
+    user.set_password("after-legacy-code-reset")
+    user.save(update_fields=["password"])
+
+    api = APIClient()
+    response = api.post(
+        "/mcp/oauth/token/",
+        {
+            "grant_type": "authorization_code",
+            "code": code_str,
+            "client_id": oauth_client.client_id,
+            "client_secret": client_secret,
+            "redirect_uri": "https://app.example.com/callback",
+        },
+        format="json",
+    )
+    assert response.status_code == 400
+    assert response.data["error"] == "invalid_grant"

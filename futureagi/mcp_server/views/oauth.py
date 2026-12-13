@@ -3,6 +3,7 @@
 from urllib.parse import urlencode
 
 import structlog
+from django.core.cache import cache
 from django.db import DatabaseError
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -54,6 +55,8 @@ from mcp_server.throttles import (
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
+LEGACY_CODE_SESSION_PREFIX = "mcp_legacy_oauth_code_session:"
+LEGACY_CODE_SESSION_TTL = 600
 
 
 def _client_registry_unavailable_response(protocol="management"):
@@ -275,6 +278,11 @@ class MCPOAuthConsentView(APIView):
             redirect_uri=redirect_uri,
             scope=selected_groups,
             state=state,
+        )
+        cache.set(
+            f"{LEGACY_CODE_SESSION_PREFIX}{code_value}",
+            user.get_session_auth_hash(),
+            LEGACY_CODE_SESSION_TTL,
         )
 
         logger.info(
@@ -525,6 +533,18 @@ class MCPOAuthTokenView(APIView):
         # of two concurrent exchanges can flip the flag; `.update()` returns the number
         # of rows it changed. Without this compare-and-swap, two requests could both
         # pass the `used=False` read above and each mint a valid token (code replay).
+        bound_session_hash = cache.get(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
+        if not auth_code.user.is_active or not session_hash_matches(
+            auth_code.user, bound_session_hash
+        ):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="code_session_invalidated",
+                error_description="Authorize again to renew this grant",
+            )
+
         claimed = MCPOAuthCode.objects.filter(pk=auth_code.pk, used=False).update(
             used=True
         )
@@ -542,9 +562,10 @@ class MCPOAuthTokenView(APIView):
                 },
                 status=400,
             )
+        cache.delete(f"{LEGACY_CODE_SESSION_PREFIX}{code}")
         clear_invalid_token_attempts(request)
 
-        session_hash = auth_code.user.get_session_auth_hash()
+        session_hash = bound_session_hash
 
         # Generate tokens
         access_token, expires_at = generate_oauth_token(
