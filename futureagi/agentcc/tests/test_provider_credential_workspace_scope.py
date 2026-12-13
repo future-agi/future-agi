@@ -450,6 +450,78 @@ class TestWritesOutsideTheWorkspace:
 
 @pytest.mark.integration
 @pytest.mark.api
+class TestWritesNeedAnAdmin:
+    @pytest.mark.parametrize(
+        "method,action,suffix,data",
+        [
+            ("patch", "partial_update", "", {"display_name": "renamed"}),
+            (
+                "post",
+                "rotate",
+                "rotate/",
+                {"credentials": {"api_key": "sk-cred-scope-replacement"}},
+            ),
+            ("delete", "destroy", "", None),
+        ],
+    )
+    def test_member_in_workspace_a_gets_403_writing_a_credential_of_a(
+        self,
+        organization,
+        two_workspaces,
+        member_of_a,
+        credentials,
+        method,
+        action,
+        suffix,
+        data,
+    ):
+        workspace_a, _ = two_workspaces
+        row, _ = credentials["cred-a"]
+        before = _credential_state(row)
+
+        with patch(_PUSH) as push:
+            response = _call(
+                method,
+                action,
+                f"{CREDENTIALS}{row.id}/{suffix}",
+                member_of_a,
+                organization=organization,
+                workspace=workspace_a,
+                data=data,
+                pk=str(row.id),
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert _credential_state(row) == before
+        push.assert_not_called()
+
+    def test_member_in_workspace_a_gets_403_creating_a_credential(
+        self, organization, two_workspaces, member_of_a, credentials
+    ):
+        workspace_a, _ = two_workspaces
+        rows_before = AgentccProviderCredential.no_workspace_objects.count()
+
+        with patch(_PUSH) as push:
+            response = _call(
+                "post",
+                "create",
+                CREDENTIALS,
+                member_of_a,
+                organization=organization,
+                workspace=workspace_a,
+                data={
+                    "provider_name": "fireworks",
+                    "credentials": {"api_key": "sk-cred-scope-new"},
+                },
+            )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert AgentccProviderCredential.no_workspace_objects.count() == rows_before
+        push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
 class TestCreateWithANameInUse:
     @pytest.mark.parametrize(
         "label,offers_update",
