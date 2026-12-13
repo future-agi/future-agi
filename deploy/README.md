@@ -761,6 +761,50 @@ docker volume rm futureagi_rabbitmq-data
 docker volume rm futureagi_property-catalog-sequencer-data
 ```
 
+## Omega gateway (`--profile omega`, optional)
+
+By default, Standalone and Distributed Compose do not start the Omega gateway:
+the UI nginx answers `GET /omega/api/healthz` with `200 {"live":false}` (and
+`/omega/api/*` with `404` JSON), keeping the Omega **Agent infrastructure**
+routes hidden.
+
+To enable **Console**, **Deployments**, and **Sandboxes** on a self-hosted
+Compose install without rebuilding the frontend image:
+
+1. Start an Omega EE daemon reachable at `OMEGA_REMOTE_BASE_URL` (default
+   `http://host.docker.internal:8787`) and prepare your issuer JWKS and
+   host-events keyring (see `services/omega-gateway/scripts/init-selfhost.sh`
+   when present on the Omega platform line).
+2. Add the profile and runtime settings to `.env`:
+
+   ```bash
+   COMPOSE_PROFILES=omega
+   VITE_OMEGA_CONSOLE=1
+   OMEGA_REMOTE_BASE_URL=http://host.docker.internal:8787
+   ```
+
+   On Distributed (`docker-compose.distributed.yml`), also set
+   `OMEGA_GATEWAY_UPSTREAM=http://omega-gateway:8088` and
+   `OMEGA_CONSOLE_UPSTREAM=http://omega-gateway:8089` so the `frontend` nginx
+   proxies `/omega/api/` and `/omega/console/` on the same origin. On
+   Standalone (`docker-compose.yml`), `COMPOSE_PROFILES=omega` configures both
+   upstreams automatically at container boot.
+3. Bring up the stack with the `omega` profile:
+
+   ```bash
+   docker compose --profile omega up -d
+   ```
+
+4. Admit your organization to the Omega surfaces:
+
+   ```bash
+   docker compose exec app python manage.py omega_rollout allow --org <org-slug>
+   ```
+
+`VITE_OMEGA_CONSOLE` and `VITE_OMEGA_CONSOLE_URL` are injected into `/config.js`
+at container start by `frontend/docker-entrypoint.sh`, so changing them only
+requires `docker compose up -d` (no image rebuild).
+
 ## Resource sizing
 
 | Service         | RAM        | CPU           |

@@ -11,6 +11,8 @@ escape_js_string() {
 CONFIG_NAMES="
 VITE_HOST_API
 VITE_PUBLIC_API_ORIGIN
+VITE_OMEGA_CONSOLE
+VITE_OMEGA_CONSOLE_URL
 VITE_HELP_LINK
 VITE_GOOGLE_SITE_KEY
 VITE_INSIGHTS_HUB
@@ -259,6 +261,92 @@ fi
       'ssl_session_tickets off;'
   fi
 } > /tmp/futureagi-nginx/listen.conf
+
+validate_omega_upstream() {
+  case "$2" in
+    http://*|https://*) ;;
+    *) echo "[entrypoint] $1 must start with http:// or https://" >&2; exit 1 ;;
+  esac
+  case "$2" in
+    *[!a-zA-Z0-9._:/-]*) echo "[entrypoint] $1 contains unsupported characters" >&2; exit 1 ;;
+  esac
+}
+
+omega_gateway_upstream=${OMEGA_GATEWAY_UPSTREAM:-}
+omega_console_upstream=${OMEGA_CONSOLE_UPSTREAM:-}
+if [ -n "$omega_gateway_upstream" ]; then
+  validate_omega_upstream OMEGA_GATEWAY_UPSTREAM "$omega_gateway_upstream"
+fi
+if [ -n "$omega_console_upstream" ]; then
+  validate_omega_upstream OMEGA_CONSOLE_UPSTREAM "$omega_console_upstream"
+fi
+if ! (: > /tmp/futureagi-nginx/omega.conf) 2>/dev/null; then
+  echo '[entrypoint] cannot write /tmp/futureagi-nginx/omega.conf: mount a writable /tmp on a read-only root filesystem' >&2
+  exit 1
+fi
+{
+  if [ -n "$omega_gateway_upstream" ]; then
+    printf 'location ^~ /omega/api/ {
+'
+    printf '    proxy_pass %s;
+' "$omega_gateway_upstream"
+    printf '    proxy_http_version 1.1;
+'
+    printf '    proxy_buffering off;
+'
+    printf '    proxy_set_header Host $http_host;
+'
+    printf '    proxy_set_header X-Real-IP $remote_addr;
+'
+    printf '    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+'
+    printf '    proxy_set_header X-Forwarded-Proto $scheme;
+'
+    printf '    proxy_set_header Upgrade $http_upgrade;
+'
+    printf '    proxy_set_header Connection $http_connection;
+'
+    printf '}
+'
+  else
+    cat <<'EOF'
+location = /omega/api/healthz {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 200 '{"live":false}';
+}
+location ^~ /omega/api/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_gateway_not_configured"}';
+}
+EOF
+    printf '}
+'
+  fi
+  if [ -n "$omega_console_upstream" ]; then
+    printf 'location ^~ /omega/console/ {
+'
+    printf '    proxy_pass %s/;
+' "${omega_console_upstream%/}"
+    printf '    proxy_http_version 1.1;
+'
+    printf '    proxy_buffering off;
+'
+    printf '    proxy_set_header Host $http_host;
+'
+    printf '    proxy_set_header X-Real-IP $remote_addr;
+'
+    printf '    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+'
+    printf '    proxy_set_header X-Forwarded-Proto $scheme;
+'
+    printf '}
+'
+  fi
+} > /tmp/futureagi-nginx/omega.conf
 
 if [ "$tls_enabled" = true ] && [ "${1:-}" = nginx ]; then
   # After exec this PID becomes nginx's master; HUP replaces workers without

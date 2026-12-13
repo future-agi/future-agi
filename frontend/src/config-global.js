@@ -56,6 +56,43 @@ export function resolveContainerImageWorldsEnabled() {
   );
 }
 
+const OMEGA_ON_VALUES = new Set(["1", "true", "on", "yes"]);
+const OMEGA_OFF_VALUES = new Set(["0", "false", "off", "no"]);
+
+// Runtime > build-time, matching VITE_HOST_API and VITE_GOOGLE_SITE_KEY so
+// operators can turn Omega on or off via container env without rebuilding the
+// frontend image. Returns "on", "off", or "auto" (unset -> follow /omega/api/healthz).
+export function resolveOmegaConsoleSwitch(
+  runtime = (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) ||
+    {},
+  env = import.meta.env,
+) {
+  const runtimeRaw = runtime?.VITE_OMEGA_CONSOLE;
+  const raw =
+    runtimeRaw !== undefined && runtimeRaw !== null && String(runtimeRaw).trim() !== ""
+      ? runtimeRaw
+      : env?.VITE_OMEGA_CONSOLE;
+  if (raw === undefined || raw === null) return "auto";
+  const normalized = String(raw).trim().toLowerCase();
+  if (OMEGA_ON_VALUES.has(normalized)) return "on";
+  if (OMEGA_OFF_VALUES.has(normalized)) return "off";
+  return "auto";
+}
+
+export function isOmegaConsoleEnabled(runtime, env) {
+  return resolveOmegaConsoleSwitch(runtime, env) === "on";
+}
+
+export function resolveOmegaConsoleUrl(
+  runtime = (typeof window !== "undefined" && window.__FUTURE_AGI_CONFIG__) ||
+    {},
+  env = import.meta.env,
+) {
+  const url =
+    runtime?.VITE_OMEGA_CONSOLE_URL || env?.VITE_OMEGA_CONSOLE_URL || "";
+  return String(url).trim();
+}
+
 export const HOST_API = resolveApiHost();
 export const HELP_LINK = resolveHelpLink();
 export const CONTAINER_IMAGE_WORLDS_ENABLED =

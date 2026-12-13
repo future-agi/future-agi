@@ -423,6 +423,105 @@ Each of these is off until you set it.
     text = "Read by Docker Compose, comma-separated. Standalone: `sandbox` runs code evals in the privileged nsjail `code-executor` container instead of the app container (use it when people who write code evals must not trust one another; set it in `.env`, not only with `--profile`, because the app reads it to route evals); `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
 
   [[part.section]]
+  heading = "Omega gateway (--profile omega)"
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Runtime UI toggle injected into `config.js` at container start (`frontend/docker-entrypoint.sh`). Leave empty to auto-detect from `/omega/api/healthz`; set `1`/`true` to force the Omega sidebar group and routes on, or `0`/`false` to force them off without rebuilding the frontend image."
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE_URL"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = "Optional runtime override for the embedded Omega Console origin, injected into `config.js` at container start."
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_UPSTREAM"]
+    default = "empty (`http://omega-gateway:8088` with `COMPOSE_PROFILES=omega`)"
+    setups = ["S", "D"]
+    text = "Upstream URL that the UI nginx proxies `/omega/api/` to. When empty, `/omega/api/healthz` answers `200` with `{\"live\":false}` JSON and `/omega/api/*` answers `404` JSON instead of the SPA HTML."
+
+    [[part.section.row]]
+    keys = ["OMEGA_CONSOLE_UPSTREAM"]
+    default = "empty (`http://omega-gateway:8089` with `COMPOSE_PROFILES=omega`)"
+    setups = ["S", "D"]
+    text = "Optional upstream URL that the UI nginx proxies `/omega/console/` to."
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_VERSION"]
+    default = "`latest`"
+    setups = ["S", "D"]
+    text = "Image tag for the optional `omega-gateway` container (`--profile omega`)."
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_PORT"]
+    default = "`8088`"
+    setups = ["S", "D"]
+    text = "Loopback host port mapped to the optional `omega-gateway` API listener."
+
+    [[part.section.row]]
+    keys = ["OMEGA_CONSOLE_PORT"]
+    default = "`8089`"
+    setups = ["S", "D"]
+    text = "Loopback host port mapped to the optional `omega-gateway` Console listener."
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_MODE"]
+    default = "`local-container`"
+    setups = ["S", "D"]
+    text = "Deployment mode passed to `omega-gateway`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_LOCAL_HOSTS"]
+    default = "`host.docker.internal,app` (S), `host.docker.internal,backend,redis` (D)"
+    setups = ["S", "D"]
+    text = "Comma-separated local hostnames the `omega-gateway` container is permitted to dial in `local-container` mode."
+
+    [[part.section.row]]
+    keys = ["OMEGA_REMOTE_BASE_URL"]
+    default = "`http://host.docker.internal:8787`"
+    setups = ["S", "D"]
+    text = "Base URL of the Omega Enterprise Edition (EE) daemon that `omega-gateway` proxies Console, Deployments and Sandboxes traffic to."
+
+    [[part.section.row]]
+    keys = ["OMEGA_SESSION_EXCHANGE_URL"]
+    default = "`http://app:8000/accounts/omega/session-exchange/` (S), `http://backend/accounts/omega/session-exchange/` (D)"
+    setups = ["S", "D"]
+    text = "Future AGI backend session-exchange endpoint used by `omega-gateway` to verify user sessions."
+
+    [[part.section.row]]
+    keys = ["OMEGA_ALLOWED_ORIGINS"]
+    default = "`http://localhost:${FRONTEND_PORT:-3000}`"
+    setups = ["S", "D"]
+    text = "Comma-separated browser origins allowed by `omega-gateway`."
+
+    [[part.section.row]]
+    keys = ["OMEGA_ASSERTION_ISSUER"]
+    default = "`https://localhost/omega`"
+    setups = ["S", "D"]
+    text = "Expected JWT issuer for exchanged Omega session assertions."
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"]
+    default = "`selfhost-1`"
+    setups = ["S", "D"]
+    text = "Active key id used by `omega-gateway` to sign host-event webhooks to Omega EE."
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL"]
+    default = "`redis://redis:6379/0`"
+    setups = ["D"]
+    text = "Redis URL used by `omega-gateway` for distributed rate limiting."
+
+    [[part.section.row]]
+    keys = ["OMEGA_CONSOLE_ORIGIN"]
+    default = "`http://127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}`"
+    setups = ["S", "D"]
+    text = "Origin advertised for the embedded Omega Console listener."
+
+  [[part.section]]
   heading = "Google Cloud and Vertex AI"
   body = '''
 Gemini, Imagen and embeddings on Vertex AI work in every setup. The partner

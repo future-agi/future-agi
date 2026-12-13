@@ -92,6 +92,94 @@ EOF
   chmod 0644 "$dst"
 }
 
+validate_omega_upstream() {
+  local name="$1"
+  local value="$2"
+  case "$value" in
+    http://*|https://*) ;;
+    *) fail "${name} must start with http:// or https://" ;;
+  esac
+  case "$value" in
+    *[!a-zA-Z0-9._:/-]*) fail "${name} contains unsupported characters" ;;
+  esac
+}
+
+write_omega_nginx_conf() {
+  local dst="$1"
+  local api_upstream="${OMEGA_GATEWAY_UPSTREAM:-}"
+  local console_upstream="${OMEGA_CONSOLE_UPSTREAM:-}"
+  if [ -n "$api_upstream" ]; then
+    validate_omega_upstream OMEGA_GATEWAY_UPSTREAM "$api_upstream"
+  fi
+  if [ -n "$console_upstream" ]; then
+    validate_omega_upstream OMEGA_CONSOLE_UPSTREAM "$console_upstream"
+  fi
+  {
+    if [ -n "$api_upstream" ]; then
+      printf 'location ^~ /omega/api/ {
+'
+      printf '    proxy_pass %s;
+' "$api_upstream"
+      printf '    proxy_http_version 1.1;
+'
+      printf '    proxy_buffering off;
+'
+      printf '    proxy_set_header Host $http_host;
+'
+      printf '    proxy_set_header X-Real-IP $remote_addr;
+'
+      printf '    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+'
+      printf '    proxy_set_header X-Forwarded-Proto $scheme;
+'
+      printf '    proxy_set_header Upgrade $http_upgrade;
+'
+      printf '    proxy_set_header Connection $http_connection;
+'
+      printf '}
+'
+    else
+      cat <<'EOF'
+location = /omega/api/healthz {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 200 '{"live":false}';
+}
+location ^~ /omega/api/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_gateway_not_configured"}';
+}
+EOF
+      printf '}
+'
+    fi
+    if [ -n "$console_upstream" ]; then
+      printf 'location ^~ /omega/console/ {
+'
+      printf '    proxy_pass %s/;
+' "${console_upstream%/}"
+      printf '    proxy_http_version 1.1;
+'
+      printf '    proxy_buffering off;
+'
+      printf '    proxy_set_header Host $http_host;
+'
+      printf '    proxy_set_header X-Real-IP $remote_addr;
+'
+      printf '    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+'
+      printf '    proxy_set_header X-Forwarded-Proto $scheme;
+'
+      printf '}
+'
+    fi
+  } > "$dst"
+  chmod 0644 "$dst"
+}
+
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
   return 0
 fi
@@ -246,6 +334,22 @@ case ",${COMPOSE_PROFILES:-}," in
     fi
     ;;
 esac
+
+# Omega gateway routes: when the omega profile is enabled in .env
+# (COMPOSE_PROFILES=omega), point /omega/api/ and /omega/console/ at the
+# bundled omega-gateway container unless overridden.
+case ",${COMPOSE_PROFILES:-}," in
+  *,omega,*)
+    if [ -z "${OMEGA_GATEWAY_UPSTREAM:-}" ]; then
+      export OMEGA_GATEWAY_UPSTREAM=http://omega-gateway:8088
+    fi
+    if [ -z "${OMEGA_CONSOLE_UPSTREAM:-}" ]; then
+      export OMEGA_CONSOLE_UPSTREAM=http://omega-gateway:8089
+    fi
+    echo "[start] omega gateway routing enabled (${OMEGA_GATEWAY_UPSTREAM})"
+    ;;
+esac
+write_omega_nginx_conf /run/futureagi/omega-routes.conf
 
 # Vertex AI: docker-compose.yml mounts the key file here, while
 # GOOGLE_APPLICATION_CREDENTIALS from .env is its path on the host. Without a
