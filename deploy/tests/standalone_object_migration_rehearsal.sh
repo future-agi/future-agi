@@ -15,9 +15,11 @@
 # empty object, a folder marker, the bucket policy v1.66.0 sets, an unfinished
 # multipart upload, and a bulk bucket that keeps the copy busy for (d).
 #
-#   (a) TO's object store program on the MinIO tree: its start wrapper logs the
-#       migration message, VersityGW does not start, and every file under
-#       /data/objects is unchanged.
+#   (a) TO started as an install starts it (bin/start, then supervisord runs
+#       the object store program as `objects`) on the MinIO tree v1.66.0 left
+#       (root-owned, 0700): it logs the migration message, VersityGW does not
+#       start, and nothing under /data/objects, /data/objects itself included,
+#       changes owner, mode, mtime or sha256.
 #   (b) migrate-object-store, then TO's object store: every seeded object reads
 #       back with the same sha256, size, content type and metadata; listings
 #       hold only the seeded keys; the bucket policy is v1.66.0's or none (the
@@ -39,7 +41,7 @@ HELPER=/rehearsal/standalone_object_migration_rehearsal.py
 FROM_IMAGE=${OBJECT_MIGRATION_FROM_IMAGE:-futureagi/standalone:v1.66.0@sha256:51ed490dbb6baf135a3f35ad6fd4aa6ed6cb3b36c488d10a84defa45214e56cd}
 TO_IMAGE=${1:-futureagi/standalone:local}
 BULK=${OBJECT_MIGRATION_BULK:-400}
-GUARD_MESSAGE="object storage: /data/objects holds data written by the previous bundled object store (MinIO). Uploads stay unavailable until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading). Nothing under /data/objects was changed."
+GUARD_MESSAGE="object storage: /data/objects holds data written by the previous bundled object store (MinIO). Uploads stay unavailable, and the container's health check (it probes :9005) fails, until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading); ./bin/update does not run it. Nothing under /data/objects was changed."
 
 ID="objmig$$"
 PROJECT="fagi-rehearsal-$ID"
@@ -208,37 +210,44 @@ helper "$NET" "$FROM_IMAGE" seed --endpoint minio:9000 --out /work/seed.json \
 stop_container "$PROJECT-from"
 seeded=$(jq '[.buckets[].objects | length] | add' "$WORK/out/seed.json")
 pass "seeded $seeded objects through v1.66.0's storage code and MinIO"
-tree "$VOLUME" objects > "$WORK/legacy-tree.txt"
+tree "$VOLUME" objects --strict > "$WORK/legacy-tree.txt"
 tree "$VOLUME" objects --skip .minio.sys > "$WORK/legacy-data.txt"
 
 # ---- (a) the guard ----------------------------------------------------------
+# The object store program runs as `objects`, which cannot look inside this
+# root-owned 0700 /data/objects: only bin/start, which finds .minio.sys as
+# root, can tell it to refuse.
+# --strict lists /data/objects itself first, as "."; fields 5 and 6 are its
+# mode and owner.
+IFS= read -r root_row < "$WORK/legacy-tree.txt"
+[ "$(cut -f1,5,6 <<<"$root_row")" = "$(printf '.\t0o700\t0:0')" ] \
+  || fail "(a) v1.66.0 did not leave /data/objects root-owned with mode 0700: $root_row"
 guard="$PROJECT-guard"
-docker run -d --name "$guard" --label "$LABEL=$ID" --network none --user 0:0 \
-  --env-file "$WORK/store.env" -v "$VOLUME:/data" \
-  --entrypoint "${objects_cmd[0]}" "$TO_IMAGE" "${objects_cmd[@]:1}" >/dev/null
+docker run -d --name "$guard" --label "$LABEL=$ID" --network none \
+  --env-file "$WORK/store.env" -v "$VOLUME:/data" "$TO_IMAGE" >/dev/null
 logs=""
-for _ in $(seq 1 60); do
+for _ in $(seq 1 180); do
   logs=$(docker logs "$guard" 2>&1 || true)
-  [ -z "$logs" ] || break
+  ! grep -qxF -- "$GUARD_MESSAGE" <<<"$logs" || break
   sleep 1
 done
-sleep 2
-logs=$(docker logs "$guard" 2>&1)
-[ "$logs" = "$GUARD_MESSAGE" ] || {
-  printf '%s\n' "$logs" | head -n 20 >&2
-  fail "(a) the object store program does not log exactly the migration message"
+grep -qxF -- "$GUARD_MESSAGE" <<<"$logs" || {
+  printf '%s\n' "$logs" | tail -n 40 >&2
+  fail "(a) TO's start on the MinIO tree does not log the migration message as one line"
 }
-[ "$(docker inspect --format '{{.State.Running}}' "$guard")" = true ] \
-  || fail "(a) the start wrapper exited instead of waiting"
-procs=$(docker exec "$guard" sh -c 'cat /proc/[0-9]*/comm 2>/dev/null; true')
-! grep -qx versitygw <<<"$procs" || fail "(a) VersityGW runs on the MinIO tree"
+# The container may have stopped since (other programs need Postgres); its
+# processes are checked while it runs.
+if [ "$(docker inspect --format '{{.State.Running}}' "$guard")" = true ]; then
+  procs=$(docker exec "$guard" sh -c 'cat /proc/[0-9]*/comm 2>/dev/null; true' || true)
+  ! grep -qx versitygw <<<"$procs" || fail "(a) VersityGW runs on the MinIO tree"
+fi
 docker rm -f "$guard" >/dev/null
-tree "$VOLUME" objects > "$WORK/after-guard.txt"
+tree "$VOLUME" objects --strict > "$WORK/after-guard.txt"
 if ! cmp -s "$WORK/legacy-tree.txt" "$WORK/after-guard.txt"; then
   diff "$WORK/legacy-tree.txt" "$WORK/after-guard.txt" | head -n 20 >&2 || true
-  fail "(a) files under /data/objects changed while the guard ran"
+  fail "(a) the owner, mode, mtime or sha256 of something under /data/objects changed while TO started on it"
 fi
-pass "(a) on the MinIO tree the object store logs the migration message, VersityGW does not start, and /data/objects is unchanged"
+pass "(a) TO's start on the MinIO tree logs the migration message, VersityGW does not start, and the owner, mode, mtime and sha256 of /data/objects and everything under it are unchanged"
 
 # ---- (b) migrate, then read back through the new store ----------------------
 rc=0

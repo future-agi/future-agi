@@ -10,7 +10,8 @@ inside containers of the Standalone images, with the minio client they ship:
          bucket policy is the seeded one (or, with --policy same-or-absent,
          none at all)
   tree   prints every path under a directory with its type, size, sha256,
-         mode and owner, to compare a tree before and after a step
+         mode and owner, to compare a tree before and after a step; --strict
+         adds the directory itself and every mtime
 
 Credentials come from MINIO_ROOT_USER and MINIO_ROOT_PASSWORD; nothing prints
 them.
@@ -228,8 +229,25 @@ def check(endpoint: str, seeded: Path, policy_mode: str) -> int:
     return 1 if failures else 0
 
 
-def tree(root: Path, skip: list[str]) -> None:
-    lines = []
+def tree(root: Path, skip: list[str], strict: bool = False) -> None:
+    """One line per path: path, type, size, sha256 (a symlink: its target),
+    mode and owner. strict adds a line for root itself and each path's mtime,
+    so a chown, chmod or touch of anything, root included, shows."""
+
+    def row(rel: str, path: Path) -> str:
+        info = path.lstat()
+        if path.is_symlink():
+            kind, size, digest = "l", 0, os.readlink(path)
+        elif path.is_dir():
+            kind, size, digest = "d", 0, ""
+        else:
+            kind, size = "f", info.st_size
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        mode = oct(info.st_mode & 0o7777)
+        line = f"{rel}\t{kind}\t{size}\t{digest}\t{mode}\t{info.st_uid}:{info.st_gid}"
+        return f"{line}\t{info.st_mtime_ns}" if strict else line
+
+    lines = [row(".", root)] if strict else []
     for directory, dirs, files in os.walk(root):
         here = Path(directory)
         if here == root:
@@ -237,19 +255,7 @@ def tree(root: Path, skip: list[str]) -> None:
         dirs.sort()
         for name in sorted(dirs + files):
             path = here / name
-            info = path.lstat()
-            rel = path.relative_to(root).as_posix()
-            if path.is_symlink():
-                kind, size, digest = "l", 0, os.readlink(path)
-            elif path.is_dir():
-                kind, size, digest = "d", 0, ""
-            else:
-                kind, size = "f", info.st_size
-                digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            mode = oct(info.st_mode & 0o7777)
-            lines.append(
-                f"{rel}\t{kind}\t{size}\t{digest}\t{mode}\t{info.st_uid}:{info.st_gid}"
-            )
+            lines.append(row(path.relative_to(root).as_posix(), path))
     sys.stdout.write("".join(f"{line}\n" for line in sorted(lines)))
 
 
@@ -269,13 +275,14 @@ def main() -> int:
     p = commands.add_parser("tree")
     p.add_argument("--root", type=Path, required=True)
     p.add_argument("--skip", action="append", default=[])
+    p.add_argument("--strict", action="store_true")
     args = parser.parse_args()
     if args.command == "seed":
         seed(args.endpoint, args.out, args.bulk, args.app, args.large)
     elif args.command == "check":
         return check(args.endpoint, args.seed, args.policy)
     else:
-        tree(args.root, args.skip)
+        tree(args.root, args.skip, args.strict)
     return 0
 
 

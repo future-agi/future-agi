@@ -825,6 +825,11 @@ class WiringTests(unittest.TestCase):
         self.assertIn(f"\n{message}\n", upgrading)
         for option in ("--to-image", "--restore-legacy", "--remove-legacy"):
             self.assertIn(f"deploy/standalone/migrate-object-store {option}", upgrading)
+        # One line naming the script and the failing health check.
+        self.assertNotIn("\n", message)
+        self.assertIn("health check (it probes :9005)", message)
+        rehearsal = REHEARSAL.read_text(encoding="utf-8")
+        self.assertIn(f'\nGUARD_MESSAGE="{message}"\n', rehearsal)
 
     def test_install_smoke_rehearses_only_in_the_standalone_install_job(self):
         self.assertTrue(REHEARSAL.is_file())
