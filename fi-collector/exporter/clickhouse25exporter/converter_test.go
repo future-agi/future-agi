@@ -119,6 +119,253 @@ func TestConvertFileReadEvidenceNestedInContainers(t *testing.T) {
 	}
 }
 
+func appendConverterNestedEvidence(items pcommon.Slice, count int) {
+	for i := 0; i < count; i++ {
+		item := items.AppendEmpty().SetEmptyMap()
+		item.PutEmptyMap("files_read").PutStr("path", "private-value")
+		item.PutStr("kept", "kept")
+	}
+}
+
+func appendConverterScaleSpan(spans ptrace.SpanSlice, index int) {
+	span := spans.AppendEmpty()
+	var traceID pcommon.TraceID
+	id := index + 1
+	traceID[14] = byte(id >> 8)
+	traceID[15] = byte(id)
+	var spanID pcommon.SpanID
+	spanID[6] = byte(id >> 8)
+	spanID[7] = byte(id)
+	span.SetTraceID(traceID)
+	span.SetSpanID(spanID)
+	span.SetName("scale")
+	span.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+	span.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+
+	attrs := span.Attributes()
+	ordinals := attrs.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < 32; i++ {
+		ordinals.AppendEmpty().SetInt(int64(i))
+	}
+	attrs.PutInt("fi.skill.files_read.unmanaged_count", 2_147_483_647)
+	attrs.PutInt("fi.skill.files_read.dropped_count", 2_147_483_647)
+
+	eval := attrs.PutEmptyMap("eval_attributes")
+	appendConverterNestedEvidence(eval.PutEmptyMap("fi").PutEmptySlice("skill"), 32)
+	appendConverterNestedEvidence(eval.PutEmptySlice("fi.skill"), 32)
+	evalOrdinals := eval.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < 32; i++ {
+		evalOrdinals.AppendEmpty().SetInt(int64(i))
+	}
+	eval.PutInt("fi.skill.files_read.unmanaged_count", 2_147_483_647)
+	eval.PutInt("fi.skill.files_read.dropped_count", 2_147_483_647)
+}
+
+func appendConverterBoundarySpan(
+	spans ptrace.SpanSlice,
+	index, entries int,
+	ordinal, unmanaged, dropped int64,
+	holders int,
+) {
+	span := spans.AppendEmpty()
+	var traceID pcommon.TraceID
+	id := index + 1
+	traceID[14] = byte(id >> 8)
+	traceID[15] = byte(id)
+	var spanID pcommon.SpanID
+	spanID[6] = byte(id >> 8)
+	spanID[7] = byte(id)
+	span.SetTraceID(traceID)
+	span.SetSpanID(spanID)
+	span.SetName("scale-boundary")
+	span.SetStartTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000000, 0)))
+	span.SetEndTimestamp(pcommon.NewTimestampFromTime(time.Unix(1700000001, 0)))
+
+	attrs := span.Attributes()
+	ordinals := attrs.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < entries; i++ {
+		value := int64(i)
+		if i == 0 {
+			value = ordinal
+		}
+		ordinals.AppendEmpty().SetInt(value)
+	}
+	attrs.PutInt("fi.skill.files_read.unmanaged_count", unmanaged)
+	attrs.PutInt("fi.skill.files_read.dropped_count", dropped)
+
+	eval := attrs.PutEmptyMap("eval_attributes")
+	appendConverterNestedEvidence(eval.PutEmptyMap("fi").PutEmptySlice("skill"), holders)
+	appendConverterNestedEvidence(eval.PutEmptySlice("fi.skill"), holders)
+	evalOrdinals := eval.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < entries; i++ {
+		value := int64(i)
+		if i == 0 {
+			value = ordinal
+		}
+		evalOrdinals.AppendEmpty().SetInt(value)
+	}
+	eval.PutInt("fi.skill.files_read.unmanaged_count", unmanaged)
+	eval.PutInt("fi.skill.files_read.dropped_count", dropped)
+}
+
+func TestConvertFileReadEvidenceAtBoundaryScale(t *testing.T) {
+	const maxCount = int64(2_147_483_647)
+	cases := []struct {
+		name          string
+		entries       int
+		ordinal       int64
+		unmanaged     int64
+		dropped       int64
+		holders       int
+		wantOrdinals  bool
+		wantUnmanaged bool
+		wantDropped   bool
+	}{
+		{"all limits", 32, 999999, maxCount, maxCount, 32, true, true, true},
+		{"one past entries", 33, 31, maxCount, maxCount, 33, false, true, true},
+		{"one past ordinal", 1, 1000000, maxCount, maxCount, 32, false, true, true},
+		{"one past unmanaged", 1, 31, maxCount + 1, maxCount, 32, true, false, true},
+		{"one past dropped", 1, 31, maxCount, maxCount + 1, 32, true, true, false},
+	}
+
+	for index, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			traces := ptrace.NewTraces()
+			rs := traces.ResourceSpans().AppendEmpty()
+			rs.Resource().Attributes().PutStr("fi.project_id", "11111111-1111-4111-8111-111111111111")
+			rs.Resource().Attributes().PutStr("fi.org_id", "22222222-2222-4222-8222-222222222222")
+			spans := rs.ScopeSpans().AppendEmpty().Spans()
+			appendConverterBoundarySpan(
+				spans, index, tc.entries, tc.ordinal, tc.unmanaged, tc.dropped, tc.holders,
+			)
+
+			rows, err := Convert(traces)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := rows[0]
+			wire, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(wire), "private-value") {
+				t.Fatalf("row retained reported file text: %s", wire)
+			}
+
+			extra := row["attributes_extra"].(map[string]any)
+			ordinals, present := extra["fi.skill.files_read.ordinal"]
+			if present != tc.wantOrdinals {
+				t.Fatalf("top-level ordinal presence=%v, want %v: %#v", present, tc.wantOrdinals, extra)
+			}
+			if present {
+				values := ordinals.([]any)
+				if len(values) != tc.entries {
+					t.Fatalf("top-level ordinal count=%d, want %d", len(values), tc.entries)
+				}
+				if got := values[0].(int64); got != tc.ordinal {
+					t.Fatalf("top-level first ordinal=%d, want %d", got, tc.ordinal)
+				}
+			}
+			numbers := row["attrs_number"].(map[string]float64)
+			if _, present := numbers["fi.skill.files_read.unmanaged_count"]; present != tc.wantUnmanaged {
+				t.Fatalf("top-level unmanaged presence=%v, want %v", present, tc.wantUnmanaged)
+			}
+			if _, present := numbers["fi.skill.files_read.dropped_count"]; present != tc.wantDropped {
+				t.Fatalf("top-level dropped presence=%v, want %v", present, tc.wantDropped)
+			}
+
+			eval, ok := extra["eval_attributes"].(map[string]any)
+			if !ok {
+				t.Fatalf("eval_attributes was not retained as a map: %#v", extra)
+			}
+			evalOrdinals, present := eval["fi.skill.files_read.ordinal"]
+			if present != tc.wantOrdinals {
+				t.Fatalf("nested ordinal presence=%v, want %v: %#v", present, tc.wantOrdinals, eval)
+			}
+			if present {
+				values := evalOrdinals.([]any)
+				if len(values) != tc.entries {
+					t.Fatalf("nested ordinal count=%d, want %d", len(values), tc.entries)
+				}
+				if got := values[0].(int64); got != tc.ordinal {
+					t.Fatalf("nested first ordinal=%d, want %d", got, tc.ordinal)
+				}
+			}
+			if _, present := eval["fi.skill.files_read.unmanaged_count"]; present != tc.wantUnmanaged {
+				t.Fatalf("nested unmanaged presence=%v, want %v", present, tc.wantUnmanaged)
+			}
+			if _, present := eval["fi.skill.files_read.dropped_count"]; present != tc.wantDropped {
+				t.Fatalf("nested dropped presence=%v, want %v", present, tc.wantDropped)
+			}
+			if _, ok := eval["fi"]; ok {
+				t.Fatalf("nested fi list with evidence was retained: %#v", eval)
+			}
+			if _, ok := eval["fi.skill"]; ok {
+				t.Fatalf("direct fi.skill list with evidence was retained: %#v", eval)
+			}
+		})
+	}
+}
+
+func TestConvertFileReadEvidenceAtBatchScale(t *testing.T) {
+	const batchSize = 512
+
+	traces := ptrace.NewTraces()
+	rs := traces.ResourceSpans().AppendEmpty()
+	rs.Resource().Attributes().PutStr("fi.project_id", "11111111-1111-4111-8111-111111111111")
+	rs.Resource().Attributes().PutStr("fi.org_id", "22222222-2222-4222-8222-222222222222")
+	ss := rs.ScopeSpans().AppendEmpty().Spans()
+	for i := 0; i < batchSize; i++ {
+		appendConverterScaleSpan(ss, i)
+	}
+
+	rows, err := Convert(traces)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != batchSize {
+		t.Fatalf("rows=%d want %d", len(rows), batchSize)
+	}
+	for i, row := range rows {
+		wire, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(wire), "private-value") {
+			t.Fatalf("row %d retained reported file text", i)
+		}
+		numbers := row["attrs_number"].(map[string]float64)
+		for _, key := range []string{
+			"fi.skill.files_read.unmanaged_count",
+			"fi.skill.files_read.dropped_count",
+		} {
+			if got := numbers[key]; got != 2_147_483_647 {
+				t.Errorf("row %d %s=%v want 2147483647", i, key, got)
+			}
+		}
+		ordinals, ok := row["attributes_extra"].(map[string]any)["fi.skill.files_read.ordinal"].([]any)
+		if !ok || len(ordinals) != 32 {
+			t.Errorf("row %d top-level ordinals=%#v want 32 entries", i, row["attributes_extra"])
+		}
+		eval, ok := row["attributes_extra"].(map[string]any)["eval_attributes"].(map[string]any)
+		if !ok {
+			t.Fatalf("row %d eval_attributes was not retained as a map", i)
+		}
+		evalOrdinals, ok := eval["fi.skill.files_read.ordinal"].([]any)
+		if !ok || len(evalOrdinals) != 32 {
+			t.Errorf("row %d nested ordinals=%#v want 32 entries", i, eval)
+		}
+		for _, key := range []string{
+			"fi.skill.files_read.unmanaged_count",
+			"fi.skill.files_read.dropped_count",
+		} {
+			if got := eval[key]; got != int64(2_147_483_647) {
+				t.Errorf("row %d nested %s=%#v want 2147483647", i, key, got)
+			}
+		}
+	}
+}
+
 // Event attributes keep no file evidence nested in a container either, as a
 // map or as JSON text; the rest of the container is stored.
 func TestSpanEventsJSONChecksContainers(t *testing.T) {

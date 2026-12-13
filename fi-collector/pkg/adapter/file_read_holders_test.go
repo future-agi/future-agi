@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -171,4 +173,497 @@ func TestSplitDropsAContainerListNamingTheNamespace(t *testing.T) {
 		t.Fatalf("other attributes were not stored: %v", attrsString)
 	}
 	assertNoPath(t, attrsString, overflow)
+}
+
+func splitAttrsWithNumbers(build func(pcommon.Map)) (map[string]string, map[string]float64, map[string]any) {
+	attrs := pcommon.NewMap()
+	build(attrs)
+	attrsString := map[string]string{}
+	attrsNumber := map[string]float64{}
+	overflow := map[string]any{}
+	Split(attrs, attrsString, attrsNumber, map[string]uint8{}, overflow)
+	return attrsString, attrsNumber, overflow
+}
+
+func appendNestedEvidence(items pcommon.Slice, count int) {
+	for i := 0; i < count; i++ {
+		item := items.AppendEmpty().SetEmptyMap()
+		item.PutEmptyMap("files_read").PutStr("path", privatePath)
+		item.PutStr("kept", fmt.Sprintf("kept-%d", i))
+	}
+}
+
+func addNestedEvidenceHolders(
+	attrs pcommon.Map,
+	entries int,
+	firstOrdinal, unmanaged, dropped int64,
+) {
+	eval := attrs.PutEmptyMap("eval_attributes")
+	appendNestedEvidence(eval.PutEmptyMap("fi").PutEmptySlice("skill"), entries)
+	appendNestedEvidence(eval.PutEmptySlice("fi.skill"), entries)
+
+	ordinals := eval.PutEmptySlice("fi.skill.files_read.ordinal")
+	for i := 0; i < entries; i++ {
+		value := int64(i)
+		if i == 0 {
+			value = firstOrdinal
+		}
+		ordinals.AppendEmpty().SetInt(value)
+	}
+	eval.PutInt("fi.skill.files_read.unmanaged_count", unmanaged)
+	eval.PutInt("fi.skill.files_read.dropped_count", dropped)
+}
+
+func TestSplitNestedHolderScaleBoundaries(t *testing.T) {
+	const prefix = "fi.skill.files_read."
+	maxCount := int64(math.MaxInt32)
+	cases := []struct {
+		name          string
+		entries       int
+		ordinal       int64
+		unmanaged     int64
+		dropped       int64
+		wantOrdinals  bool
+		ordinalCount  int
+		wantUnmanaged bool
+		wantDropped   bool
+	}{
+		{"maximum entries and counts", 32, 31, maxCount, maxCount, true, 32, true, true},
+		{"one past entries", 33, 32, maxCount, maxCount, false, 0, true, true},
+		{"maximum ordinal", 1, 999999, maxCount, maxCount, true, 1, true, true},
+		{"one past ordinal", 1, 1000000, maxCount, maxCount, false, 0, true, true},
+		{"one past unmanaged count", 32, 31, maxCount + 1, maxCount, true, 32, false, true},
+		{"one past dropped count", 32, 31, maxCount, maxCount + 1, true, 32, true, false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			attrsString, attrsNumber, overflow := splitAttrsWithNumbers(func(m pcommon.Map) {
+				addNestedEvidenceHolders(m, tc.entries, tc.ordinal, tc.unmanaged, tc.dropped)
+				ordinals := m.PutEmptySlice(prefix + "ordinal")
+				for i := 0; i < tc.entries; i++ {
+					value := int64(i)
+					if i == 0 {
+						value = tc.ordinal
+					}
+					ordinals.AppendEmpty().SetInt(value)
+				}
+				m.PutInt(prefix+"unmanaged_count", tc.unmanaged)
+				m.PutInt(prefix+"dropped_count", tc.dropped)
+			})
+
+			assertNoPath(t, attrsString, overflow)
+			eval, ok := overflow["eval_attributes"].(map[string]any)
+			if !ok {
+				t.Fatalf("eval_attributes was not retained as a map: %#v", overflow)
+			}
+			assertNestedCounts := func(values map[string]any) {
+				if tc.wantOrdinals {
+					ordinals, ok := values[prefix+"ordinal"].([]any)
+					if !ok || len(ordinals) != tc.ordinalCount {
+						t.Errorf("nested ordinals = %#v, want %d integer entries", values[prefix+"ordinal"], tc.ordinalCount)
+					}
+				} else if _, ok := values[prefix+"ordinal"]; ok {
+					t.Errorf("nested one-past ordinal was kept: %#v", values[prefix+"ordinal"])
+				}
+				if tc.wantUnmanaged {
+					if got := values[prefix+"unmanaged_count"]; got != int64(math.MaxInt32) {
+						t.Errorf("nested unmanaged_count = %#v, want %d", got, math.MaxInt32)
+					}
+				} else if _, ok := values[prefix+"unmanaged_count"]; ok {
+					t.Errorf("nested one-past unmanaged_count was kept: %#v", values[prefix+"unmanaged_count"])
+				}
+				if tc.wantDropped {
+					if got := values[prefix+"dropped_count"]; got != int64(math.MaxInt32) {
+						t.Errorf("nested dropped_count = %#v, want %d", got, math.MaxInt32)
+					}
+				} else if _, ok := values[prefix+"dropped_count"]; ok {
+					t.Errorf("nested one-past dropped_count was kept: %#v", values[prefix+"dropped_count"])
+				}
+			}
+			assertNestedCounts(eval)
+
+			if tc.wantOrdinals {
+				ordinals, ok := overflow[prefix+"ordinal"].([]any)
+				if !ok || len(ordinals) != tc.ordinalCount {
+					t.Errorf("top-level ordinals = %#v, want %d integer entries", overflow[prefix+"ordinal"], tc.ordinalCount)
+				}
+			} else if _, ok := overflow[prefix+"ordinal"]; ok {
+				t.Errorf("top-level one-past ordinal was kept: %#v", overflow[prefix+"ordinal"])
+			}
+			if tc.wantUnmanaged {
+				if got := attrsNumber[prefix+"unmanaged_count"]; got != float64(math.MaxInt32) {
+					t.Errorf("top-level unmanaged_count = %v, want %d", got, math.MaxInt32)
+				}
+			} else if _, ok := attrsNumber[prefix+"unmanaged_count"]; ok {
+				t.Errorf("top-level one-past unmanaged_count was kept")
+			}
+			if tc.wantDropped {
+				if got := attrsNumber[prefix+"dropped_count"]; got != float64(math.MaxInt32) {
+					t.Errorf("top-level dropped_count = %v, want %d", got, math.MaxInt32)
+				}
+			} else if _, ok := attrsNumber[prefix+"dropped_count"]; ok {
+				t.Errorf("top-level one-past dropped_count was kept")
+			}
+		})
+	}
+}
+
+func scaleEncodedText(base string, layers int) string {
+	text := base
+	for i := 0; i < layers; i++ {
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			panic(err)
+		}
+		text = string(encoded)
+	}
+	return text
+}
+
+func scaleEscapedText(base string, layers int) string {
+	text := base
+	for i := 0; i < layers; i++ {
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			panic(err)
+		}
+		text = string(encoded[1 : len(encoded)-1])
+	}
+	return text
+}
+
+func TestHolderTextScaleBoundaries(t *testing.T) {
+	// Each JSON layer takes one pass to resolve and the base's own escape one
+	// more, so maxUnescapes-1 layers resolve in exactly maxUnescapes passes and
+	// one more layer leaves an escape after the last pass.
+	base := `{"kept":"\X`
+	atDepth := scaleEncodedText(base, maxUnescapes-1)
+	onePastDepth := scaleEncodedText(base, maxUnescapes)
+	if textNamesFileRead(atDepth) {
+		t.Fatal("text at the maximum escape depth was classified as namespace evidence")
+	}
+	if !textNamesFileRead(onePastDepth) {
+		t.Fatal("text one past the maximum escape depth was not bounded")
+	}
+
+	prefix := `{"kept":"`
+	suffix := `\n"}`
+	atSize := prefix + strings.Repeat("x", maxEscapedLength-len(prefix)-len(suffix)) + suffix
+	onePastSize := prefix + strings.Repeat("x", maxEscapedLength-len(prefix)-len(suffix)+1) + suffix
+	if textNamesFileRead(atSize) {
+		t.Fatal("text at the maximum escaped length was classified as namespace evidence")
+	}
+	if !textNamesFileRead(onePastSize) {
+		t.Fatal("text one past the maximum escaped length was not bounded")
+	}
+
+	atSizeAttrs, _ := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("eval_attributes", atSize)
+	})
+	if got := atSizeAttrs["eval_attributes"]; got != atSize {
+		t.Fatalf("text at the maximum escaped length was not kept as sent: %q", got)
+	}
+	onePastSizeAttrs, onePastSizeOverflow := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("eval_attributes", onePastSize)
+	})
+	if got := onePastSizeAttrs["eval_attributes"]; got != onePastSize {
+		t.Fatalf("text over the maximum escaped length changed unexpectedly: %q", got)
+	}
+	if _, ok := onePastSizeOverflow["eval_attributes"]; ok {
+		t.Fatal("text over the maximum escaped length reached overflow")
+	}
+
+	unreadPrefix := `{"kept":"`
+	atUnread := unreadPrefix + strings.Repeat("x", maxEscapedLength-len(unreadPrefix)-1) + `\`
+	onePastUnread := unreadPrefix + strings.Repeat("x", maxEscapedLength-len(unreadPrefix)) + `\`
+	if textNamesFileRead(atUnread) {
+		t.Fatal("unread text at the maximum escaped length was classified as evidence")
+	}
+	if !textNamesFileRead(onePastUnread) {
+		t.Fatal("unread text over the maximum escaped length was not bounded")
+	}
+	atUnreadAttrs, _ := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("eval_attributes", atUnread)
+	})
+	if got := atUnreadAttrs["eval_attributes"]; got != atUnread {
+		t.Fatalf("unread text at the maximum escaped length was not kept: %q", got)
+	}
+	onePastUnreadAttrs, onePastUnreadOverflow := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("eval_attributes", onePastUnread)
+	})
+	if _, ok := onePastUnreadAttrs["eval_attributes"]; ok {
+		t.Fatal("unread text over the maximum escaped length was kept")
+	}
+	if _, ok := onePastUnreadOverflow["eval_attributes"]; ok {
+		t.Fatal("unread text over the maximum escaped length reached overflow")
+	}
+
+	mark := `{"fi.skill.files` + `\` + `u005fread.path":"private"}`
+	atMarkDepth := scaleEscapedText(mark, maxUnescapes-1)
+	onePastMarkDepth := scaleEscapedText(mark, maxUnescapes)
+	if !textNamesFileRead(atMarkDepth) || !textNamesFileRead(onePastMarkDepth) {
+		t.Fatal("namespace evidence was not found at or beyond the escape limit")
+	}
+	for name, text := range map[string]string{
+		"at escape limit":   atMarkDepth,
+		"over escape limit": onePastMarkDepth,
+	} {
+		t.Run(name, func(t *testing.T) {
+			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+				m.PutStr("eval_attributes", text)
+			})
+			if _, ok := attrsString["eval_attributes"]; ok {
+				t.Fatal("escaped namespace evidence was kept")
+			}
+			if _, ok := overflow["eval_attributes"]; ok {
+				t.Fatal("escaped namespace evidence reached overflow")
+			}
+		})
+	}
+}
+
+type scaleFixtureCase struct {
+	Name           string         `json:"name"`
+	Attributes     map[string]any `json:"attributes"`
+	EvalAttributes map[string]any `json:"eval_attributes"`
+	Span           map[string]any `json:"span"`
+	Eval           map[string]any `json:"eval"`
+}
+
+type scaleFixture struct {
+	Limits struct {
+		MaxEntries          int `json:"max_entries"`
+		MaxOrdinal          int `json:"max_ordinal"`
+		MaxCount            int `json:"max_count"`
+		MaxUnescapes        int `json:"max_unescapes"`
+		MaxEscapedLength    int `json:"max_escaped_length"`
+		ContainerTextLayers int `json:"container_text_layers"`
+		HolderItemsAtLimit  int `json:"holder_items_at_limit"`
+	} `json:"limits"`
+	Cases []scaleFixtureCase `json:"cases"`
+}
+
+func normalizeScaleJSON(value any) any {
+	switch value := value.(type) {
+	case float64:
+		if math.Trunc(value) == value {
+			return int64(value)
+		}
+	case []any:
+		for i := range value {
+			value[i] = normalizeScaleJSON(value[i])
+		}
+	case map[string]any:
+		for key, item := range value {
+			value[key] = normalizeScaleJSON(item)
+		}
+	}
+	return value
+}
+
+func readScaleFixture(t *testing.T) scaleFixture {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "file_read_scale.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture scaleFixture
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for i := range fixture.Cases {
+		fixture.Cases[i].Attributes = normalizeScaleJSON(
+			fixture.Cases[i].Attributes,
+		).(map[string]any)
+		fixture.Cases[i].EvalAttributes = normalizeScaleJSON(
+			fixture.Cases[i].EvalAttributes,
+		).(map[string]any)
+	}
+	return fixture
+}
+
+func scaleFixtureInt(value any) (int64, bool) {
+	switch value := value.(type) {
+	case int64:
+		return value, true
+	case float64:
+		return int64(value), math.Trunc(value) == value
+	default:
+		return 0, false
+	}
+}
+
+func assertScaleJSON(t *testing.T, got, want any) {
+	t.Helper()
+	gotJSON, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantJSON, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(gotJSON) != string(wantJSON) {
+		t.Fatalf("JSON shape = %s, want %s", gotJSON, wantJSON)
+	}
+}
+
+func assertScaleProjection(
+	t *testing.T,
+	values map[string]any,
+	numbers map[string]float64,
+	expected map[string]any,
+) {
+	t.Helper()
+	const prefix = "fi.skill.files_read."
+
+	wantOrdinals, wantOrdinal := expected["ordinal"].([]any)
+	gotOrdinals, gotOrdinal := values[prefix+"ordinal"].([]any)
+	if wantOrdinal != gotOrdinal {
+		t.Fatalf("ordinal presence=%v, want %v; values=%#v", gotOrdinal, wantOrdinal, values)
+	}
+	if wantOrdinal {
+		if len(gotOrdinals) != len(wantOrdinals) {
+			t.Fatalf("ordinal count=%d, want %d", len(gotOrdinals), len(wantOrdinals))
+		}
+		for i, want := range wantOrdinals {
+			got, ok := gotOrdinals[i].(int64)
+			wantNumber, wantOK := scaleFixtureInt(want)
+			if !ok || !wantOK || got != wantNumber {
+				t.Errorf("ordinal[%d]=%#v, want %v", i, gotOrdinals[i], want)
+			}
+		}
+	}
+
+	for _, name := range []string{"unmanaged_count", "dropped_count"} {
+		key := prefix + name
+		want, wantPresent := expected[name]
+		var got any
+		var gotPresent bool
+		if numbers != nil {
+			got, gotPresent = numbers[key]
+		} else {
+			got, gotPresent = values[key]
+		}
+		if want == nil {
+			if gotPresent {
+				t.Errorf("%s was kept: %#v", key, got)
+			}
+			continue
+		}
+		if !wantPresent || !gotPresent {
+			t.Errorf("%s presence=%v, want true", key, gotPresent)
+			continue
+		}
+		wantCount := int64(want.(float64))
+		if numbers != nil {
+			if got.(float64) != float64(wantCount) {
+				t.Errorf("%s=%v, want %d", key, got, wantCount)
+			}
+		} else if got.(int64) != wantCount {
+			t.Errorf("%s=%v, want %d", key, got, wantCount)
+		}
+	}
+}
+
+func TestContainerHolderListScaleBoundary(t *testing.T) {
+	fixture := readScaleFixture(t)
+	for _, count := range []int{
+		fixture.Limits.HolderItemsAtLimit,
+		fixture.Limits.HolderItemsAtLimit + 1,
+	} {
+		t.Run(fmt.Sprintf("%d holders", count), func(t *testing.T) {
+			attrsString, overflow := splitAttrs(func(m pcommon.Map) {
+				items := m.PutEmptySlice("fi.skill")
+				appendNestedEvidence(items, count)
+				m.PutStr("kept", "yes")
+			})
+			if _, ok := attrsString["fi.skill"]; ok {
+				t.Fatal("a holder list naming the namespace was kept")
+			}
+			if _, ok := overflow["fi.skill"]; ok {
+				t.Fatal("a holder list naming the namespace reached overflow")
+			}
+			if attrsString["kept"] != "yes" {
+				t.Fatalf("sibling attribute was not retained: %#v", attrsString)
+			}
+		})
+	}
+}
+
+func TestHolderTextContainerLayersBoundary(t *testing.T) {
+	fixture := readScaleFixture(t)
+	base := `{"fi.skill.files_read.path":"private","kept":"yes"}`
+	atLimit := scaleEncodedText(base, fixture.Limits.ContainerTextLayers-1)
+	onePast := scaleEncodedText(base, fixture.Limits.ContainerTextLayers)
+
+	atAttrs, _ := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("eval_attributes", atLimit)
+	})
+	if got, want := atAttrs["eval_attributes"], `{"kept":"yes"}`; got != want {
+		t.Fatalf("holder at the text-layer limit = %q, want %q", got, want)
+	}
+
+	onePastAttrs, onePastOverflow := splitAttrs(func(m pcommon.Map) {
+		m.PutStr("eval_attributes", onePast)
+	})
+	if _, ok := onePastAttrs["eval_attributes"]; ok {
+		t.Fatal("holder text beyond the read-layer limit was kept")
+	}
+	if _, ok := onePastOverflow["eval_attributes"]; ok {
+		t.Fatal("holder text beyond the read-layer limit reached overflow")
+	}
+}
+
+func TestSharedScaleFixtureMatchesCollectorBoundaries(t *testing.T) {
+	fixture := readScaleFixture(t)
+	if fixture.Limits.MaxEntries != 32 || fixture.Limits.MaxOrdinal != 999999 ||
+		fixture.Limits.MaxCount != math.MaxInt32 ||
+		fixture.Limits.MaxUnescapes != maxUnescapes ||
+		fixture.Limits.MaxEscapedLength != maxEscapedLength ||
+		fixture.Limits.ContainerTextLayers != 2 || fixture.Limits.HolderItemsAtLimit != 32 {
+		t.Fatalf("fixture limits do not match collector limits: %#v", fixture.Limits)
+	}
+	for _, tc := range fixture.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			input := make(map[string]any, len(tc.Attributes)+1)
+			for key, value := range tc.Attributes {
+				input[key] = value
+			}
+			input["eval_attributes"] = tc.EvalAttributes
+			attrs := pcommon.NewMap()
+			if err := attrs.FromRaw(input); err != nil {
+				t.Fatal(err)
+			}
+			attrsString := map[string]string{}
+			attrsNumber := map[string]float64{}
+			attrsBool := map[string]uint8{}
+			overflow := map[string]any{}
+			Split(attrs, attrsString, attrsNumber, attrsBool, overflow)
+			assertNoPath(t, attrsString, overflow)
+			assertScaleProjection(t, overflow, attrsNumber, tc.Span)
+
+			eval, ok := overflow["eval_attributes"].(map[string]any)
+			if !ok {
+				t.Fatalf("eval_attributes was not retained as a map: %#v", overflow)
+			}
+			assertScaleProjection(t, eval, nil, tc.Eval)
+
+			// The fixture names the bounded values by their last segment, with
+			// null for one that is dropped; the stored map keeps the full keys.
+			want := make(map[string]any, len(tc.Eval))
+			for key, value := range tc.Eval {
+				if value == nil {
+					continue
+				}
+				switch key {
+				case "ordinal", "unmanaged_count", "dropped_count":
+					key = "fi.skill.files_read." + key
+				}
+				want[key] = value
+			}
+			assertScaleJSON(t, eval, want)
+		})
+	}
 }
