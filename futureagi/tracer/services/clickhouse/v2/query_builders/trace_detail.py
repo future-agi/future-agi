@@ -450,15 +450,22 @@ def retrieve_trace_detail_ch(
         authorized_eval_configs.update({str(config.id): config for config in configs})
         return tuple(authorized_eval_configs)
 
-    request_org_id = (
+    raw_request_org_id = (
         getattr(getattr(request, "organization", None), "id", None)
         if run_scope is None and scope_project_ids is None
+        else None
+    )
+    request_org_id: str | _UUID | None = (
+        raw_request_org_id
+        if isinstance(raw_request_org_id, (str, _UUID)) and str(raw_request_org_id)
         else None
     )
 
     def _resolve_annotation_label_ids(
         _selected_project_id: str,
     ) -> tuple[str, ...] | None:
+        if request_org_id is None:
+            return None
         from model_hub.models.develop_annotations import AnnotationsLabels
 
         raw_label_ids = list(
@@ -471,9 +478,7 @@ def retrieve_trace_detail_ch(
         return tuple(str(value) for value in raw_label_ids if value)
 
     annotation_label_ids_resolver = (
-        _resolve_annotation_label_ids
-        if isinstance(request_org_id, (str, _UUID)) and str(request_org_id)
-        else None
+        _resolve_annotation_label_ids if request_org_id is not None else None
     )
     project_pinned = bool(project_id)
 

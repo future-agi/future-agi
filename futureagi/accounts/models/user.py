@@ -364,7 +364,7 @@ class User(AbstractBaseUser, PermissionsMixin):
             if memo is not None and self.pk is not None and org_id is not None
             else None
         )
-        if key is not None and key in memo:
+        if memo is not None and key is not None and key in memo:
             return memo[key]
         try:
             membership = OrganizationMembership.no_workspace_objects.get(
@@ -485,7 +485,7 @@ class User(AbstractBaseUser, PermissionsMixin):
             if memo is not None and self.pk is not None and ws_id is not None
             else None
         )
-        if key is not None and key in memo:
+        if memo is not None and key is not None and key in memo:
             return memo[key]
         try:
             membership = WorkspaceMembership.no_workspace_objects.get(

@@ -74,7 +74,7 @@ def _scope_reads_without_workspace(request) -> bool:
     admitted = getattr(request, "__dict__", {}).get(_ADMITTED_NO_WORKSPACE_READ_ATTR)
     if admitted is not None and admitted == _request_identity(request):
         return True
-    return reads_without_workspace(request)
+    return bool(reads_without_workspace(request))
 
 
 @primary_required
