@@ -354,7 +354,7 @@ class UpdateCiAdmission(unittest.TestCase):
         push = self.triggers().split("  push:\n", 1)[1].split("  merge_group:", 1)[0]
         listed = re.findall(r'^      - "([^"]+)"$', pull_request, re.MULTILINE)
         pushed = re.findall(r'^      - "([^"]+)"$', push, re.MULTILINE)
-        self.assertEqual(len(listed), 47)
+        self.assertEqual(len(listed), 49)
         self.assertEqual(
             [path for path in pushed if path not in listed],
             ["api_contracts/host-update/**"],
