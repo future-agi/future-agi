@@ -22475,6 +22475,7 @@ export const ModelHubDevelopsAddRowsFromExistingDatasetCreateParams =
 export const ModelHubDevelopsAddRowsFromExistingDatasetCreateBody = zod.object({
   source_dataset_id: zod.string().uuid(),
   column_mapping: zod.record(zod.string(), zod.string().uuid()),
+  num_rows: zod.number().min(1).optional(),
 });
 
 export const ModelHubDevelopsAddRowsFromExistingDatasetCreateResponse =
