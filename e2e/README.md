@@ -651,8 +651,9 @@ What a flow author needs to know:
   `insightsHub` (off until a flow sets it on). For `skillTraces`, PostHog answering `false` is
   the off switch and wins over the runtime setting; unset or `true`, the runtime `on` applies.
   With PostHog on, the hub waits up to 4 s for the organization's flags
-  (`INSIGHTS_HUB_FLAG_WAIT_MS`), and skill traces wait up to 4 s for a pending switch
-  (`SKILL_TRACES_FLAG_WAIT_MS`).
+  (`INSIGHTS_HUB_FLAG_WAIT_MS`). A page that makes a one-time choice from `skillTraces`, such
+  as the tab a skill opens on, waits up to 4 s for the organization's answer before it chooses
+  (`SKILL_TRACES_FLAG_WAIT_MS`); the flag itself follows each answer as it arrives.
 - **Values.** `true`, `false`, or a variant name (a string). `false` is sent as a disabled
   flag, so it reads `false`; a flag nobody set is absent and reads `undefined`. No payloads.
 - **Cleanup.** A flow resets every target it set, in `finally` or `test.afterEach`:
@@ -1398,7 +1399,8 @@ A checksum computed only from a downloaded package directory cannot authenticate
 
 Only the Skills E2E cohorts set `VITE_SKILL_TRACES=on` at container start (via
 `docker-compose.e2e.yml` / `docker-compose.standalone-e2e.yml`, overriding the default `off` in
-the shared `frontend` image). Host cases receive
+the shared `frontend` image). Host cases, and the `campaign-installation-only` cohort for its
+skill-traces switch flows, receive
 `SKILL_TRACES_PYTHON` (SDK with telemetry) and `SKILL_TRACES_NO_OTEL_PYTHON`
 (plain SDK, OpenTelemetry explicitly absent). Inventory and rollout clients use
 `CTXHUB_J5_PYTHON`; `E2E_SKILLS_CAMPAIGNS_ENABLED` is false for inventory and
