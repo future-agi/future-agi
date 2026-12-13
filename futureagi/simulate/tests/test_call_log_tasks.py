@@ -864,26 +864,42 @@ class TestCallExecutionLogsViewEmpty:
         )
 
     @requires_ee_voice
+    @pytest.mark.parametrize("call_id", ["customer-call-123", None])
     def test_lazy_backfill_dispatches_when_provider_log_url_exists(
-        self, auth_client, call_execution
+        self, auth_client, call_execution, agent_definition, call_id
     ):
-        call_execution.provider_call_data = {
-            "vapi": {"artifact": {"logUrl": "https://example.com/call.log.gz"}}
-        }
+        execution = call_execution.test_execution
+        execution.agent_version = agent_definition.versions.create(
+            organization=agent_definition.organization,
+            workspace=agent_definition.workspace,
+            configuration_snapshot={"provider": "vapi"},
+        )
+        execution.save(update_fields=["agent_version"])
+        vapi = {"artifact": {"logUrl": "https://example.com/call.log.gz"}}
+        if call_id:
+            vapi["id"] = call_id
+        call_execution.provider_call_data = {"vapi": vapi}
         call_execution.save(update_fields=["provider_call_data"])
 
-        with patch(
-            "ee.voice.tasks.call_log_tasks.ingest_call_logs_task.apply_async"
-        ) as apply_async:
+        with (
+            patch(
+                "ee.voice.tasks.call_log_tasks.ingest_call_logs_task.apply_async"
+            ) as apply_async,
+            patch(
+                "simulate.views.run_test.resolve_api_key_for_version",
+                return_value="fixture-provider-key",
+            ) as resolve_key,
+        ):
             response = auth_client.get(self.URL_TEMPLATE.format(call_execution.id))
 
         assert response.status_code == status.HTTP_200_OK
+        resolve_key.assert_not_called()
         apply_async.assert_called_once_with(
             args=(str(call_execution.id), "https://example.com/call.log.gz"),
             kwargs={
                 "verify_ssl": False,
                 "source": CallLogEntry.LogSource.CUSTOMER,
-                "call_id": None,
+                "call_id": call_id,
             },
         )
         call_execution.refresh_from_db()
