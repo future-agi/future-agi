@@ -17,7 +17,11 @@ from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import (
+    RefuseOrgApiKeyChanges,
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+)
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
     InviteCancelSerializer,
@@ -1001,7 +1005,12 @@ class MemberListAPIView(APIView):
     Status is derived at query time (Active / Pending / Expired).
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,
