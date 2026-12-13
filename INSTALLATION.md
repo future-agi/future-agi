@@ -1096,6 +1096,9 @@ from the environment. On Helm the same settings are `secrets.mailgunApiKey`,
 
 ## Upgrading
 
+> **Cross-branch upgrades and downgrades:** Only upgrade forward along a direct ancestor of your installed build. Moving an existing database to a non-ancestor branch or older release leaves unknown rows in `django_migrations` (and incompatible ClickHouse native table contracts). Bootstrap detects unknown applied migrations and refuses with an actionable error instead of running on a hybrid schema — restore your pre-upgrade backup or return to the build line that created those migrations (or set `FI_ALLOW_UNKNOWN_MIGRATIONS=1` only if you have reconciled the schema manually).
+
+
 For installs **not enrolled in automatic updates**, the manual installer path is:
 
 ```bash

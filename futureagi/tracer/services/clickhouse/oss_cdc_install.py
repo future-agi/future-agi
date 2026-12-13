@@ -45,6 +45,59 @@ from tracer.services.clickhouse.v2.apply_schema_rewriter import (
 from tracer.services.clickhouse.v2.schema_topology import is_hosted_production
 
 
+def _enrich_native_contract_error(client, database, error):
+    """Attach the credential-free column/dictionary detail from core._check_table.
+
+    oss_native_bootstrap._inspect collapses core.BootstrapError to a summary
+    message (for example, 'spans: incompatible native table contract'). When
+    the CLI surfaces NativeBootstrapError, re-running the read-only check on
+    the named object recovers the exact column diff (such as missing/unexpected
+    columns) without leaking credentials or driver payloads.
+    """
+    message = str(error)
+    if ": incompatible native table contract" not in message and (
+        ": incompatible native dictionary" not in message
+    ):
+        return error
+    name = message.split(":", 1)[0].strip()
+    if not name:
+        return error
+    try:
+        definitions = native.native_definitions(database)
+        ddl = definitions.get(name)
+        if not ddl:
+            return error
+        params = {"database": database, "names": (name,)}
+        rows = native._rows(client, native._TABLES_SQL, params, 7)
+        tables = {tname: tuple(rest) for tname, *rest in rows}
+        row = tables.get(name)
+        if row is None:
+            return error
+        if name.endswith("_dict"):
+            core._check_dependent(name, row, ddl)
+        else:
+            col_rows = native._rows(
+                client,
+                "SELECT table, name, type, default_kind, default_expression "
+                "FROM system.columns "
+                "WHERE database = %(database)s AND table IN %(names)s "
+                "ORDER BY table, position",
+                params,
+                5,
+            )
+            columns = {col: tuple(shape) for _, col, *shape in col_rows}
+            core._check_table(
+                name, row, columns, {}, ddl, database=database, native=True
+            )
+    except core.BootstrapError as detail:
+        detail_text = str(detail).strip()
+        if detail_text and detail_text not in message:
+            return native.NativeBootstrapError(f"{message} ({detail_text})")
+    except Exception:  # noqa: BLE001 - best-effort read-only enrichment; never mask original error
+        return error
+    return error
+
+
 class InstallError(ValueError):
     """Safe-to-display configuration or operation error, without connection data."""
 
@@ -511,21 +564,26 @@ def run(
         }
         client = Client()
         if phase == "native":
-            missing = native.inspect_native(
-                client, database=config.destination.database
-            )
-            if not apply:
-                return {
-                    "ready": not missing,
-                    "missing_objects": list(missing),
-                    "applied": False,
-                }
-            created = native.bootstrap_native(
-                client,
-                database=config.destination.database,
-                ch_user=config.ch_user,
-                ch_password=config.ch_password,
-            )
+            try:
+                missing = native.inspect_native(
+                    client, database=config.destination.database
+                )
+                if not apply:
+                    return {
+                        "ready": not missing,
+                        "missing_objects": list(missing),
+                        "applied": False,
+                    }
+                created = native.bootstrap_native(
+                    client,
+                    database=config.destination.database,
+                    ch_user=config.ch_user,
+                    ch_password=config.ch_password,
+                )
+            except native.NativeBootstrapError as exc:
+                raise _enrich_native_contract_error(
+                    client, config.destination.database, exc
+                ) from None
             return {"ready": True, "created_objects": list(created), "applied": True}
         if wait_for_mirrors:
             # Only inspect until initial snapshots settle. Do not wrap apply in
@@ -600,6 +658,16 @@ def main(argv=None):
         return 0 if result["ready"] else 1
     except InstallError as error:
         print(str(error), file=sys.stderr)
+    except (native.NativeBootstrapError, core.BootstrapError) as error:
+        # NativeBootstrapError and core.BootstrapError messages are fixed and
+        # credential-free by design; print the full reason so schema mismatches
+        # can be diagnosed without running code inside the container (OME-2633).
+        print(
+            f"CDC setup failed ({type(error).__name__}: {error}); "
+            "no automatic retry or cleanup. Check ClickHouse schema compatibility, "
+            "CH_HOST/CH_PORT/CH_HTTP_PORT/CH_DATABASE, and table permissions.",
+            file=sys.stderr,
+        )
     except Exception as error:
         # Driver responses/default expressions can contain credentials or data.
         print(

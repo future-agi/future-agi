@@ -1247,6 +1247,19 @@ while true; do
     backend_healthy=0
     all_ready=0
     pending_gate="${pending_gate:-backend /health/ on port ${backend_port}}"
+    if [[ -z "$fatal_reason" ]]; then
+      raw_health=$(curl -sS --max-time 3 "http://localhost:${backend_port}/health/" 2>/dev/null || true)
+      if [[ "$raw_health" == *"Unknown applied Django migrations"* ]] ||          [[ "$raw_health" == *"incompatible native table contract"* ]] ||          [[ "$raw_health" == *"Configuration error:"* ]]; then
+        fatal_reason="Bootstrap failed with a non-retryable error: ${raw_health}"
+      else
+        app_tail=$($DC logs --tail 60 "$APP_SVC" 2>/dev/null || true)
+        fatal_line=$(printf '%s
+' "$app_tail" | grep -m1 -E "Unknown applied Django migrations|incompatible native table contract|NativeBootstrapError:" || true)
+        if [[ -n "$fatal_line" ]]; then
+          fatal_reason="Bootstrap failed with a non-retryable schema/migration error: ${fatal_line}"
+        fi
+      fi
+    fi
   fi
 
   # The distributed stack gates on the frontend container above; the default

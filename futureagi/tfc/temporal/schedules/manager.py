@@ -549,3 +549,94 @@ __all__ = [
     "delete_schedule_async",
     "list_schedules_async",
 ]
+
+
+def _extract_task_runner_activity_name(schedule: Schedule) -> str | None:
+    """Return the drop-in activity_name targeted by a TaskRunnerWorkflow schedule."""
+    action = getattr(schedule, "action", None)
+    if action is None:
+        return None
+    workflow_name = getattr(action, "workflow", None)
+    if workflow_name != "TaskRunnerWorkflow":
+        return None
+    args = getattr(action, "args", None) or ()
+    if not args:
+        return None
+    first = args[0]
+    if isinstance(first, TaskRunnerInput):
+        return first.activity_name
+    if isinstance(first, dict):
+        value = first.get("activity_name")
+        return str(value) if value else None
+    value = getattr(first, "activity_name", None)
+    if value:
+        return str(value)
+    # Handle raw Temporal Payload objects from describe()
+    data = getattr(first, "data", None)
+    if isinstance(data, (bytes, bytearray)):
+        import json
+
+        try:
+            decoded = json.loads(data.decode("utf-8"))
+        except Exception:  # noqa: BLE001 - unreadable payload; leave schedule untouched
+            return None
+        if isinstance(decoded, dict) and decoded.get("activity_name"):
+            return str(decoded["activity_name"])
+    return None
+
+
+async def a_pause_stale_product_schedules(
+    client: Client,
+    registered_schedules: list[ScheduleConfig],
+    *,
+    registered_activities: set[str] | None = None,
+) -> list[str]:
+    """Pause existing TaskRunnerWorkflow schedules whose activity is absent in this build.
+
+    Preserves custom/operator schedules and registered schedules, stopping
+    infinite NotFoundError worker tracebacks after an upgrade or branch switch
+    without deleting schedule history (OME-2633).
+    """
+    if not hasattr(client, "list_schedules"):
+        return []
+
+    if registered_activities is None:
+        from tfc.temporal.common.registry import _import_temporal_activity_modules
+        from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+
+        _import_temporal_activity_modules()
+        registered_activities = set(_ACTIVITY_REGISTRY.keys())
+
+    valid_ids = {cfg.schedule_id for cfg in registered_schedules}
+    existing_ids = await a_list_schedules(client)
+    paused: list[str] = []
+
+    for schedule_id in existing_ids:
+        if schedule_id in valid_ids:
+            continue
+        try:
+            description = await a_describe_schedule(client, schedule_id)
+        except Exception:  # noqa: BLE001 - best-effort stale check; skip unreadable schedule
+            continue
+        live = getattr(description, "schedule", None)
+        if live is None:
+            continue
+        state = getattr(live, "state", None)
+        if state is not None and getattr(state, "paused", False):
+            continue
+        activity_name = _extract_task_runner_activity_name(live)
+        if not activity_name or activity_name in registered_activities:
+            continue
+        note = (
+            f"Paused by register_temporal_schedules: activity '{activity_name}' "
+            "is not registered in this build"
+        )
+        await a_pause_schedule(client, schedule_id, note=note)
+        logger.warning(
+            "stale_product_schedule_paused",
+            schedule_id=schedule_id,
+            activity_name=activity_name,
+        )
+        paused.append(schedule_id)
+
+    return paused

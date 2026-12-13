@@ -22,6 +22,7 @@ from tfc.temporal.drop_in.workflow import TaskRunnerInput
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.manager import (
     _build_schedule_for_config,
+    a_pause_stale_product_schedules,
     a_register_schedules,
     a_update_schedule,
     register_schedules,
@@ -769,3 +770,78 @@ def test_the_github_head_poll_is_scheduled_every_ten_minutes():
     assert schedule.activity_name == "poll_harness_github_heads"
     assert schedule.interval_seconds == 600
     assert schedule.queue == "default"
+
+
+@pytest.mark.asyncio
+async def test_pause_stale_product_schedules_pauses_only_unregistered_task_runner():
+    from temporalio.client import Schedule, ScheduleActionStartWorkflow
+
+    registered_cfg = ScheduleConfig(
+        schedule_id="current-schedule",
+        activity_name="known_activity",
+        interval_seconds=300,
+    )
+    stale_sched = _build_schedule_for_config(
+        ScheduleConfig(
+            schedule_id="agentcc-settled-entries-publish",
+            activity_name="publish_removed_activity",
+            interval_seconds=300,
+        )
+    )
+    already_paused = _build_schedule_for_config(
+        ScheduleConfig(
+            schedule_id="already-paused-stale",
+            activity_name="publish_removed_activity",
+            interval_seconds=300,
+            paused=True,
+        )
+    )
+    custom_sched = Schedule(
+        action=ScheduleActionStartWorkflow(
+            "CustomOperatorWorkflow",
+            args=[],
+            id="custom-op",
+            task_queue="custom",
+        ),
+        spec=ScheduleSpec(),
+        state=ScheduleState(paused=False),
+    )
+    active_registered_activity_sched = _build_schedule_for_config(
+        ScheduleConfig(
+            schedule_id="other-known-schedule",
+            activity_name="known_activity",
+            interval_seconds=300,
+        )
+    )
+    stored = {
+        "current-schedule": _build_schedule_for_config(registered_cfg),
+        "agentcc-settled-entries-publish": stale_sched,
+        "already-paused-stale": already_paused,
+        "operator-custom-workflow": custom_sched,
+        "other-known-schedule": active_registered_activity_sched,
+    }
+    handles = {}
+    for sid, sched in stored.items():
+        h = MagicMock()
+        h.describe = AsyncMock(return_value=SimpleNamespace(schedule=sched))
+        h.pause = AsyncMock()
+        handles[sid] = h
+
+    client = MagicMock()
+    client.list_schedules = AsyncMock(
+        return_value=_AsyncIterMock([SimpleNamespace(id=sid) for sid in stored])
+    )
+    client.get_schedule_handle.side_effect = lambda sid: handles[sid]
+
+    paused = await a_pause_stale_product_schedules(
+        client,
+        [registered_cfg],
+        registered_activities={"known_activity"},
+    )
+
+    assert paused == ["agentcc-settled-entries-publish"]
+    handles["agentcc-settled-entries-publish"].pause.assert_awaited_once()
+    handles["already-paused-stale"].pause.assert_not_awaited()
+    handles["operator-custom-workflow"].pause.assert_not_awaited()
+    handles["other-known-schedule"].pause.assert_not_awaited()
+    handles["current-schedule"].pause.assert_not_awaited()

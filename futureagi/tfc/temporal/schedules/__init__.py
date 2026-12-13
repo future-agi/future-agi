@@ -11,6 +11,7 @@ Pattern:
 """
 
 # Config (no temporalio)
+from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
@@ -37,6 +38,7 @@ ALL_SCHEDULES = [
     *TRACER_SCHEDULES,
     *SIMULATE_SCHEDULES,
     *INTEGRATION_SCHEDULES,
+    *AGENTCC_MANAGED_SCHEDULES,
     *BILLING_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *RETENTION_SCHEDULES,
@@ -56,6 +58,7 @@ from tfc.temporal.schedules.manager import (  # noqa: E402  # Async + sync wrapp
     a_describe_schedule,
     a_list_schedules,
     a_pause_schedule,
+    a_pause_stale_product_schedules,
     a_register_schedules,
     a_schedule_exists,
     a_trigger_schedule,
@@ -83,6 +86,7 @@ __all__ = [
     "TRACER_SCHEDULES",
     "SIMULATE_SCHEDULES",
     "INTEGRATION_SCHEDULES",
+    "AGENTCC_MANAGED_SCHEDULES",
     "BILLING_SCHEDULES",
     "MARKETPLACE_SCHEDULES",
     "RETENTION_SCHEDULES",
@@ -96,6 +100,7 @@ __all__ = [
     "a_update_schedule",
     "a_delete_schedule",
     "a_pause_schedule",
+    "a_pause_stale_product_schedules",
     "a_unpause_schedule",
     "a_trigger_schedule",
     "a_describe_schedule",

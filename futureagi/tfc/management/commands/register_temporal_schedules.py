@@ -33,6 +33,7 @@ from tfc.temporal.schedules import (
     a_describe_schedule,
     a_list_schedules,
     a_pause_schedule,
+    a_pause_stale_product_schedules,
     a_register_schedules,
     a_trigger_schedule,
     a_unpause_schedule,
@@ -161,6 +162,16 @@ class Command(BaseCommand):
             schedules,
             cleanup_orphans=options["cleanup_orphans"],
         )
+
+        if not options["model_hub_only"] and not options["cleanup_orphans"]:
+            paused_stale = await a_pause_stale_product_schedules(client, schedules)
+            if paused_stale:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Paused {len(paused_stale)} stale schedule(s) referencing "
+                        f"unregistered activities: {', '.join(paused_stale)}"
+                    )
+                )
 
         self.stdout.write(
             self.style.SUCCESS(f"Successfully registered {len(schedules)} schedules")

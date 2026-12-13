@@ -3430,6 +3430,564 @@
         "type": "string"
       },
       "description": "Extra labels on every resource."
+    },
+    "omega": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the Omega gateway Deployment, Service, route-policy ConfigMap, internal TLS listener, and host-events revocation wiring."
+        },
+        "issuer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "HTTPS issuer URL the Django session exchange signs assertions as (Omega EE hostAssertions.issuer)."
+            },
+            "keyId": {
+              "type": "string",
+              "description": "Key identifier (`kid`) of the session-exchange RSA signing key."
+            },
+            "privateKey": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret holding the session-exchange RSA private key PEM."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "Key inside `omega.issuer.privateKey.existingSecret`."
+                }
+              }
+            }
+          }
+        },
+        "hostEvents": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Omega EE host-events revocation receiver URL (must end in `/host/events`)."
+            },
+            "keyId": {
+              "type": "string",
+              "description": "Key identifier (`kid`) used to sign host-events and route-manifest requests."
+            },
+            "existingSecret": {
+              "type": "string",
+              "description": "Existing Secret holding the shared host-events signing secret (>= 32 bytes) or an `omega-host-events-secrets/v1` keyring JSON."
+            },
+            "key": {
+              "type": "string",
+              "description": "Key inside `omega.hostEvents.existingSecret`."
+            },
+            "secretKey": {
+              "type": "string",
+              "description": "Key inside `omega.hostEvents.existingSecret` holding the shared secret."
+            },
+            "allowHttp": {
+              "type": "boolean",
+              "description": "Allow plain HTTP for `omega.hostEvents.url` (non-production / loopback testing only)."
+            },
+            "ca": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret holding an extra CA certificate for the host-events sender."
+                },
+                "existingConfigMap": {
+                  "type": "string",
+                  "description": "Existing ConfigMap holding an extra CA certificate for the host-events sender."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "Key holding the PEM CA certificate."
+                }
+              }
+            }
+          }
+        },
+        "internalTls": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable the API pod internal TLS listener sidecar for Omega EE callbacks when `omega.enabled` is true."
+            },
+            "existingSecret": {
+              "type": "string",
+              "description": "Existing TLS Secret (`tls.crt`, `tls.key`) for the internal TLS listener. Empty: issued via cert-manager."
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535,
+              "description": "Internal TLS listener container port."
+            },
+            "reloadInterval": {
+              "type": "string",
+              "description": "TLS certificate reload interval for the ghostunnel sidecar."
+            },
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "registry": {
+                  "type": "string",
+                  "description": "Ghostunnel image registry override."
+                },
+                "repository": {
+                  "type": "string",
+                  "description": "Ghostunnel image repository."
+                },
+                "tag": {
+                  "type": [
+                    "string",
+                    "number"
+                  ],
+                  "description": "Ghostunnel image tag."
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^(sha256:[a-f0-9]{64})?$",
+                  "description": "Ghostunnel image digest."
+                },
+                "pullPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ],
+                  "description": "Ghostunnel image pullPolicy."
+                }
+              }
+            },
+            "resources": {
+              "type": "object",
+              "description": "Compute resources for the internal TLS sidecar container."
+            },
+            "certManager": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "duration": {
+                  "type": "string",
+                  "description": "cert-manager Certificate duration."
+                },
+                "renewBefore": {
+                  "type": "string",
+                  "description": "cert-manager Certificate renewal window before expiry."
+                },
+                "issuerRef": {
+                  "type": "object",
+                  "description": "cert-manager issuerRef for the internal TLS Certificate."
+                }
+              }
+            },
+            "allowFrom": {
+              "type": "array",
+              "description": "NetworkPolicy `from` peers permitted to connect to the internal TLS listener."
+            }
+          }
+        },
+        "gateway": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "replicas": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Replica count for the Omega gateway Deployment when autoscaling is disabled."
+            },
+            "image": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "registry": {
+                  "type": "string",
+                  "description": "Omega gateway image registry override."
+                },
+                "repository": {
+                  "type": "string",
+                  "description": "Omega gateway image repository."
+                },
+                "tag": {
+                  "type": [
+                    "string",
+                    "number"
+                  ],
+                  "description": "Omega gateway image tag."
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^(sha256:[a-f0-9]{64})?$",
+                  "description": "Omega gateway image digest."
+                },
+                "pullPolicy": {
+                  "type": "string",
+                  "enum": [
+                    "",
+                    "Always",
+                    "IfNotPresent",
+                    "Never"
+                  ],
+                  "description": "Omega gateway image pullPolicy."
+                }
+              }
+            },
+            "ee": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "description": "Internal HTTPS base URL of the Omega EE daemon fronted by the gateway."
+                }
+              }
+            },
+            "jwks": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret holding the session-exchange public JWKS JSON."
+                },
+                "existingConfigMap": {
+                  "type": "string",
+                  "description": "Existing ConfigMap holding the session-exchange public JWKS JSON."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "Key holding the JWKS JSON."
+                }
+              }
+            },
+            "rateLimitRedis": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret holding the Redis URL for gateway rate limiting."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "Key inside `omega.gateway.rateLimitRedis.existingSecret`."
+                }
+              }
+            },
+            "upstreamCa": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret holding the CA certificate trusted for HTTPS calls to Omega EE."
+                },
+                "existingConfigMap": {
+                  "type": "string",
+                  "description": "Existing ConfigMap holding the CA certificate trusted for HTTPS calls to Omega EE."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "Key holding the CA PEM certificate."
+                }
+              }
+            },
+            "console": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Enable the dedicated Omega Console listener (port 8081) and Ingress/HTTPRoute."
+                },
+                "host": {
+                  "type": "string",
+                  "description": "Public hostname of the Omega Console origin."
+                },
+                "trustedTypes": {
+                  "type": "string",
+                  "description": "Trusted Types policy enforcement mode (`enforce` or `report-only`)."
+                },
+                "staticDir": {
+                  "type": "string",
+                  "description": "Optional container path to static Console build assets."
+                }
+              }
+            },
+            "otlp": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "tracesUrl": {
+                  "type": "string",
+                  "description": "Optional OTLP/HTTP traces URL for gateway telemetry export."
+                },
+                "project": {
+                  "type": "string",
+                  "description": "Future AGI Observe project name for gateway traces."
+                },
+                "credentials": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "existingSecret": {
+                      "type": "string",
+                      "description": "Existing Secret holding OTLP credentials JSON."
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "Key inside `omega.gateway.otlp.credentials.existingSecret`."
+                    }
+                  }
+                }
+              }
+            },
+            "allowedOrigins": {
+              "type": "array",
+              "description": "Explicit allowed CORS origins for `/omega/api` (empty derives from the UI and Console origins)."
+            },
+            "sessionExchangeUrl": {
+              "type": "string",
+              "description": "Override URL for the Django session-exchange endpoint (empty uses the in-cluster backend Service)."
+            },
+            "trustedProxyHops": {
+              "type": "integer",
+              "description": "Number of trusted reverse-proxy hops in front of the gateway."
+            },
+            "maxBodyBytes": {
+              "type": "integer",
+              "description": "Maximum JSON request body size in bytes."
+            },
+            "maxBundleBytes": {
+              "type": "integer",
+              "description": "Maximum bundle upload body size in bytes."
+            },
+            "drainMs": {
+              "type": "integer",
+              "description": "Graceful connection drain timeout in milliseconds."
+            },
+            "preStopSleepSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Pre-stop sleep duration in seconds before draining begins."
+            },
+            "terminationGracePeriodSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Pod termination grace period in seconds."
+            },
+            "service": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "ClusterIP",
+                    "NodePort",
+                    "LoadBalancer"
+                  ],
+                  "description": "Kubernetes Service type for the Omega gateway."
+                },
+                "port": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "Service port for `/omega/api` HTTP traffic."
+                },
+                "consolePort": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "description": "Service port for the dedicated Console origin."
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Extra annotations on the Omega gateway Service."
+                }
+              }
+            },
+            "serviceAccount": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "create": {
+                  "type": "boolean",
+                  "description": "Create a dedicated ServiceAccount for the Omega gateway."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Explicit ServiceAccount name (empty derives from release name)."
+                },
+                "annotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Extra annotations on the Omega gateway ServiceAccount."
+                }
+              }
+            },
+            "autoscaling": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Enable HorizontalPodAutoscaler for the Omega gateway."
+                },
+                "minReplicas": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Minimum replicas for the Omega gateway HPA."
+                },
+                "maxReplicas": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Maximum replicas for the Omega gateway HPA."
+                },
+                "targetCPUUtilizationPercentage": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 0
+                    }
+                  ],
+                  "description": "Target CPU utilization percentage for the Omega gateway HPA."
+                },
+                "targetMemoryUtilizationPercentage": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "string",
+                      "maxLength": 0
+                    }
+                  ],
+                  "description": "Target memory utilization percentage for the Omega gateway HPA (empty disables)."
+                }
+              }
+            },
+            "pdb": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Enable PodDisruptionBudget for the Omega gateway."
+                },
+                "minAvailable": {
+                  "type": "integer",
+                  "description": "Minimum available pods for the Omega gateway PDB."
+                },
+                "maxUnavailable": {
+                  "type": [
+                    "integer",
+                    "string"
+                  ],
+                  "description": "Maximum unavailable pods for the Omega gateway PDB (empty uses `minAvailable`)."
+                }
+              }
+            },
+            "resources": {
+              "type": "object",
+              "description": "Compute resources for the Omega gateway container."
+            },
+            "extraEnv": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "description": "Extra environment variables on the Omega gateway container."
+            },
+            "podLabels": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra labels on Omega gateway pods."
+            },
+            "podAnnotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra annotations on Omega gateway pods."
+            },
+            "podSecurityContext": {
+              "type": "object",
+              "description": "Pod securityContext overrides for the Omega gateway."
+            },
+            "containerSecurityContext": {
+              "type": "object",
+              "description": "Container securityContext overrides for the Omega gateway."
+            },
+            "nodeSelector": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Node selector for Omega gateway pods."
+            },
+            "tolerations": {
+              "type": "array",
+              "description": "Tolerations for Omega gateway pods."
+            },
+            "affinity": {
+              "type": "object",
+              "description": "Affinity rules for Omega gateway pods."
+            },
+            "topologySpreadConstraints": {
+              "type": "array",
+              "description": "Topology spread constraints for Omega gateway pods."
+            }
+          }
+        },
+        "ingress": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Extra annotations applied to the Omega Ingress (e.g. proxy buffering and timeouts)."
+            },
+            "timeout": {
+              "type": "string",
+              "description": "Optional Gateway API HTTPRoute request timeout for Omega routes."
+            }
+          }
+        }
+      }
     }
   }
 }

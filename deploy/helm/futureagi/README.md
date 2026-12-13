@@ -1932,4 +1932,90 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `topologySpread.preset` | `"soft"` | Spread of the backend, UI, collector, gateway and worker pods that can run more than one replica and set no `topologySpreadConstraints`: `soft` prefers other zones and nodes, `hard` never puts two replicas on one node while another is free (needs at least two nodes), `none` leaves placement to the scheduler. Bundled datastores are never spread. |
 | `priorityClassName` | `""` | PriorityClass of every pod. |
 | `commonLabels` | `{}` | Extra labels on every resource. |
+| `omega.enabled` | `false` | Enable the Omega gateway Deployment, Service, route-policy ConfigMap, internal TLS listener, and host-events revocation wiring. |
+| `omega.issuer.url` | `""` | HTTPS issuer URL the Django session exchange signs assertions as (Omega EE hostAssertions.issuer). |
+| `omega.issuer.keyId` | `""` | Key identifier (`kid`) of the session-exchange RSA signing key. |
+| `omega.issuer.privateKey.existingSecret` | `""` | Existing Secret holding the session-exchange RSA private key PEM. |
+| `omega.issuer.privateKey.key` | `"private.pem"` | Key inside `omega.issuer.privateKey.existingSecret`. |
+| `omega.hostEvents.url` | `""` | Omega EE host-events revocation receiver URL (must end in `/host/events`). |
+| `omega.hostEvents.keyId` | `""` | Key identifier (`kid`) used to sign host-events and route-manifest requests. |
+| `omega.hostEvents.existingSecret` | `""` | Existing Secret holding the shared host-events signing secret (>= 32 bytes) or an `omega-host-events-secrets/v1` keyring JSON. |
+| `omega.hostEvents.key` | `"secret"` | Key inside `omega.hostEvents.existingSecret`. |
+| `omega.hostEvents.secretKey` | `"secret"` | Key inside `omega.hostEvents.existingSecret` holding the shared secret. |
+| `omega.hostEvents.allowHttp` | `false` | Allow plain HTTP for `omega.hostEvents.url` (non-production / loopback testing only). |
+| `omega.hostEvents.ca.existingSecret` | `""` | Existing Secret holding an extra CA certificate for the host-events sender. |
+| `omega.hostEvents.ca.existingConfigMap` | `""` | Existing ConfigMap holding an extra CA certificate for the host-events sender. |
+| `omega.hostEvents.ca.key` | `"ca.crt"` | Key holding the PEM CA certificate. |
+| `omega.internalTls.enabled` | `true` | Enable the API pod internal TLS listener sidecar for Omega EE callbacks when `omega.enabled` is true. |
+| `omega.internalTls.existingSecret` | `""` | Existing TLS Secret (`tls.crt`, `tls.key`) for the internal TLS listener. Empty: issued via cert-manager. |
+| `omega.internalTls.port` | `8443` | Internal TLS listener container port. |
+| `omega.internalTls.reloadInterval` | `"5m"` | TLS certificate reload interval for the ghostunnel sidecar. |
+| `omega.internalTls.image.registry` | `""` | Ghostunnel image registry override. |
+| `omega.internalTls.image.repository` | `"ghostunnel/ghostunnel"` | Ghostunnel image repository. |
+| `omega.internalTls.image.tag` | `"v1.8.3"` | Ghostunnel image tag. |
+| `omega.internalTls.image.digest` | `""` | Ghostunnel image digest. |
+| `omega.internalTls.image.pullPolicy` | `""` | Ghostunnel image pullPolicy. |
+| `omega.internalTls.resources` | see values.yaml | Compute resources for the internal TLS sidecar container. |
+| `omega.internalTls.certManager.duration` | `"2160h"` | cert-manager Certificate duration. |
+| `omega.internalTls.certManager.renewBefore` | `"360h"` | cert-manager Certificate renewal window before expiry. |
+| `omega.internalTls.certManager.issuerRef` | `{}` | cert-manager issuerRef for the internal TLS Certificate. |
+| `omega.internalTls.allowFrom` | `[]` | NetworkPolicy `from` peers permitted to connect to the internal TLS listener. |
+| `omega.gateway.replicas` | `2` | Replica count for the Omega gateway Deployment when autoscaling is disabled. |
+| `omega.gateway.image.registry` | `""` | Omega gateway image registry override. |
+| `omega.gateway.image.repository` | `"futureagi/omega-gateway"` | Omega gateway image repository. |
+| `omega.gateway.image.tag` | `"v0.1.0"` | Omega gateway image tag. |
+| `omega.gateway.image.digest` | `""` | Omega gateway image digest. |
+| `omega.gateway.image.pullPolicy` | `""` | Omega gateway image pullPolicy. |
+| `omega.gateway.ee.url` | `""` | Internal HTTPS base URL of the Omega EE daemon fronted by the gateway. |
+| `omega.gateway.jwks.existingSecret` | `""` | Existing Secret holding the session-exchange public JWKS JSON. |
+| `omega.gateway.jwks.existingConfigMap` | `""` | Existing ConfigMap holding the session-exchange public JWKS JSON. |
+| `omega.gateway.jwks.key` | `"jwks.json"` | Key holding the JWKS JSON. |
+| `omega.gateway.rateLimitRedis.existingSecret` | `""` | Existing Secret holding the Redis URL for gateway rate limiting. |
+| `omega.gateway.rateLimitRedis.key` | `"url"` | Key inside `omega.gateway.rateLimitRedis.existingSecret`. |
+| `omega.gateway.upstreamCa.existingSecret` | `""` | Existing Secret holding the CA certificate trusted for HTTPS calls to Omega EE. |
+| `omega.gateway.upstreamCa.existingConfigMap` | `""` | Existing ConfigMap holding the CA certificate trusted for HTTPS calls to Omega EE. |
+| `omega.gateway.upstreamCa.key` | `"ca.crt"` | Key holding the CA PEM certificate. |
+| `omega.gateway.console.enabled` | `false` | Enable the dedicated Omega Console listener (port 8081) and Ingress/HTTPRoute. |
+| `omega.gateway.console.host` | `""` | Public hostname of the Omega Console origin. |
+| `omega.gateway.console.trustedTypes` | `"enforce"` | Trusted Types policy enforcement mode (`enforce` or `report-only`). |
+| `omega.gateway.console.staticDir` | `""` | Optional container path to static Console build assets. |
+| `omega.gateway.otlp.tracesUrl` | `""` | Optional OTLP/HTTP traces URL for gateway telemetry export. |
+| `omega.gateway.otlp.project` | `"omega-gateway"` | Future AGI Observe project name for gateway traces. |
+| `omega.gateway.otlp.credentials.existingSecret` | `""` | Existing Secret holding OTLP credentials JSON. |
+| `omega.gateway.otlp.credentials.key` | `"credentials.json"` | Key inside `omega.gateway.otlp.credentials.existingSecret`. |
+| `omega.gateway.allowedOrigins` | `[]` | Explicit allowed CORS origins for `/omega/api` (empty derives from the UI and Console origins). |
+| `omega.gateway.sessionExchangeUrl` | `""` | Override URL for the Django session-exchange endpoint (empty uses the in-cluster backend Service). |
+| `omega.gateway.trustedProxyHops` | `1` | Number of trusted reverse-proxy hops in front of the gateway. |
+| `omega.gateway.maxBodyBytes` | `2097152` | Maximum JSON request body size in bytes. |
+| `omega.gateway.maxBundleBytes` | `67108864` | Maximum bundle upload body size in bytes. |
+| `omega.gateway.drainMs` | `15000` | Graceful connection drain timeout in milliseconds. |
+| `omega.gateway.preStopSleepSeconds` | `5` | Pre-stop sleep duration in seconds before draining begins. |
+| `omega.gateway.terminationGracePeriodSeconds` | `30` | Pod termination grace period in seconds. |
+| `omega.gateway.service.type` | `"ClusterIP"` | Kubernetes Service type for the Omega gateway. |
+| `omega.gateway.service.port` | `8080` | Service port for `/omega/api` HTTP traffic. |
+| `omega.gateway.service.consolePort` | `8081` | Service port for the dedicated Console origin. |
+| `omega.gateway.service.annotations` | `{}` | Extra annotations on the Omega gateway Service. |
+| `omega.gateway.serviceAccount.create` | `true` | Create a dedicated ServiceAccount for the Omega gateway. |
+| `omega.gateway.serviceAccount.name` | `""` | Explicit ServiceAccount name (empty derives from release name). |
+| `omega.gateway.serviceAccount.annotations` | `{}` | Extra annotations on the Omega gateway ServiceAccount. |
+| `omega.gateway.autoscaling.enabled` | `false` | Enable HorizontalPodAutoscaler for the Omega gateway. |
+| `omega.gateway.autoscaling.minReplicas` | `2` | Minimum replicas for the Omega gateway HPA. |
+| `omega.gateway.autoscaling.maxReplicas` | `6` | Maximum replicas for the Omega gateway HPA. |
+| `omega.gateway.autoscaling.targetCPUUtilizationPercentage` | `70` | Target CPU utilization percentage for the Omega gateway HPA. |
+| `omega.gateway.autoscaling.targetMemoryUtilizationPercentage` | `""` | Target memory utilization percentage for the Omega gateway HPA (empty disables). |
+| `omega.gateway.pdb.enabled` | `false` | Enable PodDisruptionBudget for the Omega gateway. |
+| `omega.gateway.pdb.minAvailable` | `1` | Minimum available pods for the Omega gateway PDB. |
+| `omega.gateway.pdb.maxUnavailable` | `""` | Maximum unavailable pods for the Omega gateway PDB (empty uses `minAvailable`). |
+| `omega.gateway.resources` | see values.yaml | Compute resources for the Omega gateway container. |
+| `omega.gateway.extraEnv` | `{}` | Extra environment variables on the Omega gateway container. |
+| `omega.gateway.podLabels` | `{}` | Extra labels on Omega gateway pods. |
+| `omega.gateway.podAnnotations` | `{}` | Extra annotations on Omega gateway pods. |
+| `omega.gateway.podSecurityContext` | `{}` | Pod securityContext overrides for the Omega gateway. |
+| `omega.gateway.containerSecurityContext` | `{}` | Container securityContext overrides for the Omega gateway. |
+| `omega.gateway.nodeSelector` | `{}` | Node selector for Omega gateway pods. |
+| `omega.gateway.tolerations` | `[]` | Tolerations for Omega gateway pods. |
+| `omega.gateway.affinity` | `{}` | Affinity rules for Omega gateway pods. |
+| `omega.gateway.topologySpreadConstraints` | `[]` | Topology spread constraints for Omega gateway pods. |
+| `omega.ingress.annotations` | `{}` | Extra annotations applied to the Omega Ingress (e.g. proxy buffering and timeouts). |
+| `omega.ingress.timeout` | `""` | Optional Gateway API HTTPRoute request timeout for Omega routes. |
 <!-- values-table:end -->
