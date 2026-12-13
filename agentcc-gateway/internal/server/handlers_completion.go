@@ -463,11 +463,17 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		return
 	}
 
+	var providerErr error
 	for {
 		select {
 		case chunk, ok := <-chunks:
 			if !ok {
-				outcome := closedStreamOutcome(ctx, errCh)
+				var outcome streamOutcome
+				if providerErr != nil {
+					outcome = streamOutcome{err: providerErr, fromProvider: true}
+				} else {
+					outcome = closedStreamOutcome(ctx, errCh)
+				}
 				lease.Complete(ctx, outcome.err)
 				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
 				if outcome.err != nil {
@@ -503,20 +509,17 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
-				lease.Complete(ctx, err)
-				h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
-				apiErr, isAPI := err.(*models.APIError)
-				if !isAPI {
-					apiErr = models.ErrInternal(err.Error())
-				}
-				rc.AddError(apiErr)
-				sseWriter.WriteError(apiErr)
-				finalizeStream(false)
-				return
+				providerErr = err
+				errCh = nil
 			}
 
 		case <-ctx.Done():
-			outcome := closedStreamOutcome(ctx, errCh)
+			var outcome streamOutcome
+			if providerErr != nil {
+				outcome = streamOutcome{err: providerErr, fromProvider: true}
+			} else {
+				outcome = closedStreamOutcome(ctx, errCh)
+			}
 			lease.Complete(ctx, outcome.err)
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. Drain the channel and run post-plugins.

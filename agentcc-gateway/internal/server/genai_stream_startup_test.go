@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -68,6 +69,65 @@ func TestStreamStartupRelaysSavedProviderError(t *testing.T) {
 				t.Fatalf("status=%d queued=%d calls=%d errors=%v body=%s", w.Code, w.queued, p.calls, rc.Errors, body)
 			}
 		})
+	}
+}
+
+func TestCompletionStreamDrainsBufferedChunksAndSanitizesError(t *testing.T) {
+	rawTransportDetail := "internal dial tcp 10.0.0.5:443 refused"
+	wrappedErr := fmt.Errorf("%s: %w", rawTransportDetail, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream failed"))
+	for i := range 20 {
+		h, p := reconciliationHandler(t)
+		rc := reconciliationRC(t)
+		rc.Request.Stream, rc.IsStream = true, true
+		chunks := make(chan models.StreamChunk, 2)
+		errs := make(chan error, 1)
+		chunks <- firstTestChunk()
+		second := firstTestChunk()
+		second.ID = "chunk-2"
+		secondText := "second-buffered"
+		second.Choices[0].Delta.Content = &secondText
+		second.Usage = &models.Usage{PromptTokens: 11, CompletionTokens: 7, TotalTokens: 18}
+		chunks <- second
+		errs <- wrappedErr
+		close(errs)
+		close(chunks)
+		p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
+			return chunks, errs
+		}
+		w := httptest.NewRecorder()
+		h.handleCompletionStream(t.Context(), w, rc, p)
+		body := w.Body.String()
+		firstAt := strings.Index(body, "partial")
+		secondAt := strings.Index(body, "second-buffered")
+		errAt := strings.Index(body, `"error"`)
+		if w.Code != http.StatusOK || firstAt < 0 || secondAt <= firstAt || errAt <= secondAt {
+			t.Fatalf("iter %d: status=%d firstAt=%d secondAt=%d errAt=%d body=%s", i, w.Code, firstAt, secondAt, errAt, body)
+		}
+		if strings.Contains(body, rawTransportDetail) || strings.Contains(body, "10.0.0.5") || strings.Contains(body, `"internal_error"`) {
+			t.Fatalf("iter %d: response body reflected raw error detail: %s", i, body)
+		}
+		if !strings.Contains(body, "upstream stream failed") {
+			t.Fatalf("iter %d: expected sanitized upstream error in body: %s", i, body)
+		}
+		if rc.Response == nil || rc.Response.Usage == nil || rc.Response.Usage.CompletionTokens != 7 {
+			t.Fatalf("iter %d: expected usage from drained chunk, got %+v", i, rc.Response)
+		}
+	}
+}
+
+func TestWaitForFirstStreamChunkWithErrChSkipsEmptyAckOnQueuedError(t *testing.T) {
+	retryable := models.ErrTooManyRequests("primary rate limit")
+	for i := range 20 {
+		chunks := make(chan models.StreamChunk, 1)
+		errs := make(chan error, 1)
+		chunks <- models.StreamChunk{Acknowledgement: true}
+		errs <- retryable
+		close(errs)
+		close(chunks)
+		first, _, err := waitForFirstStreamChunkWithErrCh(t.Context(), chunks, errs)
+		if first != nil || err != retryable {
+			t.Fatalf("iter %d: got first=%+v err=%v, want nil and %v", i, first, err, retryable)
+		}
 	}
 }
 

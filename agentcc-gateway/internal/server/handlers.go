@@ -2288,12 +2288,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 					seen.observeCounts(<-chunks)
 				}
 				finish(err)
-				apiErr, isAPI := err.(*models.APIError)
-				if !isAPI {
-					apiErr = models.ErrInternal(err.Error())
+				outcome := streamOutcome{err: err, fromProvider: true}
+				if apiErr := outcome.apiError(ctx); apiErr != nil {
+					rc.AddError(apiErr)
+					sseWriter.WriteError(apiErr)
 				}
-				rc.AddError(apiErr)
-				sseWriter.WriteError(apiErr)
 				finalizeStream(false)
 				return
 			}
@@ -2362,20 +2361,30 @@ func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChu
 // carrying any saved terminal error, and a nil startup error so the caller
 // forwards and accounts for the queued output before reporting the error.
 func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, <-chan error, error) {
+	isEmptyAck := func(c models.StreamChunk) bool {
+		return c.Acknowledgement && len(c.Choices) == 0 && c.Usage == nil
+	}
 	// Handle a queued failure exactly like one selected while waiting. A
-	// provider queues its output before its terminal error.
+	// provider queues its output before its terminal error, while an empty
+	// acknowledgement carries no payload and must not suppress startup fallback.
 	onError := func(err error) (*models.StreamChunk, <-chan error, error) {
-		select {
-		case chunk, ok := <-chunks:
-			if ok {
+		for {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					return nil, errCh, err
+				}
+				if isEmptyAck(chunk) {
+					continue
+				}
 				saved := make(chan error, 1)
 				saved <- err
 				close(saved)
 				return &chunk, saved, nil
+			default:
+				return nil, errCh, err
 			}
-		default:
 		}
-		return nil, errCh, err
 	}
 	if err := pendingStreamOutcome(errCh); err != nil {
 		return onError(err)
@@ -2391,6 +2400,11 @@ func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.
 					return nil, errCh, outcome.err
 				}
 				return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+			}
+			if isEmptyAck(chunk) {
+				if err := pendingStreamOutcome(errCh); err != nil {
+					return onError(err)
+				}
 			}
 			return &chunk, errCh, nil
 		case err, ok := <-errCh:
