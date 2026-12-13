@@ -286,28 +286,19 @@ if ! (: > /tmp/futureagi-nginx/omega.conf) 2>/dev/null; then
 fi
 {
   if [ -n "$omega_gateway_upstream" ]; then
-    printf 'location ^~ /omega/api/ {
-'
-    printf '    proxy_pass %s;
-' "$omega_gateway_upstream"
-    printf '    proxy_http_version 1.1;
-'
-    printf '    proxy_buffering off;
-'
-    printf '    proxy_set_header Host $http_host;
-'
-    printf '    proxy_set_header X-Real-IP $remote_addr;
-'
-    printf '    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-'
-    printf '    proxy_set_header X-Forwarded-Proto $scheme;
-'
-    printf '    proxy_set_header Upgrade $http_upgrade;
-'
-    printf '    proxy_set_header Connection $http_connection;
-'
-    printf '}
-'
+    cat <<EOF
+location ^~ /omega/api/ {
+    proxy_pass ${omega_gateway_upstream};
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection \$http_connection;
+}
+EOF
   else
     cat <<'EOF'
 location = /omega/api/healthz {
@@ -323,28 +314,19 @@ location ^~ /omega/api/ {
     return 404 '{"error":"omega_gateway_not_configured"}';
 }
 EOF
-    printf '}
-'
   fi
   if [ -n "$omega_console_upstream" ]; then
-    printf 'location ^~ /omega/console/ {
-'
-    printf '    proxy_pass %s/;
-' "${omega_console_upstream%/}"
-    printf '    proxy_http_version 1.1;
-'
-    printf '    proxy_buffering off;
-'
-    printf '    proxy_set_header Host $http_host;
-'
-    printf '    proxy_set_header X-Real-IP $remote_addr;
-'
-    printf '    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-'
-    printf '    proxy_set_header X-Forwarded-Proto $scheme;
-'
-    printf '}
-'
+    cat <<EOF
+location ^~ /omega/console/ {
+    proxy_pass ${omega_console_upstream%/}/;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+}
+EOF
   fi
 } > /tmp/futureagi-nginx/omega.conf
 
