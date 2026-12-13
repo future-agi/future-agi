@@ -717,7 +717,7 @@ class LLM:
                 return await self._async_gateway_client.chat.completions.create(
                     **kwargs
                 )
-            except Exception as gw_err:
+            except Exception as gw_err:  # noqa: BLE001 - a failed gateway attempt is logged and retried; after the last, the caller gets None
                 logger.warning(
                     "async_gateway_attempt_failed",
                     error=str(gw_err),
