@@ -14,11 +14,9 @@ import (
 // record AND that digest is in qualificationAllowlist below AND the running
 // deployment environment is one the entry names.
 //
-// Only a sealed fi-security qualification record under
-// release/security/qualifications/ counts. Adding or rotating an entry is a
-// reviewed code change on the release train once its security bar is met. An
-// operator cannot self-qualify by configuration alone; omitting or mismatching
-// the digest always fails closed.
+// Only an fi-security record counts. The allowlist ships EMPTY; adding an
+// entry is a reviewed code change on the train, made by fi-security once its
+// bar is met. An operator cannot self-qualify by configuration alone.
 //
 // fi-security's bars (verbatim):
 //
@@ -47,16 +45,6 @@ const (
 
 	qualSurfaceMCP   = "mcp"
 	qualSurfaceTools = "tools"
-
-	// DefaultHostedMCPQualificationDigest and DefaultHostedToolsQualificationDigest
-	// are the Omega 2.0 release qualification record digests compiled into this
-	// binary. Operators enable hosted MCP or tools independently by supplying the
-	// matching digest via AGENTCC_HOSTED_MCP_QUALIFICATION /
-	// AGENTCC_HOSTED_TOOLS_QUALIFICATION alongside a matching deployment
-	// environment (AGENTCC_DEPLOYMENT_ENVIRONMENT or CLOUD_DEPLOYMENT). Omitting
-	// the digest always fails closed.
-	DefaultHostedMCPQualificationDigest   = "d02f3340f7d0ca52ce556b2e66dd50e22e9d07aa18079049a159023f0be434cd"
-	DefaultHostedToolsQualificationDigest = "d2d70f0ed65c198b306c08e2423e0bb23ed9bb46ec918073aaa06deabbdaf6cd"
 )
 
 type qualification struct {
@@ -66,26 +54,13 @@ type qualification struct {
 	record       string // record name, safe to log
 }
 
-var hostedReleaseEnvironments = []string{"development", "dev", "qa", "staging", "production", "prod"}
-
-// qualificationAllowlist ships with the Omega 2.0 hosted release qualification
-// records for MCP (including managed servers and connector triggers) and tools.
-// Admission always requires an explicit operator-supplied digest matching an
-// allowlist entry for both surface and deployment environment.
-var qualificationAllowlist = []qualification{
-	{
-		digest:       DefaultHostedMCPQualificationDigest,
-		surface:      qualSurfaceMCP,
-		environments: hostedReleaseEnvironments,
-		record:       "omega-2.0-hosted-mcp-qualification",
-	},
-	{
-		digest:       DefaultHostedToolsQualificationDigest,
-		surface:      qualSurfaceTools,
-		environments: hostedReleaseEnvironments,
-		record:       "omega-2.0-hosted-tools-qualification",
-	},
-}
+// qualificationAllowlist ships empty: no qualification record has been issued
+// for hosted MCP (including managed servers and connector triggers) or tools,
+// so the hosted profile keeps both off whatever digest an operator supplies.
+// An entry is added with its issued record, its digest and the environments
+// it covers. Admission then requires an explicit operator-supplied digest
+// matching an entry for both surface and deployment environment.
+var qualificationAllowlist = []qualification{}
 
 var knownEnvironments = map[string]bool{"development": true, "staging": true, "production": true, "qa": true, "dev": true, "prod": true}
 
