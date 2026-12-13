@@ -15,7 +15,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
@@ -533,6 +533,56 @@ PROVIDER_PROBES: dict[str, ProviderProbe] = {
     ),
 }
 
+_ADD_IT = "is missing. Add it to connect and build."
+_ADD_THEM = "are missing. Add them to connect and build."
+_LLM_KEY = ("{} key for the agent's LLM", _ADD_IT)
+_TTS_KEY = ("{} key for text-to-speech", _ADD_IT)
+_TARGET_CREDENTIALS = ("{} credentials to reach the agent", _ADD_THEM)
+_PROBE_PURPOSES = {
+    "livekit": _TARGET_CREDENTIALS,
+    "vapi": _TARGET_CREDENTIALS,
+    "retell": _TARGET_CREDENTIALS,
+    "openai": _LLM_KEY,
+    "anthropic": _LLM_KEY,
+    "gemini": _LLM_KEY,
+    "agentcc": _LLM_KEY,
+    "deepgram": ("{} key for speech-to-text", _ADD_IT),
+    "cartesia": _TTS_KEY,
+    "elevenlabs": _TTS_KEY,
+}
+_ALTERNATE_KEY_NAMES = {"ELEVEN_API_KEY": "elevenlabs"}
+_KEY_PROBES = {
+    **{alias: name for name, spec in PROVIDER_PROBES.items() for alias in spec.aliases},
+    **_ALTERNATE_KEY_NAMES,
+}
+
+
+def probed_names(provider: str) -> tuple[str, ...]:
+    """Every name a provider's probe reads: its keys, its base URLs and the
+    alternate names its key goes by."""
+    spec = PROVIDER_PROBES[provider]
+    return (
+        *spec.aliases,
+        *spec.base_aliases,
+        *(alt for alt, name in _ALTERNATE_KEY_NAMES.items() if name == provider),
+    )
+
+
+def _credential_purpose(name: str) -> tuple[str, str, str]:
+    label = PROVIDER_PROBES[name].label
+    purpose, missing = _PROBE_PURPOSES[name]
+    return label, purpose.format(label), f"{purpose.format(label)} {missing}"
+
+
+CREDENTIAL_PURPOSES: dict[str, tuple[str, str, str]] = {
+    alias: _credential_purpose(name)
+    for alias, name in _KEY_PROBES.items()
+    if name in _PROBE_PURPOSES
+}
+VALIDATED_API_KEYS = frozenset(
+    alias for alias in _KEY_PROBES if alias.endswith("_API_KEY")
+)
+
 # Model providers: supplying one detected key satisfies a multi-provider nullable OR
 # choice (e.g. JS/TS ``process.env``) and waives a required Vertex ADC file.
 LLM_API_KEYS: frozenset[str] = frozenset(
@@ -915,9 +965,45 @@ def _probe_timed_out(provider: str, values: Mapping[str, str]) -> ProbeResult:
     return ProbeResult(provider, spec.label, base_fault, False, message, retryable=True)
 
 
+def _under_alternate_names(
+    values: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The values with a key given only under its alternate name (ELEVEN_API_KEY) set
+    under the name its probe reads, and which names were moved that way."""
+    moved: dict[str, str] = {}
+    values = dict(values)
+    for alternate, name in _ALTERNATE_KEY_NAMES.items():
+        aliases = PROVIDER_PROBES[name].aliases
+        if len(aliases) != 1 or str(values.get(aliases[0]) or "").strip():
+            continue
+        if str(values.get(alternate) or "").strip():
+            values[aliases[0]] = values[alternate]
+            moved[aliases[0]] = alternate
+    return values, moved
+
+
+def _named_as_given(result: ProbeResult, moved: Mapping[str, str]) -> ProbeResult:
+    if not moved.keys() & set(result.aliases):
+        return result
+    message = result.message
+    for name, alternate in moved.items():
+        message = message.replace(name, alternate)
+    return replace(
+        result,
+        aliases=tuple(moved.get(alias, alias) for alias in result.aliases),
+        message=message,
+    )
+
+
 def probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
     """Probe every provider whose full alias set is present, concurrently within a
-    bounded wall-clock budget. Order follows the registry."""
+    bounded wall-clock budget. Order follows the registry. A key given under an
+    alternate name is probed as its provider's and reported under the name given."""
+    values, moved = _under_alternate_names(values)
+    return [_named_as_given(result, moved) for result in _probe_all(values)]
+
+
+def _probe_all(values: Mapping[str, str]) -> list[ProbeResult]:
     applicable = [
         name for name, spec in PROVIDER_PROBES.items() if spec.applies(values)
     ]

@@ -172,6 +172,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     merged_row_span_attributes,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
+    TRACE_DETAIL_DEADLINE_MS,
     TraceDetailNotFound,
     TraceDetailReadUnavailable,
     read_trace_detail,
@@ -337,8 +338,8 @@ TRACE_NAVIGATION_MAX_QUERIES = settings.OBSERVABILITY_NAVIGATION_MAX_QUERIES
 TRACE_NAVIGATION_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # The wall of the voice call detail's reads: the detail read and, where a span
 # of the call has stored rows the detail does not serve, its recording
-# evidence read.
-VOICE_CALL_DETAIL_DEADLINE_MS = 6000
+# evidence read. They share the trace detail's wall, which runs the same reads.
+VOICE_CALL_DETAIL_DEADLINE_MS = TRACE_DETAIL_DEADLINE_MS
 _CLICKHOUSE_ERROR_CODE_RE = re.compile(r"\bcode:\s*(\d+)\b", re.IGNORECASE)
 _OPTIONAL_USER_ENRICHMENT_ERROR_CODES = frozenset({497})
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -60,23 +61,89 @@ def staged_file_in_workspace(reference, workspace) -> bool:
     return workspace is not None and uuid.UUID(str(workspace.pk)).hex == staged_in
 
 
-def agent_version_secret_ref(name: str) -> dict[str, str]:
+def agent_version_secret_ref(
+    name: str, *, purpose: str = "target_provider"
+) -> dict[str, str]:
     """A names-only ref the resolver answers from the pinned version's set."""
+    if purpose not in ALLOWED_MINT_SECRET_PURPOSES:
+        raise ValueError(
+            f"unsupported secret purpose {purpose!r}; expected one of "
+            f"{', '.join(sorted(ALLOWED_MINT_SECRET_PURPOSES))}"
+        )
     return {
         "manager": "platform-vault",
         "key": f"{AGENT_VERSION_KEY_PREFIX}{name}",
         "version": "1",
-        "purpose": "target_provider",
+        "purpose": purpose,
     }
 
 
+def infer_credential_purpose(alias: str, data: Mapping[str, Any] | None) -> str:
+    """Infer the secret purpose for an inline ``credential_values`` alias from job payload fields.
+
+    - ``source.website.auth_secret_alias`` (when ``source.kind == "website"``) -> ``target_site_login``
+    - ``metadata.remote_browser.credential_alias`` or ``metadata.surface.remote_browser.credential_alias``
+      -> ``browser_provider``
+    - All other aliases -> ``target_provider``
+
+    If the same alias is claimed by both website login and remote browser provider,
+    falls back to ``target_provider`` so downstream purpose validation rejects the conflict.
+    """
+    if not isinstance(data, Mapping) or not alias:
+        return "target_provider"
+    is_site_login = False
+    source = data.get("source")
+    if isinstance(source, Mapping) and source.get("kind") == "website":
+        website = source.get("website")
+        if (
+            isinstance(website, Mapping)
+            and str(website.get("auth_secret_alias") or "").strip() == alias
+        ):
+            is_site_login = True
+    is_browser_provider = False
+    metadata = data.get("metadata")
+    if isinstance(metadata, Mapping):
+        candidates: list[Any] = [metadata.get("remote_browser")]
+        surface = metadata.get("surface")
+        if isinstance(surface, Mapping):
+            candidates.append(surface.get("remote_browser"))
+        for candidate in candidates:
+            if (
+                isinstance(candidate, Mapping)
+                and str(candidate.get("credential_alias") or "").strip() == alias
+            ):
+                is_browser_provider = True
+                break
+    if is_site_login and is_browser_provider:
+        return "target_provider"
+    if is_site_login:
+        return "target_site_login"
+    if is_browser_provider:
+        return "browser_provider"
+    return "target_provider"
+
+
+ALLOWED_MINT_SECRET_PURPOSES = frozenset(
+    {"target_provider", "browser_provider", "target_site_login"}
+)
+
+
 def mint_secret_refs(
-    organization, secret_values, created: list | None = None
+    organization,
+    secret_values,
+    created: list | None = None,
+    *,
+    purpose: str = "target_provider",
 ) -> dict[str, dict[str, str]]:
     """Store each value as an organization secret and return its opaque ref.
 
     ``created`` receives each stored key as soon as its row exists, so a caller can
     remove what was stored even if a later value fails."""
+    if purpose not in ALLOWED_MINT_SECRET_PURPOSES:
+        raise ValueError(
+            f"unsupported secret purpose {purpose!r}; expected one of "
+            f"{', '.join(sorted(ALLOWED_MINT_SECRET_PURPOSES))}"
+        )
     refs = {}
     for alias, secret_value in secret_values.items():
         key = f"harness-{alias.lower()}-{uuid.uuid4().hex}"
@@ -92,7 +159,7 @@ def mint_secret_refs(
             "manager": "platform-vault",
             "key": key,
             "version": "1",
-            "purpose": "target_provider",
+            "purpose": purpose,
         }
     return refs
 

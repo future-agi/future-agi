@@ -39,14 +39,9 @@ def accept_pending_invites(user):
     already-open session is the existing user's accept. A first
     membership in another org stays inactive until this runs.
     """
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_invite import OrganizationInvite
 
-    pending_invites = list(
-        OrganizationInvite.objects.filter(
-            target_email__iexact=user.email,
-            status=InviteStatus.PENDING,
-        )
-    )
+    pending_invites = list(OrganizationInvite.pending_for(user))
     for pending in pending_invites:
         if pending.is_expired:
             continue
