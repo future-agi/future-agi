@@ -53,6 +53,7 @@ def test_bootstrap_call_execution_surface_status(retained):
         # Materialize the PeerDB transport shape separately from the bootstrap under test.
         for ddl in landing_definitions(source(), include_usage_schema=False).values():
             ch.command(ddl)
+
         def parts():
             return sorted(
                 ch.query(
