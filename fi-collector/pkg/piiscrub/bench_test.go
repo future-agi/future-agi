@@ -1,13 +1,23 @@
 package piiscrub
 
 import (
+	"bytes"
+	"compress/gzip"
+	"encoding/base64"
+	"encoding/binary"
+	"io"
+	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nyaruka/phonenumbers"
+	"github.com/nyaruka/phonenumbers/gen"
 	"go.opentelemetry.io/collector/pdata/ptrace"
+	"google.golang.org/protobuf/proto"
 )
 
 const benchMessageBytes = 1024 // bytes of gen_ai.input.messages per span
@@ -130,6 +140,213 @@ func benchCleanDistinct(b *testing.B, wireBytes int) {
 			b.Fatal("distinct clean leaves were not all scanned without finding budget")
 		}
 	}
+}
+
+// phoneLibrary holds what the phone library's package initialisers build and
+// keep for the process lifetime.
+type phoneLibrary struct {
+	regions       map[int][]string // calling code to region codes
+	supported     map[string]bool
+	metadata      map[string]*phonenumbers.PhoneMetadata
+	nonGeographic map[int]*phonenumbers.PhoneMetadata
+	shortNumbers  map[string]*phonenumbers.PhoneMetadata
+	patterns      []*regexp.Regexp
+}
+
+// phoneLibraryInit repeats the work of the phone library's package
+// initialisers on fresh copies. Go runs a package's initialisers once per
+// process, before main, and cannot run them again, so a scan never observes
+// this cost and the benchmark repeats each step instead:
+//
+//   - gen.RegionData: base64, gzip, then the binary map from calling code to
+//     region codes, and the set of supported regions built from it;
+//   - gen.NumberData: base64, gzip, the protobuf collection, indexed by region
+//     and by non-geographic calling code;
+//   - gen.ShortNumberData: the same for short numbers, indexed by region;
+//   - the library's package-level regular expressions, compiled again from
+//     their source.
+//
+// Every process that links the scrubber pays this, whichever phone matcher
+// it selects: the library is linked for the parity matcher. Not included are
+// the gen package's carrier and geocoding map literals, whose strings are
+// static data that is decoded only when a carrier or place is looked up, and
+// the protobuf descriptor registration.
+func phoneLibraryInit(tb testing.TB) *phoneLibrary {
+	decode := func(name, data string) []byte {
+		raw, err := base64.StdEncoding.DecodeString(data)
+		if err != nil {
+			tb.Fatalf("cannot decode %s", name)
+		}
+		zr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			tb.Fatalf("cannot open %s", name)
+		}
+		out, err := io.ReadAll(zr)
+		if err != nil {
+			tb.Fatalf("cannot inflate %s", name)
+		}
+		return out
+	}
+	collection := func(name, data string) *phonenumbers.PhoneMetadataCollection {
+		coll := new(phonenumbers.PhoneMetadataCollection)
+		if err := proto.Unmarshal(decode(name, data), coll); err != nil || len(coll.GetMetadata()) == 0 {
+			tb.Fatalf("cannot parse %s", name)
+		}
+		return coll
+	}
+	lib := &phoneLibrary{
+		regions:       phoneRegionMap(tb, decode("region data", gen.RegionData)),
+		supported:     make(map[string]bool, 320),
+		metadata:      make(map[string]*phonenumbers.PhoneMetadata, 320),
+		nonGeographic: make(map[int]*phonenumbers.PhoneMetadata, 16),
+		shortNumbers:  make(map[string]*phonenumbers.PhoneMetadata, 320),
+	}
+	for _, codes := range lib.regions {
+		for _, code := range codes {
+			lib.supported[code] = true
+		}
+	}
+	for _, md := range collection("number metadata", gen.NumberData).GetMetadata() {
+		if md.GetId() == phonenumbers.REGION_CODE_FOR_NON_GEO_ENTITY {
+			lib.nonGeographic[int(md.GetCountryCode())] = md
+		} else {
+			lib.metadata[md.GetId()] = md
+		}
+	}
+	for _, md := range collection("short number metadata", gen.ShortNumberData).GetMetadata() {
+		if md.GetId() != phonenumbers.REGION_CODE_FOR_NON_GEO_ENTITY {
+			lib.shortNumbers[md.GetId()] = md
+		}
+	}
+	for _, re := range []*regexp.Regexp{
+		phonenumbers.UNIQUE_INTERNATIONAL_PREFIX,
+		phonenumbers.PLUS_CHARS_PATTERN,
+		phonenumbers.SEPARATOR_PATTERN,
+		phonenumbers.NOT_SEPARATOR_PATTERN,
+		phonenumbers.CAPTURING_DIGIT_PATTERN,
+		phonenumbers.VALID_START_CHAR_PATTERN,
+		phonenumbers.SECOND_NUMBER_START_PATTERN,
+		phonenumbers.UNWANTED_END_CHAR_PATTERN,
+		phonenumbers.VALID_ALPHA_PHONE_PATTERN,
+		phonenumbers.EXTN_PATTERN,
+		phonenumbers.VALID_PHONE_NUMBER_PATTERN,
+		phonenumbers.NON_DIGITS_PATTERN,
+		phonenumbers.DIGITS_PATTERN,
+		phonenumbers.FIRST_GROUP_PATTERN,
+		phonenumbers.NP_PATTERN,
+		phonenumbers.FG_PATTERN,
+		phonenumbers.CC_PATTERN,
+		phonenumbers.FIRST_GROUP_ONLY_PREFIX_PATTERN,
+		phonenumbers.RFC3966_GLOBAL_NUMBER_DIGITS_PATTERN,
+		phonenumbers.RFC3966_DOMAINNAME_PATTERN,
+	} {
+		lib.patterns = append(lib.patterns, regexp.MustCompile(re.String()))
+	}
+	if len(lib.regions) == 0 || len(lib.metadata) == 0 || len(lib.shortNumbers) == 0 {
+		tb.Fatal("phone library data is incomplete")
+	}
+	return lib
+}
+
+// phoneRegionMap reads the library's binary map from calling code to region
+// codes, as its loadIntStringArrayMap does: the interned names, then for each
+// key its difference from the previous key and the indexes of its names.
+func phoneRegionMap(tb testing.TB, raw []byte) map[int][]string {
+	r := bytes.NewReader(raw)
+	var size uint32
+	if err := binary.Read(r, binary.LittleEndian, &size); err != nil {
+		tb.Fatal("cannot read the region names")
+	}
+	block := make([]byte, size)
+	if _, err := io.ReadFull(r, block); err != nil {
+		tb.Fatal("cannot read the region names")
+	}
+	names := strings.Split(string(block), "\n")
+	var count uint32
+	if err := binary.Read(r, binary.LittleEndian, &count); err != nil {
+		tb.Fatal("cannot read the region map size")
+	}
+	out := make(map[int][]string, count)
+	key := 0
+	for range count {
+		diff, err := binary.ReadUvarint(r)
+		if err != nil {
+			tb.Fatal("cannot read a calling code")
+		}
+		key += int(diff)
+		var n uint8
+		if err := binary.Read(r, binary.LittleEndian, &n); err != nil {
+			tb.Fatal("cannot read a region count")
+		}
+		codes := make([]string, n)
+		for i := range codes {
+			var index uint16
+			if err := binary.Read(r, binary.LittleEndian, &index); err != nil || int(index) >= len(names) {
+				tb.Fatal("cannot read a region name")
+			}
+			codes[i] = names[index]
+		}
+		out[key] = codes
+	}
+	return out
+}
+
+// The benchmark's copy must be what the library loaded, or it measures
+// something else.
+func TestPhoneLibraryInitMatchesLibrary(t *testing.T) {
+	lib := phoneLibraryInit(t)
+	for code, regions := range lib.regions {
+		if !slices.Equal(regions, phonenumbers.GetRegionCodesForCountryCode(code)) {
+			t.Fatalf("calling code %d maps to different regions", code)
+		}
+	}
+	if !slices.Equal(lib.regions[1][:1], []string{"US"}) || len(lib.regions[49]) != 1 || lib.regions[49][0] != "DE" {
+		t.Fatal("the region map was misread")
+	}
+	coll, err := phonenumbers.MetadataCollection()
+	if err != nil || len(coll.GetMetadata()) != len(lib.metadata)+len(lib.nonGeographic) {
+		t.Fatal("the number metadata differs from the library's")
+	}
+	short, err := phonenumbers.ShortNumberMetadataCollection()
+	if err != nil || len(short.GetMetadata()) < len(lib.shortNumbers) {
+		t.Fatal("the short-number metadata differs from the library's")
+	}
+}
+
+// BenchmarkPhoneMetadataLoad is the phone library's start-up cost: the work
+// of its package initialisers (phoneLibraryInit), which every process that
+// links the scrubber pays once, before it serves a request. Metadata patterns
+// that the library compiles lazily on first parse, per region, are not
+// included.
+func BenchmarkPhoneMetadataLoad(b *testing.B) {
+	b.ReportAllocs()
+	for b.Loop() {
+		phoneLibraryInit(b)
+	}
+}
+
+// BenchmarkPhoneMetadataHeap reports the heap that one copy of those
+// structures keeps live; the library keeps its copy for the process lifetime.
+func BenchmarkPhoneMetadataHeap(b *testing.B) {
+	b.ReportAllocs()
+	var retained uint64
+	for i := 0; i < b.N; i++ {
+		b.StopTimer()
+		runtime.GC()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		b.StartTimer()
+		lib := phoneLibraryInit(b)
+		b.StopTimer()
+		runtime.GC()
+		runtime.ReadMemStats(&after)
+		runtime.KeepAlive(lib)
+		if after.HeapAlloc > before.HeapAlloc {
+			retained = after.HeapAlloc - before.HeapAlloc
+		}
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(retained), "retained-B")
 }
 
 // This ordinary test guards the numeric workload even when CI runs no -bench
