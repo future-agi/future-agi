@@ -216,8 +216,10 @@ class ObjectReads(unittest.TestCase):
         self, seed_output, seed_status=0, call="smoke_object_reads", **extra_env
     ):
         """Source install-smoke.sh and run call; RUNNER_TEMP/object-reads.txt
-        ends up in self.object_reads_log (None when it was not written)."""
+        ends up in self.object_reads_log and RUNNER_TEMP/generated-keys.txt in
+        self.generated_keys_log (None when it was not written)."""
         self.object_reads_log = None
+        self.generated_keys_log = None
         with tempfile.TemporaryDirectory() as tmp:
             docker = Path(tmp) / "docker"
             docker.write_text(FAKE_DOCKER_EXEC)
@@ -235,6 +237,11 @@ class ObjectReads(unittest.TestCase):
                 # Sourcing install-smoke.sh as the Standalone install job runs
                 # the object store migration rehearsal unless told to skip it.
                 "FAGI_OBJECT_MIGRATION_REHEARSAL": "skip",
+                # Its trace step starts a container for the generated keys
+                # check unless told to skip it.
+                "FAGI_GENERATED_KEYS_CHECK": "skip",
+                # Kept out of the summary of the job running these tests.
+                "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary.md"),
                 **extra_env,
             }
             result = subprocess.run(
@@ -248,6 +255,9 @@ class ObjectReads(unittest.TestCase):
             log = Path(tmp) / "object-reads.txt"
             if log.exists():
                 self.object_reads_log = log.read_text()
+            log = Path(tmp) / "generated-keys.txt"
+            if log.exists():
+                self.generated_keys_log = log.read_text()
             return result
 
     def test_every_read_answers_as_a_browser_needs(self):
@@ -312,13 +322,14 @@ class ObjectReads(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("printed no URLs", result.stderr)
 
-    def send_trace(self, job):
+    def send_trace(self, job, **extra_env):
         """smoke_send_trace as a smoke step calls it, in the job named."""
         return self.run_check(
             self.seeded(),
             call="smoke_send_trace ci-smoke api-key secret-key",
             GITHUB_JOB=job,
             SMOKE_OTLP=self.base,
+            **extra_env,
         )
 
     def test_the_standalone_install_job_reads_stored_files_after_the_trace(self):
@@ -347,6 +358,38 @@ class ObjectReads(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIsNone(self.object_reads_log)
         self.assertEqual(self.server.traces, 3)
+
+    def test_the_install_job_checks_the_generated_keys_after_the_reads(self):
+        result = self.send_trace("standalone-install", FAGI_GENERATED_KEYS_CHECK="")
+        # The stand-in docker knows no image, so the check stops at its start:
+        # it ran, from the trace step, after the reads passed.
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.server.traces, 1)
+        self.assertEqual(
+            self.object_reads_log.count("PASS  "), 5, self.object_reads_log
+        )
+        self.assertIn("generated object storage keys", result.stderr)
+        self.assertIn(
+            "FAIL  there is no image futureagi/standalone:local", result.stderr
+        )
+
+    def test_a_failed_read_stops_before_the_generated_keys_check(self):
+        self.server.agent_fix_open = True
+        result = self.send_trace("standalone-install", FAGI_GENERATED_KEYS_CHECK="")
+        self.assertEqual(result.returncode, 1)
+        self.assertIsNone(self.generated_keys_log)
+
+    def test_skip_leaves_the_generated_keys_check_out(self):
+        result = self.send_trace("standalone-install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(self.generated_keys_log)
+
+    def test_other_jobs_leave_the_generated_keys_check_out(self):
+        for job in ("upgrade", "standalone-unit", ""):
+            with self.subTest(job=job):
+                result = self.send_trace(job, FAGI_GENERATED_KEYS_CHECK="")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsNone(self.generated_keys_log)
 
     def test_the_standalone_install_smoke_step_sends_the_trace(self):
         """The workflow's own smoke step is what runs the reads."""
