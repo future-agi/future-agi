@@ -292,7 +292,10 @@ def test_lock_persists_unserved_from_certify_report(
         "get_archive",
         lambda *_a, **_kw: pytest.fail("archives must not be read"),
     )
-    assert rl_built.unserved(new_lock) == {train_key: "judged_only"}
+    # The lock read the certify report: the scenario it cannot serve got no split, so
+    # nothing of the lock's own is left unserved.
+    assert train_key not in rl_sessions.Playable.of(new_lock).roster
+    assert rl_built.unserved(new_lock) == {}
     assert rl_built.published_tools(new_lock) == _TOOLS_PAYLOAD
     new_lock.refresh_from_db()
     assert new_lock.rl_unserved is None
@@ -400,6 +403,52 @@ def test_seed_from_build_sets_rl_certify_data(lock, monkeypatch):
     }
 
 
+def test_snapshot_taken_before_rl_serve_is_written_learns_it_from_the_next(lock):
+    """A build writes rl-serve.json after its certificate, so its first snapshot seeds the
+    bundle row without it. The next snapshot of the same bundle must fill it in, or every
+    unservable train task stays listed until a first sandbox has booted."""
+    built = authored(lock, "late-rl-serve")
+    _attach_agent_runtime(built.environment, commit="late-1")
+    train_key = sorted(
+        k
+        for k, split in rl_sessions.Playable.of(built).roster.items()
+        if split == TaskSplit.TRAIN
+    )[0]
+    late = _sealed_payload({train_key: "kept as written for policy_conflict"})
+    early = {path: body for path, body in late.items() if path != "rl-serve.json"}
+
+    first = assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=early,
+        object_key="harness-sealed/early.tar.gz",
+        sha256="c" * 64,
+        size=10,
+    )
+    assert first is not None and first.rl_certify_data is None
+    cache.clear()
+    assert rl_built.unserved(built) == {}
+    assert train_key in rl_sessions.Playable.of(built).train_tasks()
+
+    second = assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=late,
+        object_key="harness-sealed/late.tar.gz",
+        sha256="d" * 64,
+        size=20,
+    )
+    assert second is not None and second.id == first.id
+    # The bundle is the same one: only what it serves is new.
+    assert second.object_key == "harness-sealed/early.tar.gz"
+    assert rl_built.unserved(built) == {
+        train_key: "kept as written for policy_conflict"
+    }
+    assert train_key not in rl_sessions.Playable.of(built).train_tasks()
+
+
 def test_lock_after_build_serves_unserved_with_zero_boots(
     lock, monkeypatch, django_capture_on_commit_callbacks
 ):
@@ -444,8 +493,187 @@ def test_lock_after_build_serves_unserved_with_zero_boots(
     new_lock = HarnessLockedVersion.no_workspace_objects.filter(
         environment=built.environment, unlocked_at__isnull=True
     ).latest("locked_at")
-    assert rl_built.unserved(new_lock) == {train_key: "judged_only"}
+    # With zero boots the lock already left the unservable scenario out of its roster.
+    assert train_key not in rl_sessions.Playable.of(new_lock).roster
+    assert train_key not in rl_sessions.Playable.of(new_lock).train_tasks()
+    assert rl_built.unserved(new_lock) == {}
     assert rl_built.published_tools(new_lock) == _TOOLS_PAYLOAD
+
+
+def _relock_with_unserved(built, unserved, commit):
+    """Unlock ``built``, seal a bundle for its pair that lists ``unserved``, and lock again."""
+    from django.utils import timezone
+
+    _attach_agent_runtime(built.environment, commit=commit)
+    built.unlocked_at = timezone.now()
+    built.save(update_fields=["unlocked_at"])
+    assert assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=_sealed_payload(unserved),
+        object_key=f"harness-sealed/{commit}.tar.gz",
+        sha256="e" * 64,
+        size=10,
+    )
+    cache.clear()
+    lock_version(
+        built.environment,
+        environment_version_id=built.environment_version_id,
+        suite_version_id=built.suite_version_id,
+    )
+    return HarnessLockedVersion.no_workspace_objects.filter(
+        environment=built.environment, unlocked_at__isnull=True
+    ).latest("locked_at")
+
+
+def test_lock_splits_only_the_scenarios_the_bundle_serves(
+    trainer, lock, monkeypatch, settings
+):
+    """A lock over a bundle that lists unservable scenarios gives them no split, so the
+    train list opens every task it names and a held-out total is the served test count."""
+    from simulate.models import RlEvaluation
+    from simulate.services import rl_test_trials
+    from simulate.services.harness_versioning.locked_versions import (
+        locked_version_splits,
+    )
+
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    built = authored(lock, "servable-only")
+    roster = rl_sessions.Playable.of(built).roster
+    train_keys = sorted(k for k, split in roster.items() if split == TaskSplit.TRAIN)
+    test_keys = sorted(k for k, split in roster.items() if split == TaskSplit.TEST)
+    unserved = {
+        train_keys[0]: "kept as written for policy_conflict",
+        test_keys[0]: "not proved: negative_control_passed",
+    }
+
+    new_lock = _relock_with_unserved(built, unserved, "so-1")
+
+    splits = locked_version_splits(new_lock.id)
+    assert sorted(splits.train_keys) == train_keys[1:]
+    assert sorted(splits.test_keys) == test_keys[1:]
+    assert (new_lock.train_count, new_lock.test_count) == (
+        len(train_keys) - 1,
+        len(test_keys) - 1,
+    )
+    playable = rl_sessions.Playable.of(new_lock)
+    assert playable.train_tasks() == train_keys[1:]
+    assert playable.unserved == {}
+
+    monkeypatch.setattr(rl_built, "refusal", lambda _lock: None)
+    monkeypatch.setattr(rl_test_trials, "_dispatch", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        "requests.post",
+        lambda *_a, **_kw: SimpleNamespace(
+            status_code=200, headers={}, close=lambda: None
+        ),
+    )
+    resp = trainer.post(
+        f"{BASE}/evaluations",
+        {
+            "env_name": "servable-only",
+            "mode": "policy_only",
+            "checkpoint_id": "ckpt-1",
+            "policy": {
+                "base_url": "https://checkpoint.example.com/v1",
+                "api_key": "sk-test-1234",
+                "model": "my-policy",
+            },
+        },
+        format="json",
+    )
+    assert resp.status_code in (200, 201, 202), resp.content
+    evaluation = RlEvaluation.no_workspace_objects.get(id=resp.json()["evaluation_id"])
+    assert evaluation.locked_version_id == new_lock.id
+    assert evaluation.test_tasks == len(test_keys) - 1
+    assert evaluation.total == evaluation.test_tasks * evaluation.trials
+
+
+def test_lock_refusal_says_how_many_scenarios_the_sandbox_serves(lock):
+    """Too few servable test tasks refuses the lock, and the refusal counts them."""
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    built = authored(lock, "too-few-served")
+    roster = rl_sessions.Playable.of(built).roster
+    test_keys = sorted(k for k, split in roster.items() if split == TaskSplit.TEST)
+    # Leave one test task fewer than a test split needs.
+    left_out = test_keys[3:]
+    assert left_out
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _relock_with_unserved(
+            built, dict.fromkeys(left_out, "kept as written for judged_only"), "tf-1"
+        )
+
+    assert refused.value.code == "lock_too_few_test"
+    assert refused.value.details["test"] == 3
+    assert refused.value.details["unservable"] == len(left_out)
+    assert refused.value.details["runnable"] == len(roster) - len(left_out)
+    assert (
+        f"can serve only {len(roster) - len(left_out)} of these scenarios"
+        f" ({len(left_out)} can't be served), which leaves 3 for the test split"
+    ) in refused.value.message
+
+
+@pytest.mark.parametrize("same_bundle", [True, False])
+def test_relock_takes_what_an_earlier_locks_sandbox_reported(lock, same_bundle):
+    """A bundle sealed without rl-serve.json says nothing of what it serves: its row keeps
+    ``rl_certify_data`` null however many sandboxes boot, and their report lands on the
+    lock. Locking the pair again must leave those scenarios out, but only while the pair
+    still runs the bundle the report was about."""
+    from django.utils import timezone
+
+    built = authored(lock, f"relock-reported-{same_bundle}")
+    _attach_agent_runtime(built.environment, commit=f"rr-{same_bundle}")
+    sealed = {
+        path: body
+        for path, body in _sealed_payload({}).items()
+        if path != "rl-serve.json"
+    }
+    row = assembly.seed_from_build(
+        built.environment,
+        environment_version=built.environment_version,
+        suite_version=built.suite_version,
+        sealed=sealed,
+        object_key="harness-sealed/no-rl-serve.tar.gz",
+        sha256="f" * 64,
+        size=10,
+    )
+    assert row is not None and row.rl_certify_data is None
+    cache.clear()
+    roster = rl_sessions.Playable.of(built).roster
+    train_key = sorted(k for k, s in roster.items() if s == TaskSplit.TRAIN)[0]
+    test_key = sorted(k for k, s in roster.items() if s == TaskSplit.TEST)[0]
+    reported = {
+        train_key: "kept as written for policy_conflict",
+        test_key: "not proved: negative_control_passed",
+    }
+    # The first sandbox of the first lock reports; the bundle row still says nothing.
+    rl_built.remember_unserved(
+        built, reported, bundle_digest=None if same_bundle else "sha256:" + "b" * 64
+    )
+    row.refresh_from_db()
+    assert row.rl_certify_data is None
+
+    built.unlocked_at = timezone.now()
+    built.save(update_fields=["unlocked_at"])
+    cache.clear()
+    lock_version(
+        built.environment,
+        environment_version_id=built.environment_version_id,
+        suite_version_id=built.suite_version_id,
+    )
+    new_lock = HarnessLockedVersion.no_workspace_objects.filter(
+        environment=built.environment, unlocked_at__isnull=True
+    ).latest("locked_at")
+
+    new_roster = rl_sessions.Playable.of(new_lock).roster
+    if same_bundle:
+        assert set(new_roster) == set(roster) - set(reported)
+        assert (new_lock.train_count + new_lock.test_count) == len(roster) - 2
+    else:
+        assert set(new_roster) == set(roster)
 
 
 def test_zero_servable_built_lock_excluded_from_list_and_access(
