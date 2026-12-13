@@ -185,9 +185,9 @@ _LONG_ALNUM_RUN = re.compile(r"[A-Za-z0-9]{20,}")
 _SLACK_ID_SEGMENT = re.compile(r"^[TB][A-Z0-9]{8,}$")
 _MALFORMED_SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.\-]*)://(.*)$", re.DOTALL)
 _SAFE_HOSTPORT = re.compile(r"^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.\-]+)(?::\d{1,5})?$")
-_URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://[^\s<>\"')\]\}]+")
+_URL_IN_TEXT = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*://(?:\[token\]|[^\s<>\"')\]\}])+")
 _URLLIB3_PATH_IN_TEXT = re.compile(
-    r"(\bwith url:\s*)(/[^\s<>\"')\]\}]+)",
+    r"(\bwith url:\s*)(/(?:\[token\]|[^\s<>\"')\]\}])+)",
     re.IGNORECASE,
 )
 _UNSAFE_SEGMENT_CHARS = frozenset("=:;@?#\\/")
