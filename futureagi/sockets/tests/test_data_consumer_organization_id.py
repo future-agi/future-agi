@@ -139,7 +139,9 @@ async def test_unknown_uuid_subscribe_returns_subscription_denied_and_preserves_
 
 
 @pytest.mark.asyncio
-async def test_ensure_member_logs_warning_once_when_organization_id_missing(monkeypatch):
+async def test_ensure_member_logs_warning_once_when_organization_id_missing(
+    monkeypatch,
+):
     from unittest.mock import MagicMock
 
     consumer = DataConsumer()

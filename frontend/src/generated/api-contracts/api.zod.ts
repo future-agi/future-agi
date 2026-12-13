@@ -13010,6 +13010,13 @@ export const FalconAiConversationsStreamStatusListResponse = zod.object({
 });
 
 /**
+ * Serve a private Falcon upload via short-lived signed token with safe headers.
+ */
+export const FalconAiFilesDownloadReadParams = zod.object({
+  token: zod.string(),
+});
+
+/**
  * Upload a file for use in Falcon AI conversations.
  */
 export const FalconAiFilesUploadCreateBody = zod.object({

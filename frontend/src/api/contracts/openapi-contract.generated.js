@@ -9785,6 +9785,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/falcon-ai/files/download/{token}/": {
+      get: {
+        operationId: "falcon-ai_files_download_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/falcon-ai/files/upload/": {
       post: {
         operationId: "falcon-ai_files_upload_create",
