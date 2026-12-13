@@ -174,6 +174,13 @@ def clear_user_redis_cache(user_id):
         # Deactivate all tokens in database
         user_tokens.update(is_active=False)
 
+        # Once this commits, every open socket of the user rechecks its token,
+        # whichever organization it is bound to, and one opened with a retired
+        # token closes.
+        from sockets.membership import revalidate_user_sockets
+
+        revalidate_user_sockets(user_id)
+
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
 
