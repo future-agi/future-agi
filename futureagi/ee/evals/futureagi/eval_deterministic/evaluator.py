@@ -1,3 +1,4 @@
+import gc
 import json
 import time
 from typing import Any
@@ -540,6 +541,7 @@ class DeterministicEvaluator(LLM):
                 self.cost["prompt_cost"] += agent_cost.get("prompt_cost", 0.0)
                 self.cost["completion_cost"] += agent_cost.get("completion_cost", 0.0)
                 self.cost["total_cost"] += agent_cost.get("total_cost", 0.0)
+        gc.collect()
 
         end_time = time.time()
         eval_runtime_ms = int((end_time - start_time) * 1000)

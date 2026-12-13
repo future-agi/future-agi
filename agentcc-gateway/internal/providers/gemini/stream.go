@@ -13,18 +13,16 @@ type streamState struct {
 	model       string
 	chunkID     string
 	created     int64
-	toolCallIdx int      // tracks incrementing index for tool calls across chunks
-	sawToolCall bool     // any tool call emitted so far in this stream
-	secrets     []string // provider secrets for error excerpt redaction
+	toolCallIdx int  // tracks incrementing index for tool calls across chunks
+	sawToolCall bool // any tool call emitted so far in this stream
 }
 
-func newStreamState(model string, secrets ...string) *streamState {
+func newStreamState(model string) *streamState {
 	now := time.Now()
 	return &streamState{
 		model:   model,
 		chunkID: fmt.Sprintf("gen-%d", now.UnixNano()),
 		created: now.Unix(),
-		secrets: secrets,
 	}
 }
 
@@ -32,7 +30,7 @@ func newStreamState(model string, secrets ...string) *streamState {
 func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) {
 	// A failing upstream sends an error object in place of a chunk. Returned
 	// as an APIError so the read loop ends the stream with it.
-	if apiErr := parseStreamError(data, s.secrets...); apiErr != nil {
+	if apiErr := parseStreamError(data); apiErr != nil {
 		return nil, apiErr
 	}
 

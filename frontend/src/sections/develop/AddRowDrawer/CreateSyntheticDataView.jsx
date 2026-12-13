@@ -166,7 +166,7 @@ const CreateSyntheticDataView = ({
       : navigate("/dashboard/develop");
   };
 
-  const { data: knowledgeBaseList } = useKnowledgeBaseList("", null, { status: true });
+  const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
 
   const knowledgeBaseOptions = useMemo(
     () =>
@@ -356,15 +356,10 @@ const CreateSyntheticDataView = ({
   };
 
   useEffect(() => {
-    if (!state?.knowledgeId) return;
-    if (!Array.isArray(knowledgeBaseList)) return;
-    const isReady = knowledgeBaseList.some(
-      (kb) => String(kb?.id) === String(state.knowledgeId),
-    );
-    if (isReady) {
-      setValue("kb_id", state.knowledgeId);
+    if (state?.knowledgeId) {
+      setValue("kb_id", state?.knowledgeId);
     }
-  }, [knowledgeBaseList, setValue, state?.knowledgeId]);
+  }, [setValue, state?.knowledgeId]);
 
   useBeforeUnload(isDirty);
 

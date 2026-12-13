@@ -3,6 +3,7 @@ import {
   Box,
   Button,
   Chip,
+  Drawer,
   IconButton,
   LinearProgress,
   Stack,
@@ -21,7 +22,7 @@ import { ShowComponent } from "src/components/show";
 import ConfirmRunEvaluations from "src/sections/common/EvaluationDrawer/ConfirmRunEvaluations";
 import { getVersionedEvalName } from "src/components/run-tests/common";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
-import SideDrawer from "src/components/side-drawer";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const isUUID = (str) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -270,23 +271,29 @@ const ManageExperimentEvalsDrawer = ({
     ...experimentVirtualColumns,
     ...(allColumns || []),
   ];
+  const covered = useDrawerCovered(open);
   return (
     <>
-      <SideDrawer
+      <Drawer
+        anchor="right"
         open={open}
-        size="md"
+        sx={coveredDrawerSx(covered)}
         onClose={onClose}
         PaperProps={{
-          sx: {
+          sx: (t) => ({
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-          },
+            boxShadow: t.customShadows.drawer,
+            borderRadius: "0px !important",
+            backgroundColor: "background.paper",
+          }),
         }}
         ModalProps={{
           BackdropProps: {
             style: {
               backgroundColor: "transparent",
+              borderRadius: "0px !important",
             },
           },
         }}
@@ -297,7 +304,8 @@ const ManageExperimentEvalsDrawer = ({
             height: "100%",
             display: "flex",
             flexDirection: "column",
-            width: "100%",
+            width: "31vw",
+            minWidth: "400px",
             backgroundColor: theme.palette.background.paper,
           }}
         >
@@ -652,7 +660,7 @@ const ManageExperimentEvalsDrawer = ({
             </Button>
           </Box>
         </Box>
-      </SideDrawer>
+      </Drawer>
 
       <ConfirmRunEvaluations
         open={openConfirmRun}

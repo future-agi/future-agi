@@ -29,14 +29,14 @@ const ICON = {
     color: "info.success",
   },
   human: { icon: "jam:write", color: "text.secondary" },
-  preference: { icon: "solar:scale-linear", color: "text.secondary" },
-  system: { icon: "solar:stopwatch-linear", color: "text.secondary" },
+  preference: { icon: "mdi:scale-balance", color: "text.secondary" },
+  system: { icon: "mdi:timer-outline", color: "text.secondary" },
 };
 
 const SYSTEM_ICON = {
-  "ops:cost": "solar:dollar-linear",
-  "ops:tokens": "solar:hashtag-linear",
-  "agent:steps": "solar:git-branch-linear",
+  "ops:cost": "mdi:currency-usd",
+  "ops:tokens": "mdi:counter",
+  "agent:steps": "mdi:source-branch",
 };
 
 // Open on hover or focus, and on activation so touch users need not hold.
@@ -352,7 +352,7 @@ const ResultGroupHeader = ({ group }) => {
           onClick={(e) => setAnchor(e.currentTarget)}
           sx={{ p: 0.25, color: "text.secondary" }}
         >
-          <Iconify icon="solar:menu-dots-vertical-linear" width={18} />
+          <Iconify icon="mdi:dots-vertical" width={18} />
         </IconButton>
       )}
       <Menu
@@ -411,7 +411,7 @@ const ResultGroupHeader = ({ group }) => {
               />
               {item.selected && (
                 <Iconify
-                  icon="solar:check-linear"
+                  icon="mdi:check"
                   width={16}
                   sx={{ color: "primary.main", ml: 1 }}
                 />

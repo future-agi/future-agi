@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // nativeStreamProviderFailure gives an error-returning native handshake the
@@ -50,13 +52,8 @@ func nativeStreamOpenFailure(rc *models.RequestContext, status int, body []byte)
 // status and body, whatever status is: nativeProviderFailure for an error
 // status, and the same status, type and code for any other a caller does not
 // pass on as it came.
-//
-// The message, the type and the code are the upstream's text: each loses the
-// request's own provider credentials, every registered value and the shared
-// credential patterns (redactNativeErrorText).
 func nativeStatusFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
-	secrets := rc.ProviderSecrets()
-	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body, secrets...)}
+	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body)}
 	var envelope struct {
 		Error struct {
 			Type   string          `json:"type"`
@@ -71,8 +68,8 @@ func nativeStatusFailure(rc *models.RequestContext, status int, body []byte) *mo
 		}
 		// Google uses a numeric code; it is already represented by status.
 		_ = json.Unmarshal(envelope.Error.Code, &e.Code)
-		e.Type = redactNativeErrorText(e.Type, secrets)
-		e.Code = redactNativeErrorText(e.Code, secrets)
+		e.Type = privacy.RedactCredentials(e.Type, common.ProviderRedacted)
+		e.Code = privacy.RedactCredentials(e.Code, common.ProviderRedacted)
 	}
 	out := attributeProviderFailure(e, rc.Provider, credentialOwner(rc))
 	if status != 401 && status != 403 {

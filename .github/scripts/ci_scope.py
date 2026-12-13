@@ -49,8 +49,6 @@ BACKEND_READS = (
     "frontend/src/sections/derived-metrics/__tests__/fixtures/**",
     "frontend/src/sections/evals/components/SimulationTestMode.jsx",
     "frontend/src/sections/evals/constant.js",
-    # tests/test_vercel_csp_headers.py reads its Content-Security-Policy header.
-    "frontend/vercel.json",
 )
 # What every backend test loads or runs on: a change here reaches every test.
 # ci_impact.py reads this tuple too.

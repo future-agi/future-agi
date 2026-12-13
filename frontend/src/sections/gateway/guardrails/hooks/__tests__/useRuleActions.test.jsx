@@ -409,48 +409,4 @@ describe("useRuleActions", () => {
       false,
     );
   });
-
-  it("allows removing a rules[] entry even when a global policy checks[] list is present", async () => {
-    const { normalizeGuardrails } = await import("../../catalog/rule-model");
-    const saved = {
-      checks: [
-        { name: "pii", enabled: true, action: "block", _policy: "pol-1" },
-      ],
-      rules: [
-        { name: "input-validation", enabled: true, action: "block", config: { deny_regex: ["bad"] } },
-      ],
-    };
-    const normalized = normalizeGuardrails(saved);
-    expect(normalized.checks.pii).toBeDefined();
-    expect(normalized.checks["input-validation"]).toBeDefined();
-
-    remove.mockResolvedValueOnce({
-      data: { result: { action: "removed", version: 7, gateway_synced: true } },
-    });
-
-    const actions = setup(saved);
-
-    expect(
-      actions.current.canRemoveRow({ id: "pii", ruleName: "pii" }),
-    ).toBe(false);
-    expect(
-      actions.current.canRemoveRow({
-        id: "input_validation",
-        ruleName: "input-validation",
-      }),
-    ).toBe(true);
-
-    await act(async () => {
-      await actions.current.removeRule({
-        id: "input_validation",
-        ruleName: "input-validation",
-        label: "Input validation",
-      });
-    });
-
-    expect(remove).toHaveBeenCalledWith(
-      expect.stringContaining("update-guardrail"),
-      expect.objectContaining({ data: { name: "input-validation" } }),
-    );
-  });
 });

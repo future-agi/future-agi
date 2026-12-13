@@ -164,16 +164,9 @@ class RunTestNameView(APIView):
                     organization_id=str(organization.id),
                     count=count,
                 )
-                # With no workspace selected, an Admin or Owner reads every
-                # workspace of the organization (run_test_workspace_filter).
-                scope = (
-                    "workspace"
-                    if getattr(request, "workspace", None) is not None
-                    else "organization"
-                )
                 return self.gm.bad_request(
                     f"{count} run tests are named '{run_test_name}' in your "
-                    f"{scope}. Rename one or run it by id."
+                    "workspace. Rename one or run it by id."
                 )
             run_test = qs.first()
             if not run_test:

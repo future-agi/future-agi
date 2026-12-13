@@ -22,7 +22,8 @@ import {
 import AgGridLoadingOverlay from "src/components/ag-grid/AgGridLoadingOverlay";
 import { AG_GRID_LICENSE_KEY } from "src/config-global";
 
-const enterpriseModules = [
+ModuleRegistry.registerModules([
+  AllCommunityModule,
   ServerSideRowModelModule,
   ServerSideRowModelApiModule,
   StatusBarModule,
@@ -31,16 +32,7 @@ const enterpriseModules = [
   MenuModule,
   ClipboardModule,
   CellSelectionModule,
-];
-
-// Only register AG Grid Enterprise modules when a license key is configured.
-// OSS/self-hosted builds without a key run in pure Community mode, avoiding
-// spurious console license banners and trial watermarks on non-localhost origins.
-ModuleRegistry.registerModules(
-  AG_GRID_LICENSE_KEY
-    ? [AllCommunityModule, ...enterpriseModules]
-    : [AllCommunityModule],
-);
+]);
 
 // AG Grid's built-in pager says "Rows per page:", same as DataTablePagination.
 // Loading is the product's table skeleton, not AG Grid's "Loading..." popup;

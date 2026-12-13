@@ -144,13 +144,9 @@ function Body({ request, onClose, onBusyChange }) {
   });
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const kbOffered = !real || isSurfaceShown("synthetic.extras");
-  const { data: kbs = [] } = useKnowledgeBaseList(
-    "",
-    {
-      enabled: Boolean(datasetId) && kbOffered,
-    },
-    { status: true },
-  );
+  const { data: kbs = [] } = useKnowledgeBaseList("", {
+    enabled: Boolean(datasetId) && kbOffered,
+  });
   const [drafts, setDrafts] = useState(null);
   const [ticked, setTicked] = useState(new Set());
   const [edits, setEdits] = useState({});

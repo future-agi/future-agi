@@ -17,7 +17,7 @@ for argv in (
     ["fi-collector", "--help"],
     ["agentcc-gateway", "--help"],
     ["temporal", "--version"],
-    ["versitygw", "--version"],
+    ["minio", "--version"],
     ["redis-server", "--version"],
     ["nginx", "-v"],
     ["supervisord", "--version"],

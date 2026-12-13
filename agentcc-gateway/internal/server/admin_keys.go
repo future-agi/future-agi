@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -34,12 +33,6 @@ type keyRevocationErrorPublisher interface {
 // not the potentially reusable administrative/configuration slot ID.
 type keyRevocationCredentialPublisher interface {
 	PublishCredentialWithError(ctx context.Context, keyID, keyHash string) error
-}
-
-// keyRevocationUnheldPublisher records, durably and by ID, the revocation of a
-// key this replica does not hold (redisstate TombstoneUnheldKeyID).
-type keyRevocationUnheldPublisher interface {
-	TombstoneUnheldKeyID(ctx context.Context, keyID string) error
 }
 
 // KeyHandlers provides admin CRUD for API keys.
@@ -119,31 +112,6 @@ func (h *KeyHandlers) ListKeys(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// validateAllowedIPs checks that every entry is a valid IPv4/IPv6 address or CIDR.
-func validateAllowedIPs(raw []string) ([]string, *models.APIError) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	out := make([]string, 0, len(raw))
-	for _, entry := range raw {
-		s := strings.TrimSpace(entry)
-		if s == "" {
-			return nil, models.ErrBadRequest("invalid_allowed_ips", "allowed_ips entries must be non-empty IP addresses or CIDRs")
-		}
-		if strings.Contains(s, "/") {
-			if _, err := netip.ParsePrefix(s); err != nil {
-				return nil, models.ErrBadRequest("invalid_allowed_ips", fmt.Sprintf("invalid CIDR in allowed_ips: %q", s))
-			}
-		} else {
-			if _, err := netip.ParseAddr(s); err != nil {
-				return nil, models.ErrBadRequest("invalid_allowed_ips", fmt.Sprintf("invalid IP address in allowed_ips: %q", s))
-			}
-		}
-		out = append(out, s)
-	}
-	return out, nil
-}
-
 // CreateKey handles POST /-/keys.
 func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
@@ -193,20 +161,10 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, apiErr)
 		return
 	}
-	allowedIPs, apiErr := validateAllowedIPs(req.AllowedIps)
-	if apiErr != nil {
-		models.WriteError(w, apiErr)
-		return
-	}
 	key, rawKey := h.keyStore.CreateExpiring(req.Name, owner, req.Models, req.Providers, req.Metadata, mode, expiresAt)
 	if key == nil {
 		models.WriteError(w, models.ErrBadRequest("person_required", "org_id and user_id are required"))
 		return
-	}
-	if len(allowedIPs) > 0 {
-		if updated, err := h.keyStore.SetAllowedIPs(key.ID, allowedIPs); err == nil {
-			key = updated
-		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -222,7 +180,6 @@ func (h *KeyHandlers) CreateKey(w http.ResponseWriter, r *http.Request) {
 		"status":               key.Status,
 		"models":               key.AllowedModels,
 		"providers":            key.AllowedProviders,
-		"allowed_ips":          key.AllowedIPs,
 		"created_at":           key.CreatedAt,
 	}
 	if key.ExpiresAt != nil {
@@ -357,22 +314,6 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	}
 	revoked, keyHash := h.keyStore.RevokeWithIdentity(keyID)
 
-	// A replica that does not hold the key has no credential identity to persist.
-	// It writes the key ID to the durable ID tombstone set every replica reads at
-	// admission (only for IDs of the minted random form), then sends it by ID. Only
-	// when that write succeeded does it answer key_not_held_tombstoned; otherwise
-	// it answers as for any revocation not broadcast, below. The answer stays 503,
-	// so a caller that does not know the code keeps treating it as a failure. A
-	// replica that holds the key (revoked here, even on a retry) takes the path below.
-	if !revoked {
-		if pub, ok := h.revocationPublisher.(keyRevocationUnheldPublisher); ok &&
-			pub.TombstoneUnheldKeyID(r.Context(), keyID) == nil {
-			models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
-				Code: "key_not_held_tombstoned", Message: "key not held here; revocation recorded for every replica"})
-			return
-		}
-	}
-
 	// Broadcast revocation to all other replicas via Redis pub/sub, even when
 	// this replica does not hold the key: the replica that created it may be
 	// the only one that does until the next sync. Unknown IDs are a no-op there.
@@ -432,15 +373,6 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		}
 		mode = *req.MetadataEnforcement
 	}
-	var validatedAllowedIPs []string
-	if req.AllowedIps != nil {
-		var ipErr *models.APIError
-		validatedAllowedIPs, ipErr = validateAllowedIPs(req.AllowedIps)
-		if ipErr != nil {
-			models.WriteError(w, ipErr)
-			return
-		}
-	}
 	key, err := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
@@ -456,18 +388,12 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
 		return
 	}
-	if req.AllowedIps != nil {
-		if updated, ipSetErr := h.keyStore.SetAllowedIPs(keyID, validatedAllowedIPs); ipSetErr == nil {
-			key = updated
-		}
-	}
 	key = h.keyStore.Snapshot(key)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]interface{}{
 		"id":                   key.ID,
-		"allowed_ips":          key.AllowedIPs,
 		"key_prefix":           key.KeyPrefix,
 		"metadata_enforcement": key.MetadataEnforcement,
 		"name":                 key.Name,

@@ -11,7 +11,6 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccEmailAlert.encrypted_config``
   - ``agentcc.AgentccAccountPoolOAuthConfig.encrypted_client_secret``
   - ``agentcc.AgentccAccountPoolRecord.encrypted_credentials``
-  - ``tracer.ProjectOtlpForwarding.headers_encrypted``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
@@ -28,12 +27,8 @@ Covers every store sharing this key set across installed apps:
 - ``enc:v1:``-prefixed secrets stored inside ``JSONField`` columns:
   - ``tracer.ExternalEvalConfig.credentials["langfuse_secret_key"]``
 - Any additional installed ``BinaryField``, ``TextField``, ``CharField``
-  columns prefixed with ``encrypted_`` or suffixed with ``_encrypted``, or
-  using ``EncryptedDeliveryField``, that share this key set.
-
-Ensure external readers sharing this key set (for example the span collector
-decrypting ``tracer.ProjectOtlpForwarding.headers_encrypted``) hold the new
-key before retiring the previous key.
+  columns prefixed with ``encrypted_`` or using ``EncryptedDeliveryField``
+  that share this key set.
 
 A retired key may be removed from ``INTEGRATION_ENCRYPTION_KEYS`` /
 ``INTEGRATION_ENCRYPTION_PREVIOUS_KEYS`` ONLY once ``remaining`` is 0 and

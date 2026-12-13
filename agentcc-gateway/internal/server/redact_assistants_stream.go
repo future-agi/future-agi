@@ -27,15 +27,13 @@ import (
 //
 // Every other byte, the event's framing and the model's own output included,
 // stays as it was; an event with no credential comes back unchanged.
-// secrets, the request's own provider credentials, are removed exactly from
-// the error and last_error values, as every registered value is.
-func redactAssistantsRelayFrame(ev streaming.Event, secrets ...string) streaming.Event {
+func redactAssistantsRelayFrame(ev streaming.Event) streaming.Event {
 	if hasBareCR(ev.Raw) || !assistantsObjectData(ev.Data()) {
 		return streaming.RedactEvent(ev)
 	}
 	ev = redactNonDataLines(ev)
 	data := ev.Data()
-	redacted := redactAnswerErrorKeys(data, isAnswerErrorKeyFold, secrets...)
+	redacted := redactAnswerErrorKeys(data, isAnswerErrorKeyFold)
 	if bytes.Equal(redacted, data) {
 		return ev
 	}
@@ -45,7 +43,7 @@ func redactAssistantsRelayFrame(ev streaming.Event, secrets ...string) streaming
 	}
 	// The redacted data does not map back onto the data lines: the event
 	// is redacted whole rather than relayed with its credential.
-	return streaming.RedactErrorEvent(ev, secrets...)
+	return streaming.RedactErrorEvent(ev)
 }
 
 // assistantsObjectData reports whether data is an Assistants stream object

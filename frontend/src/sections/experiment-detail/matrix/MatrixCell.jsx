@@ -73,7 +73,7 @@ function CallLine({ call, heat, cost }) {
         }}
       >
         <Iconify
-          icon="solar:phone-linear"
+          icon="mdi:phone-outline"
           width={12}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
@@ -112,7 +112,7 @@ function CallLine({ call, heat, cost }) {
             sx={{ display: "inline-flex" }}
           >
             <Iconify
-              icon="solar:settings-linear"
+              icon="mdi:wrench-outline"
               width={12}
               sx={{ color: "error.main", flexShrink: 0 }}
             />

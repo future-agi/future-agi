@@ -2,7 +2,6 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -62,33 +61,8 @@ func (s *Server) submitCallerBatchHandler(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	idempotencyKey := r.Header.Get(batchIdempotencyKeyHeader)
-	if idempotencyKey != "" && !validIdempotencyKey(idempotencyKey) {
-		models.WriteError(w, models.ErrBadRequest("invalid_idempotency_key", fmt.Sprintf("%s must be printable ASCII of at most %d characters",
-			batchIdempotencyKeyHeader, batch.IdempotencyKeyMaxLen)))
-		return
-	}
-
 	caller := batch.CallerForAPIKey(r, id.KeyID, id.OrgID)
-	b, err := s.batchProcessor.SubmitForWithKey(body.Requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller, idempotencyKey)
-	if errors.Is(err, batch.ErrIdempotencyKeyReused) {
-		models.WriteError(w, &models.APIError{
-			Status:  http.StatusUnprocessableEntity,
-			Type:    models.ErrTypeInvalidRequest,
-			Code:    "idempotency_key_reused",
-			Message: batchIdempotencyKeyHeader + " was already used for a different batch request",
-		})
-		return
-	}
-	if errors.Is(err, batch.ErrIdempotencyKeyExpired) {
-		models.WriteError(w, &models.APIError{
-			Status:  http.StatusConflict,
-			Type:    models.ErrTypeInvalidRequest,
-			Code:    "idempotency_key_expired",
-			Message: batchIdempotencyKeyHeader + " was already used for a batch that is no longer stored; nothing was submitted",
-		})
-		return
-	}
+	b, err := s.batchProcessor.SubmitFor(body.Requests, body.MaxConcurrency, w.Header().Get("x-agentcc-trace-id"), caller)
 	if writeBatchOutcomeUnknown(w, err) {
 		return
 	}

@@ -24,12 +24,12 @@ const TONE = {
   pass: "accent.pass",
 };
 const ICON = {
-  fail: "solar:close-circle-linear",
-  error: "solar:danger-triangle-linear",
-  na: "solar:minus-circle-linear",
-  skipped: "solar:skip-next-linear",
-  not_reached: "solar:skip-next-linear",
-  pass: "solar:check-circle-linear",
+  fail: "mdi:close-circle-outline",
+  error: "mdi:alert-outline",
+  na: "mdi:minus-circle-outline",
+  skipped: "mdi:debug-step-over",
+  not_reached: "mdi:debug-step-over",
+  pass: "mdi:check-circle-outline",
 };
 
 function Detail({ label, children }) {
@@ -91,7 +91,7 @@ function EvalStepRow({ step, onOpenTrace }) {
           {evalStepLine(step)}
         </Typography>
         <Iconify
-          icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
+          icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
           width={16}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
@@ -127,7 +127,7 @@ function EvalStepRow({ step, onOpenTrace }) {
                 size="small"
                 color="inherit"
                 onClick={() => onOpenTrace(step.evalTraceId)}
-                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+                endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
                 sx={{ typography: "s2", px: 0.75 }}
                 data-testid="eval-step-open"
               >

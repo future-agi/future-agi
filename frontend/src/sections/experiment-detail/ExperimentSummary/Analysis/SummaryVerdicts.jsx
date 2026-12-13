@@ -165,9 +165,9 @@ function Whisker({ item }) {
 Whisker.propTypes = { item: PropTypes.object };
 
 const SHIP_ICON = {
-  worse: "solar:danger-circle-linear",
-  better: "solar:check-circle-linear",
-  tie: "solar:info-circle-linear",
+  worse: "mdi:alert-circle",
+  better: "mdi:check-circle-outline",
+  tie: "mdi:information-outline",
 };
 
 /**
@@ -454,7 +454,7 @@ const SummaryVerdicts = ({
   return (
     <AnalysisCard
       id="analysis-verdict"
-      icon="solar:scale-linear"
+      icon="mdi:gavel"
       title={
         <>
           {/* IT-R5 G6 P3: plain words (the header's Baseline picker is the
@@ -540,7 +540,7 @@ const SummaryVerdicts = ({
           if (sideBySideHref)
             actions.push({
               label: n ? "See why" : "Side by side",
-              icon: "solar:transfer-horizontal-linear",
+              icon: "mdi:compare-horizontal",
               href: sideBySideHref(item),
               tooltip: n
                 ? `Open ${item.run.label} next to ${base.label} on the task that got worse most`
@@ -596,7 +596,7 @@ const SummaryVerdicts = ({
                         sx={{ p: 0.25, color: "text.secondary" }}
                       >
                         <Iconify
-                          icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
+                          icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
                           width={18}
                         />
                       </IconButton>

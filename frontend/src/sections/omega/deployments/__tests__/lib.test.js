@@ -129,6 +129,7 @@ describe("deployments client", () => {
     expect(bodyWithTracing.env).toEqual({
       OMEGA_DOGFOOD_STAGE: "w18-canary-v1",
       FI_TRACING_ENABLED: "true",
+      FI_PROJECT_NAME: "Prod Observe",
       FI_SAMPLE_RATE: "0.1",
     });
   });

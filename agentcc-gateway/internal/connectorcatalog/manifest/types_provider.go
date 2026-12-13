@@ -31,7 +31,6 @@ type Provider struct {
 	ID           string            `json:"id" schema:"ref=providerId"`
 	Version      string            `json:"version" schema:"ref=semver"`
 	Kind         string            `json:"kind" schema:"ref=providerKind"`
-	HostKind     string            `json:"hostKind,omitempty" schema:"ref=hostKind"`
 	Publisher    string            `json:"publisher" schema:"ref=publisher"`
 	VendorStatus VendorStatus      `json:"vendorStatus"`
 	Transport    Transport         `json:"transport"`

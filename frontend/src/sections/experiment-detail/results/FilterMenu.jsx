@@ -399,7 +399,7 @@ const FilterMenu = ({ view, onAdd, compact = false }) => {
                 sx={{ typography: "s1", py: 0.75, gap: 1 }}
                 data-testid="filter-expression"
               >
-                <Iconify icon="solar:code-linear" width={16} />
+                <Iconify icon="mdi:code-parentheses" width={16} />
                 Expression…
               </MenuItem>
             )}

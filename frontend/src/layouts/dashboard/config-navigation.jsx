@@ -17,9 +17,6 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAuthContext } from "src/auth/hooks";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
-import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
-import { withAgentInfrastructure } from "src/sections/omega/shell/agent-infrastructure-nav";
-import { useOmegaProducts } from "src/sections/omega/shell/useOmegaProducts";
 import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnabled";
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
@@ -115,8 +112,6 @@ const ICONS = {
 // ----------------------------------------------------------------------
 
 export function useNavData() {
-  const omegaProducts = useOmegaProducts();
-  const { enabled: omegaEnabled } = useOmegaConsole();
   const { user } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
   const userOrgRole = user?.organization_role;
@@ -378,12 +373,7 @@ export function useNavData() {
       ],
     });
 
-    return withAgentInfrastructure(
-      sections,
-      omegaEnabled,
-      omegaProducts.listed,
-      { hostedWithheld: omegaProducts.hostedWithheld },
-    );
+    return sections;
   }, [
     isOwner,
     isAdmin,
@@ -395,9 +385,6 @@ export function useNavData() {
     insightsHubLocked,
     errorFeedDenied,
     falconAIDenied,
-      omegaEnabled,
-    omegaProducts.listed,
-    omegaProducts.hostedWithheld,
   ]);
   return data;
 }

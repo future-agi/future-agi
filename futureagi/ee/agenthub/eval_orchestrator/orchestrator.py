@@ -87,9 +87,6 @@ class EvalConfig:
     # workspace instead of the organization the source belongs to.
     organization_id: str | None = None
     workspace: Any = None  # accounts.models.Workspace
-    # The caller's ai_tools.base.ToolContext. MCP tools are run only as this
-    # caller may run them.
-    caller_context: Any = None
 
 
 class InputResolver:
@@ -427,23 +424,6 @@ class EvalOrchestrator:
             lines.append("")
         return "\n".join(lines)
 
-    @staticmethod
-    def _resources_for_model(available: dict) -> dict:
-        """The resources as the model reads them. MCP tool entries leave out
-        their connector id, which only the tool dispatch uses."""
-        mcp_tools = available.get("mcp_tools")
-        if not isinstance(mcp_tools, list):
-            return available
-        return {
-            **available,
-            "mcp_tools": [
-                {k: v for k, v in tool.items() if k != "connector_id"}
-                if isinstance(tool, dict)
-                else tool
-                for tool in mcp_tools
-            ],
-        }
-
     def _build_user_prompt(self) -> str:
         available = self.scout_brief.get("available_resources", {}) or {}
         parts = [
@@ -476,7 +456,7 @@ class EvalOrchestrator:
             ),
             "",
             "## AVAILABLE RESOURCES",
-            json.dumps(self._resources_for_model(available), indent=2),
+            json.dumps(available, indent=2),
             "",
             "## AVAILABLE TOOLS",
             self._build_tools_description(self.tools),
@@ -1139,47 +1119,26 @@ class EvalOrchestrator:
                 "error": f"MCP tool '{tool_name}' is not available. Available: {sorted(known_names)}"
             }
 
-        # Connectors the listing gave for this tool, when it recorded them.
-        listed_ids = {
-            str(t["connector_id"])
-            for t in mcp_tools
-            if isinstance(t, dict)
-            and t.get("name") == tool_name
-            and t.get("connector_id")
-        }
-        unavailable = {"error": "Connector is not available in this workspace."}
-
         try:
             from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
             from ee.falcon_ai.tool_scope import (
                 accessible_connectors,
-                caller_may_run_tool,
                 connector_for_execution,
                 current_tool_context,
             )
 
-            # Act as the caller the evaluation runs for. The caller bound to
-            # the current request is used only when the config carries none.
-            tool_ctx = getattr(self.eval_config, "caller_context", None)
-            if tool_ctx is None:
-                tool_ctx = current_tool_context()
             org_id = self._resolve_organization_id()
-            organization = getattr(tool_ctx, "organization", None)
+            tool_ctx = current_tool_context()
             if (
-                getattr(tool_ctx, "user", None) is None
-                or getattr(tool_ctx, "workspace", None) is None
-                or organization is None
-                or org_id is None
-                or str(org_id) != str(organization.pk)
+                tool_ctx.user is None
+                or tool_ctx.organization is None
+                or tool_ctx.workspace is None
+                or (org_id and str(tool_ctx.organization.pk) != str(org_id))
             ):
-                return unavailable
-
-            # Only connectors usable from the caller's own workspace, and only
-            # those the listing gave for this tool.
+                return {"error": "Connector is not available in this workspace."}
+            connectors = accessible_connectors(tool_ctx)
             connector = None
-            for c in accessible_connectors(tool_ctx):
-                if listed_ids and str(c.pk) not in listed_ids:
-                    continue
+            for c in connectors:
                 discovered = c.discovered_tools or []
                 enabled = c.enabled_tool_names or []
                 for tool_schema in discovered:
@@ -1194,29 +1153,27 @@ class EvalOrchestrator:
             if not connector:
                 return {"error": "Connector is not available in this workspace."}
 
-            # Re-read the connector, then require the caller's current role to
-            # allow this tool: write tools need write access to the workspace.
             connector = connector_for_execution(connector.pk, tool_name, tool_ctx)
-            if connector is None or not caller_may_run_tool(
-                connector, tool_name, tool_ctx
-            ):
-                return unavailable
-            connector_id = connector.pk
+            if connector is None:
+                return {"error": "Connector is not available in this workspace."}
 
-            def _check_before_send() -> None:
-                live = connector_for_execution(connector_id, tool_name, tool_ctx)
-                if live is None or not caller_may_run_tool(live, tool_name, tool_ctx):
-                    raise AttemptRefused(unavailable["error"])
+            def _check_before_send():
+                if connector_for_execution(connector.pk, tool_name, tool_ctx) is None:
+                    raise AttemptRefused(
+                        "Connector is not available in this workspace."
+                    )
 
-            # The proxy returns a refusal as an error result, not an exception.
+            before_send = _check_before_send
+
             proxy = MCPConnectorProxy()
-            result = proxy.execute_tool_sync(
-                connector, tool_name, params, before_send=_check_before_send
-            )
+            try:
+                result = proxy.execute_tool_sync(
+                    connector, tool_name, params, before_send=before_send
+                )
+            except AttemptRefused as refused:
+                return {"error": str(refused)}
 
-            # A refused or failed call does not count as consulting MCP.
-            failed = isinstance(result, dict) and result.get("is_error")
-            if not failed and "mcp" not in self._resources_used:
+            if "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:

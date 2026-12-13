@@ -63,7 +63,6 @@ import {
 } from "./filterChips";
 import { GatewayContext } from "../context/GatewayContext";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
-import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
 import { toolCallFeatures } from "../mcp/hooks/useMCPToolCallFeatures";
 import { isMCPRuntimeOff } from "../mcp/hooks/mcpRuntimeState";
@@ -844,7 +843,6 @@ const RequestExplorerSection = () => {
           {viewCopyFeedback?.message}
         </Typography>
       )}
-      <RequestLoggingOffBanner logging={gatewayConfig?.data?.logging} />
       <GatewayFilterBar
         search={searchValue}
         onSearchChange={setSearchValue}

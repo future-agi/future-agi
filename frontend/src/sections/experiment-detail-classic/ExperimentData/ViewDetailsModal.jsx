@@ -146,7 +146,7 @@ const ViewDetailsModal = ({
               right: theme.spacing(1.5),
             }}
           >
-            <Iconify icon="solar:close-linear" />
+            <Iconify icon="mingcute:close-line" />
           </IconButton>
 
           <Typography fontWeight={500} fontSize={16} color="text.primary">

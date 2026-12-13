@@ -96,9 +96,14 @@ def _reaches_someone_elses_api(
     return engine in _API_ENGINES and not host and not reached.get("port")
 
 
-def _api_reaching_tools(contract: Any) -> list[str]:
-    """The contract tools that reach an API someone else runs, other than the agent's own tools service, whatever
-    the actors flag says."""
+def production_only(contract: Any) -> list[str]:
+    """The contract tools that reach an API someone else runs, other than the agent's own tools service. A test never
+    calls those; they read Unsupported for this controlled test. None while actors are off: no run, plan or Contract
+    tab says a tool reaches production."""
+    from simulate.services.harness_versioning.versions import actors_enabled
+
+    if not actors_enabled():
+        return []
     contract = contract if isinstance(contract, dict) else {}
     served = {
         str(entry.get("service"))
@@ -124,17 +129,6 @@ def _api_reaching_tools(contract: Any) -> list[str]:
             if str(tool) not in served_tools
         }
     )
-
-
-def production_only(contract: Any) -> list[str]:
-    """The contract tools that reach an API someone else runs, other than the agent's own tools service. A test never
-    calls those; they read Unsupported for this controlled test. None while actors are off: no run, plan or Contract
-    tab says a tool reaches production."""
-    from simulate.services.harness_versioning.versions import actors_enabled
-
-    if not actors_enabled():
-        return []
-    return _api_reaching_tools(contract)
 
 
 PRODUCTION_ONLY_FIX = "serve it from the agent's tools service or remove it"
@@ -533,8 +527,6 @@ def tool_status(contract: object) -> list[ToolStatus]:
     contract = contract if isinstance(contract, dict) else {}
     reach = door_reach(contract)
     unsupported = set(production_only(contract))
-    # With actors off nothing is blocked, but a call to someone else's API still is not simulated or reset.
-    outside = set(_api_reaching_tools(contract)) - unsupported
     entries = {str(entry["tool"]): entry for entry in _entrypoints(contract)}
     is_surface_contract = needs_browser(contract) or needs_computer(contract)
     statuses: list[ToolStatus] = []
@@ -546,7 +538,7 @@ def tool_status(contract: object) -> list[ToolStatus]:
         if name in unsupported:
             status = "unsupported"
         elif known and reach[name]:
-            status = "in_process" if name in outside else "simulated"
+            status = "simulated"
         elif entry_mode in ("surface", "browser", "desktop") or (
             is_surface_contract and not (known and reach[name])
         ):
@@ -564,9 +556,7 @@ def tool_status(contract: object) -> list[ToolStatus]:
                 if status == "unsupported"
                 else None,
                 "reset_between_trials": (
-                    True
-                    if status == "surface"
-                    else (reach[name] and name not in outside if known else None)
+                    True if status == "surface" else (reach[name] if known else None)
                 ),
                 "runs_at": _runs_at(entry),
                 "writes": _writes(entry),

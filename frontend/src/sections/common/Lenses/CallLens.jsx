@@ -163,7 +163,7 @@ function ScrubStrip({ clock, lanes, marks, onExpand, phone }) {
         variant={phone ? "contained" : "text"}
         color={phone ? "primary" : "inherit"}
         onClick={onExpand}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
         sx={[SCRUB_BUTTON, phone && PHONE_TARGET]}
         data-wave-expand=""
       >
@@ -225,7 +225,7 @@ function PlayAll({ clock, disabled, onToggle, phone, secondary }) {
           onClick={onToggle}
           data-play-all={playing ? "playing" : "paused"}
           startIcon={
-            <Iconify icon={playing ? "solar:pause-linear" : "solar:play-linear"} width={16} />
+            <Iconify icon={playing ? "mdi:pause" : "mdi:play"} width={16} />
           }
           sx={[PLAY_BUTTON, phone && PHONE_TARGET]}
         >
@@ -570,7 +570,7 @@ export default function CallLens({
           focusOn(steps.find((s) => s.n === diff.turn));
           if (!clock.isPlaying()) toggle();
         }}
-        startIcon={<Iconify icon="solar:play-linear" width={14} />}
+        startIcon={<Iconify icon="mdi:play" width={14} />}
         sx={[
           PLAY_DIFFERENCE,
           phoneCall && {
@@ -625,7 +625,7 @@ export default function CallLens({
         }
       >
         <Iconify
-          icon="solar:target-linear"
+          icon="mdi:target"
           width={16}
           sx={{ color: diff ? "warning.dark" : "text.disabled", flexShrink: 0 }}
         />
@@ -781,7 +781,7 @@ export default function CallLens({
           variant="outlined"
           disabled={!anyAudio}
           onClick={(e) => setSoloAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
           sx={{ typography: "s3", borderColor: "divider" }}
           data-solo={solo ?? "all"}
         >
@@ -803,7 +803,7 @@ export default function CallLens({
               disabled={!anyAudio || !focusStep}
               onChange={() => setLoopOn((v) => !v)}
             >
-              <Iconify icon="solar:repeat-linear" width={14} sx={{ mr: 0.5 }} />
+              <Iconify icon="mdi:repeat" width={14} sx={{ mr: 0.5 }} />
               Loop this turn
             </ToggleButton>
           </span>
@@ -814,7 +814,7 @@ export default function CallLens({
           onClick={(e) => setMoreAnchor(e.currentTarget)}
           sx={{ ml: "auto" }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={18} />
+          <Iconify icon="mdi:dots-horizontal" width={18} />
         </IconButton>
         <Menu
           anchorEl={soloAnchor}
@@ -1124,7 +1124,7 @@ export default function CallLens({
             }
             endIcon={
               <Iconify
-                icon={chartOn ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
+                icon={chartOn ? "mdi:chevron-up" : "mdi:chevron-down"}
                 width={14}
               />
             }

@@ -33,8 +33,8 @@ def _budget_key_entries(budgets: Any) -> dict[str, Any]:
 
 def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
     """Map each identifier in ``budgets.keys`` / ``budgets.key_limits`` to the
-    matching organization gateway API key (by ``gateway_key_id`` or ``name``,
-    the exact key identifiers enforced by the gateway auth and budget plugins).
+    matching organization gateway API key (by id, gateway_key_id, name, or
+    key_prefix).
     """
     entries = _budget_key_entries(budgets)
     if not entries:
@@ -43,8 +43,10 @@ def match_budget_keys(org, budgets: Any) -> dict[str, dict[str, Any]]:
     by_token: dict[str, AgentccAPIKey] = {}
     for key in keys:
         for candidate in (
+            str(key.id),
             (key.gateway_key_id or "").strip(),
             (key.name or "").strip(),
+            (key.key_prefix or "").strip(),
         ):
             if candidate and candidate not in by_token:
                 by_token[candidate] = key

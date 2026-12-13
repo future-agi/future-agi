@@ -568,21 +568,16 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or sources.scenario_metadata.get("goal")
         or call.scenario.name
     )
-    detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
-    if detached_template:
-        ideal_outcome = row_data.get("ideal_outcome") or row_data.get("outcome")
-        situation = row_data.get("situation")
-    else:
-        ideal_outcome = (
-            row_data.get("outcome")
-            or sources.scenario_dimensions.get("outcome")
-            or row_dimensions.get("outcome")
-        )
-        situation = (
-            row_data.get("situation")
-            or sources.scenario_dimensions.get("situation")
-            or row_dimensions.get("situation")
-        )
+    ideal_outcome = (
+        row_data.get("outcome")
+        or sources.scenario_dimensions.get("outcome")
+        or row_dimensions.get("outcome")
+    )
+    situation = (
+        row_data.get("situation")
+        or sources.scenario_dimensions.get("situation")
+        or row_dimensions.get("situation")
+    )
     return {
         "scenario": call.scenario.name,
         "scenario_details": str(situation) if situation else None,

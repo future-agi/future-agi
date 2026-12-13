@@ -75,7 +75,6 @@ def serialize_evaluator_config(
     organization: Optional[Any] = None,
     workspace: Optional[Any] = None,
     eval_source: str = "fix_your_agent",
-    member: Any | None = None,
 ) -> Dict[str, Any]:
     """Serialize evaluator configuration for Temporal activities."""
     serialized_configs = [serialize_eval_config(ec) for ec in (eval_configs or [])]
@@ -95,8 +94,6 @@ def serialize_evaluator_config(
         "organization_id": str(organization.id) if organization else None,
         "workspace_id": str(workspace.id) if workspace else None,
         "eval_source": eval_source,
-        # The run's member; the rebuilt evaluator checks the membership again.
-        "member_id": str(member.id) if member is not None else None,
     }
 
 
@@ -182,12 +179,6 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
             workspace = Workspace.objects.get(id=config["workspace_id"])
         except Exception:
             pass
-    member = None
-    if config.get("member_id"):
-        from accounts.models import User
-
-        # A member who is gone leaves the evaluator acting as no one.
-        member = User.objects.filter(id=config["member_id"]).first()
 
     return SimulationEvaluator(
         user_eval_configs=eval_config_proxies,
@@ -205,7 +196,6 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         workspace=workspace,
         eval_source=config.get("eval_source", "fix_your_agent"),
         use_temporal_evaluation=False,  # Prevent recursive Temporal calls
-        member=member,
     )
 
 

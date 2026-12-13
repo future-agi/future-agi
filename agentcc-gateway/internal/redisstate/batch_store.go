@@ -30,10 +30,7 @@ func NewBatchStore(client *Client, prefix string) *BatchStore {
 	return &BatchStore{client: client, prefix: prefix}
 }
 
-var (
-	_ batch.SharedStore            = (*BatchStore)(nil)
-	_ batch.ConditionalSharedStore = (*BatchStore)(nil)
-)
+var _ batch.SharedStore = (*BatchStore)(nil)
 
 func (s *BatchStore) recordKey(id string) string  { return s.prefix + id }
 func (s *BatchStore) resultsKey(id string) string { return s.prefix + id + ":results" }
@@ -57,43 +54,6 @@ func (s *BatchStore) Create(ctx context.Context, id, orgID, owner string, record
 		})
 		return err
 	})
-}
-
-var batchCreateIfAbsentScript = redis.NewScript(`
-if redis.call('EXISTS', KEYS[1]) == 1 then
-  return 0
-end
-redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[4])
-redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3])
-redis.call('SADD', KEYS[3], ARGV[5])
-redis.call('PEXPIRE', KEYS[3], ARGV[4])
-redis.call('SADD', KEYS[4], ARGV[5])
-redis.call('PEXPIRE', KEYS[4], ARGV[4])
-return 1
-`)
-
-// CreateIfAbsent atomically creates a batch record, lease, and listing entries
-// only when no record exists for id yet. Returns created=false on conflict.
-func (s *BatchStore) CreateIfAbsent(ctx context.Context, id, orgID, owner string, record []byte, lease, ttl time.Duration) (bool, error) {
-	var created bool
-	err := s.client.Do(func(rdb redis.UniversalClient) error {
-		res, err := batchCreateIfAbsentScript.Run(
-			ctx,
-			rdb,
-			[]string{s.recordKey(id), s.leaseKey(id), s.orgKey(orgID), s.allKey()},
-			record,
-			owner,
-			lease.Milliseconds(),
-			ttl.Milliseconds(),
-			id,
-		).Int64()
-		if err != nil {
-			return err
-		}
-		created = res == 1
-		return nil
-	})
-	return created, err
 }
 
 // batchSaveScript writes a batch's record and results while its owner holds
