@@ -1146,6 +1146,59 @@ class TestWorkspaceDeleteAPI:
         second_workspace.refresh_from_db()
         assert second_workspace.is_active is True
 
+    def test_delete_workspace_revokes_a_key_created_while_it_ran(
+        self, auth_client, organization, second_workspace
+    ):
+        """A key stored in the workspace after the first pass read its keys is
+        revoked by the pass the delete makes after deactivating the workspace."""
+        _gateway_key(organization, second_workspace, "gw-first")
+
+        class _GatewayCreatingAKey(_Gateway):
+            def revoke_key(self, key_id):
+                super().revoke_key(key_id)
+                if key_id == "gw-first":
+                    _gateway_key(organization, second_workspace, "gw-late")
+
+        gateway = _GatewayCreatingAKey()
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert gateway.revoked == ["gw-first", "gw-late"]
+        late = _key_model().no_workspace_objects.get(gateway_key_id="gw-late")
+        assert late.status == _KEY.REVOKED
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+
+    def test_delete_workspace_stays_deleted_when_a_late_key_is_not_confirmed(
+        self, auth_client, organization, second_workspace
+    ):
+        """When the gateway does not confirm a key stored after the first pass, the
+        workspace stays deleted and that key is left as it was."""
+        _gateway_key(organization, second_workspace, "gw-first")
+
+        class _GatewayCreatingAKey(_Gateway):
+            def revoke_key(self, key_id):
+                super().revoke_key(key_id)
+                if key_id == "gw-first":
+                    _gateway_key(organization, second_workspace, "gw-late")
+
+        gateway = _GatewayCreatingAKey(refuse={"gw-late": 502})
+
+        with patch(_GATEWAY_CLIENT, return_value=gateway):
+            response = auth_client.delete(
+                f"/accounts/workspaces/{second_workspace.id}/"
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        late = _key_model().no_workspace_objects.get(gateway_key_id="gw-late")
+        assert late.status == _KEY.ACTIVE
+        second_workspace.refresh_from_db()
+        assert second_workspace.is_active is False
+
     def test_delete_workspace_revokes_live_keys_before_resending_revoked_ones(
         self, auth_client, organization, second_workspace
     ):

@@ -794,6 +794,20 @@ class WorkspaceManagementView(APIView):
                 is_active=False
             )
 
+        # A key created in the workspace while the delete ran, after the first
+        # pass read its keys, is revoked by this second pass; one stored after
+        # this pass is refused by provision_key, which finds the workspace
+        # deactivated. The workspace is already deleted, so a gateway that does
+        # not confirm one of these is logged rather than undoing the delete.
+        try:
+            retire_workspace_keys(workspace, resend_revoked=False)
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_late_gateway_key_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
+
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
 
