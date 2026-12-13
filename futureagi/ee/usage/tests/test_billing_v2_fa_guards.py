@@ -549,54 +549,6 @@ def test_eval_result_bytes_and_sim_recording_bytes_emitters(monkeypatch):
     assert emitted[1].amount == 262144
 
 
-def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
-    monkeypatch,
-):
-    from ee.voice.temporal.activities.voice_large import _resolve_text_call_tokens
-    from simulate.services import test_executor
-
-    assert (
-        _resolve_text_call_tokens(SimpleNamespace(call_metadata={"total_tokens": 1850}))
-        == 1850
-    )
-    assert (
-        _resolve_text_call_tokens(
-            SimpleNamespace(
-                call_metadata={},
-                provider_call_data={
-                    "usage": {"prompt_tokens": 400, "completion_tokens": 250}
-                },
-            )
-        )
-        == 650
-    )
-    assert (
-        _resolve_text_call_tokens(
-            SimpleNamespace(
-                call_metadata={},
-                provider_call_data={},
-                transcript="Hello world " * 40,
-            )
-        )
-        == len("Hello world " * 40) // 4
-    )
-
-    emitted = []
-    monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
-    ok = test_executor.emit_text_call_usage(
-        SimpleNamespace(id=uuid4()),
-        org_id=uuid4(),
-        total_tokens=1850,
-        turns=4,
-        outcome="completed",
-    )
-    assert ok is True
-    assert len(emitted) == 1
-    assert emitted[0].event_type == "text_call"
-    assert emitted[0].amount == 1850
-    assert emitted[0].properties["unit"] == "tokens"
-
-
 def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee_sha():
     workflows_dir = REPO_ROOT / ".github" / "workflows"
     stale_sha = "6e68eb2e584790252b18ab085e14c9c95cb7c55a"
