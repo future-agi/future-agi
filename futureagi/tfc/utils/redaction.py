@@ -12,12 +12,16 @@ _URL_PASSWORD = re.compile(
 _QUERY_PASSWORD = re.compile(r"(?P<head>[?&]password=)[^&#\s]*")
 
 # scheme://userinfo@host -- matches both user:password@ and token-only userinfo
-# (e.g. git/HTTP bearer tokens embedded in a URL).
-_URL_USERINFO = re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.\-]*://)[^/?#@\s]+@")
-# Sensitive credential query parameters (case-insensitive).
+# (e.g. git/HTTP bearer tokens embedded in a URL). Runs greedily to the last
+# "@" inside the authority so email-as-username and "@" inside passwords are
+# fully redacted, while stopping at quotes, angle brackets, and delimiters so
+# adjacent JSON fields or text are never crossed.
+_URL_USERINFO = re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.\-]*://)[^/?#\s\"'<>]+@")
+# Sensitive credential query/fragment parameters (case-insensitive).
 _QUERY_CREDENTIAL = re.compile(
-    r"(?i)(?P<head>[?&](?:password|passwd|pwd|token|access_token|refresh_token|"
-    r"id_token|api_key|apikey|key|secret|auth|authorization|sig|signature|"
+    r"(?i)(?P<head>[?&#](?:password|passwd|pwd|token|access_token|refresh_token|"
+    r"id_token|auth_token|session_token|api_key|api-key|apikey|x-api-key|key|"
+    r"secret|client_secret|private_key|auth|authorization|sig|signature|"
     r"x-amz-signature|x-amz-credential|x-amz-security-token|"
     r"x-goog-signature|x-goog-credential)=)[^&#\s\"'<>]*"
 )

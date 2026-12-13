@@ -124,3 +124,32 @@ def test_mask_sensitive_handles_top_level_list_and_plain_strings():
     assert SENTINEL_QKEY not in serialized
     assert masked[0] == "https://[REDACTED]@github.com/org/repo.git"
     assert masked[1]["endpoint"] == "https://host.example.com/run?secret=[REDACTED]"
+
+
+def test_redact_credential_urls_multi_at_fragment_and_compact_json():
+    from tfc.utils.redaction import redact_credential_urls
+
+    email_user = f"https://alice@corp.com:{SENTINEL_PASS}@runtime.example.com/invoke"
+    redacted_email_user = redact_credential_urls(email_user)
+    assert SENTINEL_PASS not in redacted_email_user
+    assert redacted_email_user == "https://[REDACTED]@runtime.example.com/invoke"
+
+    at_in_pass = f"https://svc:p@{SENTINEL_PASS}@runtime.example.com/invoke"
+    redacted_at_pass = redact_credential_urls(at_in_pass)
+    assert SENTINEL_PASS not in redacted_at_pass
+    assert redacted_at_pass == "https://[REDACTED]@runtime.example.com/invoke"
+
+    frag_url = (
+        f"https://runtime.example.com/cb#access_token={SENTINEL_TOKEN}"
+        f"&client_secret={SENTINEL_QKEY}&state=ok"
+    )
+    redacted_frag = redact_credential_urls(frag_url)
+    assert SENTINEL_TOKEN not in redacted_frag
+    assert SENTINEL_QKEY not in redacted_frag
+    assert (
+        redacted_frag
+        == "https://runtime.example.com/cb#access_token=[REDACTED]&client_secret=[REDACTED]&state=ok"
+    )
+
+    compact_json = '{"a":"https://safe.example.com","b":"alice@corp.com"}'
+    assert redact_credential_urls(compact_json) == compact_json
