@@ -977,13 +977,25 @@ def _is_plaintext_secret_value(value: object) -> bool:
     return True
 
 
-def contains_plaintext_guardrail_secret(node: object) -> bool:
+def _holds_check_names(key: object, item: object) -> bool:
+    # A checks map is keyed by check name (secret-detection, for one), not by
+    # setting, so its keys are never read as credential names.
+    return key == "checks" and isinstance(item, dict)
+
+
+def contains_plaintext_guardrail_secret(node: object, *, names: bool = False) -> bool:
     """Return True if ``node`` contains any non-sentinel plaintext secret value."""
     if isinstance(node, dict):
         for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(item):
+            if (
+                not names
+                and _is_guardrail_secret_key(key)
+                and _is_plaintext_secret_value(item)
+            ):
                 return True
-            if contains_plaintext_guardrail_secret(item):
+            if contains_plaintext_guardrail_secret(
+                item, names=_holds_check_names(key, item)
+            ):
                 return True
         return False
     if isinstance(node, list):
@@ -991,11 +1003,11 @@ def contains_plaintext_guardrail_secret(node: object) -> bool:
     return False
 
 
-def _mask_guardrail_node(node: object) -> object:
+def _mask_guardrail_node(node: object, *, names: bool = False) -> object:
     if isinstance(node, dict):
         masked: dict[object, object] = {}
         for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _has_secret_value(item):
+            if not names and _is_guardrail_secret_key(key) and _has_secret_value(item):
                 if isinstance(item, dict):
                     masked[key] = {
                         k: (ENCRYPTED_SENTINEL if _has_secret_value(v) else v)
@@ -1004,7 +1016,9 @@ def _mask_guardrail_node(node: object) -> object:
                 else:
                     masked[key] = ENCRYPTED_SENTINEL
             else:
-                masked[key] = _mask_guardrail_node(item)
+                masked[key] = _mask_guardrail_node(
+                    item, names=_holds_check_names(key, item)
+                )
         return masked
     if isinstance(node, list):
         return [_mask_guardrail_node(item) for item in node]
