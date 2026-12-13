@@ -2405,7 +2405,8 @@ class AgentEvaluator:
                 eval_tools.append(trace_tool)
 
         # MCP connectors — `_coerce_connector_ids` reads canonical
-        # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
+        # `{internet, connectors[]}` or legacy `{uuid: true}` shape. Tools load
+        # only as the member running the eval (see `_load_connector_tools`).
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
             # Connectors load only for a fully resolved scope: the same org,
@@ -2417,16 +2418,8 @@ class AgentEvaluator:
             )
             if connector_ids and scope_resolved:
                 try:
-                    from ee.falcon_ai.mcp_tools import load_mcp_tools
-
-                    mcp_tools = load_mcp_tools(
-                        organization=tool_context.organization,
-                        workspace=tool_context.workspace,
-                    )
-                    requested_ids = {str(cid) for cid in connector_ids}
-                    for mcp_tool in mcp_tools:
-                        connector_id = str(mcp_tool._connector.id)
-                        if connector_id in requested_ids and mcp_tool not in eval_tools:
+                    for mcp_tool in self._load_connector_tools(connector_ids):
+                        if mcp_tool not in eval_tools:
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
@@ -2880,6 +2873,53 @@ class AgentEvaluator:
         )
 
         return result
+
+    def _load_connector_tools(self, connector_ids: list[str]) -> list[Any]:
+        """The requested connector tools the member running the eval may use.
+
+        Tools load only for a live, active member (``self.user_id``) in the
+        eval's workspace, through Falcon's workspace checks plus a role check
+        (``caller_may_run_tool``): a member who cannot write to the workspace
+        gets only tools annotated read-only. Without such a member or workspace none load, so
+        connector tools never run as anyone but that member.
+        """
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from ai_tools.base import ToolContext
+        from ee.falcon_ai.mcp_tools import load_mcp_tools
+        from ee.falcon_ai.tool_scope import caller_may_run_tool
+
+        if not self.organization_id:
+            return []
+        org = Organization.objects.get(id=self.organization_id)
+        ws = None
+        if self.workspace_id:
+            ws = Workspace.objects.filter(
+                id=self.workspace_id, organization=org
+            ).first()
+        member = (
+            User.objects.filter(pk=self.user_id, is_active=True).first()
+            if self.user_id
+            else None
+        )
+        if member is None or ws is None:
+            logger.warning(
+                "agent_eval_connector_tools_not_loaded",
+                eval_id=getattr(self, "_current_eval_id", None),
+                has_user_id=bool(self.user_id),
+                member_found=member is not None,
+                workspace_found=ws is not None,
+            )
+            return []
+        context = ToolContext(member, org, ws)
+        requested_ids = {str(cid) for cid in connector_ids}
+        return [
+            tool
+            for tool in load_mcp_tools(organization=org, workspace=ws, user=member)
+            if str(tool._connector.id) in requested_ids
+            and caller_may_run_tool(tool._connector, tool._remote_tool_name, context)
+        ]
 
     def _build_tool_context(self):
         """Build a ToolContext from the eval's recorded org, user and workspace.

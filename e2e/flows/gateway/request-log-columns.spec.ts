@@ -329,9 +329,11 @@ test(
         // Enter moves the column and focus stays on the pressed button; when the
         // column reaches the end of its group focus moves to its other Move button.
         const pickerOrder = dialog.locator('label:has(input[type="checkbox"])');
+        // The callback runs in the page, so the count travels as its argument.
         const builtinLabels = () =>
-          pickerOrder.evaluateAll((els) =>
-            els.slice(0, DEFAULT_BUILTINS.length).map((e) => e.textContent?.trim() ?? ""),
+          pickerOrder.evaluateAll(
+            (els, count) => els.slice(0, count).map((e) => e.textContent?.trim() ?? ""),
+            DEFAULT_BUILTINS.length,
           );
         const modelDown = dialog.getByRole("button", {
           name: "Move Model down",

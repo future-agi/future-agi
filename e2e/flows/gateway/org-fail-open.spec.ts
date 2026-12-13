@@ -13,8 +13,11 @@ const CONFIGS = '/agentcc/org-configs/';
 // The stack's generated gateway admin token (bin/e2e), as in GW-E2E-002.
 const ADMIN_TOKEN = E2E.gatewayAdminToken;
 // A Future AGI check with a template but no keys fails before it calls anything
-// (agentcc-gateway guardrails/futureagi/futureagi.go Check), so the gateway
-// reports it unavailable with no outbound address saved. Saving one without a
+// (agentcc-gateway guardrails/futureagi/futureagi.go Check), with no outbound
+// address saved. The gateway refuses it as a check that cannot run because of
+// its own configuration: 503, type guardrail, code guardrail_misconfigured
+// (guardrails/execution.go failureReply); fail-open admits it like any check
+// that fails to run. Saving one without a
 // template is refused. Its name is not futureagi-eval, so the platform's own
 // keys are never added to it (config_push._inject_fi_credentials).
 const UNAVAILABLE_CHECK_CONFIG = { provider: 'futureagi', eval_ids: ['76'] };
@@ -130,7 +133,7 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
     await assertPolicy(false);
     const closed = await send();
     expect(closed.status(), await closed.text()).toBe(503);
-    expect(await closed.json()).toMatchObject({ error: { type: 'guardrail', code: 'guardrail_unavailable' } });
+    expect(await closed.json()).toMatchObject({ error: { type: 'guardrail', code: 'guardrail_misconfigured' } });
     expect(await closed.json()).not.toHaveProperty('choices');
 
     await toggle.check();
@@ -147,7 +150,7 @@ test('GW-E2E-004: an organization explicitly opts into continuing after a guardr
     await assertPolicy(false);
     const revoked = await send();
     expect(revoked.status(), await revoked.text()).toBe(503);
-    expect(await revoked.json()).toMatchObject({ error: { type: 'guardrail', code: 'guardrail_unavailable' } });
+    expect(await revoked.json()).toMatchObject({ error: { type: 'guardrail', code: 'guardrail_misconfigured' } });
     expect(await revoked.json()).not.toHaveProperty('choices');
 
     // Pin the immutable version table from AgentccOrgConfig.Meta.db_table.
