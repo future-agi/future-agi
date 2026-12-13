@@ -86,7 +86,8 @@ const renderTable = (model, rows = topics) =>
       </MemoryRouter>
     </ThemeProvider>,
   );
-const rowOf = (name) => screen.getByRole("link", { name: new RegExp(`^${name}`) });
+const rowOf = (name) =>
+  screen.getByRole("link", { name: new RegExp(`^${name}`) });
 
 describe("live topics table", () => {
   it("shows Topic, Sessions, the bar and the measure, with no trend column", () => {

@@ -825,11 +825,7 @@ function CausedSection({
       title={
         caption ? (
           <Tooltip title={caption} describeChild>
-            <Box
-              component="span"
-              tabIndex={0}
-              data-testid="why-caused-title"
-            >
+            <Box component="span" tabIndex={0} data-testid="why-caused-title">
               {CAUSED_TITLE}
             </Box>
           </Tooltip>

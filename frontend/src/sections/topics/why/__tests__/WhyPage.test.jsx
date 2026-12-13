@@ -497,20 +497,17 @@ describe("The verdict", () => {
     ["users", "Your users changed"],
     ["measurement", "How it's measured changed"],
     ["noise", "Normal ups and downs"],
-  ])(
-    "puts no line above the headline for the %s family",
-    (family, word) => {
-      state.query = loaded(explanation({ family, result: { family } }));
-      renderPage();
-      expect(screen.queryByTestId("why-family")).toBeNull();
-      const answer = screen.getByRole("region", { name: "The answer" });
-      expect(answer).not.toHaveTextContent(word);
-      // The headline is the answer's first line.
-      expect(answer.firstElementChild).toContainElement(
-        screen.getByRole("heading", { level: 3 }),
-      );
-    },
-  );
+  ])("puts no line above the headline for the %s family", (family, word) => {
+    state.query = loaded(explanation({ family, result: { family } }));
+    renderPage();
+    expect(screen.queryByTestId("why-family")).toBeNull();
+    const answer = screen.getByRole("region", { name: "The answer" });
+    expect(answer).not.toHaveTextContent(word);
+    // The headline is the answer's first line.
+    expect(answer.firstElementChild).toContainElement(
+      screen.getByRole("heading", { level: 3 }),
+    );
+  });
 
   it("reads the headline alone for a snapshot without a family", () => {
     state.query = loaded(overlapExplanation());
@@ -1451,9 +1448,7 @@ describe("The breadcrumb", () => {
   it("keeps a report sample's topic crumb on its saved run", () => {
     state.query = loaded(topicExplanation({ run_id: "r1" }));
     renderPage();
-    expect(
-      screen.getByRole("link", { name: "Refund status" }),
-    ).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Refund status" })).toHaveAttribute(
       "href",
       `${paths.dashboard.insightsHub.topic("p1", "want", "refund-status")}?run=r1`,
     );
@@ -2197,7 +2192,10 @@ describe("States", () => {
                   <Outlet context={{ project: { name: "Acme support" } }} />
                 }
               >
-                <Route path="reports/why/:explanationId" element={<WhyPage />} />
+                <Route
+                  path="reports/why/:explanationId"
+                  element={<WhyPage />}
+                />
               </Route>
             </Routes>
           </MemoryRouter>

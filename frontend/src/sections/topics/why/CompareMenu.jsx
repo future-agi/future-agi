@@ -51,8 +51,7 @@ export function SelectText({ label, value }) {
     <>
       <Box component="span" sx={{ color: "text.tertiary", flexShrink: 0 }}>
         {label}
-      </Box>
-      {" "}
+      </Box>{" "}
       <Typography
         component="span"
         variant="s1"
@@ -138,7 +137,9 @@ function ReleaseList({ anchorEl, projectId, current, onClose, onPick, onAdd }) {
     >
       <ListSubheader>Before a release</ListSubheader>
       {query.isPending && <MenuItem disabled>Loading releases</MenuItem>}
-      {query.isError && <MenuItem disabled>Couldn&apos;t load releases</MenuItem>}
+      {query.isError && (
+        <MenuItem disabled>Couldn&apos;t load releases</MenuItem>
+      )}
       {query.isSuccess && markers.length === 0 && (
         <MenuItem disabled>
           {`No releases in the last ${RECENT_MARKER_DAYS} days`}

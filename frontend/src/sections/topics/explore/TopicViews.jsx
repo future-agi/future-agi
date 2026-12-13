@@ -224,8 +224,7 @@ function TopicGrid({
         )}
         {!empty &&
           topics.slice(0, limit).map((topic) => {
-            const strong =
-              !live || strongChange(topic.measure, measure.unit);
+            const strong = !live || strongChange(topic.measure, measure.unit);
             // On live rows the change chip already says the topic got worse.
             const chips = shownChips(
               topic.chips,
@@ -240,176 +239,180 @@ function TopicGrid({
               />
             );
             return (
-            <Box
-              key={topic.id}
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                borderBottom: "1px solid",
-                borderColor: "divider",
-                "&:last-child": { border: 0 },
-                "&:hover": { bgcolor: "action.hover" },
-                [`&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`]:
-                  { opacity: 1 },
-              }}
-            >
               <Box
-                component={RouterLink}
-                to={topicPath(topic)}
+                key={topic.id}
                 sx={{
-                  ...grid,
-                  py: 1,
-                  flex: 1,
-                  typography: "s1",
-                  color: "text.primary",
-                  textDecoration: "none",
-                  minHeight: 40,
-                  "&:focus-visible": {
-                    outline: "2px solid",
-                    outlineOffset: -2,
-                    outlineColor: "border.focus",
-                  },
+                  display: "flex",
+                  alignItems: "center",
+                  borderBottom: "1px solid",
+                  borderColor: "divider",
+                  "&:last-child": { border: 0 },
+                  "&:hover": { bgcolor: "action.hover" },
+                  [`&:hover .${ROW_MENU_CLASS}, &:focus-within .${ROW_MENU_CLASS}`]:
+                    { opacity: 1 },
                 }}
               >
-                <Stack {...row} sx={{ minWidth: 0 }}>
-                  <Typography
-                    variant="s1"
-                    noWrap
-                    title={topic.name}
-                    sx={{ fontWeight: 500 }}
-                  >
-                    {topic.name}
-                  </Typography>
-                  {chips.map((id) => (
-                    <TopicChip key={id} id={id} dense />
-                  ))}
-                </Stack>
-                {matrix ? (
-                  <Cells
-                    topic={topic}
-                    days={days}
-                    split={splits}
-                    measurement={measured}
-                    mode={measure}
-                    max={cellMax}
-                  />
-                ) : (
-                  <>
-                    {live && bars ? (
-                      <Box
-                        sx={{ ...right, color: "text.secondary" }}
-                        title={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
-                      >
-                        {compactCount(topic.sessions)}
-                      </Box>
-                    ) : (
-                      <Box sx={{ ...right, color: "text.secondary" }}>
-                        {formatCount(topic.sessions)}
-                      </Box>
-                    )}
-                    {table ? (
-                      <>
-                        <Box sx={right}>{formatPercent(topic.share)}</Box>
-                        {model.basic ? (
-                          <Box sx={right}>{formatCount(topic.users)}</Box>
-                        ) : (
-                          ["resolved", "escalated", "unresolved"].map((key) => (
-                            <Box key={key} sx={right}>
-                              {formatCount(topic.outcomes?.[key])}
-                            </Box>
-                          ))
-                        )}
-                        <Box sx={right}>
-                          {metric(topic.facts.cost?.per_session, "usd")}
+                <Box
+                  component={RouterLink}
+                  to={topicPath(topic)}
+                  sx={{
+                    ...grid,
+                    py: 1,
+                    flex: 1,
+                    typography: "s1",
+                    color: "text.primary",
+                    textDecoration: "none",
+                    minHeight: 40,
+                    "&:focus-visible": {
+                      outline: "2px solid",
+                      outlineOffset: -2,
+                      outlineColor: "border.focus",
+                    },
+                  }}
+                >
+                  <Stack {...row} sx={{ minWidth: 0 }}>
+                    <Typography
+                      variant="s1"
+                      noWrap
+                      title={topic.name}
+                      sx={{ fontWeight: 500 }}
+                    >
+                      {topic.name}
+                    </Typography>
+                    {chips.map((id) => (
+                      <TopicChip key={id} id={id} dense />
+                    ))}
+                  </Stack>
+                  {matrix ? (
+                    <Cells
+                      topic={topic}
+                      days={days}
+                      split={splits}
+                      measurement={measured}
+                      mode={measure}
+                      max={cellMax}
+                    />
+                  ) : (
+                    <>
+                      {live && bars ? (
+                        <Box
+                          sx={{ ...right, color: "text.secondary" }}
+                          title={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
+                        >
+                          {compactCount(topic.sessions)}
                         </Box>
-                      </>
-                    ) : (
-                      <Box className="topic-bar">
-                        {model.basic ? (
-                          <Box
-                            role="img"
-                            aria-label={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
-                            sx={{
-                              height: 12,
-                              borderRadius: "3px",
-                              overflow: "hidden",
-                              display: "flex",
-                              width: `${(100 * topic.sessions) / max}%`,
-                              bgcolor: (t) => alpha(seriesColor(t, 0), 0.36),
-                            }}
-                          >
-                            {measure.id === "error_share" &&
-                              Number.isFinite(topic.measure.value) && (
-                                <Box
-                                  sx={{
-                                    ml: "auto",
-                                    bgcolor: "status.danger.solid",
-                                    width: `${100 * topic.measure.value}%`,
-                                  }}
-                                />
-                              )}
+                      ) : (
+                        <Box sx={{ ...right, color: "text.secondary" }}>
+                          {formatCount(topic.sessions)}
+                        </Box>
+                      )}
+                      {table ? (
+                        <>
+                          <Box sx={right}>{formatPercent(topic.share)}</Box>
+                          {model.basic ? (
+                            <Box sx={right}>{formatCount(topic.users)}</Box>
+                          ) : (
+                            ["resolved", "escalated", "unresolved"].map(
+                              (key) => (
+                                <Box key={key} sx={right}>
+                                  {formatCount(topic.outcomes?.[key])}
+                                </Box>
+                              ),
+                            )
+                          )}
+                          <Box sx={right}>
+                            {metric(topic.facts.cost?.per_session, "usd")}
                           </Box>
-                        ) : (
-                          <OutcomeBar
-                            topic={topic}
-                            max={max}
-                            onOpen={onOpen}
-                            soft={live}
-                            muted={live && !worsened(topic.measure, measure)}
-                          />
-                        )}
-                      </Box>
-                    )}
-                    {live ? (
-                      <Box
-                        sx={{
-                          display: "grid",
-                          gridTemplateColumns: `minmax(0,1fr) ${slot}px`,
-                          columnGap: "6px",
-                          alignItems: "center",
-                        }}
-                      >
-                        <Box sx={right}>
-                          {metric(topic.measure.value, measure.unit)}
+                        </>
+                      ) : (
+                        <Box className="topic-bar">
+                          {model.basic ? (
+                            <Box
+                              role="img"
+                              aria-label={`${formatCount(topic.sessions)} ${model.unit_label?.many || "sessions"}`}
+                              sx={{
+                                height: 12,
+                                borderRadius: "3px",
+                                overflow: "hidden",
+                                display: "flex",
+                                width: `${(100 * topic.sessions) / max}%`,
+                                bgcolor: (t) => alpha(seriesColor(t, 0), 0.36),
+                              }}
+                            >
+                              {measure.id === "error_share" &&
+                                Number.isFinite(topic.measure.value) && (
+                                  <Box
+                                    sx={{
+                                      ml: "auto",
+                                      bgcolor: "status.danger.solid",
+                                      width: `${100 * topic.measure.value}%`,
+                                    }}
+                                  />
+                                )}
+                            </Box>
+                          ) : (
+                            <OutcomeBar
+                              topic={topic}
+                              max={max}
+                              onOpen={onOpen}
+                              soft={live}
+                              muted={live && !worsened(topic.measure, measure)}
+                            />
+                          )}
                         </Box>
-                        <Box sx={{ display: "flex", minWidth: 0 }}>
+                      )}
+                      {live ? (
+                        <Box
+                          sx={{
+                            display: "grid",
+                            gridTemplateColumns: `minmax(0,1fr) ${slot}px`,
+                            columnGap: "6px",
+                            alignItems: "center",
+                          }}
+                        >
+                          <Box sx={right}>
+                            {metric(topic.measure.value, measure.unit)}
+                          </Box>
+                          <Box sx={{ display: "flex", minWidth: 0 }}>
+                            {delta}
+                          </Box>
+                        </Box>
+                      ) : (
+                        <Stack
+                          {...row}
+                          justifyContent="flex-end"
+                          flexWrap="wrap"
+                          gap={0.5}
+                        >
+                          <span>
+                            {metric(topic.measure.value, measure.unit)}
+                          </span>
                           {delta}
+                        </Stack>
+                      )}
+                      {trend && (
+                        <Box className="topic-trend">
+                          <TopicTrend sparkline={topic.sparkline} />
                         </Box>
-                      </Box>
-                    ) : (
-                      <Stack
-                        {...row}
-                        justifyContent="flex-end"
-                        flexWrap="wrap"
-                        gap={0.5}
-                      >
-                        <span>{metric(topic.measure.value, measure.unit)}</span>
-                        {delta}
-                      </Stack>
-                    )}
-                    {trend && (
-                      <Box className="topic-trend">
-                        <TopicTrend sparkline={topic.sparkline} />
-                      </Box>
-                    )}
-                  </>
-                )}
+                      )}
+                    </>
+                  )}
+                </Box>
+                <Box sx={{ width: 32, flexShrink: 0 }}>
+                  {!model.subset && (
+                    <TopicRowMenu
+                      live={handoffs.live}
+                      whyOn={handoffs.whyOn}
+                      topic={topic}
+                      busy={handoffs.busy}
+                      askDenied={askDenied}
+                      onOpen={onOpen}
+                      onExplain={handoffs.explain}
+                      onCheck={handoffs.check}
+                    />
+                  )}
+                </Box>
               </Box>
-              <Box sx={{ width: 32, flexShrink: 0 }}>
-                {!model.subset && (
-                  <TopicRowMenu
-                    live={handoffs.live}
-                    whyOn={handoffs.whyOn}
-                    topic={topic}
-                    busy={handoffs.busy}
-                    askDenied={askDenied}
-                    onOpen={onOpen}
-                    onExplain={handoffs.explain}
-                    onCheck={handoffs.check}
-                  />
-                )}
-              </Box>
-            </Box>
             );
           })}
       </Box>
@@ -488,10 +491,7 @@ export function Results({ lens, ...props }) {
                 )}
               </Stack>
             ) : (
-              <OutcomeLegend
-                topics={topics}
-                soft={model.source === "live"}
-              />
+              <OutcomeLegend topics={topics} soft={model.source === "live"} />
             )}
           </Box>
         )}

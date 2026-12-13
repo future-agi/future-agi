@@ -159,8 +159,7 @@ describe("the hub's project picker", () => {
     const all = screen.getByRole("option", { name: "All projects" });
     expect(all).toHaveTextContent("Topics only");
     expect(
-      all.compareDocumentPosition(projects) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
+      all.compareDocumentPosition(projects) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.getByRole("option", { name: "Alpha" }).textContent).toBe(
       "Alpha",

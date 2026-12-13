@@ -244,7 +244,9 @@ describe("InsightsHubPage", () => {
   it("mounts a project's Reports tab inside the hub, with no Observe slots", () => {
     renderHub("/dashboard/insights/p1/reports");
     expect(screen.getByText("reports page")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Insights" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Insights" }),
+    ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ask Falcon AI" })).toBeVisible();
     const tabs = within(tabRow()).getAllByRole("button");
     expect(tabs.map((tab) => tab.getAttribute("aria-label"))).toEqual([
@@ -379,7 +381,9 @@ describe("InsightsHubPage", () => {
 
   it("keeps Reports open for a page below it, which previews its own states", () => {
     renderHub("/dashboard/insights/p1/reports/why/e1?state=error");
-    expect(location()).toBe("/dashboard/insights/p1/reports/why/e1?state=error");
+    expect(location()).toBe(
+      "/dashboard/insights/p1/reports/why/e1?state=error",
+    );
     expect(screen.getByText("why page")).toBeInTheDocument();
     expect(screen.queryByText("Could not load this project")).toBeNull();
     expect(eventCalls(Events.insightsHubViewed)).toEqual([
@@ -700,7 +704,9 @@ describe("InsightsHubPage with the topicsTab flag", () => {
   it("mounts a topic page under the Topics tab", () => {
     setTopicsTabOverride(true);
     renderHub("/dashboard/insights/p1/topics/short/t1?example=u1");
-    expect(location()).toBe("/dashboard/insights/p1/topics/short/t1?example=u1");
+    expect(location()).toBe(
+      "/dashboard/insights/p1/topics/short/t1?example=u1",
+    );
     expect(state.mounted).toEqual(["topic"]);
   });
 
@@ -879,10 +885,13 @@ describe("the hub's How they fit together popover", () => {
       ["Ask, Is this happening?", "/dashboard/insights/p1/ask"],
       ["Reports, Why is it happening?", "/dashboard/insights/p1/reports"],
     ]);
+    expect(within(dialog).getByRole("link", { name: /^Ask/ })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
     expect(
-      within(dialog).getByRole("link", { name: /^Ask/ }),
-    ).toHaveAttribute("aria-current", "page");
-    expect(within(dialog).getByText("Checked on every row")).toBeInTheDocument();
+      within(dialog).getByText("Checked on every row"),
+    ).toBeInTheDocument();
     const handOffs = within(
       within(dialog).getByRole("list", { name: "Hand-offs" }),
     ).getAllByRole("listitem");

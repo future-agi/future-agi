@@ -161,10 +161,7 @@ export default function LiveBoundary({ projectId, children }) {
     );
   if (config.isLoading || (checkReports && reports.isLoading)) return pending;
   // A live selection never falls through to report data on its own.
-  if (
-    filtered &&
-    (!active || config.isError || item?.project_id !== projectId)
-  )
+  if (filtered && (!active || config.isError || item?.project_id !== projectId))
     return (
       <Alert
         severity="warning"

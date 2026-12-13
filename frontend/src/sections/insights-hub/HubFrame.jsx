@@ -731,9 +731,7 @@ export default function HubFrame({
         key === HUB_TABS.TOPICS && pathname.startsWith(`${tabPath}/`)
           ? pathname.slice(tabPath.length + 1).split("/")[0]
           : null;
-      const to = lens
-        ? `${tabPath}?${topicsTabSearch(lens, search)}`
-        : tabPath;
+      const to = lens ? `${tabPath}?${topicsTabSearch(lens, search)}` : tabPath;
       if (key !== activeTab) {
         trackEvent(Events.insightsHubTabChanged, {
           project_id: projectId ?? null,

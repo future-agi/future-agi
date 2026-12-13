@@ -197,9 +197,9 @@ export function changeMarkers(result, { from, to, width = null } = {}) {
         rank,
         label: isText(event.label)
           ? event.label
-          : (LANE_WORD[event.kind] ?? "Change"),
+          : LANE_WORD[event.kind] ?? "Change",
         state: cause ? STATE_WORD.cause : role ? STATE_WORD[role.state] : "",
-        origin: isText(event.origin) ? event.origin : (role?.origin ?? ""),
+        origin: isText(event.origin) ? event.origin : role?.origin ?? "",
       };
     })
     .filter((event) => {
@@ -255,7 +255,8 @@ export function allChanges(result) {
     .map((event) => ({ event, at: timeOf(event?.at) }))
     .filter(({ event, at }) => at !== null && isText(event?.id))
     .sort(
-      (a, b) => a.at - b.at || laneIndex(a.event.kind) - laneIndex(b.event.kind),
+      (a, b) =>
+        a.at - b.at || laneIndex(a.event.kind) - laneIndex(b.event.kind),
     )
     .map(({ event, at }) => {
       const role = roles.get(event.id) ?? null;
@@ -265,7 +266,7 @@ export function allChanges(result) {
         kind: event.kind,
         label: isText(event.label)
           ? event.label
-          : (LANE_WORD[event.kind] ?? "Change"),
+          : LANE_WORD[event.kind] ?? "Change",
         when,
         day: when.split(",")[0],
         state:

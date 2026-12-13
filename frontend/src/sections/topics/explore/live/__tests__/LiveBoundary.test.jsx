@@ -30,7 +30,9 @@ vi.mock("src/sections/projects/Insights/insightsApi", () => ({
 vi.mock("../../topicsApi", () => ({
   useTopicSources: () => ({ sources: {} }),
 }));
-vi.mock("../../../why/whyList", () => ({ useWhyInTopics: () => ({ on: true }) }));
+vi.mock("../../../why/whyList", () => ({
+  useWhyInTopics: () => ({ on: true }),
+}));
 vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
   useTraceFilterProperties: () => ({ data: [] }),
   PropertyPicker: () => null,
@@ -385,8 +387,7 @@ describe("Live Topics workspace", () => {
       screen.getByRole("menuitem", { name: "Export CSV" }),
     ).not.toHaveAttribute("aria-disabled", "true");
     const reads = () =>
-      state.get.mock.calls.filter(([url]) => url.endsWith("/config/"))
-        .length;
+      state.get.mock.calls.filter(([url]) => url.endsWith("/config/")).length;
     const before = reads();
     fireEvent.click(screen.getByRole("menuitem", { name: "Refresh" }));
     await waitFor(() => expect(reads()).toBeGreaterThan(before));

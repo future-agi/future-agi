@@ -78,7 +78,9 @@ export function Delta({ reading, measure, comparison, compact = false }) {
   const text = points == null ? full : full.slice(0, -3);
   const tip =
     `${comparison || "Previous report"} · ${metric(previous, measure.unit)}` +
-    (points == null ? "" : ` · ${points} ${points === "1" ? "point" : "points"}`);
+    (points == null
+      ? ""
+      : ` · ${points} ${points === "1" ? "point" : "points"}`);
   return (
     <Tooltip title={tip} arrow>
       <Box
@@ -681,11 +683,7 @@ function Side({ topic, measure, volume, onOpen }) {
         }}
       >
         <Stack {...horizontal} sx={{ pr: menu ? 3.5 : 0 }}>
-          <Typography
-            noWrap
-            title={topic.name}
-            sx={{ ...titleStyle, flex: 1 }}
-          >
+          <Typography noWrap title={topic.name} sx={{ ...titleStyle, flex: 1 }}>
             {topic.name}
           </Typography>
           {chips.map((id) => (
@@ -700,9 +698,7 @@ function Side({ topic, measure, volume, onOpen }) {
             </>
           ) : (
             <>
-              <Box sx={number}>
-                {metric(topic.measure.value, measure.unit)}
-              </Box>
+              <Box sx={number}>{metric(topic.measure.value, measure.unit)}</Box>
               <Box sx={caption}>{measure.label.toLowerCase()}</Box>
               <Delta
                 reading={topic.measure}
@@ -881,12 +877,7 @@ export default function TopicAttention({
         <Stack sx={{ ...panel, p: 2, minHeight: 262 }}>
           <Stack {...horizontal} flexWrap="wrap">
             {story ? (
-              <Tooltip
-                title={story}
-                arrow
-                describeChild
-                placement="top-start"
-              >
+              <Tooltip title={story} arrow describeChild placement="top-start">
                 {title}
               </Tooltip>
             ) : (
