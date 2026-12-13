@@ -21,6 +21,8 @@ const NOUN: Record<ImportKind, string> = {
   session: "session",
   trace: "trace",
   call: "call",
+  error_feed: "situation",
+  failing_case: "failing case",
   dataset: "row",
   transcript: "transcript",
 };
@@ -101,17 +103,27 @@ export const STARTING_DATA: Record<
   },
 };
 
-// Variations are two drafts per source.
-export const draftCount = (sources: number, goal: DraftGoal | null) =>
-  goal === "variants" ? sources * 2 : sources;
+// One scenario per source, except failing-case variations.
+export const draftCount = (
+  sources: number,
+  goal: DraftGoal | null,
+  variationsPerCase = 1,
+) => {
+  if (variationsPerCase > 1) return sources * variationsPerCase;
+  return goal === "variants" ? sources * 2 : sources;
+};
 
 export const batchCount = (drafts: number) => Math.ceil(drafts / DRAFT_BATCH);
 
 export const SETTINGS_COPY = {
-  selection: (kind: ImportKind, n: number, datasetName?: string) => {
+  selection: (kind: ImportKind, n: number, label?: string) => {
     if (kind === "dataset")
-      return `${count(n)} ${sourceNoun(kind, n)} from ${datasetName}`;
+      return `${count(n)} ${sourceNoun(kind, n)} from ${label}`;
     if (kind === "transcript") return `${count(n)} ${sourceNoun(kind, n)}`;
+    if (kind === "error_feed")
+      return `${count(n)} ${sourceNoun(kind, n)} from Error Feed`;
+    if (kind === "failing_case")
+      return `${count(n)} ${sourceNoun(kind, n)}${label ? ` from ${label}` : ""}`;
     return `${count(n)} ${sourceNoun(kind, n)} from Observe`;
   },
   changeSelection: "Change selection",
@@ -137,12 +149,32 @@ export const SETTINGS_COPY = {
     ]
       .filter(Boolean)
       .join(" · "),
+  errorFeedScope: (projectName: string, issues: number) =>
+    [
+      `Project ${projectName}`,
+      `${count(issues)} ${plural(issues, "issue")}`,
+      "personal data is replaced before anything is saved",
+    ].join(" · "),
+  failingScope: (runNumber: number, variations: number) =>
+    `Run #${runNumber} · ${count(variations)} ${plural(variations, "variation")} per failing case`,
   goalHeading: "What should the new scenarios be?",
   keepsMakes: (goal: GoalOption) =>
     `Keeps: ${goal.keeps}. Makes: ${goal.makes}.`,
   needs: (goal: GoalOption) => `Needs: ${goal.needs}`,
   comesLater: "Comes later",
+  variationsHeading: "Variations per failing case",
+  variationsHelp:
+    "Each variation keeps the same goal and checks, with a different caller, wording, and starting records.",
+  reproduceLabel: "Check drafts on today's agent before adding",
+  reproduceHelp: (trialsPerDraft: number, totalTrials: number) =>
+    `Runs a private check (${count(trialsPerDraft)} ${plural(trialsPerDraft, "trial")} per draft · ${count(totalTrials)} ${plural(totalTrials, "simulation trial")} total) after drafting finishes. Uses simulation credits. Results never pollute Runs.`,
+  reproduceSkipped:
+    "Drafts land in review immediately without running a check first.",
   startingHeading: "Starting data",
+  startingSummary: (label: string) =>
+    `When a trace has no starting state: ${label}`,
+  startingChange: "Change",
+  startingDone: "Done",
   startingLabel: "When the record has no starting state",
   whereHeading: "Where they go",
   into: (envName: string) =>
@@ -153,7 +185,9 @@ export const SETTINGS_COPY = {
   tags: "Tags",
   tagsPlaceholder: "from-production, refunds",
   tagsHelp: "Comma-separated",
-  create: (drafts: number, goal: GoalOption | null) =>
+  productionDisabledHelp:
+    "Disabled because your workspace turned off scenarios from production.",
+  create: (drafts: number, goal?: GoalOption | null) =>
     goal
       ? `Create ${count(drafts)} ${plural(drafts, "draft")} · ${goal.label.toLowerCase()}`
       : `Create ${count(drafts)} ${plural(drafts, "draft")}`,

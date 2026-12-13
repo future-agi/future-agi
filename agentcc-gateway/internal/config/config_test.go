@@ -392,6 +392,53 @@ otel:
 	}
 }
 
+func TestPreviousAdminTokenConfig(t *testing.T) {
+	const name = "AGENTCC_ADMIN_TOKEN_PREVIOUS"
+	t.Setenv(name, "")
+	if err := os.Unsetenv(name); err != nil {
+		t.Fatal("could not unset previous admin token")
+	}
+	cfg, err := Load("")
+	if err != nil || cfg.Admin.PreviousToken != "" {
+		t.Fatal("previous admin token should be empty by default")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("admin:\n  previous_token: old\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.PreviousToken != "old" {
+		t.Fatal("expected previous admin token from config")
+	}
+	data, err := json.Marshal(cfg.Admin)
+	if err != nil || string(data) != "{}" {
+		t.Fatal("admin credentials must be omitted from JSON")
+	}
+	t.Setenv(name, "")
+	cfg, err = Load(path)
+	if err != nil || cfg.Admin.PreviousToken != "" {
+		t.Fatal("empty environment value should clear the previous admin token")
+	}
+}
+
+func TestEmptyCurrentAdminTokenClearsConfiguredToken(t *testing.T) {
+	t.Setenv("AGENTCC_ADMIN_TOKEN", "")
+	t.Setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "old")
+	t.Setenv("AGENTCC_CONTROL_PLANE_URL", "http://backend:8000")
+	t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", "")
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("admin:\n  token: current\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Admin.Token != "" || cfg.Admin.PreviousToken != "old" || cfg.ControlPlane.AdminToken != "" {
+		t.Fatal("clearing the current token must disable admin access without selecting the previous token for sync")
+	}
+}
+
 func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("AGENTCC_PORT", "3000")
 	t.Setenv("AGENTCC_LOG_LEVEL", "warn")
@@ -409,7 +456,7 @@ func TestLoadFromEnv(t *testing.T) {
 		t.Errorf("log level = %q, want %q", cfg.Logging.Level, "warn")
 	}
 	if cfg.Admin.Token != "secret123" {
-		t.Errorf("admin token = %q, want %q", cfg.Admin.Token, "secret123")
+		t.Error("current admin token does not match the environment")
 	}
 }
 
@@ -451,6 +498,8 @@ func TestLoadFromEnv_ControlPlaneSync(t *testing.T) {
 	t.Setenv("AGENTCC_SYNC_ON_STARTUP", "true")
 	t.Setenv("AGENTCC_SYNC_INTERVAL", "30s")
 	t.Setenv("AGENTCC_ADMIN_TOKEN", "shared-admin-token")
+	t.Setenv("AGENTCC_ADMIN_TOKEN_PREVIOUS", "old-admin-token")
+	t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", "")
 
 	cfg, err := Load("")
 	if err != nil {
@@ -459,8 +508,11 @@ func TestLoadFromEnv_ControlPlaneSync(t *testing.T) {
 	if !cfg.ControlPlane.SyncOnStartup || cfg.ControlPlane.SyncInterval != 30*time.Second {
 		t.Errorf("sync_on_startup = %v, sync_interval = %v, want true, 30s", cfg.ControlPlane.SyncOnStartup, cfg.ControlPlane.SyncInterval)
 	}
+	if cfg.Admin.PreviousToken != "old-admin-token" {
+		t.Error("previous admin token does not match the environment")
+	}
 	if cfg.ControlPlane.AdminToken != "shared-admin-token" {
-		t.Errorf("control plane token = %q, want the admin token", cfg.ControlPlane.AdminToken)
+		t.Error("control plane should send the current admin token")
 	}
 
 	t.Setenv("AGENTCC_CONTROL_PLANE_TOKEN", "separate-token")
@@ -469,7 +521,7 @@ func TestLoadFromEnv_ControlPlaneSync(t *testing.T) {
 		t.Fatalf("Load error: %v", err)
 	}
 	if cfg.ControlPlane.AdminToken != "separate-token" {
-		t.Errorf("control plane token = %q, want the explicit one", cfg.ControlPlane.AdminToken)
+		t.Error("control plane should send its explicitly configured token")
 	}
 }
 
@@ -869,4 +921,45 @@ func TestCircuitBreakerAuthoringAndReloadDefaults(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFlushIntervalEnvOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gateway.yaml")
+	if err := os.WriteFile(path, []byte("logging:\n  request_logging:\n    enabled: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("defaults stay zero so callers keep 5s", func(t *testing.T) {
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Logging.RequestLogging.FlushInterval != 0 || cfg.OTel.FlushInterval != 0 {
+			t.Fatalf("unexpected non-zero defaults: log=%v otlp=%v", cfg.Logging.RequestLogging.FlushInterval, cfg.OTel.FlushInterval)
+		}
+	})
+	t.Run("valid env overrides apply", func(t *testing.T) {
+		t.Setenv("AGENTCC_LOG_FLUSH_INTERVAL", "250ms")
+		t.Setenv("AGENTCC_OTLP_FLUSH_INTERVAL", "300ms")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Logging.RequestLogging.FlushInterval != 250*time.Millisecond {
+			t.Fatalf("log flush = %v, want 250ms", cfg.Logging.RequestLogging.FlushInterval)
+		}
+		if cfg.OTel.FlushInterval != 300*time.Millisecond {
+			t.Fatalf("otlp flush = %v, want 300ms", cfg.OTel.FlushInterval)
+		}
+	})
+	t.Run("invalid env values are ignored", func(t *testing.T) {
+		t.Setenv("AGENTCC_LOG_FLUSH_INTERVAL", "250")
+		t.Setenv("AGENTCC_OTLP_FLUSH_INTERVAL", "not-a-duration")
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Logging.RequestLogging.FlushInterval != 0 || cfg.OTel.FlushInterval != 0 {
+			t.Fatalf("invalid env overwrote defaults: log=%v otlp=%v", cfg.Logging.RequestLogging.FlushInterval, cfg.OTel.FlushInterval)
+		}
+	})
 }

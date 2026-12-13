@@ -257,11 +257,13 @@ describe("MyEnvironmentsTable", () => {
     expect(billing.queryByText("Not run yet")).toBeNull();
   });
 
-  it("shows the empty state when the environments list resolves empty", async () => {
+  it("shows the inline build catalog when the environments list resolves empty", async () => {
     listHarnessEnvironments.mockResolvedValue({ results: [] });
     renderTab();
 
-    expect(await screen.findByText("No environments yet")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Build your first environment"),
+    ).toBeInTheDocument();
     expect(screen.queryByText("Dummy")).toBeNull();
   });
 

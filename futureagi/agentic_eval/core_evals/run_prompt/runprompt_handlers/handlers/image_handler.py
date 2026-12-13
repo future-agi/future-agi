@@ -264,7 +264,12 @@ class ImageHandler(BaseModelHandler):
         try:
             response = litellm.image_generation(**image_params, drop_params=True)
         except Exception as e:
-            self.logger.exception("Image generation failed", error=str(e))
+            # The provider's error text can quote the credentials it rejected.
+            self.logger.error(
+                "Image generation failed",
+                error_type=type(e).__name__,
+                status_code=getattr(e, "status_code", None),
+            )
             raise
 
         # Validate response is not None

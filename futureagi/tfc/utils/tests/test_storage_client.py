@@ -53,8 +53,23 @@ def reload_storage_client(monkeypatch, **env):
     for key, value in env.items():
         monkeypatch.setenv(key, value)
 
-    sys.modules.pop("tfc.utils.storage_client", None)
+    # The module is swapped for one read under this env; teardown puts the
+    # process's module back, in sys.modules and on its package, as it does the
+    # env. A later test (simulate's `storage` fixture) patches that module.
+    original = importlib.import_module("tfc.utils.storage_client")
+    monkeypatch.setattr(sys.modules["tfc.utils"], "storage_client", original)
+    monkeypatch.delitem(sys.modules, "tfc.utils.storage_client")
     return importlib.import_module("tfc.utils.storage_client")
+
+
+def test_reload_puts_the_original_module_back():
+    original = importlib.import_module("tfc.utils.storage_client")
+    with pytest.MonkeyPatch.context() as mp:
+        reloaded = reload_storage_client(mp, STORAGE_BACKEND="s3")
+        assert reloaded is not original
+        assert sys.modules["tfc.utils.storage_client"] is reloaded
+    assert sys.modules["tfc.utils.storage_client"] is original
+    assert sys.modules["tfc.utils"].storage_client is original
 
 
 def test_minio_object_url_uses_public_minio_url(monkeypatch):
@@ -546,12 +561,14 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-sealed/",
     "harness-assembled/",
     "harness-bundles/",
+    "harness-bundle-uploads/",
     "harness-releases/",
     "harness-suites/",
     "harness-diagnostics/",
     "environment-source-imports/",
     "environment-source-snapshots/",
     "harness-design-documents/",
+    "harness-trial-media/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {
@@ -1012,3 +1029,44 @@ def test_failed_tightening_does_not_fail_the_upload(monkeypatch):
     storage_client.ensure_bucket(client, "futureagi")
 
     assert client.get_calls == 1
+
+
+def test_presigned_url_on_minio_signs_against_browser_host(monkeypatch):
+    from datetime import timedelta
+
+    storage_client = reload_storage_client(
+        monkeypatch,
+        STORAGE_BACKEND="minio",
+        S3_ENDPOINT_URL="http://minio:9000",
+        MINIO_URL="http://localhost:9005",
+        S3_ACCESS_KEY="test-key",
+        S3_SECRET_KEY="test-secret",
+        S3_REGION="us-east-1",
+    )
+
+    url = storage_client.get_presigned_object_url(
+        "futureagi",
+        "harness-trial-media/org/job/abc",
+        expires=timedelta(minutes=5),
+    )
+
+    assert url.startswith(
+        "http://localhost:9005/futureagi/harness-trial-media/org/job/abc?"
+    )
+    assert "X-Amz-Signature=" in url
+    assert "X-Amz-Expires=300" in url
+
+
+def test_presigned_url_rejects_out_of_range_expiry(monkeypatch):
+    from datetime import timedelta
+
+    storage_client = reload_storage_client(monkeypatch, STORAGE_BACKEND="s3")
+
+    with pytest.raises(ValueError):
+        storage_client.get_presigned_object_url(
+            "futureagi", "harness-trial-media/org/job/abc", expires=timedelta(0)
+        )
+    with pytest.raises(ValueError):
+        storage_client.get_presigned_object_url(
+            "futureagi", "harness-trial-media/org/job/abc", expires=timedelta(days=8)
+        )

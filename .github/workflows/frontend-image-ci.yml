@@ -9,6 +9,9 @@ name: Frontend image CI
 
 on:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the image build and tests, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [dev, main]
     paths:
       - "frontend/docker-entrypoint.sh"
@@ -39,6 +42,7 @@ concurrency:
 
 jobs:
   entrypoint-image:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

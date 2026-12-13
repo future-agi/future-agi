@@ -108,10 +108,13 @@ func TestToolPolicyAcceptance(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
+					if provider == "cohere" {
+						// tool_choice is carried only on models that accept it.
+						req.Model = "command-a-03-2025"
+					}
 					denied := (test == "parallel" && provider == "cohere") ||
 						(test == "callers" && provider != "anthropic" && provider != "gemini") ||
-						(test == "empty-callers" && provider != "gemini") ||
-						((test == "allowed-required" || test == "native-required") && provider == "cohere")
+						(test == "empty-callers" && provider != "gemini")
 					var received []models.StreamChunk
 					if stream {
 						received, err = policystream.Collect(p.StreamChatCompletion(context.Background(), req))
@@ -132,7 +135,21 @@ func TestToolPolicyAcceptance(t *testing.T) {
 						t.Fatalf("permitted request failed: %v", err)
 					}
 					if stream {
-						policystream.CheckSuccess(t, received, test == "allowed-required" || test == "native-required")
+						forced := test == "allowed-required" || test == "native-required"
+						policystream.CheckSuccess(t, received, forced)
+						if provider == "cohere" && forced {
+							// The forced fixture ends with a v2 message-end, whose
+							// finish reason and usage sit inside delta.
+							var usage *models.Usage
+							for _, chunk := range received {
+								if chunk.Usage != nil {
+									usage = chunk.Usage
+								}
+							}
+							if usage == nil || usage.PromptTokens != 1 || usage.CompletionTokens != 1 || usage.TotalTokens != 2 {
+								t.Errorf("terminal usage = %+v, want 1 prompt and 1 completion token", usage)
+							}
+						}
 					}
 					if calls.Load() != 1 {
 						t.Fatalf("provider calls=%d, want 1", calls.Load())
@@ -160,7 +177,7 @@ func TestToolPolicyAcceptance(t *testing.T) {
 							t.Error("permitted tool missing")
 						}
 					case "none", "none-parallel":
-						if len(wire["tools"]) > 0 && !strings.Contains(string(wire["tool_choice"]), "none") && !strings.Contains(string(wire["toolConfig"]), "NONE") {
+						if len(wire["tools"]) > 0 && !strings.Contains(string(wire["tool_choice"]), "none") && !strings.Contains(string(wire["tool_choice"]), "NONE") && !strings.Contains(string(wire["toolConfig"]), "NONE") {
 							t.Error("tool_choice none left callable tools")
 						}
 					case "allowed-auto", "allowed-required", "native-auto", "native-required":
@@ -170,7 +187,7 @@ func TestToolPolicyAcceptance(t *testing.T) {
 						if strings.HasPrefix(test, "native-") && !strings.Contains(forwarded, "other_permitted") {
 							t.Error("second permitted tool missing")
 						}
-						if (test == "allowed-required" || test == "native-required") && !strings.Contains(forwarded, "any") && !strings.Contains(forwarded, "ANY") && !strings.Contains(forwarded, "required") {
+						if (test == "allowed-required" || test == "native-required") && !strings.Contains(forwarded, "any") && !strings.Contains(forwarded, "ANY") && !strings.Contains(forwarded, "required") && !strings.Contains(forwarded, "REQUIRED") {
 							t.Error("required mode missing")
 						}
 					case "parallel":

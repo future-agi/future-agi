@@ -24,7 +24,6 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import (
     BUDGET_CREDITS_MAX,
-    MARGIN_PCT_DEFAULT,
     MAX_MINUTES_MAX,
     FixStep,
 )
@@ -39,13 +38,17 @@ from simulate.pydantic_schemas.agent_fix_issue import (
     SampleUnit,
 )
 from simulate.selectors.agent_environments import owned_by_any
+from simulate.selectors.agent_epoch_constraints import (
+    agent_for_environment,
+    read_epoch_constraints,
+)
 from simulate.selectors.agent_fix import (
-    DEFAULT_BUDGET_CREDITS,
     agent_blocker,
     environment_state_blocker,
-    fix_lineage,
+    fix_lineages,
     fix_winner,
     fresh_draft_pieces,
+    is_continuable,
     is_retryable,
     launch_surfaces,
     limited_validation,
@@ -65,7 +68,10 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState
 from tracer.queries.feed import _current_memberships, is_voice_project
-from tracer.queries.grouping_redirect import resolve_issue_redirect
+from tracer.queries.grouping_redirect import (
+    MAX_ISSUE_REDIRECT_EDGES,
+    resolve_issue_redirect,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -74,8 +80,6 @@ _TOOL_NAME_RE = re.compile(r"\b([a-z][a-z0-9]*_[a-z0-9_]+)\s*\(")
 
 # Rows of the issue's newest members read to fill the pool: one trace can hold several.
 _RECENT_ROWS = SAMPLE_POOL * 5
-# Merges a read follows back, from an issue to the issues merged into it.
-_REDIRECT_HOPS = 3
 # The Observe kinds a sample imports as.
 _OBSERVE_KINDS = (
     EvidenceImport.SourceKind.SESSION,
@@ -392,8 +396,30 @@ def is_open(job: AgentFixIssueJob) -> bool:
     )
 
 
-def _issue_path(hops: int) -> str:
-    return "evidence_import__source_issue" + "__redirect_to" * hops
+def _merged_into(projects: dict[UUID, UUID]) -> dict[UUID, UUID]:
+    """Each issue whose merges redirect to one of the issues in ``projects`` (their
+    project by id), with the first of them it reaches; each reaches itself. Read back
+    as resolve_issue_redirect reads forward: through retired Error Feed issues of the
+    same project, up to MAX_ISSUE_REDIRECT_EDGES merges (the issues themselves at 0,
+    the farthest at MAX_ISSUE_REDIRECT_EDGES). One read per merge back, over the
+    issues the previous read reached."""
+    reaches = {one: one for one in projects}
+    frontier = set(projects)
+    for _ in range(MAX_ISSUE_REDIRECT_EDGES):
+        if not frontier:
+            break
+        retired = list(
+            TraceErrorGroup.all_objects.filter(
+                redirect_to_id__in=frontier, deleted=True, target_type="error_feed"
+            ).values_list("id", "redirect_to_id", "project_id")
+        )
+        frontier = set()
+        for one, into, project_id in retired:
+            if one in reaches or project_id != projects[reaches[into]]:
+                continue
+            reaches[one] = reaches[into]
+            frontier.add(one)
+    return reaches
 
 
 def jobs_of_issues(
@@ -401,38 +427,38 @@ def jobs_of_issues(
     *,
     environments: QuerySet[HostedHarnessJob] | None = None,
 ) -> dict[UUID, list[AgentFixIssueJob]]:
-    """Each issue's jobs, newest first, with the jobs of the issues merged into it (up to
-    _REDIRECT_HOPS merges back); only jobs on ``environments`` when given. A job on a
-    deleted environment is gone with it: it holds its issue no more."""
-    ids = {issue.id for issue in issues}
-    if not ids:
+    """Each issue's jobs, newest first, with the jobs of the issues merged into it, as
+    many merges back as live_issue follows forward; only jobs on ``environments`` when
+    given. A job on a deleted environment is gone with it: it holds its issue no
+    more."""
+    projects = {
+        issue.id: issue.project_id for issue in issues if issue.project_id is not None
+    }
+    if not projects:
         return {}
-    match = Q()
-    for hops in range(_REDIRECT_HOPS + 1):
-        match |= Q(**{f"{_issue_path(hops)}_id__in": ids})
-    match &= Q(environment__deleted=False)
+    reaches = _merged_into(projects)
+    match = Q(
+        evidence_import__source_issue_id__in=list(reaches), environment__deleted=False
+    )
     if environments is not None:
         match &= Q(environment__in=environments)
     jobs = (
         AgentFixIssueJob.no_workspace_objects.filter(match)
         .select_related(
             "environment",
-            "evidence_import",
+            "evidence_import__source_issue",
             "baseline_run",
             "fix_run",
-            *(_issue_path(hops) for hops in range(_REDIRECT_HOPS + 1)),
         )
         .order_by("-created_at", "-id")
     )
     found: dict[UUID, list[AgentFixIssueJob]] = {}
     for job in jobs:
-        issue = job.evidence_import.source_issue
-        for _ in range(_REDIRECT_HOPS + 1):
-            if issue is None or issue.id in ids:
-                break
-            issue = issue.redirect_to
-        if issue is not None and issue.id in ids:
-            found.setdefault(issue.id, []).append(job)
+        source_issue_id = job.evidence_import.source_issue_id
+        if source_issue_id is None:
+            continue
+        issue = reaches[source_issue_id]
+        found.setdefault(issue, []).append(job)
     return found
 
 
@@ -477,7 +503,7 @@ def jobs_of_epochs(
 ) -> dict[UUID, AgentFixIssueJob]:
     """The job each epoch came from: the job that launched it, or the job of the epoch
     it retries."""
-    roots = {run.id: fix_lineage(run)[-1] for run in fix_runs}
+    roots = {run_id: lineage[-1] for run_id, lineage in fix_lineages(fix_runs).items()}
     if not roots:
         return {}
     jobs = {
@@ -563,6 +589,7 @@ def _epoch_view(epoch: AgentFixRun) -> dict[str, Any]:
         else epoch.step or None,
         "failure_code": (epoch.failure or {}).get("code"),
         "retryable": is_retryable(epoch),
+        "continuable": is_continuable(epoch),
         "limited_validation": limited_validation(epoch),
         "pull_request_url": (winner.pull_request_url or None) if winner else None,
     }
@@ -586,13 +613,24 @@ def launch_defaults(environment: HostedHarnessJob | None) -> dict[str, Any]:
         offered = agent_kind(environment).surfaces if environment else frozenset()
     except HostedHarnessError:
         offered = frozenset()
+    agent = agent_for_environment(environment)
+    constraints = read_epoch_constraints(agent)
     return {
-        "surfaces": [one.model_dump(mode="json") for one in launch_surfaces(offered)],
-        "budget_credits": DEFAULT_BUDGET_CREDITS,
+        "surfaces": [
+            one.model_dump(mode="json")
+            for one in launch_surfaces(
+                offered, agent_surfaces=set(constraints.surfaces)
+            )
+        ],
+        "locked_paths": list(constraints.locked_paths),
+        "budget_credits": constraints.budget_credits,
         "budget_credits_max": BUDGET_CREDITS_MAX,
         "max_minutes_max": MAX_MINUTES_MAX,
-        "reply_latency_margin_pct": MARGIN_PCT_DEFAULT,
-        "cost_margin_pct": MARGIN_PCT_DEFAULT,
+        "reply_latency_margin_pct": constraints.reply_latency_margin_pct,
+        "cost_margin_pct": constraints.cost_margin_pct,
+        "agent_constraints": constraints.model_dump(mode="json")
+        if agent is not None
+        else None,
     }
 
 
@@ -720,6 +758,23 @@ def issue_diagnosis(
         "description": description,
         "fix_hypothesis": fix_hypothesis,
         "falsifier": falsifier,
+    }
+
+
+# The longest diagnosis override a launch takes (IssueLaunch.diagnosis_override).
+_OVERRIDE_MAX = 4000
+
+
+def issue_rca(issue: TraceErrorGroup | None) -> dict[str, str | None]:
+    """The issue's last root-cause analysis: its synthesis, which the epoch's request
+    carries, and its proposed fix, which starts Run Epoch's suggested change (cut to
+    what an override takes). Each None when blank; both None for an issue of
+    sessions."""
+    if issue is None or _groups_sessions(issue):
+        return {"synthesis": None, "fix": None}
+    return {
+        "synthesis": (issue.rca_synthesis or "").strip() or None,
+        "fix": (issue.rca_fix or "").strip()[:_OVERRIDE_MAX].strip() or None,
     }
 
 

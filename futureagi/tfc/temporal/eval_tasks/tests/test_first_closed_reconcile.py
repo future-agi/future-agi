@@ -70,7 +70,10 @@ def test_deadline_uses_creation_not_attempt_or_start_time(
     "new,old",
     [
         (CheckedReconcileInput("t", require_running=True), ReconcileActivityInput("t")),
-        (CheckedReapInput("t", 45, 2, True, True), ReapInput("t", 45, 2, True)),
+        (
+            CheckedReapInput("t", 45, 2, True, require_running=True),
+            ReapInput("t", 45, 2, True),
+        ),
     ],
 )
 async def test_default_converter_preserves_old_fields_and_ignores_opt_in(new, old):

@@ -209,6 +209,33 @@ func TestSSEWriter_WriteError(t *testing.T) {
 	t.Error("no data line found in SSE output")
 }
 
+// A stream's error event never carries a credential from the gateway's own
+// provider config; the rest of the upstream's text is kept.
+func TestSSEWriter_WriteErrorOmitsConfiguredCredential(t *testing.T) {
+	configKey := "streaming-config-credential-" + strings.Repeat("9", 16)
+	models.AddConfigSecrets(configKey)
+	w := newFlushRecorder()
+	writer := NewSSEWriter(w)
+	writer.WriteHeaders()
+
+	if err := writer.WriteError(&models.APIError{
+		Status:  502,
+		Type:    models.ErrTypeUpstream,
+		Code:    "provider_401",
+		Message: "upstream error (HTTP 401): invalid key " + configKey,
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	body := w.Body.String()
+	if strings.Contains(body, configKey) {
+		t.Fatal("the configured credential reached the stream")
+	}
+	if !strings.Contains(body, "upstream error (HTTP 401): invalid key REDACTED") {
+		t.Errorf("the upstream's text was lost: %s", body)
+	}
+}
+
 func TestSSEWriter_MultipleChunksAndDone(t *testing.T) {
 	w := newFlushRecorder()
 	writer := NewSSEWriter(w)
@@ -262,7 +289,7 @@ func TestEventReader_SplitsEventsAndKeepsEveryByte(t *testing.T) {
 		t.Fatalf("err = %v, want io.EOF", err)
 	}
 	if len(events) != 3 {
-		t.Fatalf("got %d events, want 3: %q", len(events), events)
+		t.Fatalf("got %d events, want 3: %+v", len(events), events)
 	}
 
 	var relayed bytes.Buffer
@@ -278,6 +305,28 @@ func TestEventReader_SplitsEventsAndKeepsEveryByte(t *testing.T) {
 	}
 	if events[2].Name != "message_stop" || string(events[2].Data()) != `{"type":"message_stop"}` {
 		t.Errorf("CRLF event = %q / %q", events[2].Name, events[2].Data())
+	}
+}
+
+func TestEventReader_ParsesOneStreamInitialBOMAndPreservesRaw(t *testing.T) {
+	for _, tc := range []struct {
+		first, name, data string
+	}{
+		{"\xef\xbb\xbfevent: greeting\ndata: first\n\n", "greeting", "first"},
+		{"\xef\xbb\xbfdata: first\ndata: second\n\n", "", "first\nsecond"},
+		{"\xef\xbb\xbf\xef\xbb\xbfdata: first\n\n", "", ""},
+	} {
+		const second = "\xef\xbb\xbfdata: later\n\n"
+		events, err := readEvents(t, iotest.OneByteReader(strings.NewReader(tc.first+second)))
+		if err != io.EOF || len(events) != 2 {
+			t.Fatalf("got %d events and %v, want two events and EOF", len(events), err)
+		}
+		if ev := events[0]; ev.Name != tc.name || string(ev.Data()) != tc.data || string(ev.Raw) != tc.first {
+			t.Errorf("first event = %q / %q / %q", ev.Name, ev.Data(), ev.Raw)
+		}
+		if ev := events[1]; len(ev.Data()) != 0 || string(ev.Raw) != second {
+			t.Errorf("later event = %q / %q", ev.Data(), ev.Raw)
+		}
 	}
 }
 
@@ -305,7 +354,7 @@ func TestEventReader_ReturnsThePartialEventWithTheError(t *testing.T) {
 		t.Fatalf("err = %v, want the read error", err)
 	}
 	if len(events) != 2 || string(events[1].Raw) != "data: tw" {
-		t.Fatalf("events = %q, want the whole event, then the partial one", events)
+		t.Fatalf("events = %+v, want the whole event, then the partial one", events)
 	}
 }
 

@@ -1,13 +1,13 @@
 """The "CI ran on this base" check for pull requests (advisory, not required).
 
-Backend CI and E2E CI start only on opened, synchronize and reopened: a run
-for an edit or a label would become their newest suite and hide their
-required checks. So a retarget starts neither. Retarget proof
-(retarget-proof.yml) calls both when a pull request's base really changes and
-GitHub delivered that edit with a merge onto the new base's tip; its backend
-leg runs without the private package, as a merge group does. Every Backend CI
-or E2E CI run whose suite was selected, ran and passed on a pull request
-records the merge candidate it tested (artifact
+Backend CI and E2E CI start only on opened, synchronize, reopened and
+ready_for_review: a run for an edit or a label would become their newest
+suite and hide their required checks. So a retarget starts neither. Retarget
+proof (retarget-proof.yml) calls both when a pull request's base really
+changes and GitHub delivered that edit with a merge onto the new base's tip;
+its backend leg runs without the private package, as a merge group does.
+Every Backend CI or E2E CI run whose suite was selected, ran and passed on a
+pull request records the merge candidate it tested (artifact
 ci-candidate-<kind>-attempt-<n>).
 
 For a retargeted pull request into main this check passes only when, read
@@ -348,7 +348,8 @@ def evidence(gh, repo, pr, now):
 
 FIX = (
     "Push a commit to run Backend CI and E2E CI on the new base"
-    " (a push dismisses approvals)."
+    " (a push dismisses approvals). On a draft, mark it ready for review"
+    " instead: a draft's runs record no receipt."
 )
 
 

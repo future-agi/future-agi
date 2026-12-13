@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import structlog
 from clickhouse_driver.errors import ErrorCodes
 
 from tracer.selectors.eval_tasks import continuous_candidates as arrivals
@@ -39,6 +40,8 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
 )
 
+logger = structlog.get_logger(__name__)
+
 OVERLAP = timedelta(minutes=5)
 PROPOSED_REPAIR_BOUND = timedelta(hours=24)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -52,6 +55,10 @@ MAX_DAYS_PER_PAGE = 31
 # ClickHouse stops a read-in-order LIMIT only at a block boundary. With the
 # default 65,409-row block a 1,000-key page reads 65k rows per part (probe).
 MAX_BLOCK_ROWS = 65_409
+# Wall budget of the legacy undated-eval probe, taken from (never added to) the
+# proposal's deadline: a slow probe costs the paged arrival read at most this,
+# and running out of it requests paged repair instead of failing the read.
+LEGACY_PROBE_SECONDS = 5.0
 SOURCE_ORDER = (
     "observation_type",
     "service_name",
@@ -130,6 +137,8 @@ class MetricReadBudget(arrivals._ReadBudget):
         self.max_queries = min(max_queries, 128)
         self.max_rows = max_rows
         self.max_result_bytes = max_result_bytes
+        self.max_memory_bytes = max_memory_bytes
+        self.max_read_bytes = max_read_bytes
         self.rows = 0
         self.settings = {
             "max_threads": 2,
@@ -583,6 +592,27 @@ def _arrival_floor(cursor):
     return max(EPOCH, from_ns(cursor) - OVERLAP)
 
 
+def _probe_budget(budget: MetricReadBudget) -> MetricReadBudget:
+    """A one-statement sub-budget for the legacy probe, inside ``budget``.
+
+    Its wall is the smaller of LEGACY_PROBE_SECONDS and what ``budget`` has
+    left, and it is also the probe's server cap. Every other cap is copied from
+    ``budget``, so the probe can never loosen the caller's limits. The probe's
+    statement and rows are not counted against ``budget``.
+    """
+    remaining = budget.deadline - time.monotonic()
+    if remaining <= 0:
+        raise MetricChangeReadError("metric read deadline exceeded")
+    return MetricReadBudget(
+        deadline_seconds=min(LEGACY_PROBE_SECONDS, remaining),
+        max_queries=1,
+        max_rows=budget.max_rows,
+        max_result_bytes=budget.max_result_bytes,
+        max_memory_bytes=budget.max_memory_bytes,
+        max_read_bytes=budget.max_read_bytes,
+    )
+
+
 def _relation_refs(
     analytics,
     source,
@@ -603,10 +633,53 @@ def _relation_refs(
     refs = []
     configs = tuple(str(UUID(str(v))) for v in eval_config_ids)
     if configs:
-        table, _ = eval_logger_source()
+        table, live = eval_logger_source(include_cdc_tombstone_guard=True)
         v2 = table.endswith("_v2")
         arrival_column = "_version" if v2 else "_peerdb_synced_at"
+        config_filter = "custom_eval_config_id IN %(metric_eval_config_ids)s"
         floor = _arrival_floor(eval_watermark_ns)
+        # Only an exhaustive window (floor at the epoch) needs to know about
+        # undated legacy rows: a dated window already leaves them out by its
+        # lower bound, and retained-history repair covers them. Probing only
+        # here keeps the scan off every incremental pass. The probe runs on its
+        # own small sub-budget, so a slow probe cannot use up the paged read's
+        # time and turn into a hard read error below.
+        if not v2 and floor == EPOCH:
+            try:
+                undated = read(
+                    analytics,
+                    f"""SELECT 1 FROM {table} FINAL
+                    WHERE {config_filter} AND {live}
+                        AND _peerdb_synced_at = toDateTime64(0, 6, 'UTC')
+                    LIMIT 1""",
+                    {"metric_eval_config_ids": configs},
+                    _probe_budget(budget),
+                )
+            except arrivals.ContinuousCandidateReadError as exc:
+                # An inconclusive probe, including one that ran out of its
+                # sub-budget, cannot consume cursors, but must not prevent the
+                # caller from publishing a paged repair either.
+                logger.warning(
+                    "metric_eval_arrival_probe_unavailable",
+                    project_id=params["project_id"],
+                    fallback="paged_repair",
+                )
+                raise arrivals.ContinuousCandidateOverflow(
+                    "legacy eval arrival probe could not finish"
+                ) from exc
+            if undated:
+                logger.warning(
+                    "metric_eval_arrival_rows_skipped",
+                    project_id=params["project_id"],
+                    reason="epoch_sync_time",
+                    fallback="paged_initial_coverage",
+                )
+                # An exhaustive window must not silently omit undated rows or
+                # page through every one as if it just arrived. Use the paged
+                # history proof; dated siblings still page normally later.
+                raise arrivals.ContinuousCandidateOverflow(
+                    "undated eval rows require paged initial coverage"
+                )
         # A bound datetime loses its microseconds; DateTime64 arrivals compare
         # as integer epoch microseconds, like the pager's keyset.
         order_sql = arrivals._arrival_order_sql(arrival_column)
@@ -626,7 +699,7 @@ def _relation_refs(
                     f"AND {order_sql} < %(metric_ceiling)s"
                 ),
                 bounds=bounds,
-                project_predicate="AND custom_eval_config_id IN %(metric_eval_config_ids)s",
+                project_predicate=f"AND {config_filter}",
                 budget=budget,
             )
         )
@@ -771,9 +844,10 @@ def arrival_window(
     by discovery's own reads and dated by their latest physical and committed
     start. A source sweep visiting every physical span from the returned
     instant onward therefore nominates every key discovery would have, so it
-    can consume the same windows. A None start_floor means nothing arrived. Raises
-    ContinuousCandidateOverflow when the eval/remap keys exceed discovery's cap
-    or a nominated key has no physical span row (only a full sweep visits it).
+    can consume the same windows. A None start_floor means no dated arrivals.
+    ContinuousCandidateOverflow requests a full sweep when the eval/remap keys
+    exceed discovery's cap, a nominated key has no physical span row, or the
+    legacy eval probe cannot support an exhaustive window.
     """
     budget = budget or MetricReadBudget()
     params = _scope(org_id, project_id, committed_attempts)

@@ -2,8 +2,10 @@
 
 These tests execute validators/assertion wiring, not Docker or qualification.
 """
+import ast
 import copy
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
+import inspect
 import io
 import json
 import tempfile
@@ -130,6 +132,70 @@ class QualificationAssertionTests(unittest.TestCase):
             else: driver.corpus['large_volume_reference']['tables'][0]['rows'] -= 1
             with self.subTest(change=change), self.assertRaises(p.RehearsalError):
                 driver.assert_reference_inventory()
+
+    def test_primary_snapshot_remeasures_after_all_fixtures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory/'proof.json').write_text('{}')
+            for change in ('append', 'bytes_only', 'unchanged'):
+                with self.subTest(change=change):
+                    self.check_primary_snapshot(change, directory)
+
+    def test_primary_snapshot_requires_the_measured_reference_scope(self):
+        driver, _ = driver_fixture()
+        driver._primary_sealed = False
+        driver.observe_source = lambda: None
+        driver.measure_reference_table = mock.Mock()
+        with self.assertRaisesRegex(p.RehearsalError, 'pre-start reference scope not measured'):
+            driver.take_snapshot()
+        driver.measure_reference_table.assert_not_called()
+
+    def check_primary_snapshot(self, change, directory):
+        driver, _ = driver_fixture()
+        driver.reference_registry = [dict(database='postgres', table=name) for name in ('first', 'second')]
+        live, reads, events = {}, [], []
+
+        def seed(entry, rows):
+            name = entry['table']
+            live[name] = dict(engine=entry['database'], table='public.' + name, rows=rows, bytes=8 * rows)
+            if name == 'second':
+                if change == 'append':
+                    live['first']['rows'] += 1
+                elif change == 'bytes_only':
+                    live['first']['bytes'] += 8
+
+        def measure(entry):
+            events.append(entry['table'])
+            row = live[entry['table']].copy()
+            reads.append(row)
+            return row
+
+        driver.measure_reference_table = measure
+        driver.sink.reference = p.seed_reference_tables(driver.reference_registry, seed, measure)
+        driver._primary_sealed = False
+        driver.target_version = driver.target['version']
+        driver.observe_source = lambda: events.append('observe')
+        driver.locks = nullcontext
+        driver.store = mock.Mock()
+        driver.store.read_state.return_value.failed_target_latch = None
+        driver.store.reserve_attempt.side_effect = lambda *_: events.append('reserve')
+        driver.ledger.directory = directory
+        driver.capture_snapshot = lambda: (driver._primary_snapshot, driver.corpus['source_snapshot_members'])
+        driver.transfer_roles = lambda *_: nullcontext()
+        expected = ['first', 'second', 'observe', 'first', 'second']
+        with mock.patch.object(q.SnapshotMilestone, 'take_snapshot', side_effect=lambda *_: events.append('backup')), \
+             mock.patch.object(p.VolumeRoleTransfers, 'finish', return_value={}):
+            if change == 'append':
+                with self.assertRaisesRegex(p.RehearsalError, 'reference tables changed before backup'):
+                    driver.take_snapshot()
+                self.assertEqual(events, expected)
+                return
+            driver.take_snapshot()
+            self.assertEqual(events, expected + ['reserve', 'backup'])
+            tables = driver.corpus['large_volume_reference']['tables']
+            self.assertEqual(tables, reads[2:])
+            for saved, fresh in zip(tables, reads[2:]):
+                self.assertIs(saved, fresh)
 
     def test_restore_callbacks_return_none_and_reobserve_source_readiness(self):
         for suite in ('failure_restore', 'interruption_restore'):
@@ -342,6 +408,61 @@ class TargetApplicationMappingTests(unittest.TestCase):
             driver.app_python.return_value = {'active_app_mapping_sha256':'e'*64}
             with self.assertRaisesRegex(p.RehearsalError, 'fixed host contract'):
                 driver.target_ready(object(), {})
+
+
+def method_body(cls, name):
+    """Statements of cls.name, parsed from its module's source; nothing is executed.
+
+    The whole module is parsed because a method's own source can hold string
+    lines at column 0, which no dedent can make a valid parse on its own.
+    """
+    tree = ast.parse(inspect.getsource(inspect.getmodule(cls)))
+    (definition,) = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == cls.__name__]
+    (method,) = [node for node in definition.body if isinstance(node, ast.FunctionDef) and node.name == name]
+    return method.body
+
+
+def self_call(statement, name):
+    """True for an expression statement `self.<name>()` with no arguments."""
+    return (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+            and isinstance(statement.value.func, ast.Attribute) and statement.value.func.attr == name
+            and isinstance(statement.value.func.value, ast.Name) and statement.value.func.value.id == 'self'
+            and not statement.value.args and not statement.value.keywords)
+
+
+class RestoredSourceVerifyRecapturesBindingTests(unittest.TestCase):
+    """restore_assertions relies on source_ready's verify re-capturing self.binding
+    before same_volume_objects reads it. The restore_assertions tests mock the
+    verify, so pin the real chain here: the base verify ends with observe_source,
+    the qualification verify runs the base verify, and the qualification
+    observe_source assigns self.binding from capture_binding."""
+
+    def test_base_verify_ends_with_observe_source_then_returns(self):
+        from scripts import update_rehearsal_milestone as m
+        body = method_body(m.RestoreMilestone, 'verify_restored_source')
+        self.assertIsInstance(body[-1], ast.Return)
+        self.assertTrue(self_call(body[-2], 'observe_source'), ast.dump(body[-2]))
+
+    def test_qualification_verify_runs_the_base_verify_first(self):
+        self.assertTrue(issubclass(q.QualificationRehearsal, q.RestoreMilestone))
+        first = method_body(q.QualificationRehearsal, 'verify_restored_source')[0]
+        self.assertIsInstance(first, ast.Assign)
+        call = first.value
+        self.assertIsInstance(call, ast.Call)
+        self.assertEqual(call.func.attr, 'verify_restored_source')
+        self.assertIsInstance(call.func.value, ast.Call)
+        self.assertEqual(call.func.value.func.id, 'super')
+
+    def test_qualification_observe_source_recaptures_the_binding(self):
+        assigned = [node for node in ast.walk(ast.Module(
+                        body=method_body(q.QualificationRehearsal, 'observe_source'), type_ignores=[]))
+                    if isinstance(node, ast.Assign) and any(
+                        isinstance(target, ast.Attribute) and target.attr == 'binding'
+                        and isinstance(target.value, ast.Name) and target.value.id == 'self'
+                        for target in node.targets)]
+        self.assertTrue(assigned, 'observe_source no longer assigns self.binding')
+        self.assertTrue(all(isinstance(node.value, ast.Call) and getattr(node.value.func, 'id', None) == 'capture_binding'
+                            for node in assigned), [ast.dump(node.value) for node in assigned])
 
 
 if __name__ == '__main__':

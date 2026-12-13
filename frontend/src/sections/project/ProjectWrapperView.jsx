@@ -18,6 +18,7 @@ import { getRequestErrorMessage } from "src/utils/errorUtils";
 
 import ExperimentListView from "./ExperimentListView";
 import ObserveListView from "./ObserveListView";
+import useObserveProjectPermissions from "./useObserveProjectPermissions";
 import ProjectObserveContextProvider from "./context/ProjectObserveContextProvider";
 import ProjectExperimentContextProvider from "./context/ProjectExperimentContextProvider";
 import ProjectRightSection from "./RightSection/ProjectRightSection";
@@ -51,6 +52,9 @@ const ProjectWrapperView = () => {
   const location = useLocation();
   const gridRef = useRef(null);
   const currentTab = location.pathname.split("/").pop();
+  const observePermissions = useObserveProjectPermissions();
+  // Only prototype projects skip the Observe role check.
+  const canDelete = currentTab === "prototype" || observePermissions.canDelete;
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
   const { data, isLoading, isError, error, refetch } = useQuery(
@@ -288,6 +292,10 @@ const ProjectWrapperView = () => {
                     label: "Delete",
                     icon: "solar:trash-bin-trash-linear",
                     onClick: handleDelete,
+                    disabled: !canDelete,
+                    tooltip: canDelete
+                      ? undefined
+                      : "Only workspace or organization admins can delete projects.",
                   },
                 ]}
               />
@@ -332,7 +340,7 @@ const ProjectWrapperView = () => {
             />
           )}
           <ConfirmDialog
-            open={deleteModalOpen}
+            open={canDelete && deleteModalOpen}
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={

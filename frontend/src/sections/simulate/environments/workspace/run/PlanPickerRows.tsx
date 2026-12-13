@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { MenuItem, Stack, TextField, Typography } from "@mui/material";
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import {
   AGENT_VERSIONS_COPY,
   RUN_DIALOG_COPY as COPY,
@@ -41,6 +42,19 @@ const whyNotOffered = (version: AgentVersion) =>
 const optionLabel = (version: AgentVersion) =>
   version.isDefault ? `${named(version)} (${COPY.default})` : named(version);
 
+// Versions are named after their change, so a name can outrun the drawer: cut it, the full name on hover.
+const CutName = ({ name }: { name: string }) => (
+  <OverflowTooltip title={name}>
+    <Typography
+      noWrap
+      component="span"
+      sx={{ display: "block", minWidth: 0, typography: "inherit" }}
+    >
+      {name}
+    </Typography>
+  </OverflowTooltip>
+);
+
 /** The run plan's picker of one piece's version (agent, environment or scenarios). */
 export function VersionPickerRow({
   piece,
@@ -64,6 +78,9 @@ export function VersionPickerRow({
   errorText?: string | null;
   onChange: (id: string) => void;
 }) {
+  const field = useRef<HTMLDivElement>(null);
+  // The open list is as wide as the field, so it stays inside the drawer.
+  const [listWidth, setListWidth] = useState<number>();
   return (
     <PlanRow
       label={RUN_PLAN_COPY.pickers[piece]}
@@ -78,6 +95,7 @@ export function VersionPickerRow({
         )}
         <TextField
           id={`run-pick-${piece}`}
+          ref={field}
           select
           size="small"
           value={value || ""}
@@ -86,9 +104,15 @@ export function VersionPickerRow({
           SelectProps={{
             labelId: `run-pick-${piece}-label`,
             displayEmpty: true,
+            onOpen: () => setListWidth(field.current?.offsetWidth),
+            MenuProps: { PaperProps: { sx: { maxWidth: listWidth } } },
             renderValue: (id) => {
               const version = options.find((one) => one.id === id);
-              return version ? optionLabel(version) : COPY.none;
+              return version ? (
+                <CutName name={optionLabel(version)} />
+              ) : (
+                COPY.none
+              );
             },
           }}
           error={Boolean(errorText)}
@@ -97,12 +121,12 @@ export function VersionPickerRow({
         >
           {options.map((version) => (
             <MenuItem key={version.id} value={version.id}>
-              {optionLabel(version)}
+              <CutName name={optionLabel(version)} />
             </MenuItem>
           ))}
           {unoffered.map((version) => (
             <MenuItem key={version.id} value={version.id} disabled>
-              {`${named(version)} · ${whyNotOffered(version)}`}
+              <CutName name={`${named(version)} · ${whyNotOffered(version)}`} />
             </MenuItem>
           ))}
         </TextField>

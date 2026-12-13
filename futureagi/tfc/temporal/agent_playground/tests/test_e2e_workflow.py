@@ -790,6 +790,28 @@ class TestOutputSinks:
         assert mock.calls[0].node_name == "B"
         assert mock.calls[0].config == {"target": "B"}
 
+    async def test_node_config_output_sinks_are_ignored(
+        self, workflow_environment, graph_builder
+    ):
+        """Sinks are taken from the workflow input only, never from Node.config."""
+        builder = graph_builder
+        builder.add_node(
+            "A",
+            inputs=["user_input"],
+            outputs=["response"],
+            config={"_output_sinks": [{"name": "mock_sink", "config": {}}]},
+        )
+        version = await sync_to_async(builder.build)()
+
+        result, execution = await run_workflow_with_sinks(
+            workflow_environment,
+            version,
+            {"user_input": "hello"},
+        )
+
+        assert result.status == "SUCCESS"
+        assert get_sink("mock_sink").calls == []
+
 
 # =============================================================================
 # Group 8: Standalone Node Execution

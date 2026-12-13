@@ -992,6 +992,7 @@ class TestPreflight:
         scan = {
             "api_keys": [],
             "detected_connectors": ["livekit"],
+            "optional_api_keys": [],
             "required_files": [],
             "scanned_files": 7,
         }
@@ -1187,7 +1188,11 @@ class TestPreflight:
             _a1(environment),
             environment,
             source={"kind": "remote", "endpoint": "https://agent.example.test/talk"},
-            agent_payload={"connector": "livekit", "mode": "connect_only"},
+            agent_payload={
+                "connector": "livekit",
+                "mode": "connect_only",
+                "config": {"agent_name": "front-desk", "target_system_prompt": "Help."},
+            },
             trigger="push",
         )
         assert _side(a2).source_kind == "livekit"
@@ -2809,9 +2814,20 @@ class TestErrorTrackerScrubbing:
             connected_agent_connection: ("secret_values",),
             staged_files_view: ("secret_content", "secret_document"),
         }
+
+        def local_names(code):
+            # Python 3.11 keeps comprehensions in nested code objects; 3.12 inlines them.
+            from types import CodeType
+
+            found = {*code.co_varnames, *code.co_cellvars}
+            for constant in code.co_consts:
+                if isinstance(constant, CodeType):
+                    found.update(local_names(constant))
+            return found
+
         for function, names in holders.items():
             code = function.__code__
-            assert set(names) <= {*code.co_varnames, *code.co_cellvars}, function
+            assert set(names) <= local_names(code), function
             assert all(_is_sensitive_key(name) for name in names), names
         for function in (HostedHarnessProvider.rerun_saved, stored_values_view):
             assert "value" not in function.__code__.co_varnames, function
@@ -3141,6 +3157,53 @@ def test_preflight_base_url_journey(
     assert _defaults(environment) == [default]
     assert _non_secret_fields(_side(a1)) == old
     _no_values(json.dumps([wrong.report, down.report]))
+
+
+def test_preflight_passes_a_working_key_without_the_checked_permission(
+    user, workspace, storage, scheduled
+):
+    """A working key that cannot read the checked endpoint passes."""
+    [environment] = _shared(user, workspace, storage, "av-scoped", count=1)
+    a1 = _a1(environment)
+    a2 = _create(a1, environment, secret_values={"ELEVENLABS_API_KEY": "val-tts-only"})
+    called = []
+
+    def answer(method, url, **_kwargs):
+        called.append(url)
+        if url.startswith("https://api.elevenlabs.io/"):
+            body = {"detail": {"status": "missing_permissions", "message": "user_read"}}
+            return Mock(status_code=401, content=json.dumps(body).encode())
+        return Mock(status_code=200)
+
+    with (
+        patch("simulate.services.harness_credential_probes.assert_url_host_public"),
+        patch(
+            "simulate.services.harness_credential_probes._request",
+            side_effect=answer,
+        ),
+    ):
+        result = _preflight(
+            a2,
+            [
+                patch(
+                    "simulate.services.harness_provider._preflight_source_connectors",
+                    return_value=([], [], 3),
+                ),
+                patch(
+                    "simulate.services.hosted_harness_gateway.platform_dialer_status",
+                    return_value={"available": True, "missing": []},
+                ),
+            ],
+        )
+
+    assert "https://api.elevenlabs.io/v1/user" in called
+    assert result.status == "passed", result.report
+    assert result.report["invalid"] == []
+    accepted = next(
+        c for c in result.report["checks"] if c["id"] == "credentials_valid"
+    )
+    # The report keeps names and statuses only; the probe's note is not stored.
+    assert (accepted["status"], accepted["missing"]) == ("passed", [])
 
 
 class TestDocumentReading:

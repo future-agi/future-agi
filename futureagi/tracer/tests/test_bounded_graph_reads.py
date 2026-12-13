@@ -4343,7 +4343,7 @@ def test_trace_metric_month_bucket_accepts_clickhouse_date_without_losing_exactn
         timeout_ms=1_200,
     )
 
-    assert metrics["latency"][0]["timestamp"] == "2026-01-01T00:00:00"
+    assert metrics["latency"][0]["timestamp"] == "2026-01-01T00:00:00+00:00"
     assert metrics["latency"][0]["value"] == 25.0
     assert metrics["traffic"][0]["traffic"] == 1
     assert metadata["query_complete"] is True

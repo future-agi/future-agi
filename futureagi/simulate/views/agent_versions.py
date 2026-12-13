@@ -24,6 +24,7 @@ from simulate.serializers.response.agent_version import (
 from simulate.services import agent_versions
 from simulate.services.agent_compatibility import environment_compatibility
 from simulate.services.agent_overview import version_list_context
+from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope, error_details
@@ -32,6 +33,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
     StrictInputSerializer,
 )
+from tfc.utils.base_viewset import limit_without_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -60,7 +62,8 @@ class _AgentVersionView(APIView):
         return super().handle_exception(exc)
 
     def _agent(self, request, agent_id) -> AgentDefinition:
-        agent = AgentDefinition.objects.filter(
+        agents = limit_without_workspace(AgentDefinition.objects.all(), request)
+        agent = agents.filter(
             id=agent_id,
             organization=getattr(request, "organization", None)
             or request.user.organization,
@@ -142,11 +145,16 @@ class AgentVersionChangeView(_AgentVersionView):
         changes = dict(request.validated_data)
         staged = changes.pop("files", None)
         if staged:
-            organization, workspace = request_scope(request)
+            organization, scope_workspace = request_scope(request)
             changes["secret_files"] = staged_credential_files(
-                organization, staged, workspace=workspace
+                organization, staged, workspace=scope_workspace
             )
-        change = agent_versions.change_version(agent, user=request.user, **changes)
+        change = agent_versions.change_version(
+            agent,
+            user=request.user,
+            workspace=request_workspace(request),
+            **changes,
+        )
         body = {
             "version": change.version,
             "created": change.created,

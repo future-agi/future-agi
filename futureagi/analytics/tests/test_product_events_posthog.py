@@ -610,6 +610,46 @@ class TestTrackEvent:
         capture.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    ("setting", "value", "enabled"),
+    [
+        ("DO_NOT_TRACK", "1", False),
+        ("FUTURE_AGI_TELEMETRY_DISABLED", "true", False),
+        ("FUTURE_AGI_ANALYTICS", "off", False),
+        ("FUTURE_AGI_ANALYTICS", "on", True),
+    ],
+)
+def test_self_hosted_opt_out_gates_product_profiles_and_events(
+    client, monkeypatch, setting, value, enabled
+):
+    from analytics import product_events
+    from tfc.deployment_telemetry import config
+
+    user, org = _user(), _org()
+    monkeypatch.setattr(config, "is_self_hosted_deployment", lambda: True)
+    monkeypatch.setenv(setting, value)
+    monkeypatch.setattr(product_events, "get_current_organization", lambda: org)
+    monkeypatch.setattr(product_events, "OrganizationSubscription", None)
+    tracker = product_events.ProductEventTracker()
+
+    tracker.track_event(
+        "Login_clicked",
+        {"$user_id": str(user.id), "org_id": [str(org.id)], "org_name": org.name},
+    )
+    tracker.set_details(user)
+    tracker.update_org_details(org.id, org.name, "Free", user_id=str(user.id))
+
+    if enabled:
+        # The event, signup and rename write profiles; only the event is captured.
+        assert client.group_identify.call_count == 3
+        assert client.set_once.call_count == 2
+        client.capture.assert_called_once()
+    else:
+        client.group_identify.assert_not_called()
+        client.set_once.assert_not_called()
+        client.capture.assert_not_called()
+
+
 class TestProfiles:
     def test_set_details_writes_the_org_group_and_the_user_once(self, client):
         from analytics.mixpanel_util import mixpanel_tracker

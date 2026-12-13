@@ -1,11 +1,16 @@
 import React, { Suspense, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Helmet } from "react-helmet-async";
 import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { Box, IconButton, Tab } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
 import { CustomTabs } from "src/components/tabs/tabs";
-import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
+import {
+  CAPABILITIES_QUERY_KEY,
+  CAPABILITY,
+  useFeatureAllowed,
+} from "src/hooks/useCapabilities";
 import { CONNECTED_AGENTS_PATH } from "../../agentsTabs";
 import AgentDetailHeader, {
   AgentDetailHeaderSkeleton,
@@ -27,6 +32,7 @@ const errorText = (error) =>
  */
 export default function AgentDetailLayout() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { search } = useLocation();
   const tabSearch = useMemo(() => {
     const v = new URLSearchParams(search).get("v");
@@ -35,7 +41,12 @@ export default function AgentDetailLayout() {
   const { agentId, agent, query, versionId, selectVersion } = useAgentRoute();
   const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
   const visibleTabs = useMemo(
-    () => DETAIL_TABS.filter((t) => t.id !== "epochs" || epochsAllowed),
+    () =>
+      DETAIL_TABS.filter(
+        (t) =>
+          !t.feature ||
+          (t.feature === CAPABILITY.FIX_MY_AGENT && epochsAllowed),
+      ),
     [epochsAllowed],
   );
   const match = useMatch(`${CONNECTED_AGENTS_PATH}/:agentId/:tab/*`);
@@ -58,7 +69,10 @@ export default function AgentDetailLayout() {
         <ErrorState
           title="Couldn't load this agent"
           detail={errorText(query.error)}
-          onRetry={() => query.refetch()}
+          onRetry={() => {
+            query.refetch();
+            queryClient.invalidateQueries({ queryKey: CAPABILITIES_QUERY_KEY });
+          }}
           sx={{ height: "auto", py: 8 }}
         />
       </Box>
@@ -93,9 +107,6 @@ export default function AgentDetailLayout() {
           <AgentDetailHeader
             agent={agent}
             onBack={back}
-            onOpenEnvironments={() =>
-              navigate(`${agentDetailPath(agentId, "environments")}${tabSearch}`)
-            }
             action={
               versionId ? (
                 <AgentVersionSelect

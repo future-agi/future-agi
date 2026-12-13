@@ -162,6 +162,7 @@ def test_span_eval_emits_ai_credits_with_tokens(
         eval_task_id=None,
         type=OBSERVE,
         run_params={"input": "hello", "output": "world"},
+        project_id=observation_span.project_id,
     )
 
     event = _credit_event(captured_emit)
@@ -270,6 +271,7 @@ def test_eval_failure_does_not_emit_ai_credits(
         eval_task_id=None,
         type=OBSERVE,
         run_params={"input": "hello", "output": "world"},
+        project_id=observation_span.project_id,
     )
 
     credit_events = [e for e in captured_emit if e.event_type in _CREDIT_EVENT_TYPES]
@@ -306,6 +308,7 @@ def test_input_too_large_to_grade_does_not_emit_ai_credits(
         eval_task_id=None,
         type=OBSERVE,
         run_params={"input": "hello", "output": "world"},
+        project_id=observation_span.project_id,
     )
 
     credit_events = [e for e in captured_emit if e.event_type in _CREDIT_EVENT_TYPES]
@@ -346,6 +349,7 @@ def test_a_refusal_is_logged_as_a_coded_warning_without_a_traceback(
             eval_task_id=None,
             type=OBSERVE,
             run_params={"input": "hello", "output": "world"},
+            project_id=observation_span.project_id,
         )
 
     assert "Traceback" not in capsys.readouterr().err

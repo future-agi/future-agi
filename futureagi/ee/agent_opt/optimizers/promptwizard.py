@@ -92,7 +92,10 @@ class PromptWizardOptimizer(BaseOptimizer):
             f"Initialized with: mutate_rounds={mutate_rounds}, "
             f"refine_iterations={refine_iterations}, beam_size={beam_size}"
         )
-        self.api_key = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # generator maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
 
     def optimize(
         self,
@@ -115,6 +118,8 @@ class PromptWizardOptimizer(BaseOptimizer):
 
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
 
@@ -315,9 +320,12 @@ class PromptWizardOptimizer(BaseOptimizer):
                 prompt_instruction=base_instruction,
             )
 
-            generate_kwargs = {"response_format": {"type": "json_object"}}
+            generate_kwargs: dict[str, Any] = {
+                "response_format": {"type": "json_object"},
+            }
             if self.api_key:
                 generate_kwargs["api_key"] = self.api_key
+                generate_kwargs["api_key_provider"] = self.api_key_provider
 
             response_text = temp_generator.generate(
                 {"prompt": prompt}, **generate_kwargs
@@ -339,9 +347,10 @@ class PromptWizardOptimizer(BaseOptimizer):
         logger.debug("Generating critique...")
         critique_prompt = CRITIQUE_PROMPT.format(instruction=prompt, examples=error_str)
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         critique_response = self.teacher.generate(
             {"prompt": critique_prompt}, **generate_kwargs
@@ -364,6 +373,7 @@ class PromptWizardOptimizer(BaseOptimizer):
         generate_kwargs = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         refined_text = self.teacher.generate(
             {"prompt": refine_prompt}, **generate_kwargs

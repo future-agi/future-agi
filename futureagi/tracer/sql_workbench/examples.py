@@ -141,7 +141,7 @@ ORDER BY label_id, config_id, human_label, eval_passed""",
   argMax(value, as_of) AS latest_value,
   count() AS attempts
 FROM derived_metrics
-WHERE status = 'ok'
+WHERE status = 'ok' AND rollup = 'overall'
 GROUP BY metric_id, window_start
 ORDER BY metric_id, window_start""",
     ),
