@@ -1,0 +1,177 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://plaid.com/docs/api/",
+    "sha256": "694313811d0a46216c9c1806250b64d998e1cf49911f60e95351b9e9af746d1f"
+  },
+  "tools": [
+    {
+      "name": "create_link_token",
+      "title": "Create Plaid Link token",
+      "description": "Generate a short-lived link_token to initialize Plaid Link for a user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/link/token/create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "client_name": {
+            "type": "string",
+            "description": "Application name"
+          },
+          "country_codes": {
+            "type": "array",
+            "description": "Country codes e.g. US",
+            "items": {
+              "type": "string"
+            }
+          },
+          "language": {
+            "type": "string",
+            "description": "Language code e.g. en"
+          },
+          "user": {
+            "type": "object",
+            "description": "{client_user_id}",
+            "additionalProperties": true
+          },
+          "products": {
+            "type": "array",
+            "description": "Plaid products e.g. transactions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "client_name",
+          "country_codes",
+          "language",
+          "user"
+        ],
+        "x-origin": "https://production.plaid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_accounts",
+      "title": "Get Plaid connected accounts",
+      "description": "List depository, credit, and loan accounts linked to an access_token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/accounts/get"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Plaid Item access token"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "access_token"
+        ],
+        "x-origin": "https://production.plaid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_account_balances",
+      "title": "Get real-time Plaid balances",
+      "description": "Fetch real-time available and current balances from the institution.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/accounts/balance/get"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Plaid Item access token"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "access_token"
+        ],
+        "x-origin": "https://production.plaid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_transactions",
+      "title": "Sync Plaid bank transactions",
+      "description": "Incrementally pull added, modified, and removed bank transactions using cursor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/transactions/sync"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Plaid Item access token"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Optional pagination cursor"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Batch size",
+            "minimum": 1,
+            "maximum": 500
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "access_token"
+        ],
+        "x-origin": "https://production.plaid.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

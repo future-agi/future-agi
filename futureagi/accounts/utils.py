@@ -13,7 +13,6 @@ import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
@@ -53,6 +52,7 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
+from tfc.utils.email_fields import InternationalizedEmailValidator
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
@@ -385,6 +385,12 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         user.organization = organization
         user.organization_role = "Owner"
         user.is_active = True
+        try:
+            from omega_rollout.service import seed_selfhost_defaults
+
+            seed_selfhost_defaults()
+        except Exception:  # noqa: BLE001 - rollout seeding must not block signup
+            logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
         user.save()
 
         # Create OrganizationMembership for RBAC (1-user-1-org invariant)
@@ -411,6 +417,24 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             create_organization_subscription_if_not_exists(organization)
         except ImportError:
             pass
+
+        # Seed MCP enabled by default on self-hosted org signup so Connectors
+        # and tool servers start usable without manual intervention.
+        try:
+            from django.conf import settings as django_settings
+
+            if not getattr(django_settings, "IS_CLOUD_DEPLOYMENT", False):
+                from agentcc.models.org_config import AgentccOrgConfig
+
+                if not AgentccOrgConfig.objects.filter(
+                    organization=organization
+                ).exists():
+                    AgentccOrgConfig.objects.create(
+                        organization=organization,
+                        mcp={"enabled": True},
+                    )
+        except Exception:  # noqa: BLE001 - best-effort self-hosted MCP seed
+            logger.warning("self_hosted_mcp_seed_failed", exc_info=True)
     else:
         raise DRFValidationError(serializer.errors)
 
@@ -472,7 +496,7 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     AUTH_PASSWORD_VALIDATORS reject, before anything is created."""
     if not email or not full_name or not password:
         raise ValidationError("Email, name, and password are all required.")
-    validate_email(email)
+    InternationalizedEmailValidator()(email)
     # Before the password: ./bin/install counts "already exists" as success.
     if User.objects.filter(email__iexact=email).exists():
         raise ValidationError(f"A user with the email {email} already exists.")

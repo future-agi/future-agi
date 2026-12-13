@@ -4,15 +4,18 @@ import {
   draftEmpty,
   draftSummary,
   emptyDraft,
+  envValueRows,
   leftBehindMessage,
   newNameProblem,
   rejectedOnSave,
   removeName,
+  requiredCount,
   savedMessage,
   setValue,
   stillRejected,
   summaryLines,
   undoName,
+  valueChoices,
   withoutSaved,
 } from "../agentValues";
 
@@ -158,5 +161,100 @@ describe("agentValues", () => {
     expect(
       stillRejected(null, { set: { DB_URL: "pg://dead" } }, "DB_URL"),
     ).toBe(false);
+  });
+
+  describe("one-of groups", () => {
+    const PAIR = ["AGENTCC_API_KEY", "OPENAI_API_KEY"];
+    const GROUP = { names: PAIR, label: "AGENTCC_API_KEY or OPENAI_API_KEY" };
+
+    it("lists a missing group's names with the group and no plain required flag", () => {
+      const listed = envValueRows({
+        stored: [{ name: "LOG_LEVEL", required: false }],
+        missingRequired: ["DB_URL"],
+        requiredChoices: [PAIR],
+        missingRequiredChoices: [PAIR],
+        draft: emptyDraft(),
+      });
+
+      expect(listed.map((row) => row.name)).toEqual([
+        "AGENTCC_API_KEY",
+        "DB_URL",
+        "OPENAI_API_KEY",
+        "LOG_LEVEL",
+      ]);
+      const agentcc = listed.find((row) => row.name === "AGENTCC_API_KEY");
+      expect(agentcc).toMatchObject({
+        stored: false,
+        required: false,
+        choice: GROUP,
+      });
+    });
+
+    it("adds no rows for a group that has a value held", () => {
+      const listed = envValueRows({
+        stored: [{ name: "OPENAI_API_KEY", required: false }],
+        requiredChoices: [PAIR],
+        missingRequiredChoices: [],
+        draft: emptyDraft(),
+      });
+
+      expect(listed.map((row) => row.name)).toEqual(["OPENAI_API_KEY"]);
+      expect(listed[0].choice).toEqual(GROUP);
+    });
+
+    it("counts a group once and names it while none of its names is set", () => {
+      const groups = valueChoices([PAIR], [PAIR]);
+      const listed = envValueRows({
+        missingRequired: ["DB_URL"],
+        requiredChoices: [PAIR],
+        missingRequiredChoices: [PAIR],
+        draft: emptyDraft(),
+      });
+
+      expect(requiredCount(listed, emptyDraft(), groups)).toEqual({
+        set: 0,
+        total: 2,
+        missing: ["DB_URL", "AGENTCC_API_KEY or OPENAI_API_KEY"],
+      });
+
+      const typed = setValue(emptyDraft(), "OPENAI_API_KEY", "sk-1");
+      expect(requiredCount(listed, typed, groups)).toEqual({
+        set: 1,
+        total: 2,
+        missing: ["DB_URL"],
+      });
+    });
+
+    it("counts a held group as set until its stored name is removed", () => {
+      const groups = valueChoices([PAIR], []);
+      const listed = envValueRows({
+        stored: [{ name: "OPENAI_API_KEY", required: false }],
+        requiredChoices: [PAIR],
+        draft: emptyDraft(),
+      });
+
+      expect(requiredCount(listed, emptyDraft(), groups)).toEqual({
+        set: 1,
+        total: 1,
+        missing: [],
+      });
+      expect(
+        requiredCount(
+          listed,
+          removeName(emptyDraft(), "OPENAI_API_KEY"),
+          groups,
+        ).missing,
+      ).toEqual(["AGENTCC_API_KEY or OPENAI_API_KEY"]);
+    });
+
+    it("treats absent groups as none", () => {
+      expect(valueChoices(undefined, undefined)).toEqual([]);
+      expect(
+        requiredCount(
+          envValueRows({ missingRequired: ["DB_URL"], draft: emptyDraft() }),
+          emptyDraft(),
+        ),
+      ).toEqual({ set: 0, total: 1, missing: ["DB_URL"] });
+    });
   });
 });

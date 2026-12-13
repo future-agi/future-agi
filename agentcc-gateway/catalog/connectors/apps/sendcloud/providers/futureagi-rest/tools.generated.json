@@ -1,0 +1,640 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.sendcloud.dev/docs/sendcloud-public-api/",
+    "sha256": "016952e2c31b2767a082721baa0e050031cfb729ffb0dfc022248530c01baea7"
+  },
+  "tools": [
+    {
+      "name": "list_sc_parcels",
+      "title": "List Sendcloud sc parcels",
+      "description": "Retrieve a paginated list of sc parcels from Sendcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc parcels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_parcel",
+      "title": "Get Sendcloud sc parcel",
+      "description": "Fetch full details for one Sendcloud sc parcel by parcel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/parcels/{parcel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parcel_id": {
+            "type": "string",
+            "description": "Sendcloud sc parcel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "parcel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sc_parcel",
+      "title": "Create Sendcloud sc parcel",
+      "description": "Create a new sc parcel record in Sendcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/parcels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Recipient full name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Delivery street address"
+          },
+          "country": {
+            "type": "string",
+            "description": "2-letter European ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "name",
+          "address",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sc_parcel",
+      "title": "Update Sendcloud sc parcel",
+      "description": "Update fields on an existing Sendcloud sc parcel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/parcels/{parcel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parcel_id": {
+            "type": "string",
+            "description": "Sendcloud sc parcel identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Recipient full name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Delivery street address"
+          },
+          "country": {
+            "type": "string",
+            "description": "2-letter European ISO country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "parcel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sc_parcel",
+      "title": "Delete Sendcloud sc parcel",
+      "description": "Permanently delete a sc parcel from Sendcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/parcels/{parcel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parcel_id": {
+            "type": "string",
+            "description": "Sendcloud sc parcel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "parcel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sc_returns",
+      "title": "List Sendcloud sc returns",
+      "description": "Retrieve a paginated list of sc returns from Sendcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sc returns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sc_return",
+      "title": "Get Sendcloud sc return",
+      "description": "Fetch full details for one Sendcloud sc return by return_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/returns/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Sendcloud sc return identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sc_return",
+      "title": "Create Sendcloud sc return",
+      "description": "Create a new sc return record in Sendcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/returns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "incoming_parcel_id": {
+            "type": "integer",
+            "description": "Linked return parcel ID"
+          },
+          "reason_id": {
+            "type": "integer",
+            "description": "Return reason code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "incoming_parcel_id",
+          "reason_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sc_return",
+      "title": "Delete Sendcloud sc return",
+      "description": "Permanently delete a sc return from Sendcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/returns/{return_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "return_id": {
+            "type": "string",
+            "description": "Sendcloud sc return identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "return_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shipping_methods",
+      "title": "List Sendcloud shipping methods",
+      "description": "Retrieve a paginated list of shipping methods from Sendcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/shipping_methods"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shipping methods per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shipping_method",
+      "title": "Get Sendcloud shipping method",
+      "description": "Fetch full details for one Sendcloud shipping method by method_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/shipping_methods/{method_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "method_id": {
+            "type": "string",
+            "description": "Sendcloud shipping method identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "method_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_shipping_methods",
+      "title": "Search Sendcloud shipping methods",
+      "description": "Search and filter Sendcloud shipping methods by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/shipping_methods/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for shipping methods"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sender_addresses",
+      "title": "List Sendcloud sender addresses",
+      "description": "Retrieve a paginated list of sender addresses from Sendcloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/user/addresses/sender"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sender addresses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sender_address",
+      "title": "Get Sendcloud sender address",
+      "description": "Fetch full details for one Sendcloud sender address by sender_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/user/addresses/sender/{sender_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender_id": {
+            "type": "string",
+            "description": "Sendcloud sender address identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "sender_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sender_address",
+      "title": "Create Sendcloud sender address",
+      "description": "Create a new sender address record in Sendcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/user/addresses/sender"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "company_name": {
+            "type": "string",
+            "description": "Sender company name"
+          },
+          "postal_code": {
+            "type": "string",
+            "description": "Warehouse postal code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "company_name",
+          "postal_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sender_address",
+      "title": "Delete Sendcloud sender address",
+      "description": "Permanently delete a sender address from Sendcloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/user/addresses/sender/{sender_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sender_id": {
+            "type": "string",
+            "description": "Sendcloud sender address identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "sender_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_pudo_points",
+      "title": "Locate Sendcloud PUDO lockers",
+      "description": "Search nearby parcel shops and drop-off lockers for DPD, PostNL, or DHL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/service-points"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "postal_code": {
+            "type": "string",
+            "description": "Recipient postal code"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "Carrier slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "country",
+          "postal_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_sc_label_pdf",
+      "title": "Download Sendcloud parcel label",
+      "description": "Fetch A6 thermal or A4 shipping label PDF for a created parcel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/labels/{parcel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parcel_id": {
+            "type": "string",
+            "description": "Sendcloud parcel ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://panel.sendcloud.sc",
+        "required": [
+          "parcel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

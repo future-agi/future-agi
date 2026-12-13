@@ -1,0 +1,684 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.bardeen.ai/docs",
+    "sha256": "2b67637163501361f19ffeb028a2a2867d217e825123818d68af30029e92eea0"
+  },
+  "tools": [
+    {
+      "name": "list_bardeen_playbooks",
+      "title": "List Bardeen bardeen playbooks",
+      "description": "Retrieve a paginated list of bardeen playbooks from Bardeen.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bardeen playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bardeen_playbook",
+      "title": "Get Bardeen bardeen playbook",
+      "description": "Fetch full details for one Bardeen bardeen playbook by bardeen_playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks/{bardeen_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bardeen_playbook_id": {
+            "type": "string",
+            "description": "Bardeen bardeen playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "bardeen_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bardeen_playbook",
+      "title": "Create Bardeen bardeen playbook",
+      "description": "Create a new bardeen playbook record in Bardeen.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Playbook title"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Automation action sequence",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "name",
+          "steps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bardeen_playbook",
+      "title": "Update Bardeen bardeen playbook",
+      "description": "Update fields on an existing Bardeen bardeen playbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/playbooks/{bardeen_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bardeen_playbook_id": {
+            "type": "string",
+            "description": "Bardeen bardeen playbook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Playbook title"
+          },
+          "steps": {
+            "type": "array",
+            "description": "Automation action sequence",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "bardeen_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bardeen_playbook",
+      "title": "Delete Bardeen bardeen playbook",
+      "description": "Permanently delete a bardeen playbook from Bardeen.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/playbooks/{bardeen_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bardeen_playbook_id": {
+            "type": "string",
+            "description": "Bardeen bardeen playbook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "bardeen_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scraper_templates",
+      "title": "List Bardeen scraper templates",
+      "description": "Retrieve a paginated list of scraper templates from Bardeen.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scrapers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scraper templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scraper_template",
+      "title": "Get Bardeen scraper template",
+      "description": "Fetch full details for one Bardeen scraper template by scraper_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/scrapers/{scraper_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scraper_template_id": {
+            "type": "string",
+            "description": "Bardeen scraper template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "scraper_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scraper_template",
+      "title": "Create Bardeen scraper template",
+      "description": "Create a new scraper template record in Bardeen.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scrapers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Scraper model name"
+          },
+          "target_domain": {
+            "type": "string",
+            "description": "Target website domain"
+          },
+          "selectors": {
+            "type": "array",
+            "description": "Field CSS selectors",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "name",
+          "target_domain",
+          "selectors"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scraper_template",
+      "title": "Update Bardeen scraper template",
+      "description": "Update fields on an existing Bardeen scraper template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/scrapers/{scraper_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scraper_template_id": {
+            "type": "string",
+            "description": "Bardeen scraper template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Scraper model name"
+          },
+          "target_domain": {
+            "type": "string",
+            "description": "Target website domain"
+          },
+          "selectors": {
+            "type": "array",
+            "description": "Field CSS selectors",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "scraper_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bardeen_runs",
+      "title": "List Bardeen bardeen runs",
+      "description": "Retrieve a paginated list of bardeen runs from Bardeen.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Playbook ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bardeen runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bardeen_run",
+      "title": "Get Bardeen bardeen run",
+      "description": "Fetch full details for one Bardeen bardeen run by bardeen_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs/{bardeen_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Playbook ID"
+          },
+          "bardeen_run_id": {
+            "type": "string",
+            "description": "Bardeen bardeen run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "bardeen_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bardeen_runs",
+      "title": "Search Bardeen bardeen runs",
+      "description": "Search and filter Bardeen bardeen runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Playbook ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bardeen runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_autobooks",
+      "title": "List Bardeen autobooks",
+      "description": "Retrieve a paginated list of autobooks from Bardeen.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/autobooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum autobooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_autobook",
+      "title": "Get Bardeen autobook",
+      "description": "Fetch full details for one Bardeen autobook by autobook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/autobooks/{autobook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "autobook_id": {
+            "type": "string",
+            "description": "Bardeen autobook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "autobook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_autobook",
+      "title": "Create Bardeen autobook",
+      "description": "Create a new autobook record in Bardeen.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/autobooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Background autobook name"
+          },
+          "trigger_event": {
+            "type": "string",
+            "description": "Event trigger spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "name",
+          "trigger_event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_autobook",
+      "title": "Update Bardeen autobook",
+      "description": "Update fields on an existing Bardeen autobook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/autobooks/{autobook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "autobook_id": {
+            "type": "string",
+            "description": "Bardeen autobook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Background autobook name"
+          },
+          "trigger_event": {
+            "type": "string",
+            "description": "Event trigger spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "autobook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_bardeen_playbook",
+      "title": "Execute Bardeen cloud playbook",
+      "description": "Run a Bardeen automation playbook in the cloud with input parameters.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks/{playbook_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Playbook ID"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Playbook runtime inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "playbook_id",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_bardeen_scraper",
+      "title": "Run Bardeen scraper template",
+      "description": "Extract structured records from a URL using a saved scraper model.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/scrapers/{scraper_id}/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scraper_id": {
+            "type": "string",
+            "description": "Scraper template ID"
+          },
+          "urls": {
+            "type": "array",
+            "description": "URLs to scrape",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.bardeen.ai",
+        "required": [
+          "scraper_id",
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

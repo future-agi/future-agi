@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "rapid7-insightvm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rapid7-insightvm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Api-Key"
+      secret: true
+      label: "Rapid7 InsightVM API key"
+      help: "API credential from your Rapid7 InsightVM developer settings."
+      helpUrl: "https://help.rapid7.com/insightvm/en-us/api/index.html"
+  verify:
+    tool: "list_r7_sites"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.rapid7.com/insightvm/en-us/api/index.html"
+    format: "openapi-3"
+    sha256: "7c82ae01003455a9c3d2a2ba34e50ac35d7563921eb3ad1f951c05c7f519e637"
+    licence: "Vendor API specification at rapid7.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.rapid7.com/insightvm/en-us/api/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "memfault"
+version: "1.0.0"
+name: "Memfault"
+description: "Collect MCU/Linux coredumps, firmware crash issues, battery metrics, and OTA cohorts in Memfault."
+vendor:
+  name: "Memfault"
+  domains:
+    - "memfault.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "embedded"
+  - "iot-observability"
+  - "firmware"
+tags:
+  - "memfault"
+  - "coredumps"
+  - "symbolication"
+  - "cohorts"
+docsUrl: "https://api-docs.memfault.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.memfault.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

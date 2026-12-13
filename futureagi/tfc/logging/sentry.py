@@ -1747,6 +1747,8 @@ def capture_message(
     level: str = "info",
     context: dict | None = None,
     tags: dict | None = None,
+    fingerprint: list[str] | None = None,
+    extra: dict | None = None,
 ) -> str | None:
     """
     Capture a message to Sentry.
@@ -1756,6 +1758,8 @@ def capture_message(
         level: Log level ("debug", "info", "warning", "error", "fatal")
         context: Additional context data
         tags: Additional tags for filtering
+        fingerprint: Optional custom Sentry issue grouping fingerprint
+        extra: Optional additional key/value metadata attached to the scope
 
     Returns:
         The Sentry event ID if captured, None otherwise
@@ -1773,6 +1777,11 @@ def capture_message(
             if tags:
                 for key, value in tags.items():
                     scope.set_tag(key, value)
+            if fingerprint is not None:
+                scope.fingerprint = list(fingerprint)
+            if extra:
+                for key, value in extra.items():
+                    scope.set_extra(key, value)
             return sentry_sdk.capture_message(message, level=level)
     except Exception:
         return None

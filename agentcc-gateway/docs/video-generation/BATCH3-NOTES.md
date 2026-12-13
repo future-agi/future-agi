@@ -217,7 +217,7 @@ unmodified `make test` both pass.
 The first P1-09 `git add` failed with:
 
 ```text
-fatal: Unable to create '/Users/nikhilpareek/rick-workspace/tickets/TH-8088/future-agi/.git/worktrees/impl/index.lock': Operation not permitted
+fatal: Unable to create '<repo>/.git/worktrees/impl/index.lock': Operation not permitted
 ```
 
 No retry, permission escalation, alternate index, commit, or other workaround

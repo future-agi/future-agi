@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import EvalsWrapper from "./EvalsWrapper";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import {
+  evalDateText,
+  evalDateTimeText,
+} from "src/sections/evals/summaryFormat";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -31,7 +34,7 @@ const ApexChartRenderer = ({ data, type, max }) => {
   useEffect(() => {
     if (chartRef.current && data) {
       const dates = data?.map((item) =>
-        format(new Date(item?.timestamp), "dd/MM/yyyy"),
+        evalDateText(item?.timestamp),
       );
       const values = data?.map((item) => item.value);
 
@@ -230,13 +233,7 @@ const EvalsUsageView = () => {
         headerName: "Updated",
         field: "updated_at",
         flex: 1,
-        valueFormatter: (p) => {
-          if (!p.value) return "";
-          const date = new Date(p.value);
-          return isNaN(date.getTime())
-            ? ""
-            : format(date, "dd/MM/yyyy, h:mm a");
-        },
+        valueFormatter: (p) => (p.value ? evalDateTimeText(p.value) : ""),
       },
     ],
     [],

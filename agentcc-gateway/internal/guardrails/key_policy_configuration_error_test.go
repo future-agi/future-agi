@@ -38,7 +38,7 @@ func TestKeyPolicyConfigurationErrorUsesUnavailableEnvelope(t *testing.T) {
 						policy.Checks["secret"].ConfidenceThreshold = 1
 						invalid := &runtimeAdmissionCheck{name: "secret", stage: StagePre}
 						sibling := &runtimeAdmissionCheck{name: "sibling", stage: StagePre}
-						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{"secret": invalid, "sibling": sibling})
+						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, map[string]Guardrail{"secret": invalid, "sibling": sibling})
 						p.dynamicFactory = func(name string, cfg map[string]interface{}) Guardrail {
 							if name == "secret" {
 								t.Error("attempted to construct a check marked invalid")

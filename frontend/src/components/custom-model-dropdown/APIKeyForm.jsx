@@ -1,5 +1,6 @@
-import React, { useMemo } from "react";
-import { Box, Typography, useTheme } from "@mui/material";
+import React, { useMemo, useState } from "react";
+import { Box, IconButton, InputAdornment, Typography, useTheme } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { FormCodeEditor } from "../form-code-editor";
 import { ShowComponent } from "../show";
 import { editorOptions } from "./KeysHelper";
@@ -22,9 +23,11 @@ const APIKeyForm = ({
   size = "small",
   fullWidth = true,
   disabled = false,
+  fieldType = "password",
   ...restProps
 }) => {
   const theme = useTheme();
+  const [showKey, setShowKey] = useState(false);
 
   const formWrapperStyles = useMemo(
     () => ({
@@ -43,6 +46,9 @@ const APIKeyForm = ({
           <FormTextFieldV2
             control={control}
             fieldName={fieldName}
+            fieldType={fieldType}
+            type={showKey ? "text" : "password"}
+            autoComplete="off"
             label={label}
             placeholder={placeholder}
             onChange={onChange}
@@ -55,6 +61,24 @@ const APIKeyForm = ({
             defaultValue=""
             onBlur={() => {}}
             disabled={disabled}
+            InputProps={{
+              ...(restProps.InputProps || {}),
+              endAdornment: (
+                <InputAdornment position="end">
+                  <IconButton
+                    size="small"
+                    aria-label={showKey ? "Hide API key" : "Show API key"}
+                    onClick={() => setShowKey((prev) => !prev)}
+                    edge="end"
+                  >
+                    <Iconify
+                      icon={showKey ? "solar:eye-closed-linear" : "solar:eye-linear"}
+                      width={16}
+                    />
+                  </IconButton>
+                </InputAdornment>
+              ),
+            }}
             {...restProps}
           />
         </ShowComponent>
@@ -114,6 +138,7 @@ APIKeyForm.propTypes = {
   fullWidth: PropTypes.bool,
   sx: PropTypes.object,
   disabled: PropTypes.bool,
+  fieldType: PropTypes.string,
 };
 
 export default APIKeyForm;

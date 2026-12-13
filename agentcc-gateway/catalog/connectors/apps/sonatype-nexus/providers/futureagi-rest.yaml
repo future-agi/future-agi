@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sonatype-nexus"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sonatype-nexus/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Sonatype Nexus Repository API key"
+      help: "API credential from your Sonatype Nexus Repository developer settings."
+      helpUrl: "https://help.sonatype.com/en/rest-and-integration-api.html"
+  verify:
+    tool: "list_nexus_repos"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://help.sonatype.com/en/rest-and-integration-api.html"
+    format: "openapi-3"
+    sha256: "6f653789df67bfa2dfb1aec4b19b05fcb97b71e56cebcdf6e3f2e86bb0e77515"
+    licence: "Vendor API specification at sonatype.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://help.sonatype.com/en/rest-and-integration-api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

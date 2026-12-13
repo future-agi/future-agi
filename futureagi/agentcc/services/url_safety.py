@@ -1,3 +1,4 @@
+import ipaddress
 import os
 import socket
 from typing import Any
@@ -12,7 +13,7 @@ from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
 
 logger = structlog.get_logger(__name__)
 
-BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
+BLOCKED_PORTS = {22, 25, 2375, 2376, 2379, 3306, 5432, 6379, 9000, 9200, 11211, 27017}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
 
 # Lets provider base URLs point at private and LAN addresses (a local Ollama
@@ -119,6 +120,98 @@ def _raise_if_unsafe_url(
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
     )
+
+
+MCP_A2A_URL_ERROR = (
+    "Upstream URL must be an http(s) URL and cannot point to a private, "
+    "loopback, link-local, or cloud metadata address"
+)
+
+
+def _parse_literal_ip(hostname: str) -> str | None:
+    """Return canonical IP string if hostname is an IP literal (including
+    IPv4-mapped IPv6 or decimal/octal/hex IPv4), else None."""
+    bare = hostname.strip("[]")
+    try:
+        return str(ipaddress.ip_address(bare))
+    except ValueError:
+        pass
+    # Handle integer/decimal/hex/octal IPv4 notations (e.g. 2852039166).
+    try:
+        packed = socket.inet_aton(bare)
+        return socket.inet_ntoa(packed)
+    except OSError:
+        return None
+
+
+def ensure_mcp_or_a2a_upstream_url_allowed(
+    url: str, *, label: str = "Upstream URL"
+) -> None:
+    """Validate an MCP server or A2A agent upstream URL at save time.
+
+    Rejects non-http(s) schemes, blocked internal service ports, cloud metadata
+    hostnames, and any address that is not public: an IP literal (including
+    IPv4-mapped IPv6 and decimal IPv4) or every address a DNS host resolves to
+    (including dual-A-record responses). A private or loopback address is
+    accepted when the operator's ``AGENTCC_MCP_EGRESS_PRIVATE_ALLOW``
+    (``mcp.egress.private_allow``) lists it, the same list the gateway and the
+    MCP fetch dial by; a link-local or metadata address never is. A localhost
+    name that does not resolve is rejected; any other unresolvable host name is
+    accepted at save time, because outbound connections check each address
+    when they dial.
+    """
+    from agentcc.services import mcp_safe_fetch
+
+    suffix = MCP_A2A_URL_ERROR.removeprefix("Upstream URL ")
+    error_message = f"{label} {suffix}"
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError(error_message)
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(error_message) from None
+
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    scheme = parsed.scheme.lower()
+    if not hostname or scheme not in ("http", "https"):
+        raise ValueError(error_message)
+    if port and port in BLOCKED_PORTS:
+        raise ValueError(error_message)
+    if hostname in METADATA_HOSTNAMES:
+        raise ValueError(error_message)
+    dial_port = port or (80 if scheme == "http" else 443)
+    allow = mcp_safe_fetch.private_allow()
+
+    def check(address: str) -> None:
+        ip = ipaddress.ip_address(address)
+        if mcp_safe_fetch.classify(ip) == mcp_safe_fetch.FORBIDDEN:
+            raise ValueError(error_message)
+        if classify_ip(address) is IPClass.PUBLIC:
+            return
+        if not any(entry.matches(hostname, ip, dial_port) for entry in allow):
+            raise ValueError(error_message)
+
+    literal = _parse_literal_ip(hostname)
+    if literal is not None:
+        check(literal)
+        return
+
+    try:
+        resolved = socket.getaddrinfo(
+            hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
+        )
+    except socket.gaierror:
+        if (
+            hostname == "localhost"
+            or hostname.endswith(".localhost")
+            or hostname == "localhost.localdomain"
+        ):
+            raise ValueError(error_message) from None
+        return
+
+    for _, _, _, _, sockaddr in resolved:
+        check(str(sockaddr[0]).split("%", 1)[0])
 
 
 def ensure_public_http_url(

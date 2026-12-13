@@ -12,7 +12,13 @@ import { ApiDeploymentInfoListResponse } from "src/generated/api-contracts/api.z
 
 const response = (sdkUrls) => ({
   status: true,
-  result: { mode: "oss", host_update_status: false, sdk_urls: sdkUrls },
+  result: {
+    mode: "oss",
+    total_spend_budgets_enforced: false,
+    budget_notices_delivered: false,
+    host_update_status: false,
+    sdk_urls: sdkUrls,
+  },
 });
 
 describe("generated deployment info response", () => {

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zeabur"
+version: "1.0.0"
+name: "Zeabur"
+description: "Deploy full-stack services, serverless functions, and custom domains across regions on Zeabur."
+vendor:
+  name: "Zeabur"
+  domains:
+    - "zeabur.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "containers"
+  - "hosting"
+tags:
+  - "zeabur"
+  - "deployments"
+  - "serverless"
+  - "paas"
+docsUrl: "https://zeabur.com/docs/developer/public-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://zeabur.com/docs/developer/public-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

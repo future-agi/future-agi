@@ -4,6 +4,9 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"reflect"
+	"regexp"
+	"strings"
 )
 
 // minReadMargin is the least ReadForCaller reads past what it keeps.
@@ -65,6 +68,7 @@ type redactedCause struct {
 func (e *redactedCause) Error() string        { return e.text }
 func (e *redactedCause) Unwrap() error        { return e.next }
 func (e *redactedCause) Is(target error) bool { return errors.Is(e.target, target) }
+func (e *redactedCause) As(target any) bool   { return asUnredactedTarget(e.target, e.text, target) }
 
 // redactedMultiCause mirrors a multi-unwrap cause (Unwrap() []error) with each
 // child redacted so walking either Unwrap form never yields unredacted text.
@@ -77,6 +81,28 @@ type redactedMultiCause struct {
 func (e *redactedMultiCause) Error() string        { return e.text }
 func (e *redactedMultiCause) Unwrap() []error      { return e.children }
 func (e *redactedMultiCause) Is(target error) bool { return errors.Is(e.target, target) }
+func (e *redactedMultiCause) As(target any) bool   { return asUnredactedTarget(e.target, e.text, target) }
+
+// asUnredactedTarget lets errors.As match a concrete error (e.g. *egress.RefusedError)
+// when its own text carried no redacted material and it is not a *url.Error.
+func asUnredactedTarget(cause error, text string, target any) bool {
+	if cause == nil || target == nil || cause.Error() != text {
+		return false
+	}
+	if _, isURLErr := cause.(*url.Error); isURLErr {
+		return false
+	}
+	rv := reflect.ValueOf(target)
+	if rv.Kind() != reflect.Ptr || rv.IsNil() {
+		return false
+	}
+	cv := reflect.ValueOf(cause)
+	if cv.Type().AssignableTo(rv.Elem().Type()) {
+		rv.Elem().Set(cv)
+		return true
+	}
+	return false
+}
 
 // netErrorLike matches net.Error structurally without referencing the
 // deprecated net.Error.Temporary method directly.
@@ -101,7 +127,8 @@ func addMisreadFromURL(rawURL string, misread map[string]bool) map[string]bool {
 	if rawURL == "" {
 		return misread
 	}
-	_, pieces := redactURL(rawURL)
+	var pieces []string
+	redactURL(rawURL, 0, &pieces)
 	if len(pieces) == 0 {
 		return misread
 	}
@@ -115,8 +142,73 @@ func addMisreadFromURL(rawURL string, misread map[string]bool) map[string]bool {
 	return out
 }
 
+// causeParseErrorValue is what a URL parse error quotes apart from the URL:
+// the text after a ':' taken for a port, or an invalid escape. Either can be a
+// piece of a password, so neither is shown in a redacted *url.Error chain.
+var causeParseErrorValue = regexp.MustCompile(`(invalid port )\\?".*?\\?"( after host)|(invalid URL escape )\\?"(?:\\.|[^"\\]){0,8}?\\?"`)
+
+// redactCauseURLQueries replaces all query parameter values in URLs inside a
+// *url.Error chain (e.g. short provider key params like ?k=...) while leaving
+// host and path intact.
+func isCauseSchemeChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
+}
+
+func redactCauseURLQueries(message string) string {
+	if !strings.Contains(message, "://") || !strings.Contains(message, "?") {
+		return message
+	}
+	var out strings.Builder
+	out.Grow(len(message))
+	rest := message
+	for {
+		i := strings.Index(rest, "://")
+		if i < 0 {
+			out.WriteString(rest)
+			return out.String()
+		}
+		start := i
+		for start > 0 && isCauseSchemeChar(rest[start-1]) {
+			start--
+		}
+		out.WriteString(rest[:start])
+		end := i + len("://")
+		for end < len(rest) && !isURLTerminator(rest[end]) {
+			end++
+		}
+		raw := rest[start:end]
+		qIdx := strings.IndexByte(raw, '?')
+		if qIdx >= 0 {
+			prefix := raw[:qIdx+1]
+			qPart := raw[qIdx+1:]
+			frag := ""
+			if fIdx := strings.IndexByte(qPart, '#'); fIdx >= 0 {
+				frag = qPart[fIdx:]
+				qPart = qPart[:fIdx]
+			}
+			parts := strings.Split(qPart, "&")
+			for j, kv := range parts {
+				if eq := strings.IndexByte(kv, '='); eq >= 0 {
+					parts[j] = kv[:eq+1] + redacted
+				}
+			}
+			out.WriteString(prefix)
+			out.WriteString(strings.Join(parts, "&"))
+			out.WriteString(frag)
+		} else {
+			out.WriteString(raw)
+		}
+		rest = rest[end:]
+	}
+}
+
 func redactCauseText(message string, misread map[string]bool) string {
-	return removeMisreadUserinfo(RedactCredentials(message), misread)
+	red := RedactCredentials(message)
+	if strings.Contains(red, "invalid ") {
+		red = causeParseErrorValue.ReplaceAllString(red, "${1}${3}(value not shown)${2}")
+	}
+	red = redactCauseURLQueries(red)
+	return removeMisreadUserinfo(red, misread)
 }
 
 func redactCause(cause error, misread map[string]bool, depth int) error {

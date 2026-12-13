@@ -1,3 +1,4 @@
+import { KB_SUPPORTED_FORMATS_PROSE } from "./supportedFormats";
 import { Box, Button } from "@mui/material";
 import React, { useRef, useState } from "react";
 import PageHeadings from "../develop-detail/Common/PageHeadings";
@@ -58,7 +59,7 @@ const KnowledgeBaseView = () => {
             {
               title: "Upload documents",
               description:
-                "PDF, DOCX, TXT or RTF, here or with the SDK.",
+                `${KB_SUPPORTED_FORMATS_PROSE}, here or with the SDK.`,
             },
             {
               title: "Wait for processing",
@@ -81,6 +82,11 @@ const KnowledgeBaseView = () => {
             >
               Create knowledge base
             </Button>
+          }
+          actionDisabledReason={
+            canCreate
+              ? undefined
+              : "Viewers can't create knowledge bases. Ask a workspace admin for Member access."
           }
           docsHref="https://docs.futureagi.com/docs/knowledge-base"
           onDocsClick={() => handleOnDocsClicked("knowledge_base_empty")}

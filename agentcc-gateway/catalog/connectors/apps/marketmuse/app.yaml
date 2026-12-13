@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "marketmuse"
+version: "1.0.0"
+name: "MarketMuse"
+description: "AI content planning and topic authority platform identifying high-impact organic SEO clusters."
+vendor:
+  name: "Siteimprove"
+  domains:
+    - "marketmuse.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "content-strategy"
+  - "seo"
+  - "search-marketing"
+tags:
+  - "topic-authority"
+  - "briefs"
+  - "seo"
+  - "planning"
+docsUrl: "https://docs.marketmuse.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.marketmuse.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

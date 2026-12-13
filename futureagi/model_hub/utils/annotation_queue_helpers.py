@@ -521,7 +521,13 @@ def resolve_source_object(
     if not model:
         return None
 
-    obj = model.objects.filter(pk=source_id).first()
+    manager = getattr(model, "no_workspace_objects", model.objects)
+    obj = manager.filter(pk=source_id).first()
+    if obj is None and source_type == QueueItemSourceType.DATASET_ROW.value:
+        aliases = _resolve_dataset_row_aliases(
+            [str(source_id)], organization=organization, workspace=workspace
+        )
+        return aliases.get((source_type, str(source_id)))
     if obj is None:
         return None
 
@@ -1436,6 +1442,72 @@ def _resolve_ch_sources_bulk(source_type, ids, *, project_id, organization, work
     return {}
 
 
+def _resolve_dataset_row_aliases(missing_ids, *, organization, workspace):
+    """Resolve experiment/versioned dataset row identifiers to their tenant-gated ``Row``.
+
+    Experiment and versioned dataset views may send a ``DatasetVersionItem.example_id``
+    (UUIDv5) or an experiment result ``Cell.id`` with ``source_type="dataset_row"``.
+    Every resolved ``Row`` still passes :func:`_source_passes_tenant_gate` (fail closed).
+    """
+    if not missing_ids:
+        return {}
+    source_type = QueueItemSourceType.DATASET_ROW.value
+    resolved: dict[tuple[str, str], object] = {}
+    remaining = [str(item_id) for item_id in missing_ids]
+
+    # 1. Versioned dataset example_id -> legacy_row (indexed on example_id)
+    try:
+        from model_hub.models.dataset_versions import DatasetVersionItem
+    except ImportError:
+        DatasetVersionItem = None
+    if DatasetVersionItem is not None and remaining:
+        dvi_mgr = getattr(
+            DatasetVersionItem, "no_workspace_objects", DatasetVersionItem.objects
+        )
+        for item in (
+            dvi_mgr.filter(
+                example_id__in=remaining,
+                deleted=False,
+                legacy_row__isnull=False,
+            )
+            .select_related("legacy_row__dataset")
+            .order_by("-created_at")
+        ):
+            key = (source_type, str(item.example_id))
+            if key in resolved:
+                continue
+            row = item.legacy_row
+            if row is not None and _source_passes_tenant_gate(
+                row,
+                source_type,
+                row.pk,
+                organization=organization,
+                workspace=workspace,
+            ):
+                resolved[key] = row
+        remaining = [sid for sid in remaining if (source_type, sid) not in resolved]
+
+    # 2. Experiment/dataset Cell PK -> parent Row
+    if remaining:
+        from model_hub.models.develop_dataset import Cell
+
+        cell_mgr = getattr(Cell, "no_workspace_objects", Cell.objects)
+        for cell in cell_mgr.filter(pk__in=remaining, deleted=False).select_related(
+            "row__dataset"
+        ):
+            row = getattr(cell, "row", None)
+            if row is not None and _source_passes_tenant_gate(
+                row,
+                source_type,
+                row.pk,
+                organization=organization,
+                workspace=workspace,
+            ):
+                resolved[(source_type, str(cell.pk))] = row
+
+    return resolved
+
+
 def _resolve_pg_sources_bulk(source_type, ids, *, organization, workspace):
     """Batch-fetch + tenant-gate PG-backed sources (dataset_row / call_execution /
     prototype_run) for the add path → ``{(source_type, str(pk)): obj}``. One ``pk__in``
@@ -1447,7 +1519,8 @@ def _resolve_pg_sources_bulk(source_type, ids, *, organization, workspace):
     model = get_source_model(source_type)
     if model is None:
         return {}
-    queryset = model.objects.filter(pk__in=list(ids))
+    manager = getattr(model, "no_workspace_objects", model.objects)
+    queryset = manager.filter(pk__in=list(ids))
     select_related = _PG_SOURCE_SELECT_RELATED.get(source_type)
     if select_related:
         queryset = queryset.select_related(*select_related)
@@ -1457,6 +1530,14 @@ def _resolve_pg_sources_bulk(source_type, ids, *, organization, workspace):
             obj, source_type, obj.pk, organization=organization, workspace=workspace
         ):
             resolved[(source_type, str(obj.pk))] = obj
+    if source_type == QueueItemSourceType.DATASET_ROW.value:
+        missing = [str(sid) for sid in ids if (source_type, str(sid)) not in resolved]
+        if missing:
+            resolved.update(
+                _resolve_dataset_row_aliases(
+                    missing, organization=organization, workspace=workspace
+                )
+            )
     return resolved
 
 

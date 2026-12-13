@@ -1,0 +1,661 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/chronicle/docs/reference/rest",
+    "sha256": "819723125524ac674983cdc8a11ff03522f34750e6bec8737cb982efed1f5ff4"
+  },
+  "tools": [
+    {
+      "name": "list_secops_yaral_rules",
+      "title": "List Google SecOps secops yaral rules",
+      "description": "Retrieve a paginated list of secops yaral rules from Google SecOps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compilation_state": {
+            "type": "string",
+            "description": "Filter by state"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum secops yaral rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_secops_yaral_rule",
+      "title": "Get Google SecOps secops yaral rule",
+      "description": "Fetch full details for one Google SecOps secops yaral rule by secops_yaral_rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/rules/{secops_yaral_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compilation_state": {
+            "type": "string",
+            "description": "Filter by state"
+          },
+          "secops_yaral_rule_id": {
+            "type": "string",
+            "description": "Google SecOps secops yaral rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "secops_yaral_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_secops_yaral_rule",
+      "title": "Create Google SecOps secops yaral rule",
+      "description": "Create a new secops yaral rule record in Google SecOps.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compilation_state": {
+            "type": "string",
+            "description": "Filter by state"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "YARA-L rule name"
+          },
+          "rule_text": {
+            "type": "string",
+            "description": "YARA-L 2.0 definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "display_name",
+          "rule_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_secops_yaral_rule",
+      "title": "Delete Google SecOps secops yaral rule",
+      "description": "Permanently delete a secops yaral rule from Google SecOps.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1alpha/rules/{secops_yaral_rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "compilation_state": {
+            "type": "string",
+            "description": "Filter by state"
+          },
+          "secops_yaral_rule_id": {
+            "type": "string",
+            "description": "Google SecOps secops yaral rule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "secops_yaral_rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_secops_ref_lists",
+      "title": "List Google SecOps secops ref lists",
+      "description": "Retrieve a paginated list of secops ref lists from Google SecOps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/referenceLists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "syntax_type": {
+            "type": "string",
+            "description": "PLAIN/REGEX/CIDR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum secops ref lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_secops_ref_list",
+      "title": "Get Google SecOps secops ref list",
+      "description": "Fetch full details for one Google SecOps secops ref list by secops_ref_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/referenceLists/{secops_ref_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "syntax_type": {
+            "type": "string",
+            "description": "PLAIN/REGEX/CIDR"
+          },
+          "secops_ref_list_id": {
+            "type": "string",
+            "description": "Google SecOps secops ref list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "secops_ref_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_secops_ref_list",
+      "title": "Create Google SecOps secops ref list",
+      "description": "Create a new secops ref list record in Google SecOps.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha/referenceLists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "syntax_type": {
+            "type": "string",
+            "description": "PLAIN/REGEX/CIDR"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reference list name"
+          },
+          "entries": {
+            "type": "array",
+            "description": "Indicator entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "name",
+          "entries"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_secops_ref_list",
+      "title": "Update Google SecOps secops ref list",
+      "description": "Update fields on an existing Google SecOps secops ref list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1alpha/referenceLists/{secops_ref_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "syntax_type": {
+            "type": "string",
+            "description": "PLAIN/REGEX/CIDR"
+          },
+          "secops_ref_list_id": {
+            "type": "string",
+            "description": "Google SecOps secops ref list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reference list name"
+          },
+          "entries": {
+            "type": "array",
+            "description": "Indicator entries",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "secops_ref_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_secops_retrohunts",
+      "title": "List Google SecOps secops retrohunts",
+      "description": "Retrieve a paginated list of secops retrohunts from Google SecOps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/retrohunts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by job state"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum secops retrohunts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_secops_retrohunt",
+      "title": "Get Google SecOps secops retrohunt",
+      "description": "Fetch full details for one Google SecOps secops retrohunt by secops_retrohunt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/retrohunts/{secops_retrohunt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by job state"
+          },
+          "secops_retrohunt_id": {
+            "type": "string",
+            "description": "Google SecOps secops retrohunt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "secops_retrohunt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_secops_retrohunts",
+      "title": "Search Google SecOps secops retrohunts",
+      "description": "Search and filter Google SecOps secops retrohunts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/retrohunts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "Filter by job state"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for secops retrohunts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_secops_curated_packs",
+      "title": "List Google SecOps secops curated packs",
+      "description": "Retrieve a paginated list of secops curated packs from Google SecOps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/curatedRuleSets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled packs"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum secops curated packs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_secops_curated_pack",
+      "title": "Get Google SecOps secops curated pack",
+      "description": "Fetch full details for one Google SecOps secops curated pack by secops_curated_pack_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/curatedRuleSets/{secops_curated_pack_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled packs"
+          },
+          "secops_curated_pack_id": {
+            "type": "string",
+            "description": "Google SecOps secops curated pack identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "secops_curated_pack_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_secops_curated_packs",
+      "title": "Search Google SecOps secops curated packs",
+      "description": "Search and filter Google SecOps secops curated packs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/curatedRuleSets/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Filter enabled packs"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for secops curated packs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_secops_udm",
+      "title": "Search SecOps UDM Events",
+      "description": "Run a UDM search query across petabyte-scale security logs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha/legacy:legacySearchEnterpriseWideIoCs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "UDM query expression"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "RFC3339 start time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "query",
+          "start_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_secops_retrohunt",
+      "title": "Launch SecOps Retrohunt",
+      "description": "Run a historical YARA-L retrohunt over stored UDM events.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha/rules/{rule_id}/retrohunts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "YARA-L rule ID"
+          },
+          "start_time": {
+            "type": "string",
+            "description": "Start ISO time"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "End ISO time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "rule_id",
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_secops_yaral",
+      "title": "Verify YARA-L Rule Syntax",
+      "description": "Compile and syntax-check a YARA-L rule without deploying it.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha/rules:verifyRuleText"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_text": {
+            "type": "string",
+            "description": "YARA-L source text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chronicle.googleapis.com",
+        "required": [
+          "rule_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

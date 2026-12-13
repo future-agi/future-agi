@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "estuary-flow"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/estuary-flow/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Estuary Flow API key"
+      help: "API credential from your Estuary Flow developer settings."
+      helpUrl: "https://docs.estuary.dev"
+  verify:
+    tool: "list_flow_captures"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.estuary.dev"
+    format: "openapi-3"
+    sha256: "6b668bb249f3185e662217e91b3f6b5578c6765a8061d0aff8de2c766e961516"
+    licence: "Vendor API specification at estuary.dev"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.estuary.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

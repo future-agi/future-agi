@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lottiefiles"
+version: "1.0.0"
+name: "LottieFiles"
+description: "Host, optimize, version, and CDN-publish lightweight dotLottie and motion assets on LottieFiles."
+vendor:
+  name: "LottieFiles"
+  domains:
+    - "lottiefiles.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "animation"
+  - "motion-design"
+  - "ui-design"
+tags:
+  - "lottie"
+  - "dotlottie"
+  - "json-animation"
+  - "motion"
+docsUrl: "https://developers.lottiefiles.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.lottiefiles.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "onomondo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/onomondo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Onomondo API key"
+      help: "API credential from your Onomondo developer settings."
+      helpUrl: "https://onomondo.com/docs/api/"
+  verify:
+    tool: "list_ono_sims"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://onomondo.com/docs/api/"
+    format: "openapi-3"
+    sha256: "e913687365d7653f31cd5f0f7383f46fa1395e81375d4d7de23e861529e66bd2"
+    licence: "Vendor API specification at onomondo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://onomondo.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

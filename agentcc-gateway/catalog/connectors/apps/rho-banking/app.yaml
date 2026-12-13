@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "rho-banking"
+version: "1.0.0"
+name: "Rho Banking"
+description: "Commercial business banking, corporate cards, AP automation, and Treasury T-bill yield management."
+vendor:
+  name: "Rho Technologies"
+  domains:
+    - "rho.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "banking"
+  - "treasury"
+  - "corporate-cards"
+tags:
+  - "rho"
+  - "startup-banking"
+  - "treasury-yield"
+  - "ap"
+docsUrl: "https://docs.rho.co/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.rho.co/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

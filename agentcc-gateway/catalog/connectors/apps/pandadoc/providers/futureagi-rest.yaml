@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "pandadoc"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/pandadoc/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "PandaDoc API credential"
+      help: "Credential from your PandaDoc developer dashboard."
+      helpUrl: "https://developers.pandadoc.com/reference/about"
+  verify:
+    tool: "list_documents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.pandadoc.com/reference/about"
+    format: "openapi-3"
+    sha256: "bcff2ebe85bf3b2778c0557fecdcd9b747ad4af90b7192de5cf66bd0012ee2df"
+    licence: "Vendor API specification at pandadoc.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.pandadoc.com/reference/about"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

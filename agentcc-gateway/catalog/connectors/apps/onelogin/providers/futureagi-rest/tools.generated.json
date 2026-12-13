@@ -1,0 +1,671 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview",
+    "sha256": "d47975af34bfa2fb0db0e1e10cfbaec3619375ae84d6cd3801f96d8380a14652"
+  },
+  "tools": [
+    {
+      "name": "list_ol_directory_users",
+      "title": "List OneLogin ol directory users",
+      "description": "Retrieve a paginated list of ol directory users from OneLogin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Filter by directory"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol directory users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_directory_user",
+      "title": "Get OneLogin ol directory user",
+      "description": "Fetch full details for one OneLogin ol directory user by ol_directory_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/users/{ol_directory_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Filter by directory"
+          },
+          "ol_directory_user_id": {
+            "type": "string",
+            "description": "OneLogin ol directory user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ol_directory_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ol_directory_users",
+      "title": "Search OneLogin ol directory users",
+      "description": "Search and filter OneLogin ol directory users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Filter by directory"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ol directory users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ol_directory_user",
+      "title": "Create OneLogin ol directory user",
+      "description": "Create a new ol directory user record in OneLogin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Filter by directory"
+          },
+          "email": {
+            "type": "string",
+            "description": "Workforce email"
+          },
+          "username": {
+            "type": "string",
+            "description": "Directory login"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "email",
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ol_directory_user",
+      "title": "Update OneLogin ol directory user",
+      "description": "Update fields on an existing OneLogin ol directory user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/2/users/{ol_directory_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Filter by directory"
+          },
+          "ol_directory_user_id": {
+            "type": "string",
+            "description": "OneLogin ol directory user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Workforce email"
+          },
+          "username": {
+            "type": "string",
+            "description": "Directory login"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ol_directory_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ol_sso_apps",
+      "title": "List OneLogin ol sso apps",
+      "description": "Retrieve a paginated list of ol sso apps from OneLogin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol sso apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_sso_app",
+      "title": "Get OneLogin ol sso app",
+      "description": "Fetch full details for one OneLogin ol sso app by ol_sso_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/apps/{ol_sso_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ol_sso_app_id": {
+            "type": "string",
+            "description": "OneLogin ol sso app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ol_sso_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ol_sso_app",
+      "title": "Create OneLogin ol sso app",
+      "description": "Create a new ol sso app record in OneLogin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SSO app name"
+          },
+          "connector_id": {
+            "type": "integer",
+            "description": "Connector template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "name",
+          "connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ol_sso_app",
+      "title": "Delete OneLogin ol sso app",
+      "description": "Permanently delete a ol sso app from OneLogin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2/apps/{ol_sso_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ol_sso_app_id": {
+            "type": "string",
+            "description": "OneLogin ol sso app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ol_sso_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ol_roles",
+      "title": "List OneLogin ol roles",
+      "description": "Retrieve a paginated list of ol roles from OneLogin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol roles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_role",
+      "title": "Get OneLogin ol role",
+      "description": "Fetch full details for one OneLogin ol role by ol_role_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/roles/{ol_role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ol_role_id": {
+            "type": "string",
+            "description": "OneLogin ol role identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ol_role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ol_role",
+      "title": "Create OneLogin ol role",
+      "description": "Create a new ol role record in OneLogin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Role display name"
+          },
+          "apps": {
+            "type": "array",
+            "description": "Assigned app IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ol_role",
+      "title": "Delete OneLogin ol role",
+      "description": "Permanently delete a ol role from OneLogin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/2/roles/{ol_role_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ol_role_id": {
+            "type": "string",
+            "description": "OneLogin ol role identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ol_role_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ol_risk_events",
+      "title": "List OneLogin ol risk events",
+      "description": "Retrieve a paginated list of ol risk events from OneLogin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Start ISO-8601 time"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ol risk events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ol_risk_event",
+      "title": "Get OneLogin ol risk event",
+      "description": "Fetch full details for one OneLogin ol risk event by ol_risk_event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/events/{ol_risk_event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Start ISO-8601 time"
+          },
+          "ol_risk_event_id": {
+            "type": "string",
+            "description": "OneLogin ol risk event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ol_risk_event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ol_risk_events",
+      "title": "Search OneLogin ol risk events",
+      "description": "Search and filter OneLogin ol risk events by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/2/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "Start ISO-8601 time"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ol risk events"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_ol_user_account",
+      "title": "Lock OneLogin User Account",
+      "description": "Temporarily lock a OneLogin directory account for security response.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/2/users/{user_id}/lock_user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "OneLogin user ID"
+          },
+          "locked_until": {
+            "type": "integer",
+            "description": "Lock duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "user_id",
+          "locked_until"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "evaluate_ol_risk_score",
+      "title": "Evaluate OneLogin Risk Score",
+      "description": "Assess real-time login risk score using OneLogin SmartFactor AI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/2/risk/verify"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string",
+            "description": "Source IP address"
+          },
+          "user_agent": {
+            "type": "string",
+            "description": "Client user-agent string"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Target user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.us.onelogin.com",
+        "required": [
+          "ip",
+          "user_agent",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

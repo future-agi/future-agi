@@ -106,11 +106,25 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Fail builds whose agent reading outlived its deadline",
     ),
     ScheduleConfig(
+        schedule_id="sweep-held-builds",
+        activity_name="sweep_held_builds",
+        interval_seconds=300,
+        queue="default",
+        description="Start or fail builds held on an agent version check, and fail those held past their deadline",
+    ),
+    ScheduleConfig(
         schedule_id="seal-unsealed-hosted-harness-usage",
         activity_name="seal_unsealed_hosted_harness_usage",
         interval_seconds=600,
         queue="default",
         description="Re-enqueue usage sealing for hosted sandbox cleanups whose seal never ran",
+    ),
+    ScheduleConfig(
+        schedule_id="expire-parked-hosted-harness-builds",
+        activity_name="expire_parked_hosted_harness_builds",
+        interval_seconds=3600,
+        queue="default",
+        description="Fail parked hosted environment builds whose build question wait window expired",
     ),
     ScheduleConfig(
         schedule_id="harness-github-poll",

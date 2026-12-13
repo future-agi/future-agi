@@ -812,6 +812,27 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def thumbs_vote_sql_expr(column: str = "s.value") -> str:
+    """Normalize a Score JSON value into 'up', 'down', or '' for thumbs_up_down.
+
+    Handles both object payloads ({"value": "down"}, {"value": false})
+    and bare JSON scalars written via the Scores API ("down", false).
+    """
+    wrapped = f"lowerUTF8(JSONExtractString({column}, 'value'))"
+    bare = f"lowerUTF8(JSONExtractString({column}))"
+    return (
+        "multiIf("
+        f"{wrapped} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
+        f"{wrapped} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
+        f"JSONType({column}, 'value') = 'Bool', if(JSONExtractBool({column}, 'value'), 'up', 'down'), "
+        f"{bare} IN ('up', 'thumbs_up', 'thumbs up', 'true', '1', 'yes'), 'up', "
+        f"{bare} IN ('down', 'thumbs_down', 'thumbs down', 'false', '0', 'no'), 'down', "
+        f"JSONType({column}) = 'Bool', if(JSONExtractBool({column}), 'up', 'down'), "
+        "''"
+        ")"
+    )
+
+
 def build_annotation_value_predicate(
     filter_type: str,
     filter_op: str | None,
@@ -1126,6 +1147,8 @@ class ClickHouseFilterBuilder:
         "model": "model",
         "provider": "provider",
         "status": "status",
+        "environment": "if(notEmpty(resource_attrs['deployment.environment']), resource_attrs['deployment.environment'], resource_attrs['environment'])",
+        "release": "resource_attrs['service.version']",
         "observation_type": "observation_type",
         "span_kind": "observation_type",
         "node_type": "observation_type",
@@ -3404,6 +3427,30 @@ class ClickHouseFilterBuilder:
                 filter_value,
                 case_insensitive=True,
             )
+        elif col_id in ("input", "output"):
+            # Trace/span input and output columns may store either a plain
+            # string ("lighthouse-birch") or a JSON-encoded string
+            # ('"lighthouse-birch"'). Normalize JSON string scalars to match
+            # the list projection.
+            io_expr = (
+                f"if(startsWith({col_id}, '\"') "
+                f"AND endsWith({col_id}, '\"') "
+                f"AND JSONType({col_id}) = 'String', "
+                f"JSONExtractString({col_id}), {col_id})"
+            )
+            if filter_op == "is_null":
+                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '\"\"')"
+            elif filter_op == "is_not_null":
+                inner = (
+                    f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '\"\"')"
+                )
+            else:
+                inner = self._build_expr_condition(
+                    io_expr,
+                    filter_op,
+                    filter_value,
+                    case_insensitive=False,
+                )
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = self.SYSTEM_METRIC_MAP[col_id]
             inner = self._build_column_condition(

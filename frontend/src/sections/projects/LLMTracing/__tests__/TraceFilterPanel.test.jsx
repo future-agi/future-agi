@@ -2718,17 +2718,17 @@ describe("voice-call property search aliases", () => {
     // Eight local trace fields plus Latency; Date/Boolean/population fields
     // are excluded, Status is replaced once, and Annotator is an extra row.
     expect(screen.getByLabelText("System property count")).toHaveTextContent(
-      /^9$/,
+      /^11$/,
     );
     expect(
       screen.getByLabelText("Annotations property count"),
     ).toHaveTextContent(/^2$/);
     expect(screen.getByLabelText("All property count")).toHaveTextContent(
-      /^14$/,
+      /^16$/,
     );
     expect(
       document.querySelectorAll("[data-filter-property-option]"),
-    ).toHaveLength(14);
+    ).toHaveLength(16);
     for (const id of ["start_time", "has_eval", "trace_count"]) {
       expect(
         document.querySelector(`[data-filter-property-option="${id}"]`),
@@ -2736,7 +2736,7 @@ describe("voice-call property search aliases", () => {
     }
     fireEvent.click(screen.getByText("Attributes"));
     expect(screen.getByLabelText("All property count")).toHaveTextContent(
-      /^14$/,
+      /^16$/,
     );
     expect(
       screen.getByLabelText("Property search result count"),

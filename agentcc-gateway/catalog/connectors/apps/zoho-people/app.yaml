@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-people"
+version: "1.0.0"
+name: "Zoho People"
+description: "Cloud HRIS for employee records, attendance check-ins, leaves, and appraisals."
+vendor:
+  name: "Zoho"
+  domains:
+    - "zoho.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hris"
+  - "attendance"
+  - "leave-management"
+tags:
+  - "zoho-people"
+  - "attendance"
+  - "leaves"
+  - "timesheets"
+docsUrl: "https://www.zoho.com/people/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zoho.com/people/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

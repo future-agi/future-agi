@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "syte-ai"
+version: "1.0.0"
+name: "Syte Visual AI"
+description: "Visual AI product discovery platform for camera search, deep fashion tagging, and shop-the-look."
+vendor:
+  name: "Syte"
+  domains:
+    - "syte.ai"
+    - "syteapi.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "visual-search"
+  - "ecommerce-discovery"
+  - "merchandising"
+tags:
+  - "visual-search"
+  - "deep-tagging"
+  - "fashion-retail"
+  - "recommendations"
+docsUrl: "https://docs.syte.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.syte.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "testmo"
+version: "1.0.0"
+name: "Testmo"
+description: "Manage Testmo test management projects, CI automation runs, exploratory sessions, and goals."
+vendor:
+  name: "Testmo"
+  domains:
+    - "testmo.com"
+    - "testmo.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "exploratory-testing"
+tags:
+  - "testmo"
+  - "automation"
+  - "runs"
+  - "milestones"
+docsUrl: "https://docs.testmo.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.testmo.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

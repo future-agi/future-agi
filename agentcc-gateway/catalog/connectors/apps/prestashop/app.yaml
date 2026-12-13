@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "prestashop"
+version: "1.0.0"
+name: "PrestaShop"
+description: "Open-source ecommerce store webservice API managing products, stock, carts, and orders."
+vendor:
+  name: "PrestaShop SA"
+  domains:
+    - "prestashop.com"
+    - "prestashop-project.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ecommerce"
+  - "open-source-store"
+  - "retail"
+tags:
+  - "prestashop"
+  - "storefront"
+  - "stock"
+  - "orders"
+docsUrl: "https://devdocs.prestashop-project.org/8/webservice/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://devdocs.prestashop-project.org/8/webservice/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

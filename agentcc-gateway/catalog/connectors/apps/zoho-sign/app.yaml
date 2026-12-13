@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-sign"
+version: "1.0.0"
+name: "Zoho Sign"
+description: "Digital signature platform supporting QES/AES certificates, Aadhaar eSign, and CRM workflows."
+vendor:
+  name: "Zoho"
+  domains:
+    - "zoho.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "esignature"
+  - "documents"
+  - "legal"
+tags:
+  - "zoho-sign"
+  - "digital-signatures"
+  - "templates"
+  - "aadhaar"
+docsUrl: "https://www.zoho.com/sign/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zoho.com/sign/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

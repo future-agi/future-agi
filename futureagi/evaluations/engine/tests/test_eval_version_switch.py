@@ -615,8 +615,8 @@ class TestResolveVersionRepair:
         org, workspace, _user, template, _v1 = _make_diverged_llm_template()
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
 
         with override_settings(**{SETTING_NAME: enabled}):
@@ -743,8 +743,8 @@ class TestEngineSwitchBehavior:
         monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
 
         with override_settings(**{SETTING_NAME: 0}):
@@ -780,8 +780,8 @@ class TestEngineSwitchBehavior:
         monkeypatch.setattr(instance_module, "resolve_version", spy_resolve)
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
 
         # Version 999 does not exist on this template; with switch OFF the
@@ -842,8 +842,8 @@ class TestEngineSwitchBehavior:
         )
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
 
         with override_settings(**{SETTING_NAME: 1}):
@@ -1043,8 +1043,8 @@ class TestEmptyVsFilledVersionModelEquivalence:
         )
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
 
         call_kwargs = {
@@ -1143,8 +1143,8 @@ class TestEmptyVsFilledVersionModelEquivalence:
         org, workspace, _user, template, _v1 = _make_diverged_llm_template()
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
         runtime_config = {
             "run_config": {
@@ -1221,8 +1221,8 @@ class TestEmptyVsFilledVersionModelEquivalence:
         )
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
         monkeypatch.setattr(
             instance_module,
@@ -1628,8 +1628,8 @@ class TestRunnerAndRunEvalFuncSwitch:
         )
         monkeypatch.setattr(
             instance_module,
-            "_get_credentials",
-            lambda *_a, **_kw: ("sk-test", "openai"),
+            "_get_credentials_and_model",
+            lambda model, *_a, **_kw: ("sk-test", "openai", model),
         )
 
         with override_settings(**{SETTING_NAME: 1}):

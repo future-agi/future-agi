@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "automation-anywhere"
+version: "1.0.0"
+name: "Automation Anywhere"
+description: "Cloud RPA Control Room orchestrating bot deployments, WLM queues, and devices."
+vendor:
+  name: "Automation Anywhere"
+  domains:
+    - "automationanywhere.com"
+    - "automationanywhere.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "rpa"
+  - "intelligent-automation"
+  - "digital-workers"
+tags:
+  - "automation-anywhere"
+  - "rpa"
+  - "bots"
+  - "wlm"
+docsUrl: "https://docs.automationanywhere.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.automationanywhere.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

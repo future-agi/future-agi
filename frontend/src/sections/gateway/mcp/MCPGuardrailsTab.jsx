@@ -136,6 +136,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
             <Button
               size="small"
               variant="contained"
+              color="primary"
               onClick={handleSave}
               disabled={updateMutation.isPending}
             >
@@ -152,6 +153,16 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
           {updateMutation.error?.message || "Failed to update guardrails"}
         </Alert>
       )}
+
+      <Alert
+        severity="info"
+        sx={{ mb: 2 }}
+        data-testid="mcp-guardrails-enforcement-notice"
+      >
+        Organization MCP guardrail settings are recorded in your organization
+        configuration. Runtime MCP tool blocking and server allow-lists are
+        enforced by operator gateway policy and API-key scopes.
+      </Alert>
 
       <Stack spacing={3}>
         <Section variant="panel">
@@ -358,6 +369,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
         <Box sx={{ mt: 3, display: "flex", justifyContent: "flex-end" }}>
           <Button
             variant="contained"
+            color="primary"
             startIcon={<Iconify icon="solar:diskette-linear" width={20} />}
             onClick={handleSave}
             disabled={updateMutation.isPending}

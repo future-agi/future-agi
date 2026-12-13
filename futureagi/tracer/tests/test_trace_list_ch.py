@@ -437,3 +437,180 @@ class TestPerfQueryShapes:
             ]
         )
         assert "created_at >= %(start_date)s" not in where
+
+
+class TestUsageSortedSingleQuery:
+    """Usage-sorted trace reads compute page rows and exact total in one scan."""
+
+    def test_include_total_adds_window_count_while_default_is_unchanged(
+        self, project_id
+    ):
+        builder = ObserveTraceListQueryBuilderV2(
+            project_id=project_id,
+            page_number=0,
+            page_size=10,
+        )
+        sort = [{"column_id": "cost", "direction": "asc"}]
+
+        plain_sql, _ = builder.build_usage_sorted_query(sort)
+        assert "count() OVER () AS _total_rows" not in plain_sql
+
+        with_total_sql, _ = builder.build_usage_sorted_query(sort, include_total=True)
+        assert "SELECT *, count() OVER () AS _total_rows FROM (" in with_total_sql
+
+        count_sql, _ = builder.build_usage_sorted_query(sort, count_only=True)
+        assert count_sql.startswith("SELECT count() AS total FROM (")
+
+    def test_view_uses_single_query_for_nonempty_and_empty_page0_and_falls_back_past_end(
+        self, project_id
+    ):
+        from datetime import UTC, datetime
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from tracer.services.clickhouse.query_service import QueryResult
+        from tracer.views.trace import TraceView
+
+        def run_case(
+            *,
+            page_number: int,
+            page_rows: list[dict],
+            content_rows: list[dict] | None = None,
+            fallback_total: int = 0,
+        ):
+            view = TraceView.__new__(TraceView)
+            view._gm = SimpleNamespace(
+                success_response=lambda payload: ("ok", payload),
+                custom_error_response=lambda *args, **kwargs: ("error", args, kwargs),
+            )
+            org = SimpleNamespace(id="org-a")
+            request = SimpleNamespace(
+                organization=org,
+                user=SimpleNamespace(organization=org),
+                query_params={},
+            )
+            calls = []
+
+            def fake_execute(sql, params, **kwargs):
+                calls.append(sql)
+                if sql.startswith("SELECT count() AS total FROM ("):
+                    return QueryResult(
+                        [{"total": fallback_total}], 1, "clickhouse", 1.0
+                    )
+                if "count() OVER () AS _total_rows" in sql:
+                    return QueryResult(
+                        [dict(r) for r in page_rows], len(page_rows), "clickhouse", 1.0
+                    )
+                if content_rows is not None and "attrs_string" in sql:
+                    return QueryResult(
+                        [dict(r) for r in content_rows],
+                        len(content_rows),
+                        "clickhouse",
+                        1.0,
+                    )
+                return QueryResult([], 0, "clickhouse", 1.0)
+
+            analytics = mock.MagicMock()
+            analytics.execute_ch_query.side_effect = fake_execute
+            with (
+                mock.patch("tracer.views.trace.CustomEvalConfig") as eval_config,
+                mock.patch(
+                    "tracer.views.trace.get_annotation_labels_for_project",
+                    return_value=[],
+                ),
+                mock.patch(
+                    "tracer.views.trace._build_annotation_map_from_scores",
+                    return_value={},
+                ),
+                mock.patch(
+                    "tracer.services.simulation_recordings.spans_may_link_a_call",
+                    return_value=False,
+                ),
+            ):
+                eval_config.objects.filter.return_value.select_related.return_value = []
+                resp = view._list_traces_of_session_clickhouse(
+                    request,
+                    project_id=project_id,
+                    validated_data={
+                        "filters": [],
+                        "sort_params": [{"column_id": "cost", "direction": "asc"}],
+                        "page_number": page_number,
+                        "page_size": 10,
+                    },
+                    analytics=analytics,
+                    org_project_ids=None,
+                    org=org,
+                )
+            return resp, calls
+
+        # Case 1: empty page 0 -> single ClickHouse query, total_rows == 0.
+        resp0, calls0 = run_case(page_number=0, page_rows=[])
+        assert resp0[0] == "ok"
+        assert resp0[1]["metadata"]["total_rows"] == 0
+        assert len(calls0) == 1
+        assert "count() OVER () AS _total_rows" in calls0[0]
+
+        # Case 2: empty page past end (page_number > 0) -> falls back to count_only=True.
+        resp_past, calls_past = run_case(page_number=2, page_rows=[], fallback_total=13)
+        assert resp_past[0] == "ok"
+        assert resp_past[1]["metadata"]["total_rows"] == 13
+        assert len(calls_past) == 2
+        assert calls_past[1].startswith("SELECT count() AS total FROM (")
+
+        # Case 3: non-empty page -> reads _total_rows from Phase 1 without a
+        # second count_only scan and strips _total_rows before serialization.
+        start_time = datetime(2026, 12, 11, 10, 15, 0, tzinfo=UTC)
+        start_hour = datetime(2026, 12, 11, 10, 0, 0, tzinfo=UTC)
+        root_identity = {
+            "project_id": project_id,
+            "trace_id": "trace-cost-1",
+            "root_span_id": "span-root-1",
+            "start_time": start_time,
+            "_root_observation_type": "AGENT",
+            "_root_service_name": "svc",
+            "_root_start_hour": start_hour,
+            "_root_version": 1,
+        }
+        page_row = {
+            **root_identity,
+            "observation_type": "AGENT",
+            "trace_name": "cost-trace",
+            "span_name": "cost-trace",
+            "status": "OK",
+            "end_time": start_time,
+            "latency_ms": 120.0,
+            "model": "gpt-4o",
+            "provider": "openai",
+            "trace_session_id": "",
+            "cost": 0.042,
+            "total_tokens": 100,
+            "prompt_tokens": 60,
+            "completion_tokens": 40,
+            "_total_rows": 13,
+        }
+        content_row = {
+            **root_identity,
+            "input": "hi",
+            "output": "hello",
+            "attrs_string": {},
+            "attrs_number": {},
+            "attrs_bool": {},
+            "attributes_extra": "{}",
+            "trace_tags": [],
+            "has_resource_mark": 0,
+            "metadata": "{}",
+        }
+        resp_nonempty, calls_nonempty = run_case(
+            page_number=0, page_rows=[page_row], content_rows=[content_row]
+        )
+        assert resp_nonempty[0] == "ok"
+        assert resp_nonempty[1]["metadata"]["total_rows"] == 13
+        assert not any(
+            sql.startswith("SELECT count() AS total FROM (") for sql in calls_nonempty
+        )
+        assert (
+            sum("count() OVER () AS _total_rows" in sql for sql in calls_nonempty) == 1
+        )
+        table_rows = resp_nonempty[1]["table"]
+        assert len(table_rows) == 1
+        assert "_total_rows" not in table_rows[0]

@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.adp.com",
+    "sha256": "59e318fc9226971cac26f0619c18383cce3175579372a0c6e21f30e0b5667668"
+  },
+  "tools": [
+    {
+      "name": "list_adp_associates",
+      "title": "List ADP Workforce Now adp associates",
+      "description": "Retrieve a paginated list of adp associates from ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v2/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adp associates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adp_associate",
+      "title": "Get ADP Workforce Now adp associate",
+      "description": "Fetch full details for one ADP Workforce Now adp associate by adp_associate_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hr/v2/workers/{adp_associate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adp_associate_id": {
+            "type": "string",
+            "description": "ADP Workforce Now adp associate identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "adp_associate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adp_associate",
+      "title": "Create ADP Workforce Now adp associate",
+      "description": "Create a new adp associate record in ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/hr/v2/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "given_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "associate_oid": {
+            "type": "string",
+            "description": "Associate OID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "given_name",
+          "family_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adp_associate",
+      "title": "Update ADP Workforce Now adp associate",
+      "description": "Update fields on an existing ADP Workforce Now adp associate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/hr/v2/workers/{adp_associate_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adp_associate_id": {
+            "type": "string",
+            "description": "ADP Workforce Now adp associate identifier"
+          },
+          "given_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "family_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "associate_oid": {
+            "type": "string",
+            "description": "Associate OID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "adp_associate_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pay_statements",
+      "title": "List ADP Workforce Now pay statements",
+      "description": "Retrieve a paginated list of pay statements from ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payroll/v1/workers/{aoid}/pay-statements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pay statements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pay_statement",
+      "title": "Get ADP Workforce Now pay statement",
+      "description": "Fetch full details for one ADP Workforce Now pay statement by pay_statement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payroll/v1/workers/{aoid}/pay-statements/{pay_statement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "pay_statement_id": {
+            "type": "string",
+            "description": "ADP Workforce Now pay statement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid",
+          "pay_statement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pay_statements",
+      "title": "Search ADP Workforce Now pay statements",
+      "description": "Search and filter ADP Workforce Now pay statements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/payroll/v1/workers/{aoid}/pay-statements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pay statements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adp_timecards",
+      "title": "List ADP Workforce Now adp timecards",
+      "description": "Retrieve a paginated list of adp timecards from ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/time/v2/workers/{aoid}/team-time-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adp timecards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adp_timecard",
+      "title": "Get ADP Workforce Now adp timecard",
+      "description": "Fetch full details for one ADP Workforce Now adp timecard by adp_timecard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/time/v2/workers/{aoid}/team-time-cards/{adp_timecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "adp_timecard_id": {
+            "type": "string",
+            "description": "ADP Workforce Now adp timecard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid",
+          "adp_timecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adp_timecard",
+      "title": "Create ADP Workforce Now adp timecard",
+      "description": "Create a new adp timecard record in ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/time/v2/workers/{aoid}/team-time-cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "work_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Worked hours"
+          },
+          "pay_code": {
+            "type": "string",
+            "description": "REG or OT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid",
+          "work_date",
+          "hours",
+          "pay_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adp_timecard",
+      "title": "Update ADP Workforce Now adp timecard",
+      "description": "Update fields on an existing ADP Workforce Now adp timecard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/time/v2/workers/{aoid}/team-time-cards/{adp_timecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "adp_timecard_id": {
+            "type": "string",
+            "description": "ADP Workforce Now adp timecard identifier"
+          },
+          "work_date": {
+            "type": "string",
+            "description": "Date YYYY-MM-DD"
+          },
+          "hours": {
+            "type": "number",
+            "description": "Worked hours"
+          },
+          "pay_code": {
+            "type": "string",
+            "description": "REG or OT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid",
+          "adp_timecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adp_timecard",
+      "title": "Delete ADP Workforce Now adp timecard",
+      "description": "Permanently delete a adp timecard from ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/time/v2/workers/{aoid}/team-time-cards/{adp_timecard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aoid": {
+            "type": "string",
+            "description": "Associate OID"
+          },
+          "adp_timecard_id": {
+            "type": "string",
+            "description": "ADP Workforce Now adp timecard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "aoid",
+          "adp_timecard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_applicant_onboards",
+      "title": "List ADP Workforce Now applicant onboards",
+      "description": "Retrieve a paginated list of applicant onboards from ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hcm/v2/applicant-onboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum applicant onboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_applicant_onboard",
+      "title": "Get ADP Workforce Now applicant onboard",
+      "description": "Fetch full details for one ADP Workforce Now applicant onboard by applicant_onboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/hcm/v2/applicant-onboards/{applicant_onboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "applicant_onboard_id": {
+            "type": "string",
+            "description": "ADP Workforce Now applicant onboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "applicant_onboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_applicant_onboard",
+      "title": "Create ADP Workforce Now applicant onboard",
+      "description": "Create a new applicant onboard record in ADP Workforce Now.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/hcm/v2/applicant-onboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "New hire first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "New hire last name"
+          },
+          "hire_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "hire_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_adp_payroll_batch",
+      "title": "Submit ADP payroll input batch",
+      "description": "Upload off-cycle bonus or earning inputs into an open ADP pay batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/payroll/v1/payroll-data-input"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "batch_id": {
+            "type": "string",
+            "description": "Payroll batch ID"
+          },
+          "earnings": {
+            "type": "array",
+            "description": "Associate earning rows",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com",
+        "required": [
+          "batch_id",
+          "earnings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sync_adp_org_departments",
+      "title": "List ADP organizational units",
+      "description": "Fetch valid company codes, cost numbers, and department lookups.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/core/v1/organization-departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.adp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

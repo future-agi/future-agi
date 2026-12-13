@@ -1,0 +1,15 @@
+{
+  "http": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    }
+  },
+  "body": {
+    "status": true,
+    "result": {
+      "agent_key_id": "key_000000000000000000000001",
+      "revoked": true
+    }
+  }
+}

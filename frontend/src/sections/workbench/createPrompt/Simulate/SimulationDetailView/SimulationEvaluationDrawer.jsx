@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import { Drawer } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 
@@ -14,7 +14,6 @@ import { chatEvalColumns } from "src/components/run-tests/common";
 
 import SimulationEvaluationPage from "./SimulationEvaluationPage";
 import { useSimulationDetailContext } from "./context/SimulationDetailContext";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const SimulationEvaluationDrawer = ({ open, onClose, onSuccess }) => {
   const { id: promptTemplateId } = useParams();
@@ -113,26 +112,20 @@ const SimulationEvaluationDrawer = ({ open, onClose, onSuccess }) => {
     setPickerOpen(true);
   }, []);
 
-  const covered = useDrawerCovered(open);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
-        sx={coveredDrawerSx(covered)}
         variant="temporary"
         onClose={onClose}
+        size="md"
         PaperProps={{
-          sx: (theme) => ({
-            width: 640,
-            maxWidth: "95vw",
+          sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            boxShadow: theme.customShadows?.drawer || theme.shadows[16],
             borderRadius: "0px !important",
-            backgroundColor: "background.paper",
-          }),
+          },
         }}
         ModalProps={{
           BackdropProps: {
@@ -149,7 +142,7 @@ const SimulationEvaluationDrawer = ({ open, onClose, onSuccess }) => {
           }}
           onEditEvaluation={handleEditEvaluation}
         />
-      </Drawer>
+      </SideDrawer>
 
       <EvalPickerDrawer
         open={pickerOpen}

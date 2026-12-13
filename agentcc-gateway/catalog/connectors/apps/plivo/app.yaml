@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: plivo
+version: 1.0.0
+name: Plivo
+description: "Send messages, manage voice, numbers and SIP trunking, and configure AI agents in Plivo."
+vendor:
+  name: Plivo
+  domains: [plivo.com]
+eeCategory: communication
+group: other
+categories: [messaging, voice]
+tags: [sms, voice, telephony]
+docsUrl: https://www.plivo.com/docs/faq/developer-tools/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.plivo.com/docs/faq/developer-tools/mcp-server
+    fetchedAt: 2026-11-20

@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from accounts.models.user import OrgApiKey
 from simulate.models import HarnessLockedVersion, HostedHarnessJob
-from simulate.services import rl_runs
+from simulate.services import rl_runs, rl_ui_runs
 from simulate.services.hosted_harness import register_attempt
 from simulate.tests.test_rl_front_door import _Client
 from simulate.tests.test_rl_path_b import _receipt, _start, _train_tasks
@@ -115,6 +115,47 @@ class TestAttemptsList:
             "grading_error",
             None,
             False,
+        )
+
+    @pytest.mark.parametrize(
+        "failure,reason",
+        [
+            (
+                {
+                    "code": "evidence_missing",
+                    "message": "no tool calls were captured for this scenario's call",
+                },
+                "evidence_missing",
+            ),
+            (
+                {
+                    "code": "world_unavailable",
+                    "domain": "infrastructure",
+                    "retryable": True,
+                    "message": "OperationalError: could not connect to server at 10.0.0.5",
+                },
+                "world_unavailable",
+            ),
+            ({"code": "judge_unavailable"}, "judge_unavailable"),
+            (None, "grading_error"),
+        ],
+    )
+    def test_an_unscored_episode_says_why_from_its_receipt(
+        self, trainer, chat_agent, started, failure, reason
+    ):
+        run = _run(trainer, chat_agent, trials=1)
+        attempt = register_attempt(
+            run.id, endpoint_base_url="https://p.example"
+        ).attempt
+        [execution] = run.scenario_executions.all()
+        _receipt(run, attempt, execution, "errored", policy_calls=1, failure=failure)
+
+        assert rl_ui_runs.hosted_result(run, execution) == (
+            "not_scored",
+            None,
+            False,
+            False,
+            reason,
         )
 
 

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "manhattan-wms"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/manhattan-wms/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Manhattan Active WMS API key"
+      help: "API credential from your Manhattan Active WMS developer settings."
+      helpUrl: "https://developer.manh.com/"
+  verify:
+    tool: "list_wave_runs"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.manh.com/"
+    format: "openapi-3"
+    sha256: "3d66ca322d24e5b1ca5b9442e95655d3fe1b935ef7237778c03efcd8c35f2ddc"
+    licence: "Vendor API specification at manh.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.manh.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

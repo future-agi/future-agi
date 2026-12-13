@@ -12,11 +12,6 @@ type ProviderPreset struct {
 }
 
 // KnownProviders maps provider type names to their default configurations.
-//
-// api-route is API Route's OpenAI-compatible API. The public base URL is
-// https://global.api-route.com/v1 (https://www.api-route.com/integrations).
-// The host and the /v1 prefix are stored separately, as with the other
-// OpenAI-compatible presets, so the prefix is applied once.
 var KnownProviders = map[string]ProviderPreset{
 	"groq":        {BaseURL: "https://api.groq.com/openai", APIFormat: "openai", PathPrefix: "/v1"},
 	"mistral":     {BaseURL: "https://api.mistral.ai", APIFormat: "openai", PathPrefix: "/v1"},
@@ -30,6 +25,7 @@ var KnownProviders = map[string]ProviderPreset{
 	"anyscale":    {BaseURL: "https://api.endpoints.anyscale.com", APIFormat: "openai", PathPrefix: "/v1"},
 	"replicate":   {BaseURL: "https://api.replicate.com", APIFormat: "openai", PathPrefix: "/v1"},
 	"openrouter":  {BaseURL: "https://openrouter.ai/api", APIFormat: "openai", PathPrefix: "/v1"},
+	"vercel":      {BaseURL: "https://ai-gateway.vercel.sh", APIFormat: "openai", PathPrefix: "/v1"},
 	"telnyx":      {BaseURL: "https://api.telnyx.com/v2/ai", APIFormat: "openai", PathPrefix: "/openai"},
 	"api-route":   {BaseURL: "https://global.api-route.com", APIFormat: "openai", PathPrefix: "/v1"},
 	"azure":       {APIFormat: "azure"},
@@ -73,4 +69,16 @@ func logPresetDefaults(name string, before, after ProviderConfig) {
 	}
 	slog.Info("config: provider preset filled defaults",
 		"provider", name, "preset", after.Type, "fields", filled)
+}
+
+// applyProviderPresets resolves every provider's preset defaults in place, the
+// first step of Validate, so a config built without Load (a test, or a
+// programmatically constructed config) is validated against the endpoint the
+// gateway will dial too. Load has already applied them (and logged what they
+// filled); reapplying is idempotent. Explicit fields always win.
+func (c *Config) applyProviderPresets() {
+	for name, p := range c.Providers {
+		ApplyProviderPreset(&p)
+		c.Providers[name] = p
+	}
 }

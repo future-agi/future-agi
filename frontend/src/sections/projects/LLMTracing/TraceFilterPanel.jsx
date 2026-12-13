@@ -205,6 +205,8 @@ const BASE_TRACE_FILTER_FIELDS = [
     choices: SpanTypes.map((s) => s.value),
   },
   { value: "service_name", label: "Service Name", type: "string" },
+  { value: "environment", label: "Environment", type: "string" },
+  { value: "release", label: "Release", type: "string" },
   { value: "provider", label: "Provider", type: "string" },
   { value: "tag", label: "Tag", type: "string" },
 ];
@@ -3650,6 +3652,18 @@ function ValuePicker({
       !searchMatchesExistingOption,
   );
 
+  const closePicker = useCallback(
+    ({ restoreFocus = false } = {}) => {
+      const triggerEl = anchorEl;
+      setAnchorEl(null);
+      setSearch("");
+      if (restoreFocus) {
+        triggerEl?.focus?.();
+      }
+    },
+    [anchorEl],
+  );
+
   return (
     <>
       {runtimeValuesField && anchorEl && (
@@ -3665,7 +3679,9 @@ function ValuePicker({
         role="button"
         tabIndex={0}
         aria-expanded={Boolean(anchorEl)}
-        onClick={(e) => setAnchorEl(e.currentTarget)}
+        onClick={(e) =>
+          anchorEl ? closePicker() : setAnchorEl(e.currentTarget)
+        }
         onKeyDown={clickOnActivationKey}
         sx={{
           display: "flex",
@@ -3796,21 +3812,34 @@ function ValuePicker({
         />
       </Box>
 
-      <Popover
+      <Popper
         open={Boolean(anchorEl)}
         anchorEl={anchorEl}
-        onClose={() => {
-          setAnchorEl(null);
-          setSearch("");
-        }}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        transformOrigin={{ vertical: "top", horizontal: "left" }}
-        slotProps={{
-          paper: {
-            sx: { width: { xs: 280, sm: 320 }, borderRadius: "8px", mt: 0.5 },
-          },
-        }}
+        placement="bottom-start"
+        sx={{ zIndex: 1400 }}
       >
+        <ClickAwayListener
+          onClickAway={(event) => {
+            if (anchorEl && anchorEl.contains(event.target)) return;
+            closePicker();
+          }}
+        >
+          <Paper
+            elevation={8}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                closePicker({ restoreFocus: true });
+              }
+            }}
+            sx={{
+              width: { xs: 280, sm: 320 },
+              borderRadius: "8px",
+              mt: 0.5,
+              overflow: "hidden",
+            }}
+          >
         <Box sx={{ p: 1 }}>
           <TextField
             size="small"
@@ -4121,7 +4150,9 @@ function ValuePicker({
             </Box>
           </>
         )}
-      </Popover>
+          </Paper>
+        </ClickAwayListener>
+      </Popper>
     </>
   );
 }

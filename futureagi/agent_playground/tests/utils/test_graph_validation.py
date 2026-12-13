@@ -2,6 +2,9 @@
 Tests for the graph validation utility functions.
 """
 
+import uuid
+from types import SimpleNamespace
+
 import pytest
 
 from agent_playground.models.choices import (
@@ -16,8 +19,15 @@ from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
 from agent_playground.utils.graph_validation import (
+    can_reference_graph_version,
     would_create_cycle,
     would_create_graph_reference_cycle,
+)
+from agent_playground.utils.reference_locks import (
+    node_reference_unusable,
+    reference_allowed,
+    reference_versions,
+    version_reference_allowed,
 )
 
 
@@ -553,3 +563,113 @@ class TestWouldCreateGraphReferenceCycle:
             created_by=user,
         )
         assert would_create_graph_reference_cycle(graph_a.id, graph_b.id) is False
+
+
+@pytest.mark.unit
+class TestReferenceAllowed:
+    """reference_allowed is the per-object form of reference_versions."""
+
+    def test_agrees_with_reference_versions(
+        self,
+        organization,
+        workspace,
+        user,
+        graph,
+        graph_without_workspace,
+        active_referenced_graph_version,
+        active_template_graph_version,
+        sibling_workspace_active_graph_version,
+        other_org_active_graph_version,
+    ):
+        """Every owner and referenced graph pair gets the same answer from
+        both, including a graph without a workspace and a deleted graph. The
+        version form agrees too, including for a deleted version."""
+
+        def graph_with_version(name, ws):
+            new_graph = Graph.no_workspace_objects.create(
+                organization=organization,
+                workspace=ws,
+                name=name,
+                created_by=user,
+            )
+            GraphVersion.no_workspace_objects.create(
+                graph=new_graph,
+                version_number=1,
+                status=GraphVersionStatus.ACTIVE,
+                tags=[],
+            )
+            return new_graph
+
+        deleted_graph = graph_with_version("Deleted Graph", workspace)
+        Graph.no_workspace_objects.filter(pk=deleted_graph.pk).update(deleted=True)
+        deleted_graph.refresh_from_db()
+        template = active_template_graph_version.graph
+        owners = {
+            "workspace": graph,
+            "no-workspace": graph_without_workspace,
+            "template": template,
+        }
+        refs = {
+            "same-workspace": active_referenced_graph_version.graph,
+            "sibling-workspace": sibling_workspace_active_graph_version.graph,
+            "other-org": other_org_active_graph_version.graph,
+            "no-workspace": graph_with_version("Second No Workspace", None),
+            "template": template,
+            "deleted": deleted_graph,
+        }
+        allowed = {
+            ("workspace", "same-workspace"),
+            ("workspace", "template"),
+            ("no-workspace", "no-workspace"),
+            ("no-workspace", "template"),
+            ("template", "template"),
+        }
+
+        for owner_name, owner in owners.items():
+            scoped = reference_versions(owner.organization_id, owner.workspace_id)
+            for ref_name, ref in refs.items():
+                pair = (owner_name, ref_name)
+                expected = pair in allowed
+                assert scoped.filter(graph=ref).exists() is expected, pair
+                assert reference_allowed(owner, ref) is expected, pair
+
+        deleted_version = GraphVersion.no_workspace_objects.create(
+            graph=active_referenced_graph_version.graph,
+            version_number=3,
+            status=GraphVersionStatus.INACTIVE,
+            tags=[],
+        )
+        versions = GraphVersion.no_workspace_objects
+        versions.filter(pk=deleted_version.pk).update(deleted=True)
+        deleted_version.refresh_from_db()
+        ref_versions = {
+            "same-workspace": active_referenced_graph_version,
+            "deleted-version": deleted_version,
+            "sibling-workspace": sibling_workspace_active_graph_version,
+            "other-org": other_org_active_graph_version,
+            "template": active_template_graph_version,
+        }
+        allowed_versions = {
+            ("workspace", "same-workspace"),
+            ("workspace", "template"),
+            ("no-workspace", "template"),
+            ("template", "template"),
+        }
+
+        for owner_name, owner in owners.items():
+            scoped = reference_versions(owner.organization_id, owner.workspace_id)
+            for ref_name, version in ref_versions.items():
+                pair = (owner_name, ref_name)
+                expected = pair in allowed_versions
+                assert scoped.filter(pk=version.pk).exists() is expected, pair
+                assert version_reference_allowed(owner, version) is expected, pair
+
+    def test_missing_version_is_never_usable(self, graph):
+        """A link whose version cannot be loaded is not usable."""
+        node = SimpleNamespace(
+            ref_graph_version_id=uuid.uuid4(), ref_graph_version=None
+        )
+
+        assert node_reference_unusable(node) is True
+        assert version_reference_allowed(graph, None) is False
+        assert can_reference_graph_version(graph, None) is False

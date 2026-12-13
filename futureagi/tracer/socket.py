@@ -1,6 +1,6 @@
 import json
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -26,6 +26,20 @@ def _as_uuid(value):
         return uuid.UUID(str(value))
     except (TypeError, ValueError, AttributeError):
         return None
+
+
+def _format_utc_timestamp(value: datetime) -> str:
+    if value.tzinfo is not None:
+        value = value.astimezone(UTC)
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse_utc_timestamp(value: str) -> datetime:
+    normalized = value[:-1] if value.endswith("Z") else value
+    parsed = datetime.fromisoformat(normalized)
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(UTC).replace(tzinfo=None)
+    return parsed
 
 
 class GraphDataConsumer(DataConsumer):
@@ -142,10 +156,6 @@ class GraphDataConsumer(DataConsumer):
     async def send_metrics_data(self):
         if self.graph == "trace":
             await self.send_evaluation_data()
-
-        if self.graph == "trace":
-            await self.send_evaluation_data()
-
         elif self.graph == "charts":
             await self.send_traffic_data()
             await self.send_latency_data()
@@ -205,9 +215,9 @@ class GraphDataConsumer(DataConsumer):
 
         # Create a dict for easy lookup, normalizing timestamps
         existing_data = {
-            datetime.strptime(entry["timestamp"], "%Y-%m-%dT%H:%M:%S")
-            .replace(minute=0, second=0)
-            .strftime("%Y-%m-%dT%H:%M:%S"): entry[value_key]
+            _parse_utc_timestamp(entry["timestamp"])
+            .replace(minute=0, second=0, microsecond=0)
+            .strftime("%Y-%m-%dT%H:%M:%SZ"): entry[value_key]
             for entry in data
         }
 
@@ -215,7 +225,7 @@ class GraphDataConsumer(DataConsumer):
         filled_data = []
         current_time = start_time
         while current_time <= end_time:
-            timestamp_str = current_time.strftime("%Y-%m-%dT%H:00:00")
+            timestamp_str = current_time.strftime("%Y-%m-%dT%H:00:00Z")
             filled_data.append(
                 {
                     "timestamp": timestamp_str,
@@ -528,7 +538,7 @@ class GraphDataConsumer(DataConsumer):
                 )
                 for choice_name, value in metric_score.items():
                     value_entry = {
-                        "timestamp": timestamp.strftime("%Y-%m-%dT%H:%M:%S"),
+                        "timestamp": _format_utc_timestamp(timestamp),
                         "value": value.get("score"),
                     }
 
@@ -689,7 +699,7 @@ class GraphDataConsumer(DataConsumer):
             timestamp, log_count = row
             formatted_traffic.append(
                 {
-                    "timestamp": timestamp.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "timestamp": _format_utc_timestamp(timestamp),
                     "value": log_count,
                 }
             )
@@ -745,7 +755,7 @@ class GraphDataConsumer(DataConsumer):
         return [
             {
                 keys[i]: (
-                    row[i].strftime("%Y-%m-%dT%H:%M:%S")
+                    _format_utc_timestamp(row[i])
                     if isinstance(row[i], datetime)
                     else float(row[i])
                     if isinstance(row[i], Decimal)

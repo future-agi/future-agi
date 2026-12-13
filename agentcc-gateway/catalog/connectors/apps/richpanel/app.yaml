@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "richpanel"
+version: "1.0.0"
+name: "Richpanel"
+description: "Self-service customer support and helpdesk built for DTC ecommerce order management."
+vendor:
+  name: "Richpanel"
+  domains:
+    - "richpanel.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ecommerce-support"
+  - "self-service"
+  - "helpdesk"
+tags:
+  - "self-service"
+  - "dtc"
+  - "tickets"
+  - "orders"
+docsUrl: "https://developer.richpanel.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.richpanel.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

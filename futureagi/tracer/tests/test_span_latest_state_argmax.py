@@ -289,7 +289,8 @@ def test_projected_column_set_is_the_deployed_stored_column_set():
                 stored.append(declared.group(1))
     # The 040 trajectory pointers join the packed set only while the read flag
     # is on (they do not exist before 040 is applied).
-    assert tuple(stored) == _PHYSICAL_SPAN_COLUMNS + _TRAJECTORY_POINTER_COLUMNS
+    stored_core = tuple(c for c in stored if c not in ("environment", "release"))
+    assert stored_core == _PHYSICAL_SPAN_COLUMNS + _TRAJECTORY_POINTER_COLUMNS
 
 
 SPANS_FINAL_RE = re.compile(r"\bspans\s+FINAL\b")

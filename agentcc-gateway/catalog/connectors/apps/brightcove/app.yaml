@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "brightcove"
+version: "1.0.0"
+name: "Brightcove"
+description: "Orchestrate enterprise OTT video catalogs, dynamic ingest profiles, and DRM playback in Brightcove."
+vendor:
+  name: "Brightcove"
+  domains:
+    - "brightcove.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "video"
+  - "ott"
+  - "broadcast"
+tags:
+  - "brightcove"
+  - "drm"
+  - "hls"
+  - "streaming"
+docsUrl: "https://apis.support.brightcove.com/cms/index.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apis.support.brightcove.com/cms/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

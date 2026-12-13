@@ -1430,7 +1430,10 @@ class TestBuiltEnvironments:
         monkeypatch.setattr(
             versions,
             "_cached_sealed",
-            lambda *args: ({"environment-bundle/manifest.json": b"{}"}, "bundles/k"),
+            lambda *args, **_kwargs: (
+                {"environment-bundle/manifest.json": b"{}"},
+                "bundles/k",
+            ),
         )
         assert trainer.get(f"{BASE}/list_environments").json() == [ENV]
         sid = _open(trainer)
@@ -1506,7 +1509,7 @@ class TestBuiltEnvironments:
         monkeypatch.setattr(
             rl_built,
             "_agent_runtime",
-            lambda job: SimpleNamespace(),
+            lambda job, **_kwargs: SimpleNamespace(),
         )
         monkeypatch.setattr(
             rl_built.assembly, "bundle_key", lambda *args: "another-bundle"

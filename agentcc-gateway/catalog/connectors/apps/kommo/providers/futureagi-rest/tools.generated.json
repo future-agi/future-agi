@@ -1,0 +1,713 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.kommo.com/reference/kommo-api-reference",
+    "sha256": "936221842cd06eb71e4c963674f68cf1c1ad6bd5d708bac5facc496a4aef49c8"
+  },
+  "tools": [
+    {
+      "name": "list_kommo_leads",
+      "title": "List Kommo kommo leads",
+      "description": "Retrieve a paginated list of kommo leads from Kommo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kommo leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kommo_lead",
+      "title": "Get Kommo kommo lead",
+      "description": "Fetch full details for one Kommo kommo lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Kommo kommo lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kommo_lead",
+      "title": "Create Kommo kommo lead",
+      "description": "Create a new kommo lead record in Kommo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lead title"
+          },
+          "price": {
+            "type": "integer",
+            "description": "Deal budget"
+          },
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kommo_lead",
+      "title": "Update Kommo kommo lead",
+      "description": "Update fields on an existing Kommo kommo lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Kommo kommo lead identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lead title"
+          },
+          "price": {
+            "type": "integer",
+            "description": "Deal budget"
+          },
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kommo_lead",
+      "title": "Delete Kommo kommo lead",
+      "description": "Permanently delete a kommo lead from Kommo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Kommo kommo lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_salesbot_flows",
+      "title": "List Kommo salesbot flows",
+      "description": "Retrieve a paginated list of salesbot flows from Kommo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/bots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum salesbot flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_salesbot_flow",
+      "title": "Get Kommo salesbot flow",
+      "description": "Fetch full details for one Kommo salesbot flow by bot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/bots/{bot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "description": "Kommo salesbot flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "bot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_salesbot_flow",
+      "title": "Create Kommo salesbot flow",
+      "description": "Create a new salesbot flow record in Kommo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/bots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Salesbot name"
+          },
+          "trigger_event": {
+            "type": "string",
+            "description": "Trigger event"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "name",
+          "trigger_event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_salesbot_flow",
+      "title": "Update Kommo salesbot flow",
+      "description": "Update fields on an existing Kommo salesbot flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/bots/{bot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "string",
+            "description": "Kommo salesbot flow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Salesbot name"
+          },
+          "trigger_event": {
+            "type": "string",
+            "description": "Trigger event"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "bot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pipeline_unsorted",
+      "title": "List Kommo pipeline unsorted",
+      "description": "Retrieve a paginated list of pipeline unsorted from Kommo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/leads/unsorted"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pipeline unsorted per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_unsorted_lead",
+      "title": "Get Kommo unsorted lead",
+      "description": "Fetch full details for one Kommo unsorted lead by unsorted_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/leads/unsorted/{unsorted_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unsorted_uid": {
+            "type": "string",
+            "description": "Kommo unsorted lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "unsorted_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_unsorted_lead",
+      "title": "Create Kommo unsorted lead",
+      "description": "Create a new unsorted lead record in Kommo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/leads/unsorted"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_name": {
+            "type": "string",
+            "description": "Inbound source name"
+          },
+          "source_uid": {
+            "type": "string",
+            "description": "External source UID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "source_name",
+          "source_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_unsorted_lead",
+      "title": "Delete Kommo unsorted lead",
+      "description": "Permanently delete a unsorted lead from Kommo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v4/leads/unsorted/{unsorted_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unsorted_uid": {
+            "type": "string",
+            "description": "Kommo unsorted lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "unsorted_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_catalog_elements",
+      "title": "List Kommo catalog elements",
+      "description": "Retrieve a paginated list of catalog elements from Kommo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/catalogs/{catalog_id}/elements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Kommo catalog id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum catalog elements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_catalog_element",
+      "title": "Get Kommo catalog element",
+      "description": "Fetch full details for one Kommo catalog element by element_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v4/catalogs/{catalog_id}/elements/{element_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Kommo catalog id parameter"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Kommo catalog element identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "catalog_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_catalog_element",
+      "title": "Create Kommo catalog element",
+      "description": "Create a new catalog element record in Kommo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/catalogs/{catalog_id}/elements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Kommo catalog id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Catalog item name"
+          },
+          "sku": {
+            "type": "string",
+            "description": "SKU code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "catalog_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_catalog_element",
+      "title": "Update Kommo catalog element",
+      "description": "Update fields on an existing Kommo catalog element.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v4/catalogs/{catalog_id}/elements/{element_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "description": "Kommo catalog id parameter"
+          },
+          "element_id": {
+            "type": "string",
+            "description": "Kommo catalog element identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Catalog item name"
+          },
+          "sku": {
+            "type": "string",
+            "description": "SKU code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "catalog_id",
+          "element_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_kommo_salesbot",
+      "title": "Run Kommo Salesbot",
+      "description": "Launch a configured Kommo Salesbot sequence for an active lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/salesbot/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bot_id": {
+            "type": "integer",
+            "description": "Salesbot ID"
+          },
+          "entity_id": {
+            "type": "integer",
+            "description": "Lead entity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "bot_id",
+          "entity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_unsorted_lead",
+      "title": "Accept unsorted Kommo lead",
+      "description": "Approve an incoming unsorted messenger lead into a live sales pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v4/leads/unsorted/{unsorted_uid}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "unsorted_uid": {
+            "type": "string",
+            "description": "Unsorted item UID"
+          },
+          "status_id": {
+            "type": "integer",
+            "description": "Target stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kommo.com",
+        "required": [
+          "unsorted_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

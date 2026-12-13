@@ -14,6 +14,7 @@ const PROVIDER_LABELS = Object.freeze({
   fireworks: "Fireworks AI",
   mistral: "Mistral AI",
   perplexity: "Perplexity",
+  "perplexity-chat": "Perplexity Sonar (Chat)",
   cerebras: "Cerebras",
   deepinfra: "DeepInfra",
   huggingface: "Hugging Face",

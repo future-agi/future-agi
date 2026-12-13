@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "less-annoying-crm"
+version: "1.0.0"
+name: "Less Annoying CRM"
+description: "Simple small-business CRM for contacts, pipeline items, follow-up tasks, and events."
+vendor:
+  name: "Less Annoying Software"
+  domains:
+    - "lessannoyingcrm.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "smb"
+  - "contacts"
+tags:
+  - "crm"
+  - "smb"
+  - "simple-crm"
+  - "pipelines"
+docsUrl: "https://www.lessannoyingcrm.com/help/topic/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.lessannoyingcrm.com/help/topic/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

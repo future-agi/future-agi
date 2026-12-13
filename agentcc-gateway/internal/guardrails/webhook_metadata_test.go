@@ -12,6 +12,7 @@ import (
 
 	g "github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/webhook"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 )
 
@@ -34,7 +35,11 @@ func TestOrgWebhookReceivesOnlyCallerDimensionsAndIDs(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	raw := `{"checks":{"hook":{"enabled":true,"action":"block","confidence_threshold":0.5}}}`
-	hook := webhook.New("hook", map[string]interface{}{"url": srv.URL})
+	dialer, err := egress.New(egress.Options{PrivateAllow: []string{"127.0.0.0/8", "::1"}})
+	if err != nil {
+		t.Fatalf("loopback egress dialer: %v", err)
+	}
+	hook := webhook.New("hook", map[string]interface{}{"url": srv.URL}, dialer)
 	p := acceptancePlugin(t, false, raw, map[string]g.Guardrail{"hook": hook})
 
 	rc := acceptanceRC()

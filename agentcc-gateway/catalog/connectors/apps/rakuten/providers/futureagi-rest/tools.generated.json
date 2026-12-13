@@ -1,0 +1,695 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://webservice.rakuten.co.jp/",
+    "sha256": "60ac589abd3d741c302ea26c8c2b906100bab63165cc876eb3dddb1ded349be0"
+  },
+  "tools": [
+    {
+      "name": "list_rms_items",
+      "title": "List Rakuten Ichiba rms items",
+      "description": "Retrieve a paginated list of rms items from Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/items/manage-numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rms items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rms_item",
+      "title": "Get Rakuten Ichiba rms item",
+      "description": "Fetch full details for one Rakuten Ichiba rms item by manage_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/items/manage-numbers/{manage_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manage_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "manage_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rms_item",
+      "title": "Create Rakuten Ichiba rms item",
+      "description": "Create a new rms item record in Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/es/2.0/items/manage-numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Item listing headline"
+          },
+          "item_price": {
+            "type": "integer",
+            "description": "Tax-included JPY price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "title",
+          "item_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rms_item",
+      "title": "Update Rakuten Ichiba rms item",
+      "description": "Update fields on an existing Rakuten Ichiba rms item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/es/2.0/items/manage-numbers/{manage_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manage_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Item listing headline"
+          },
+          "item_price": {
+            "type": "integer",
+            "description": "Tax-included JPY price"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "manage_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rms_item",
+      "title": "Delete Rakuten Ichiba rms item",
+      "description": "Permanently delete a rms item from Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/es/2.0/items/manage-numbers/{manage_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manage_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "manage_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rms_orders",
+      "title": "List Rakuten Ichiba rms orders",
+      "description": "Retrieve a paginated list of rms orders from Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/order/searchOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rms orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rms_order",
+      "title": "Get Rakuten Ichiba rms order",
+      "description": "Fetch full details for one Rakuten Ichiba rms order by order_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/order/searchOrder/{order_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "order_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rms_orders",
+      "title": "Search Rakuten Ichiba rms orders",
+      "description": "Search and filter Rakuten Ichiba rms orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/order/searchOrder/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rms orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rms_order",
+      "title": "Update Rakuten Ichiba rms order",
+      "description": "Update fields on an existing Rakuten Ichiba rms order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/es/2.0/order/searchOrder/{order_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms order identifier"
+          },
+          "order_progress_list": {
+            "type": "array",
+            "description": "Order workflow codes",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "order_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rms_inventories",
+      "title": "List Rakuten Ichiba rms inventories",
+      "description": "Retrieve a paginated list of rms inventories from Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/inventories/manage-numbers/{manage_number}/variants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manage_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba manage number parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rms inventories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "manage_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rms_inventory",
+      "title": "Get Rakuten Ichiba rms inventory",
+      "description": "Fetch full details for one Rakuten Ichiba rms inventory by variant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/inventories/manage-numbers/{manage_number}/variants/{variant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manage_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba manage number parameter"
+          },
+          "variant_id": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms inventory identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "manage_number",
+          "variant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rms_inventory",
+      "title": "Update Rakuten Ichiba rms inventory",
+      "description": "Update fields on an existing Rakuten Ichiba rms inventory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/es/2.0/inventories/manage-numbers/{manage_number}/variants/{variant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manage_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba manage number parameter"
+          },
+          "variant_id": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms inventory identifier"
+          },
+          "quantity": {
+            "type": "integer",
+            "description": "Inventory count"
+          },
+          "mode": {
+            "type": "string",
+            "description": "ABSOLUTE or RELATIVE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "manage_number",
+          "variant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rms_inventory",
+      "title": "Delete Rakuten Ichiba rms inventory",
+      "description": "Permanently delete a rms inventory from Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/es/2.0/inventories/manage-numbers/{manage_number}/variants/{variant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manage_number": {
+            "type": "string",
+            "description": "Rakuten Ichiba manage number parameter"
+          },
+          "variant_id": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms inventory identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "manage_number",
+          "variant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rms_coupons",
+      "title": "List Rakuten Ichiba rms coupons",
+      "description": "Retrieve a paginated list of rms coupons from Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/coupon"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rms coupons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rms_coupon",
+      "title": "Get Rakuten Ichiba rms coupon",
+      "description": "Fetch full details for one Rakuten Ichiba rms coupon by coupon_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/es/2.0/coupon/{coupon_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_code": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms coupon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "coupon_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rms_coupon",
+      "title": "Create Rakuten Ichiba rms coupon",
+      "description": "Create a new rms coupon record in Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/es/2.0/coupon"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_name": {
+            "type": "string",
+            "description": "Shop coupon title"
+          },
+          "discount_factor": {
+            "type": "integer",
+            "description": "Discount yen or percent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "coupon_name",
+          "discount_factor"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rms_coupon",
+      "title": "Delete Rakuten Ichiba rms coupon",
+      "description": "Permanently delete a rms coupon from Rakuten Ichiba.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/es/2.0/coupon/{coupon_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "coupon_code": {
+            "type": "string",
+            "description": "Rakuten Ichiba rms coupon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "coupon_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_rakuten_orders",
+      "title": "Confirm Rakuten merchant orders",
+      "description": "Batch acknowledge new paid Rakuten Ichiba orders for dispatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/es/2.0/order/confirmOrder"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number_list": {
+            "type": "array",
+            "description": "Order numbers to confirm",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "order_number_list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rakuten_shipping",
+      "title": "Update Rakuten order delivery tracking",
+      "description": "Submit carrier code and parcel tracking code for a Rakuten order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/es/2.0/order/updateOrderShipping"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_number": {
+            "type": "string",
+            "description": "Order number"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Carrier tracking ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rms.rakuten.co.jp",
+        "required": [
+          "order_number",
+          "tracking_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "affirm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/affirm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Affirm BNPL API key"
+      help: "API credential from your Affirm BNPL developer settings."
+      helpUrl: "https://docs.affirm.com/payments/docs/transactions-api"
+  verify:
+    tool: "list_affirm_txns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.affirm.com/payments/docs/transactions-api"
+    format: "openapi-3"
+    sha256: "8934e8fba6ba4f91866501aef0825f43f726ce69eef87451bdd9c624a64bed69"
+    licence: "Vendor API specification at affirm.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.affirm.com/payments/docs/transactions-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

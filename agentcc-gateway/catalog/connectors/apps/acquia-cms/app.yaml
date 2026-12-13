@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "acquia-cms"
+version: "1.0.0"
+name: "Acquia Cloud DXP"
+description: "Enterprise Drupal digital experience platform managing CMS sites, environments, and domains."
+vendor:
+  name: "Acquia"
+  domains:
+    - "acquia.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "enterprise-cms"
+  - "drupal"
+  - "dxp"
+tags:
+  - "drupal"
+  - "webops"
+  - "cms-hosting"
+  - "enterprise"
+docsUrl: "https://cloudapi-docs.acquia.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloudapi-docs.acquia.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

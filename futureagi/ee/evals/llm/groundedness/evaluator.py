@@ -8,8 +8,8 @@ from agentic_eval.core_evals.fi_utils.evals_result import (
     EvalResultMetric,
 )
 from agentic_eval.core_evals.fi_utils.logging import logger
-
 from ee.evals.llm.llm_evaluator import LlmEvaluator
+
 from .prompt import (
     GROUNDEDNESS_EVAL_PROMPT_CONCISE_SYSTEM,
     GROUNDEDNESS_EVAL_PROMPT_CONCISE_USER,
@@ -112,6 +112,7 @@ class Groundedness(LlmEvaluator):
         messages = self._prompt_messages(**kwargs)
 
         # Run the LLM Completion
+        self.paid_call_started = True
         chat_completion_response_json: dict = self.llm_service.json_completion(
             model=self._model,
             messages=messages,

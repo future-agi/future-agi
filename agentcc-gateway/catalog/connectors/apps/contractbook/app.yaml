@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "contractbook"
+version: "1.0.0"
+name: "Contractbook"
+description: "Data-first contract automation turning executed agreements into structured tasks and workflows."
+vendor:
+  name: "Contractbook"
+  domains:
+    - "contractbook.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "automation"
+tags:
+  - "contractbook"
+  - "data-first-contracts"
+  - "tasks"
+  - "esign"
+docsUrl: "https://docs.contractbook.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.contractbook.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

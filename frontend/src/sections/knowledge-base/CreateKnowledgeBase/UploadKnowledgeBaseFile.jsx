@@ -1,3 +1,8 @@
+import {
+  KB_SUPPORTED_ACCEPT,
+  KB_SUPPORTED_FORMATS_LABEL,
+  KB_UNSUPPORTED_FILE_MESSAGE,
+} from "../supportedFormats";
 import { Box, Button } from "@mui/material";
 import PropTypes from "prop-types";
 import React from "react";
@@ -20,7 +25,8 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
 
     const safeRejected = Array.isArray(rejected) ? rejected : [];
 
-    // Show SDK info dialog if any file is too large
+    // Show SDK info dialog if any file is too large (the drawer makes this
+    // a no-op in prototype builds, which have no SDK: the toast below stays).
     if (
       safeRejected.some((r) =>
         (r?.errors || []).some((e) => e?.code === "file-too-large"),
@@ -52,7 +58,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         );
       } else if (isInvalidType) {
         enqueueSnackbar(
-          "Unsupported file type. Please upload a PDF, DOCX, RTF, or TXT file.",
+          KB_UNSUPPORTED_FILE_MESSAGE,
           { variant: "error" },
         );
       } else if (isTooLarge) {
@@ -99,7 +105,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         heading="Choose a file or drag & drop it here"
         description={[
           "Add documents up to 5 MB each (1 GB total storage).",
-          "File formats supported: PDF, DOCX, RTF, TXT",
+          `File formats supported: ${KB_SUPPORTED_FORMATS_LABEL}`,
         ]}
         actionButton={
           <Button
@@ -118,13 +124,7 @@ const UploadKnowledgeBaseFile = ({ control, handleShowSdkInfo, isPending }) => {
         }
         multiple={true}
         showIllustration={false}
-        accept={{
-          "application/pdf": [".pdf"],
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-            [".docx"],
-          "text/plain": [".txt"],
-          "text/rtf": [".rtf"],
-        }}
+        accept={KB_SUPPORTED_ACCEPT}
         maxSize={MAX_FILE_SIZE}
         minSize={1}
         sx={{ paddingY: 3 }}
