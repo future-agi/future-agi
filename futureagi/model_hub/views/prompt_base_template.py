@@ -9,7 +9,11 @@ from rest_framework.permissions import IsAuthenticated
 
 from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.serializers.prompt_base_template import PromptBaseTemplateSerializer
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixin,
+    no_workspace_q,
+    reads_no_workspace_rows,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 
@@ -37,7 +41,8 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
     def _workspace_filter(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if workspace is None:
-            return models.Q()
+            # Every workspace for an organization Admin or Owner, else none.
+            return no_workspace_q(self.request)
         if getattr(workspace, "is_default", False):
             organization = getattr(workspace, "organization", None)
             query = models.Q(**{field_name: workspace})
@@ -53,6 +58,10 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         return models.Q(**{field_name: workspace})
 
     def get_queryset(self):
+        if reads_no_workspace_rows(self.request):
+            # No workspace for a caller below organization Admin: no rows,
+            # as the viewset mixin answers.
+            return PromptBaseTemplate.no_workspace_objects.none()
         organization = self._organization()
         custom_scope = models.Q(organization=organization) & self._workspace_filter()
         sample_scope = models.Q(

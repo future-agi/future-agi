@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rest_framework import status
 from rest_framework.test import APIClient
+from structlog.processors import format_exc_info
+from structlog.testing import capture_logs
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
@@ -92,6 +94,38 @@ def auth_client(user, workspace):
 
 
 @pytest.fixture
+def owner_membership(user, organization, workspace):
+    """The Owner membership and default-workspace seat the product gives the
+    user who creates an organization, as the root conftest ``user`` fixture
+    does. A view reads the request's workspace scope through them."""
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=user,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=user,
+        workspace=workspace,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": membership,
+        },
+    )
+    return membership
+
+
+@pytest.fixture
 def dataset(db, organization, workspace):
     ds = Dataset.objects.create(
         name="Test Dataset",
@@ -130,6 +164,106 @@ def cell(db, dataset, input_column, row):
         row=row,
         value="Test input value",
     )
+
+
+@pytest.mark.parametrize(
+    ("template_format", "text"),
+    [
+        (None, "Notes {# not a closed comment"),
+        ("jinja", "Notes {% if %} end"),
+        ("mustache", "Notes {{#open}} never closed"),
+    ],
+)
+def test_text_that_does_not_parse_is_sent_as_written(template_format, text):
+    from model_hub.views.run_prompt import process_text_with_media
+
+    segments = process_text_with_media(
+        text, {}, {}, 0, "gpt-4o", template_format=template_format
+    )
+
+    assert segments == [{"type": "text", "text": text}]
+
+
+@pytest.mark.parametrize(
+    ("field", "category"),
+    [
+        ("{title!r}", "TemplateFieldNotAllowed"),
+        ("{row.keys}", "TemplateFieldNotAllowed"),
+        ("{cell[0]}", "TemplateFieldNotAllowed"),
+        ("{unset_name}", "KeyError"),
+        ("{title[unset_key]}", "KeyError"),
+    ],
+)
+@pytest.mark.parametrize("layout", ["separate-messages", "text-parts"])
+def test_failed_render_records_row_error_without_calling_provider(
+    dataset, input_column, row, field, category, layout
+):
+    from model_hub.views.run_prompt import RunPrompts
+    from tfc.utils.named_field_template import _FORMATTER
+
+    input_column.name = "title"
+    input_column.save(update_fields=["name"])
+    Cell.objects.create(dataset=dataset, column=input_column, row=row, value='{"k":1}')
+    template = "Private template marker " + field
+    if layout == "separate-messages":
+        messages = [
+            {"role": "system", "content": "{title}"},
+            {"role": "user", "content": template},
+        ]
+    else:
+        messages = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "{title}"},
+                    {"type": "text", "text": template},
+                ],
+            }
+        ]
+    prompt = RunPrompter.objects.create(
+        name="Example",
+        dataset=dataset,
+        organization=dataset.organization,
+        workspace=dataset.workspace,
+        model="example-model",
+        messages=messages,
+        run_prompt_config={"template_format": "f-string"},
+    )
+    column = Column.objects.create(
+        name="Output",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.RUN_PROMPT.value,
+        source_id=str(prompt.id),
+    )
+    runner = RunPrompts(prompt.id)
+    runner.load_run_prompt_id()
+    with (
+        patch("model_hub.views.run_prompt.log_and_deduct_cost_for_api_request", None),
+        patch("model_hub.views.run_prompt.close_old_connections"),
+        patch("model_hub.views.run_prompt.RunPrompt") as provider,
+        patch.object(_FORMATTER, "get_field", wraps=_FORMATTER.get_field) as lookup,
+        capture_logs(processors=[format_exc_info]) as logs,
+    ):
+        runner.process_row(row, column, edit_mode=True)
+
+    lookup.assert_not_called()
+    provider.assert_not_called()
+    output = Cell.objects.get(column=column, row=row)
+    assert output.status == CellStatus.ERROR.value
+    reason = json.loads(output.value_infos)["reason"]
+    assert reason == f"Template rendering failed: {category}."
+    [event] = [record for record in logs if record["event"] == "template_render_failed"]
+    assert event["log_level"] == "error"
+    assert event["category"] == category
+    assert event["dataset_id"] == str(dataset.id)
+    assert event["row_id"] == str(row.id)
+    assert event["column_id"] == str(column.id)
+    assert "exception" not in event
+    log_text = str(logs)
+    assert "Private template marker" not in log_text
+    assert "unset_name" not in log_text
+    assert "unset_key" not in log_text
 
 
 class TestDatasetUtilityResponseContracts:
@@ -490,6 +624,7 @@ class TestAddRunPromptColumnView:
 class TestEditRunPromptColumnView:
     """Tests for EditRunPromptColumnView - POST /develops/edit_run_prompt_column/"""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_success(
         self,
         auth_client,
@@ -521,6 +656,7 @@ class TestEditRunPromptColumnView:
 
         assert response.status_code == status.HTTP_200_OK
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_column_invalid_column_source(
         self,
         auth_client,
@@ -1101,6 +1237,172 @@ class TestProviderApiKeys:
         assert provider_key.config_json == encrypted_config
         assert provider_key.actual_json == updated_config
 
+    @staticmethod
+    def _mark_rejected(provider_key_id):
+        from django.utils import timezone
+
+        ApiKey.no_workspace_objects.filter(id=provider_key_id).update(
+            auth_failed_at=timezone.now(),
+            auth_error_class="AuthenticationError",
+            auth_failure_count=2,
+            auth_failure_notified_at=timezone.now(),
+        )
+
+    @staticmethod
+    def _assert_healthy(provider_key_id):
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.auth_failed_at is None
+        assert provider_key.auth_error_class is None
+        assert provider_key.auth_failure_count is None
+        # Saving the key again does not lift the once-a-day email limit.
+        assert provider_key.auth_failure_notified_at is not None
+
+    def test_list_shows_rejection_without_key_material(self, auth_client):
+        raw_key = "secret-rejected-provider-key"
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": raw_key},
+            format="json",
+        ).data["result"]
+        self._mark_rejected(created["id"])
+
+        list_response = auth_client.get(API_KEYS_URL)
+
+        assert list_response.status_code == status.HTTP_200_OK
+        listed = next(
+            row
+            for row in list_response.data["results"]
+            if str(row["id"]) == created["id"]
+        )
+        assert listed["auth_failed_at"] is not None
+        assert listed["auth_error_class"] == "AuthenticationError"
+        assert "auth_failure_count" not in listed
+        assert "auth_failure_notified_at" not in listed
+        assert_provider_key_response_is_masked(listed, raw_key)
+
+    def test_replacing_key_clears_rejection_and_metadata_patch_keeps_it(
+        self, auth_client, workspace
+    ):
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-first-provider-key"},
+            format="json",
+        ).data["result"]
+        provider_key_id = created["id"]
+        provider_key = ApiKey.no_workspace_objects.get(id=provider_key_id)
+        assert provider_key.workspace_id == workspace.id
+        self._mark_rejected(provider_key_id)
+
+        patch_response = auth_client.patch(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai"},
+            format="json",
+        )
+        assert patch_response.status_code == status.HTTP_200_OK
+        assert patch_response.data["auth_failed_at"] is not None
+
+        put_response = auth_client.put(
+            api_key_detail_url(provider_key_id),
+            {"provider": "openai", "key": "secret-second-provider-key"},
+            format="json",
+        )
+        assert put_response.status_code == status.HTTP_200_OK
+        assert put_response.data["auth_failed_at"] is None
+        self._assert_healthy(provider_key_id)
+
+        self._mark_rejected(provider_key_id)
+        repost_response = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": "secret-third-provider-key"},
+            format="json",
+        )
+        assert repost_response.status_code == status.HTTP_200_OK
+        assert repost_response.data["result"]["id"] == provider_key_id
+        self._assert_healthy(provider_key_id)
+
+    def test_provider_status_shows_rejection_without_key_material(self, auth_client):
+        raw_key = "secret-status-rejected-provider-key"
+        created = auth_client.post(
+            API_KEYS_URL,
+            {"provider": "openai", "key": raw_key},
+            format="json",
+        ).data["result"]
+
+        def status_rows():
+            response = auth_client.get(PROVIDER_STATUS_URL)
+            assert response.status_code == status.HTTP_200_OK
+            assert raw_key not in response.content.decode()
+            rows = response.json()["result"]["providers"]
+            return {row["provider"]: row for row in rows}
+
+        healthy = status_rows()
+        assert healthy["openai"]["auth_failed_at"] is None
+        # A provider with no saved key carries the field, empty.
+        assert healthy["anthropic"]["has_key"] is False
+        assert healthy["anthropic"]["auth_failed_at"] is None
+
+        self._mark_rejected(created["id"])
+        rejected = status_rows()["openai"]
+        assert rejected["has_key"] is True
+        assert rejected["auth_failed_at"] is not None
+        for field in (
+            "key",
+            "config_json",
+            "auth_error_class",
+            "auth_failure_count",
+            "auth_failure_notified_at",
+        ):
+            assert field not in rejected
+        assert_provider_key_response_is_masked(rejected, raw_key)
+
+        put_response = auth_client.put(
+            api_key_detail_url(created["id"]),
+            {"provider": "openai", "key": "secret-status-replacement-key"},
+            format="json",
+        )
+        assert put_response.status_code == status.HTTP_200_OK
+        assert status_rows()["openai"]["auth_failed_at"] is None
+
+    def test_provider_status_reports_the_workspace_key_over_the_org_key(
+        self, auth_client, organization, workspace
+    ):
+        # One organization-level key (no workspace) and one key for this
+        # workspace, same provider. Prompt runs use the workspace key, so the
+        # status reports that one whichever of the two is rejected.
+        org_key = ApiKey.objects.create(
+            provider="openai",
+            organization=organization,
+            key="secret-org-level-provider-key",
+        )
+        ApiKey.no_workspace_objects.filter(id=org_key.id).update(workspace=None)
+        workspace_key = ApiKey.objects.create(
+            provider="openai",
+            organization=organization,
+            workspace=workspace,
+            key="secret-workspace-provider-key",
+        )
+
+        def openai_status():
+            response = auth_client.get(PROVIDER_STATUS_URL)
+            assert response.status_code == status.HTTP_200_OK
+            rows = response.json()["result"]["providers"]
+            return next(row for row in rows if row["provider"] == "openai")
+
+        self._mark_rejected(workspace_key.id)
+        shown = openai_status()
+        assert shown["id"] == str(workspace_key.id)
+        assert shown["auth_failed_at"] is not None
+
+        ApiKey.no_workspace_objects.filter(id=workspace_key.id).update(
+            auth_failed_at=None,
+            auth_error_class=None,
+            auth_failure_count=None,
+        )
+        self._mark_rejected(org_key.id)
+        shown = openai_status()
+        assert shown["id"] == str(workspace_key.id)
+        assert shown["auth_failed_at"] is None
+
 
 # ==================== LitellmAPIView Tests ====================
 
@@ -1347,6 +1649,7 @@ class TestPreviewRunPromptColumnView:
 class TestRetrieveRunPromptColumnConfigView:
     """Tests for RetrieveRunPromptColumnConfigView - GET /develops/retrieve_run_prompt_column_config/"""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_run_prompt_column_config_success(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -1381,6 +1684,7 @@ class TestRetrieveRunPromptColumnConfigView:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_max_tokens_null(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -1400,6 +1704,7 @@ class TestRetrieveRunPromptColumnConfigView:
         config = response.data["result"]["config"]
         assert config["max_tokens"] is None
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_max_tokens_set(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -2014,6 +2319,7 @@ class TestRunPromptDatabaseState:
         dataset.refresh_from_db()
         assert str(column.id) in dataset.column_order
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_edit_run_prompt_updates_database_entries(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):
@@ -2536,6 +2842,7 @@ class TestRunPromptSerializerValidation:
 class TestRetrieveRunPromptColumnConfigExtended:
     """Extended tests for RetrieveRunPromptColumnConfigView."""
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_non_run_prompt_column_rejected(
         self, auth_client, input_column
     ):
@@ -2558,6 +2865,7 @@ class TestRetrieveRunPromptColumnConfigExtended:
             status.HTTP_500_INTERNAL_SERVER_ERROR,
         ]
 
+    @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_returns_all_fields(
         self, auth_client, dataset, run_prompt_column, run_prompter
     ):

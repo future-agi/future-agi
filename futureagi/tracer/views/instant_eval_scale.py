@@ -31,7 +31,6 @@ from django.core.cache import cache
 from django.core.exceptions import TooManyFieldsSent
 from django.db import transaction
 from django.db.models import F
-from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.gzip import gzip_page
@@ -42,6 +41,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
+from accounts.stream_access import (
+    IncrementalStreamingHttpResponse,
+    stream_while_member,
+)
 from tfc.routers import force_primary
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -1513,18 +1516,23 @@ class InstantEvalExportView(_InstantEvalSelectionView):
         except summary_service.BadFilter as exc:
             return self._gm.bad_request(str(exc))
         sessions = bool(params.get("sessions")) and view.by_user
-        response = StreamingHttpResponse(
-            summary_service.marked_export(
-                summary_service.iter_export(
-                    view,
-                    row_filter,
-                    questions,
-                    sessions=sessions,
-                    sort=params["sort"],
-                    sort_config=(
-                        str(params["config_id"]) if params.get("config_id") else None
-                    ),
-                )
+        lines = summary_service.marked_export(
+            summary_service.iter_export(
+                view,
+                row_filter,
+                questions,
+                sessions=sessions,
+                sort=params["sort"],
+                sort_config=(
+                    str(params["config_id"]) if params.get("config_id") else None
+                ),
+            )
+        )
+        response = IncrementalStreamingHttpResponse(
+            # Once the requester leaves the organization the export stops, on
+            # the line that says it is incomplete.
+            stream_while_member(
+                lines, request, _org(request), ended=summary_service.EXPORT_INCOMPLETE
             ),
             content_type="text/csv",
         )

@@ -4,13 +4,17 @@ import json
 import jsonpatch
 import pytest
 
+from simulate.services.harness_versioning import review
 from simulate.services.harness_versioning.review_compose import (
     ReviewRefused,
     compose_accepted,
     review_digest,
 )
 from simulate.services.harness_versioning.review_items import (
+    _folder_key,
     compute_changes,
+    index_in_step,
+    index_key,
     index_mismatch,
     item_index,
     rule_key,
@@ -646,11 +650,6 @@ def test_a_chat_change_is_the_person_s_through_the_harness_with_the_message_it_a
 
 
 def test_a_world_store_change_is_world_state_with_its_rows_added_removed_and_changed_per_table():
-    import sqlite3
-    import tempfile
-
-    from simulate.services.harness_versioning.review_items import world_rows
-
     default = _tree(
         store__json={
             "orders": [{"id": 1, "total": 10}, {"id": 2, "total": 20}],
@@ -690,20 +689,50 @@ def test_a_world_store_change_is_world_state_with_its_rows_added_removed_and_cha
         == draft["store.json"]
     )
 
-    def database(rows):
-        with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:
-            connection = sqlite3.connect(handle.name)
-            connection.execute(
-                "create table refunds (id integer primary key, amount integer)"
-            )
-            connection.executemany("insert into refunds values (?, ?)", rows)
-            connection.commit()
-            connection.close()
-            return open(handle.name, "rb").read()
 
-    assert world_rows(
-        "world.sqlite", database([(1, 5), (2, 6)]), database([(1, 5), (2, 9), (4, 1)])
-    ) == [{"table": "refunds", "added": 1, "removed": 0, "changed": 1}]
+def test_sqlite_world_review_reads_both_snapshots_with_trusted_schema_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sqlite3
+    import tempfile
+    from contextlib import closing
+    from urllib.parse import parse_qs, urlsplit
+
+    from simulate.services.harness_versioning.review_items import world_rows
+
+    def database(rows: list[tuple[int, int]]) -> bytes:
+        with tempfile.NamedTemporaryFile(suffix=".sqlite") as handle:
+            with closing(sqlite3.connect(handle.name)) as connection:
+                connection.execute(
+                    "create table refunds (id integer primary key, amount integer)",
+                )
+                connection.executemany("insert into refunds values (?, ?)", rows)
+                connection.commit()
+            return handle.read()
+
+    before = database([(1, 5), (2, 6)])
+    after = database([(1, 5), (2, 9), (4, 1)])
+    connect = sqlite3.connect
+    traces: list[list[str]] = []
+
+    def traced_connect(database: str, *, uri: bool) -> sqlite3.Connection:
+        assert uri
+        flags = parse_qs(urlsplit(database).query)
+        assert flags["mode"] == ["ro"]
+        assert flags["immutable"] == ["1"]
+        connection = connect(database, uri=uri)
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        traces.append(statements)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced_connect)
+    assert world_rows("world.sqlite", before, after) == [
+        {"table": "refunds", "added": 1, "removed": 0, "changed": 1}
+    ]
+    assert len(traces) == 2
+    for statements in traces:
+        assert statements[0].lower() == "pragma trusted_schema=off"
     assert world_rows("world.sqlite", b"not a database", b"") is None
 
 
@@ -1176,6 +1205,122 @@ def test_a_suite_draft_stored_before_index_in_step_reviews_and_saves_in_step(
     assert json.loads(read["scenarios.json"]) == [
         {"name": "s", "faults": [{"on_call": 1}]}
     ]
+
+
+def test_evidence_draft_with_name_differing_from_scenario_key_reviews_without_mismatch(
+    monkeypatch,
+):
+    scenario_key = "evidence-abc123def456"
+    display_name = "Refunded twice on cancelled order"
+    base_scenario = {
+        "name": "existing_case",
+        "scenario_key": "existing-case",
+        "sub_goals": ["one_refund"],
+    }
+    drafted_scenario = {
+        "name": display_name,
+        "scenario_key": scenario_key,
+        "sub_goals": ["one_refund"],
+    }
+    default = _tree(
+        **{
+            "scenarios/existing_case/scenario.json": base_scenario,
+            "scenarios.json": [
+                {**base_scenario, "folder": "scenarios/existing_case"},
+            ],
+        }
+    )
+    draft = _tree(
+        **{
+            "scenarios/existing_case/scenario.json": base_scenario,
+            f"scenarios/{scenario_key}/scenario.json": drafted_scenario,
+            "scenarios.json": [
+                {**base_scenario, "folder": "scenarios/existing_case"},
+                {**drafted_scenario, "folder": f"scenarios/{scenario_key}"},
+            ],
+        }
+    )
+
+    assert (
+        index_key({**drafted_scenario, "folder": f"scenarios/{scenario_key}"})
+        == scenario_key
+    )
+    items = item_index(draft)
+    assert f"scenario:{scenario_key}" in items
+    assert f"scenario:{display_name}" not in items
+    assert index_mismatch(items[f"scenario:{scenario_key}"].value) == []
+
+    changes = compute_changes(default, draft)
+    assert [(one["id"], one["action"], one["summary"]) for one in changes] == [
+        (f"scenario:{scenario_key}", "added", f"Add scenario {display_name}")
+    ]
+
+    monkeypatch.setattr(review, "open_draft", lambda environment, piece: object())
+    monkeypatch.setattr(
+        review, "piece_files", lambda environment, piece, version: draft
+    )
+    review.check_review(
+        {
+            "changes": [{**changes[0], "decision": "accepted", "depends_on": []}],
+            "review_digest": "d",
+        },
+        "d",
+        digest_required=True,
+        environment=object(),
+    )
+
+    composed = compose_accepted(
+        default, draft, changes, {f"scenario:{scenario_key}": "accepted"}
+    )
+    assert f"scenarios/{scenario_key}/scenario.json" in composed
+    assert [index_key(one) for one in json.loads(composed["scenarios.json"])] == [
+        "existing_case",
+        scenario_key,
+    ]
+
+    edited = {
+        **draft,
+        f"scenarios/{scenario_key}/scenario.json": json.dumps(
+            {**drafted_scenario, "sub_goals": ["one_refund", "polite"]}
+        ).encode(),
+    }
+    synced = index_in_step(edited)
+    synced_entry = next(
+        one
+        for one in json.loads(synced["scenarios.json"])
+        if index_key(one) == scenario_key
+    )
+    assert synced_entry["sub_goals"] == ["one_refund", "polite"]
+
+    orphan = item_index(
+        _tree(
+            **{
+                "scenarios/other/scenario.json": {"name": "other"},
+                "scenarios.json": [
+                    {
+                        "name": display_name,
+                        "scenario_key": scenario_key,
+                        "folder": f"scenarios/{scenario_key}",
+                    }
+                ],
+            }
+        )
+    )
+    assert index_mismatch(orphan[f"scenario:{scenario_key}"].value) == ["_index"]
+
+
+@pytest.mark.parametrize(
+    "bad_folder",
+    ["..", "scenarios/..", "scenarios/../escape", "scenario/../other"],
+)
+def test_folder_key_rejects_parent_directory_traversal(bad_folder):
+    assert _folder_key(bad_folder) == ""
+    assert (
+        index_key(
+            {"name": "safe_name", "scenario_key": "safe-key", "folder": bad_folder}
+        )
+        == "safe_name"
+    )
 
 
 def test_an_actor_and_a_sub_actor_sharing_an_id_are_reviewed_as_their_files():

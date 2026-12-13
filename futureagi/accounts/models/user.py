@@ -369,9 +369,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     def get_organization_role(self, organization=None):
         """Get user's role in the given organization.
 
-        Queries OrganizationMembership for the target org.
-        Falls back to legacy user.organization_role only for truly legacy accounts
-        (users with no membership records at all for this org).
+        Use the active target membership's effective level, or its role text
+        when no level is set. The primary organization role is a fallback only
+        when there is no membership record for that organization.
         """
         target_org = organization or self.organization
         if not target_org:
@@ -379,6 +379,10 @@ class User(AbstractBaseUser, PermissionsMixin):
 
         membership = self.get_membership(target_org)
         if membership:
+            if membership.level is not None:
+                from tfc.constants.levels import Level
+
+                return Level.LEVEL_TO_ORG_STRING.get(membership.level_or_legacy)
             return membership.role
 
         # Fallback: legacy field (only for truly legacy accounts)

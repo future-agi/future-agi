@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from io import BytesIO
 from itertools import pairwise
-from typing import Any
+from typing import Any, BinaryIO, cast
 
 import structlog
+from django.core.files.base import File
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
@@ -116,6 +117,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "alk_result_digest",
         "alk_artifact_manifest_digest",
         "alk_recording_artifacts",
+        "alk_visual_artifacts",
         # Server-owned benchmark grading verdicts and artifacts — callers must
         # never forge official benchmark scores via call_metadata.
         "benchmark_grader",
@@ -320,6 +322,7 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
+_RECORDING_CHUNK_BYTES = 1024 * 1024
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -337,7 +340,7 @@ class RecordingUploadResult:
 
 def store_alk_recording(
     call_execution: CallExecution,
-    audio_bytes: bytes,
+    recording: File,
     *,
     filename: str | None = None,
     expected_sha256: str | None = None,
@@ -364,10 +367,17 @@ def store_alk_recording(
         raise ALKSimulateInvalidCallTypeError(
             "Recording uploads are only valid for VOICE call executions"
         )
-    if not audio_bytes:
+    size = recording.size
+    if not size:
         raise ALKSimulateIngestionError("recording upload was empty")
 
-    digest = hashlib.sha256(audio_bytes).hexdigest()
+    hasher = hashlib.sha256()
+    try:
+        for chunk in recording.chunks(_RECORDING_CHUNK_BYTES):
+            hasher.update(chunk)
+    except OSError as exc:
+        raise ALKSimulateIngestionError("failed to read uploaded recording") from exc
+    digest = hasher.hexdigest()
     expected = (expected_sha256 or "").removeprefix("sha256:").lower()
     if expected and digest != expected:
         raise ALKSimulateIngestionError("recording sha256 did not match uploaded bytes")
@@ -408,11 +418,12 @@ def store_alk_recording(
             f"{_ALK_RECORDING_PREFIX}/{call_execution.id}/{kind}/{digest}.{ext}"
         )
         client = get_storage_client()
+        recording.seek(0)
         client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
             object_name=object_key,
-            data=BytesIO(audio_bytes),
-            length=len(audio_bytes),
+            data=cast(BinaryIO, recording),
+            length=size,
             content_type=content_type,
         )
         recording_url = get_object_url(UPLOAD_BUCKET_NAME, object_key)
@@ -987,6 +998,14 @@ def create_alk_sim_call_execution_batch(
     An explicit ``count`` selects at most that exact number of remaining rows.
     When omitted, the legacy ``batch_size + 1`` behavior is preserved.
 
+    A ``count`` that covers every expected row cannot be a page: it asks for
+    the whole execution again, e.g. after an earlier page's response was lost.
+    Such a request also gets back rows an earlier call claimed that have not
+    started yet (still PENDING), in canonical order, so a retry after a lost
+    or failed page sees the same ids instead of only the unclaimed rest or a
+    nothing-to-create error. Rows that started or finished are never
+    re-issued.
+
     With ``sdk_caller``, only an execution the SDK start route marked as its
     own (``is_sdk_owned_execution``) takes a batch, and a call handed to the
     platform (``is_platform_owned_call``) is never claimed; both checked under
@@ -1008,6 +1027,12 @@ def create_alk_sim_call_execution_batch(
             .order_by("created_at", "id")
         )
         existing_by_key = {_call_execution_key(call): call for call in existing_calls}
+        # A whole-execution request re-issues claimed rows that have not started.
+        reclaim_pending = (
+            count is not None
+            and len(expected_calls) > 0
+            and count >= len(expected_calls)
+        )
 
         available: list[tuple[CallExecution, bool]] = []
         for expected_call in expected_calls:
@@ -1016,14 +1041,19 @@ def create_alk_sim_call_execution_batch(
                 available.append((expected_call, False))
                 continue
 
-            is_unclaimed = (
+            is_claimable = (
                 existing_call.status == CallExecution.CallStatus.PENDING
-                and not (existing_call.call_metadata or {}).get(_ALK_BATCH_CLAIMED_KEY)
+                and (
+                    reclaim_pending
+                    or not (existing_call.call_metadata or {}).get(
+                        _ALK_BATCH_CLAIMED_KEY
+                    )
+                )
             )
             # A call handed to the platform is the platform's runner's to claim.
             if sdk_caller and is_platform_owned_call(existing_call):
-                is_unclaimed = False
-            if is_unclaimed:
+                is_claimable = False
+            if is_claimable:
                 available.append((existing_call, True))
 
         if not available:
@@ -2503,3 +2533,46 @@ def _dispatch_evaluations_once(
             call_execution.id, _release
         )
         return False
+
+
+def store_alk_visual_evidence(
+    call_execution: Any,
+    *,
+    surface: str = "browser",
+    works_by: str | None = None,
+    video_url: str | None = None,
+    timeline: Mapping[str, Any] | list[dict[str, Any]] | None = None,
+    screenshots: list[dict[str, Any]] | None = None,
+    cua_guards: Mapping[str, Any] | None = None,
+    site_changes: list[dict[str, Any]] | None = None,
+    viewport: Mapping[str, Any] | None = None,
+    allowed_sites: list[str] | None = None,
+) -> dict[str, Any]:
+    """Persist ALK Browser/Desktop visual artifacts onto ``call_execution.call_metadata``."""
+    stored: dict[str, Any] = {}
+
+    def _mutate(metadata: dict[str, Any]) -> None:
+        existing = dict(metadata.get("alk_visual_artifacts") or {})
+        existing["surface"] = surface
+        if works_by is not None:
+            existing["works_by"] = works_by
+        if video_url is not None:
+            existing["video_url"] = video_url
+        if timeline is not None:
+            existing["timeline"] = timeline
+        if screenshots is not None:
+            existing["screenshots"] = list(screenshots)
+        if cua_guards is not None:
+            existing["cua_guards"] = dict(cua_guards)
+        if site_changes is not None:
+            existing["site_changes"] = list(site_changes)
+        if viewport is not None:
+            existing["viewport"] = dict(viewport)
+        if allowed_sites is not None:
+            existing["allowed_sites"] = list(allowed_sites)
+        metadata["alk_visual_artifacts"] = existing
+        stored.clear()
+        stored.update(existing)
+
+    locked_call_metadata_update(call_execution.id, _mutate)
+    return stored

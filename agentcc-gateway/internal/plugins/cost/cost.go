@@ -20,7 +20,8 @@ import (
 const (
 	// CostSourceUnpriced is written to Metadata["cost_source"] when the request
 	// used something billable (tokens, seconds of audio, characters of text) but
-	// the model database has no price for the model. The request is recorded
+	// the model database has no price for the model, or when a token-billed
+	// provider response arrived without a usage object. The request is recorded
 	// without a cost. Budgets price requests from their own table, so this flag
 	// says nothing about whether a budget counted the request.
 	CostSourceUnpriced = "unpriced"
@@ -137,7 +138,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// Video tariffs are pinned independently of the chat model database.
 	switch rc.EndpointType {
 	case "video":
-		value, err := strconv.ParseFloat(rc.Metadata["video_cost_usd"], 64)
+		value, err := strconv.ParseFloat(rc.Metadata[models.MetadataVideoCostUSD], 64)
 		if err == nil && value >= 0 && !math.IsNaN(value) && !math.IsInf(value, 0) {
 			rc.Metadata["cost"] = fmt.Sprintf("%.6f", value)
 		}
@@ -168,10 +169,12 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		}
 	}
 	if orgPricing != nil && len(orgPricing.CustomPricing) > 0 {
-		if orgCost, done := p.tryOrgPricing(rc, model, orgPricing); done {
-			if orgCost > 0 {
+		if orgCost, found, record := p.tryOrgPricing(db, rc, model, orgPricing); found {
+			if record {
 				rc.Metadata["cost"] = fmt.Sprintf("%.6f", orgCost)
 				rc.Metadata["cost_source"] = CostSourceOrgCustom
+			} else if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
 			}
 			return pipeline.ResultContinue()
 		}
@@ -203,12 +206,16 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	switch rc.EndpointType {
 	case "embedding":
-		if rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage != nil {
-			billed = float64(rc.EmbeddingResponse.Usage.PromptTokens)
-			cost, ok = db.CalculateCost(model, rc.EmbeddingResponse.Usage.PromptTokens, 0, opts)
-			if !ok && billed > 0 {
-				statedFree = embeddingStatedFree(db, rc, orgPricing, served, table)
+		if rc.EmbeddingResponse == nil || rc.EmbeddingResponse.Usage == nil {
+			if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
 			}
+			return pipeline.ResultContinue()
+		}
+		billed = float64(rc.EmbeddingResponse.Usage.PromptTokens)
+		cost, ok = db.CalculateCost(model, rc.EmbeddingResponse.Usage.PromptTokens, 0, opts)
+		if !ok && billed > 0 {
+			statedFree = embeddingStatedFree(db, rc, orgPricing, served, table)
 		}
 	case "image":
 		priceHint = imagePriceHint
@@ -259,6 +266,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		// Decision prices live under their own "decision:" keys: a decision
 		// model can share a chat model's name at another price.
 		if rc.Response == nil || rc.Response.Usage == nil {
+			if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
+			}
 			return pipeline.ResultContinue()
 		}
 		priceHint = decisionPriceHint
@@ -272,10 +282,16 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	default: // "chat" or empty
 		var consultRequested bool
 		if rc.Response == nil || rc.Response.Usage == nil {
+			if responseMissingUsage(rc) {
+				rc.Metadata["cost_source"] = CostSourceUnpriced
+			}
 			return pipeline.ResultContinue()
 		}
 		usage := rc.Response.Usage
 		billed = float64(usage.PromptTokens + usage.CompletionTokens)
+		if !servedFromCache(rc) {
+			opts = promptCacheOptions(usage)
+		}
 		cost, ok = db.CalculateProviderCost(served, rc.Provider, table, usage.PromptTokens, usage.CompletionTokens, opts)
 		if !ok && rc.ResolvedModel != "" && rc.Model != "" {
 			consultRequested = true
@@ -381,7 +397,7 @@ func embeddingStatedFree(db *modeldb.ModelDB, rc *models.RequestContext, orgPric
 	if db.StatedNonzero(alias, rc.Provider, table) {
 		return false
 	}
-	if m, ok := db.Get(db.PriceKey(alias, rc.Provider, table)); ok && m.Pricing != (modeldb.PricingInfo{}) {
+	if m, ok := db.Get(db.PriceKey(alias, rc.Provider, table)); ok && m.Pricing.HasRate() {
 		return false
 	}
 	wireTable := table
@@ -488,6 +504,14 @@ func imageCost(db *modeldb.ModelDB, model string, rc *models.RequestContext) (co
 	return cost, ok, float64(n)
 }
 
+func promptCacheOptions(usage *models.Usage) modeldb.CostOptions {
+	opts := modeldb.CostOptions{ReadTokens: usage.CachedTokens(), WriteTokens: usage.CacheCreationInputTokens}
+	if usage.CacheCreation != nil {
+		opts.HourWriteTokens = usage.CacheCreation.OneHourTokens
+	}
+	return opts
+}
+
 // searchUnits is how many search units a rerank call is billed for: the
 // count the upstream reports, or one call when it reports none.
 func searchUnits(resp *models.RerankResponse) int {
@@ -531,8 +555,9 @@ func (p *Plugin) warnUnpriced(rc *models.RequestContext, model, priceHint string
 }
 
 // tryOrgPricing checks per-org custom pricing for the model.
-// Returns (cost, true) if org pricing was found and applied; (0, false) to fall through to global.
-func (p *Plugin) tryOrgPricing(rc *models.RequestContext, model string, ct *tenant.CostTrackingConfig) (float64, bool) {
+// A free cache rate on otherwise billable usage is a recorded price, unlike
+// a request without usage or an org tariff with no billable rate at all.
+func (p *Plugin) tryOrgPricing(db *modeldb.ModelDB, rc *models.RequestContext, model string, ct *tenant.CostTrackingConfig) (cost float64, found, record bool) {
 	var pricing *tenant.CustomPricing
 	if rc.EndpointType == "decision" {
 		for _, m := range decisionOrgPriceNames(rc) {
@@ -547,7 +572,7 @@ func (p *Plugin) tryOrgPricing(rc *models.RequestContext, model string, ct *tena
 		}
 	}
 	if pricing == nil {
-		return 0, false // No org pricing for this model, fall through to global.
+		return 0, false, false // No org pricing for this model, fall through to global.
 	}
 
 	var promptTokens, completionTokens int
@@ -558,15 +583,33 @@ func (p *Plugin) tryOrgPricing(rc *models.RequestContext, model string, ct *tena
 		}
 	default:
 		if rc.Response == nil || rc.Response.Usage == nil {
-			return 0, true
+			return 0, true, false
 		}
 		promptTokens = rc.Response.Usage.PromptTokens
 		completionTokens = rc.Response.Usage.CompletionTokens
 	}
 
-	cost := float64(promptTokens)*pricing.InputPerMTok/1_000_000 +
-		float64(completionTokens)*pricing.OutputPerMTok/1_000_000
-	return cost, true
+	orgRate := pricing.InputPerMTok / 1_000_000
+	input := float64(promptTokens) * orgRate
+	output := float64(completionTokens) * pricing.OutputPerMTok / 1_000_000
+	record = input+output > 0
+	if rc.EndpointType != "embedding" && !servedFromCache(rc) {
+		opts := promptCacheOptions(rc.Response.Usage)
+		if opts.ReadTokens > 0 || opts.WriteTokens > 0 {
+			table := p.tableName(rc)
+			cat, ok := db.GetPricing(db.PriceKey(model, rc.Provider, table))
+			if (!ok || cat.InputPerToken == 0) && rc.Model != "" && rc.Model != model {
+				cat, ok = db.GetPricing(db.PriceKey(rc.Model, rc.Provider, table))
+			}
+			if !ok && rc.RequestedModel != "" && rc.RequestedModel != rc.Model && rc.RequestedModel != model {
+				cat, ok = db.GetPricing(db.PriceKey(rc.RequestedModel, rc.Provider, table))
+			}
+			if ok {
+				input = cat.OrgPromptCost(promptTokens, opts, orgRate)
+			}
+		}
+	}
+	return input + output, true, record
 }
 
 // decisionOrgPriceNames is the order an org's custom decision prices are
@@ -640,4 +683,23 @@ func decisionModelNames(rc *models.RequestContext) []string {
 // short-circuiting plugin rather than from a provider.
 func servedFromCache(rc *models.RequestContext) bool {
 	return rc.Flags.CacheHit || rc.Flags.ShortCircuited || strings.HasPrefix(rc.Metadata["cache_status"], "hit")
+}
+
+// responseMissingUsage reports whether rc holds a successful token-billed
+// provider response without a usage object. Requests that errored, timed out,
+// or never received a response return false so they are not labeled unpriced.
+func responseMissingUsage(rc *models.RequestContext) bool {
+	if len(rc.Errors) > 0 || rc.Flags.Timeout {
+		return false
+	}
+	switch rc.EndpointType {
+	case "embedding":
+		return rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage == nil
+	case "image", "transcription", "translation", "transcription_relay",
+		"speech", "speech_stream", "speech_relay", "rerank", "search",
+		"ocr", "genai_embed", "video":
+		return false
+	default:
+		return rc.Response != nil && rc.Response.Usage == nil
+	}
 }

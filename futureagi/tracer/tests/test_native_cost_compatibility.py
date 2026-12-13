@@ -184,7 +184,10 @@ def test_native_direct_conversion_preserves_legacy_cost(scope, immutable):
                 {},
                 "org",
             )
-            assert result["observation_span"]["cost"] == 0
+            # No price is stored as 0, labelled unknown.
+            assert result["observation_span"]["cost"] == 0.0
+            kind = result["observation_span"]["span_attributes"]["fi.cost.kind"]
+            assert kind == "unknown"
             assert result["observation_span"]["prompt_tokens"] == 100
             assert result["observation_span"]["completion_tokens"] == 20
             price.assert_not_called()

@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { FIX, checkFix } from "../preflightFixes";
+
+const SYNC = { kind: "sync", label: "Sync" };
+const blocked = { name: "version", status: "blocked", message: "v2 blocked" };
+const ctx = (version, extra = {}) => ({
+  versionId: "v2",
+  version: version && { id: "v2", label: "v2", ...version },
+  newVersion: SYNC,
+  hasOtherVersion: false,
+  keysShown: true,
+  rejected: [],
+  ...extra,
+});
+
+describe("checkFix", () => {
+  it.each([
+    ["unchecked version", { check: null }, FIX.NEW_VERSION],
+    ["agent not connected", { check: "passed" }, FIX.AGENTS],
+    [
+      "missing credentials",
+      {
+        check: "failed",
+        checkFailure: {
+          code: "credentials_missing",
+          retryable: false,
+          missing: ["OPENAI_API_KEY"],
+          invalid: [],
+        },
+      },
+      FIX.KEYS,
+    ],
+    [
+      "unsupported agent",
+      {
+        check: "failed",
+        checkFailure: { code: "agent_type_unsupported", retryable: false },
+      },
+      null,
+    ],
+    [
+      "expired upload",
+      {
+        check: "failed",
+        checkFailure: { code: "archive_unreadable", retryable: false },
+      },
+      FIX.NEW_VERSION,
+    ],
+  ])("%s", (_name, version, action) => {
+    expect(checkFix(blocked, ctx(version)).action).toBe(action);
+  });
+
+  it("waits on a version still being checked", () => {
+    const fix = checkFix(
+      { name: "version", status: "in_progress", message: "x" },
+      ctx({ check: "pending" }),
+    );
+    expect(fix).toEqual({
+      text: "v2 is still being checked. This updates on its own.",
+      action: null,
+    });
+  });
+
+  it("only points below when the keys form is shown", () => {
+    const failure = {
+      code: "credentials_missing",
+      retryable: false,
+      missing: ["OPENAI_API_KEY"],
+      invalid: [],
+    };
+    const text = (keysShown) =>
+      checkFix(
+        blocked,
+        ctx({ check: "failed", checkFailure: failure }, { keysShown }),
+      ).text;
+    expect(text(true)).toBe(
+      "v2 has no value for OPENAI_API_KEY. Add it below.",
+    );
+    expect(text(false)).toBe("v2 has no value for OPENAI_API_KEY.");
+  });
+
+  it("says who to contact for a check it doesn't know", () => {
+    expect(
+      checkFix(
+        { name: "new_thing", status: "blocked", message: "Broke" },
+        ctx(),
+      ),
+    ).toEqual({
+      text: "Broke. If this keeps happening, contact support.",
+      action: null,
+    });
+  });
+});

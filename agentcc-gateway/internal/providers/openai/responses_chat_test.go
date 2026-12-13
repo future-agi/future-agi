@@ -10,8 +10,32 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/cost"
 )
+
+func TestResponsesPromptCacheCostMatchesChatBridge(t *testing.T) {
+	const raw = `{"input_tokens":1000,"output_tokens":0,"input_tokens_details":{"cached_tokens":800}}`
+	var native models.Usage // same parser used by applyResponsesUsage
+	var bridge responsesUsage
+	if err := json.Unmarshal([]byte(raw), &native); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(raw), &bridge); err != nil {
+		t.Fatal(err)
+	}
+	const model = "priced-model"
+	db := modeldb.New(map[string]*modeldb.ModelInfo{model: {Pricing: modeldb.PricingInfo{InputPerToken: 1e-6, CachedInputPerToken: 0.25e-6}}}, nil)
+	plugin := cost.New(true, func() *modeldb.ModelDB { return db }, nil, nil)
+	for _, u := range []*models.Usage{&native, bridge.toChat()} {
+		rc := &models.RequestContext{Model: model, Response: &models.ChatCompletionResponse{Usage: u}, Metadata: map[string]string{}}
+		plugin.ProcessResponse(t.Context(), rc)
+		if rc.Metadata["cost"] != "0.000400" {
+			t.Errorf("cost=%s, want 200 ordinary and 800 cached tokens", rc.Metadata["cost"])
+		}
+	}
+}
 
 // A tool-using request as the /v1/messages translator builds it: a system
 // prompt, a user turn with an image, an assistant tool call, its result, and a

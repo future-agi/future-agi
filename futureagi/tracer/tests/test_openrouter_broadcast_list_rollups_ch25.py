@@ -90,6 +90,7 @@ CREATE TABLE spans
     attrs_bool Map(LowCardinality(String), UInt8),
     attributes_extra String DEFAULT '{}',
     metadata String DEFAULT '{}',
+    resource_attrs JSON(max_dynamic_paths=512),
     input String DEFAULT '',
     output String DEFAULT '',
     input_length UInt32 MATERIALIZED lengthUTF8(input),

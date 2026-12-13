@@ -9,8 +9,9 @@ import { create } from "src/utils/zustand";
  *
  * The audio player captures the wavesurfer-multitrack instance on ready and
  * publishes time updates here. The transcript reads `currentTime` + calls
- * `seekTo` to jump playback. One store per mounted voice drawer — `reset` is
- * called on drawer close/open to clear stale refs.
+ * `seekTo` to jump playback. The audio bridge hands each ready player in with
+ * `setInstance` and takes it back with `clearInstance` when that player is torn
+ * down, so a seek made in between waits for the next one.
  */
 const audioState = (set, get) => ({
   multitrack: null,
@@ -18,18 +19,49 @@ const audioState = (set, get) => ({
   currentTime: 0,
   duration: 0,
   isPlaying: false,
-  // A seek requested before the audio bridge has mounted (e.g. user
-  // clicked ▶ on a checklist step while on the Graph tab). The audio
-  // bridge consumes this on first ready so the seek still lands.
+  // The call the audio bridge is showing, or null while none is mounted.
+  callId: null,
+  // A seek requested while no player is ready (e.g. user clicked ▶ on a
+  // checklist step while on the Graph tab), as { time, callId }. It belongs
+  // to the call on screen when it was made, or, if none was, to the first
+  // call the bridge shows; the next ready player of that call takes it.
   pendingSeek: null,
 
   setInstance: ({ multitrack, wavesurfers }) => {
-    set({ multitrack, wavesurfers });
-    const pending = get().pendingSeek;
-    if (pending != null) {
-      // Clear first so a re-entry doesn't loop.
-      set({ pendingSeek: null });
-      setTimeout(() => get().seekTo(pending), 0);
+    const { pendingSeek } = get();
+    // The player goes in and the queued seek comes off in one update, so the
+    // seek is applied once, to this player.
+    set({ multitrack, wavesurfers, pendingSeek: null });
+    if (pendingSeek) get().seekTo(pendingSeek.time);
+  },
+
+  // Only the stored player is cleared: one released after another has taken
+  // its place leaves the newer one alone.
+  clearInstance: (multitrack) => {
+    if (!multitrack || get().multitrack !== multitrack) return;
+    set({
+      multitrack: null,
+      wavesurfers: [],
+      currentTime: 0,
+      duration: 0,
+      isPlaying: false,
+    });
+  },
+
+  // Called by the audio bridge with the call it shows, and with null when it
+  // unmounts. A seek queued while no bridge was mounted names no call yet; the
+  // first call shown takes it. A seek queued for another call is dropped, so
+  // it never lands on this call's recording.
+  setCallId: (callId) => {
+    const { pendingSeek } = get();
+    if (callId == null || !pendingSeek) {
+      set({ callId });
+    } else if (pendingSeek.callId == null) {
+      set({ callId, pendingSeek: { ...pendingSeek, callId } });
+    } else if (pendingSeek.callId !== callId) {
+      set({ callId, pendingSeek: null });
+    } else {
+      set({ callId });
     }
   },
 
@@ -47,10 +79,11 @@ const audioState = (set, get) => ({
 
   seekTo: (time) => {
     const { multitrack, wavesurfers } = get();
-    // If the bridge hasn't mounted yet (e.g. user is on a path tab and
-    // the Transcript tab has never been visited), queue the seek.
+    // If no player is ready yet (e.g. user is on a path tab and the
+    // Transcript tab has never been visited, or the recording is still
+    // loading), queue the seek for the call on screen.
     if (!multitrack && !(wavesurfers?.length > 0)) {
-      set({ pendingSeek: time });
+      set({ pendingSeek: { time, callId: get().callId } });
       return;
     }
     let seeked = false;
@@ -87,16 +120,6 @@ const audioState = (set, get) => ({
     }
     set({ currentTime: time });
   },
-
-  reset: () =>
-    set({
-      multitrack: null,
-      wavesurfers: [],
-      currentTime: 0,
-      duration: 0,
-      isPlaying: false,
-      pendingSeek: null,
-    }),
 });
 
 // The one player every voice drawer shares.

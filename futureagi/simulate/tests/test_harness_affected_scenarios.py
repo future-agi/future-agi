@@ -671,6 +671,141 @@ class TestRunRefusals:
         assert (chosen["requested"], chosen["eligible"]) == (8, 8)
         assert chosen["lists"]["eligible"]["keys"] == REFUND_KEYS + LOOKUP_KEYS[2:]
 
+    def test_worker_only_case_is_excluded_with_locked_message_and_mixed_is_kept(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness import WORKER_ONLY_UNGRADABLE_MESSAGE
+
+        environment = _ten_certified(user, workspace, storage, "as-worker-only")
+        env_docs = dict(environment.environment_version.documents or {})
+        env_docs["sub_goals"] = [
+            *(env_docs.get("sub_goals") or []),
+            {
+                "name": "worker_check",
+                "check": "assert True",
+                "subject": "worker:refund",
+            },
+        ]
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(documents=env_docs)
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[0]
+        ).update(
+            content={
+                "name": LOOKUP_KEYS[0],
+                "sub_goals": [{"name": "worker_check", "subject": "worker:refund"}],
+            }
+        )
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[1]
+        ).update(
+            content={
+                "name": LOOKUP_KEYS[1],
+                "sub_goals": [
+                    {"name": "refunded", "subject": "task"},
+                    {"name": "worker_check", "subject": "worker:refund"},
+                ],
+            }
+        )
+        cache.clear()
+
+        chosen = _select(environment)["selection"]
+
+        assert chosen["dropped"] == [
+            {
+                "key": LOOKUP_KEYS[0],
+                "code": "scenario_ungradable",
+                "reason": WORKER_ONLY_UNGRADABLE_MESSAGE,
+            }
+        ]
+        assert LOOKUP_KEYS[1] in chosen["lists"]["eligible"]["keys"]
+
+    def test_worker_only_environment_excludes_all_cases_with_locked_message(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness import WORKER_ONLY_UNGRADABLE_MESSAGE
+
+        environment = _ten_certified(user, workspace, storage, "as-worker-env")
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(
+            documents={
+                "sub_goals": [
+                    {
+                        "name": "worker_check",
+                        "check": "assert True",
+                        "subject": "worker:refund",
+                    }
+                ]
+            }
+        )
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[0]
+        ).update(
+            content={
+                "name": LOOKUP_KEYS[0],
+                "sub_goals": [{"name": "worker_check", "subject": "worker:refund"}],
+            }
+        )
+        cache.clear()
+
+        chosen = _select(environment, [LOOKUP_KEYS[0]])["selection"]
+
+        assert chosen["dropped"] == [
+            {
+                "key": LOOKUP_KEYS[0],
+                "code": "scenario_ungradable",
+                "reason": WORKER_ONLY_UNGRADABLE_MESSAGE,
+            }
+        ]
+        assert chosen["eligible"] == 0
+
+    def test_restored_as_it_was_worker_only_case_is_excluded_at_readiness(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness import WORKER_ONLY_UNGRADABLE_MESSAGE
+
+        environment = _ten_certified(
+            user, workspace, storage, "as-restored-worker-only"
+        )
+        env_docs = dict(environment.environment_version.documents or {})
+        env_docs["sub_goals"] = [
+            *(env_docs.get("sub_goals") or []),
+            {
+                "name": "worker_check",
+                "check": "assert True",
+                "subject": "worker:refund",
+            },
+        ]
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(documents=env_docs)
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version=environment.suite_version, scenario_key=LOOKUP_KEYS[0]
+        ).update(
+            content={
+                "name": LOOKUP_KEYS[0],
+                "restored_from": {
+                    "key": LOOKUP_KEYS[0],
+                    "suite_version": str(environment.suite_version_id),
+                },
+                "sub_goals": [{"name": "worker_check", "subject": "worker:refund"}],
+            }
+        )
+        cache.clear()
+
+        chosen = _select(environment, [LOOKUP_KEYS[0]])["selection"]
+
+        assert chosen["dropped"] == [
+            {
+                "key": LOOKUP_KEYS[0],
+                "code": "scenario_ungradable",
+                "reason": WORKER_ONLY_UNGRADABLE_MESSAGE,
+            }
+        ]
+        assert chosen["eligible"] == 0
+
 
 class TestListsAndCounts:
     def test_lists_past_the_limit_are_cut_and_flagged(

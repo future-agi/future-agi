@@ -1,7 +1,9 @@
 // Refusals of a social sign-in, as the callback reports them on its redirect
-// to /auth/jwt/login?denied=true (futureagi/saml2_auth/views.py). The page
-// maps each to fixed wording and a next step; it never shows text taken from
-// the URL for a refusal it recognises.
+// to /auth/jwt/login?denied=true (futureagi/saml2_auth/views.py). A refused
+// Google Marketplace sign-up whose onboarding can still finish goes to the
+// sign-up page instead, with its onboarding_gcp_token. The page maps each
+// refusal to fixed wording and a next step; it never shows text taken from the
+// URL for a refusal it recognises.
 export const OAUTH_DENIAL = {
   workEmailRequired: "work_email_required",
   callbackFailed: "oauth_callback_failed",
@@ -10,6 +12,7 @@ export const OAUTH_DENIAL = {
   emailUnverified: "email_unverified",
   accountInactive: "account_inactive",
   accountExists: "account_exists",
+  marketplaceExpired: "marketplace_signup_expired",
 };
 
 // Wording per refusal. Where the callback already words the refusal, the text
@@ -27,6 +30,8 @@ const OAUTH_DENIAL_MESSAGES = {
   [OAUTH_DENIAL.accountInactive]:
     "Your account is inactive. Please contact your administrator.",
   [OAUTH_DENIAL.accountExists]: "An account with this email already exists",
+  [OAUTH_DENIAL.marketplaceExpired]:
+    "This Google Cloud Marketplace sign-up link has expired or was already used.",
 };
 
 // reason_code values the callback may send, mapped to a refusal. code_missing
@@ -72,9 +77,9 @@ export const decodeReason = (encoded) => {
 };
 
 /**
- * The refusal a login URL carries, as { kind, message }, or null when the URL
- * holds no refusal this page recognises. A known reason_code wins over the
- * text; the text is only compared, never shown.
+ * The refusal a sign-in page's URL carries, as { kind, message }, or null
+ * when the URL holds no refusal this page recognises. A known reason_code
+ * wins over the text; the text is only compared, never shown.
  */
 export const getOAuthDenial = (params) => {
   if (params.get("denied") !== "true") return null;
@@ -89,8 +94,58 @@ export const CONTACT_US_URL = "https://futureagi.com/contact-us";
 export const WORK_ACCOUNT_SOCIAL_NOTICE =
   "Signing up with Google or GitHub needs an account with a work email address. Personal addresses such as Gmail can't be used to create an account.";
 
+// Next steps on the sign-up page after a refused Google Marketplace sign-up
+// whose onboarding can still finish there.
+export const MARKETPLACE_RESUME_NOTICE =
+  "Your Google Cloud Marketplace sign-up is still open. To finish it, continue with Google or GitHub again, or sign up with your name and email.";
+export const MARKETPLACE_OTHER_ACCOUNT_NOTICE =
+  "Your Google Cloud Marketplace sign-up is still open. To finish it, continue with a different Google or GitHub account, or sign up with a different email address.";
+export const MARKETPLACE_UNVERIFIED_NOTICE =
+  "Your Google Cloud Marketplace sign-up is still open. To finish it, verify the address with your provider and then continue with Google or GitHub again, or sign up with your name and email.";
+// Beside the sign-up page's sign-in link during a Google Marketplace sign-up.
+export const MARKETPLACE_SIGN_IN_NOTICE =
+  "Signing in to an existing account won't finish your Google Cloud Marketplace sign-up.";
+// Next step on the login page when the onboarding could not be kept.
+export const MARKETPLACE_LINK_NOTICE =
+  "To finish your Google Cloud Marketplace sign-up, go back to Google Cloud Marketplace and open your sign-up link again. Signing in here won't finish it.";
+
+const DENIAL_PARAMS = ["denied", "reason", "reason_code"];
+// The Google Marketplace onboarding token. The sign-up page's sign-in link
+// does not carry it: on the login page a Google Marketplace buyer is sent back
+// to their Marketplace link. An AWS Marketplace onboarding token stays in the
+// query, so the login page's sign-up link carries it back to the sign-up page.
+const ONBOARDING_PARAMS = ["onboarding_gcp_token"];
+const SIGN_IN_DROPPED_PARAMS = [...DENIAL_PARAMS, ...ONBOARDING_PARAMS];
+// What the sign-up page's sign-in link carries in place of a Google
+// Marketplace onboarding token: only that the buyer came from one.
+const MARKETPLACE_SIGN_IN_PARAM = "marketplace";
+const MARKETPLACE_SIGN_IN = "gcp";
+
+// The sign-up page's query for its link to the login page. The refusal stays
+// with the page that shows it, and a Google Marketplace onboarding token is
+// not carried; such a sign-up leaves only its marker. Any other query is kept
+// as it is.
+export const signInSearch = (search) => {
+  const params = new URLSearchParams(search);
+  if (!SIGN_IN_DROPPED_PARAMS.some((key) => params.has(key))) return search;
+  const marketplace = !!params.get("onboarding_gcp_token");
+  SIGN_IN_DROPPED_PARAMS.forEach((key) => params.delete(key));
+  if (marketplace) params.set(MARKETPLACE_SIGN_IN_PARAM, MARKETPLACE_SIGN_IN);
+  const query = params.toString();
+  return query ? `?${query}` : "";
+};
+
+// True on a login page opened from the sign-up page's sign-in link during a
+// Google Marketplace sign-up.
+export const marketplaceSignInLink = (params) =>
+  params.get(MARKETPLACE_SIGN_IN_PARAM) === MARKETPLACE_SIGN_IN;
+
 const SOCIAL_PROVIDER_KEY = "oauthProvider";
 const SOCIAL_PROVIDERS = new Set(["google", "github"]);
+// Set while the last social sign-in started in this tab is a Google
+// Marketplace sign-up. Only that fact is kept, never the onboarding token.
+const MARKETPLACE_SIGNUP_KEY = "oauthMarketplaceSignup";
+const MARKETPLACE_SIGNUP = "gcp";
 
 // The provider of the last social sign-in started in this tab, so a refused
 // callback can offer "Try again" with the same provider.
@@ -98,19 +153,33 @@ export const rememberSocialProvider = (provider) => {
   try {
     if (SOCIAL_PROVIDERS.has(provider)) {
       sessionStorage.setItem(SOCIAL_PROVIDER_KEY, provider);
+      sessionStorage.removeItem(MARKETPLACE_SIGNUP_KEY);
     }
   } catch {
     // Storage can be unavailable (private mode); the page then offers no retry.
   }
 };
 
-// For a sign-in a retry cannot repeat (a Google Marketplace sign-up carries
-// its onboarding token), so no older provider is offered for it either.
-export const forgetSocialProvider = () => {
+// A Google Marketplace sign-up carries its onboarding token, which a retry
+// from the login page cannot send, so it leaves no provider to retry. When
+// its callback cannot tell which sign-in it ended, the login page uses this
+// to send the buyer back to their Marketplace link.
+export const rememberMarketplaceSignup = () => {
   try {
     sessionStorage.removeItem(SOCIAL_PROVIDER_KEY);
+    sessionStorage.setItem(MARKETPLACE_SIGNUP_KEY, MARKETPLACE_SIGNUP);
   } catch {
-    // Storage can be unavailable (private mode); nothing was remembered.
+    // Storage can be unavailable (private mode); nothing is remembered.
+  }
+};
+
+export const marketplaceSignupStarted = () => {
+  try {
+    return (
+      sessionStorage.getItem(MARKETPLACE_SIGNUP_KEY) === MARKETPLACE_SIGNUP
+    );
+  } catch {
+    return false;
   }
 };
 
