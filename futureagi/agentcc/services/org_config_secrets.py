@@ -979,13 +979,24 @@ def _is_plaintext_secret_value(value: object) -> bool:
     return True
 
 
-def contains_plaintext_guardrail_secret(node: object) -> bool:
+def contains_plaintext_guardrail_secret(
+    node: object, *, _parent_key: object = None
+) -> bool:
     """Return True if ``node`` contains any non-sentinel plaintext secret value."""
     if isinstance(node, dict):
         for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _is_plaintext_secret_value(item):
+            # Keys directly under checks/rules are check names (e.g. "secret-detection"),
+            # not credential fields; still scan their nested config dicts for secrets.
+            is_named_entry = _parent_key in ("checks", "rules") and isinstance(
+                item, dict
+            )
+            if (
+                not is_named_entry
+                and _is_guardrail_secret_key(key)
+                and _is_plaintext_secret_value(item)
+            ):
                 return True
-            if contains_plaintext_guardrail_secret(item):
+            if contains_plaintext_guardrail_secret(item, _parent_key=key):
                 return True
         return False
     if isinstance(node, list):
@@ -993,11 +1004,18 @@ def contains_plaintext_guardrail_secret(node: object) -> bool:
     return False
 
 
-def _mask_guardrail_node(node: object) -> object:
+def _mask_guardrail_node(node: object, *, _parent_key: object = None) -> object:
     if isinstance(node, dict):
         masked: dict[object, object] = {}
         for key, item in node.items():
-            if _is_guardrail_secret_key(key) and _has_secret_value(item):
+            is_named_entry = _parent_key in ("checks", "rules") and isinstance(
+                item, dict
+            )
+            if (
+                not is_named_entry
+                and _is_guardrail_secret_key(key)
+                and _has_secret_value(item)
+            ):
                 if isinstance(item, dict):
                     # Preserve nested dict shape while masking every non-empty leaf.
                     masked[key] = {
@@ -1007,7 +1025,7 @@ def _mask_guardrail_node(node: object) -> object:
                 else:
                     masked[key] = ENCRYPTED_SENTINEL
             else:
-                masked[key] = _mask_guardrail_node(item)
+                masked[key] = _mask_guardrail_node(item, _parent_key=key)
         return masked
     if isinstance(node, list):
         return [_mask_guardrail_node(item) for item in node]
