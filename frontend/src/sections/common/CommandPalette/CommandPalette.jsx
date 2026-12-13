@@ -681,8 +681,7 @@ export default function CommandPalette({ host = "app" }) {
                 px: 2.25,
                 pt: 1,
                 pb: 0.5,
-                textTransform: "uppercase",
-                letterSpacing: 0.4,
+                fontWeight: "fontWeightMedium",
               }}
             >
               {g.group}
