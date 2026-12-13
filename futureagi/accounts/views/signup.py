@@ -576,8 +576,9 @@ def user_signup(request):
             )
 
         if not verify_recaptcha(recaptcha_token, action="signup"):
+            logger.warning("signup_recaptcha_failed")
             logger.warning(
-                "signup_recaptcha_failed",
+                "signup_rejected",
                 reason="recaptcha_failed",
                 status_code=status.HTTP_400_BAD_REQUEST,
                 email_domain_kind=domain_kind,

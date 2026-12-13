@@ -238,6 +238,46 @@ describe("getRecaptchaToken", () => {
     expect(error.reason).toBe("recaptcha_load_failed");
   });
 
+  it("keeps the retry script when a script from a timed-out attempt errors late", async () => {
+    const service = await loadService("synthetic-site-key");
+
+    // First attempt injects google.com, which stalls until the wait times out.
+    await expect(service.getRecaptchaToken("signup", 10, 50)).rejects.toThrow(
+      "recaptcha-not-ready",
+    );
+    const stalePrimary = document.querySelector(
+      'script[src*="www.google.com/recaptcha/api.js"]',
+    );
+    expect(stalePrimary).not.toBeNull();
+
+    // Retry starts with recaptcha.net.
+    const retry = service.getRecaptchaToken("signup", 500, 50);
+    let fallback;
+    await vi.waitFor(() => {
+      fallback = document.querySelector(
+        'script[src*="www.recaptcha.net/recaptcha/api.js"]',
+      );
+      expect(fallback).not.toBeNull();
+    });
+
+    // The abandoned google.com attempt reports its error only now.
+    stalePrimary.onerror(new Event("error"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(fallback.isConnected).toBe(true);
+    expect(
+      document.querySelectorAll('script[src*="recaptcha/api.js"]'),
+    ).toHaveLength(1);
+
+    window.grecaptcha = {
+      ready: (cb) => cb(),
+      execute: vi.fn(async () => "retry-token"),
+    };
+    fallback.onload(new Event("load"));
+
+    await expect(retry).resolves.toBe("retry-token");
+  });
+
   it("does not inject any script on preload when site key is empty", async () => {
     const service = await loadService("");
     service.preloadRecaptcha();

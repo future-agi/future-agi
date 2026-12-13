@@ -8,6 +8,11 @@ let waiters = [];
 // host rather than waiting on a dead script tag.
 let lastLoadFailed = false;
 let recoveryInFlight = null;
+// Increases whenever a recovery is started or abandoned. A recovery whose
+// generation is no longer current stops without touching the DOM or the
+// waiters, so a late script error from an earlier attempt cannot remove the
+// script of the attempt that replaced it.
+let recoveryGen = 0;
 
 // Google's official reCAPTCHA hosts. `www.recaptcha.net` is allowlisted in CSP
 // and succeeds when `www.google.com` is blocked or stripped by tracking
@@ -187,9 +192,13 @@ const recoverRecaptchaScript = (startWithFallback = false) => {
     ? [RECAPTCHA_SCRIPT_HOSTS[1], RECAPTCHA_SCRIPT_HOSTS[0]]
     : RECAPTCHA_SCRIPT_HOSTS;
 
+  recoveryGen += 1;
+  const gen = recoveryGen;
+  const isCurrent = () => gen === recoveryGen;
+
   recoveryInFlight = (async () => {
     for (let i = 0; i < hosts.length; i += 1) {
-      if (getActiveExecutor()) return;
+      if (!isCurrent() || getActiveExecutor()) return;
       removeExistingRecaptchaScripts();
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -200,6 +209,7 @@ const recoverRecaptchaScript = (startWithFallback = false) => {
         // do not sit on a spinner until the full timeout expires.
       }
     }
+    if (!isCurrent()) return;
     lastLoadFailed = true;
     recoveryInFlight = null;
     notifyWaiters(new RecaptchaNotReadyError());
@@ -250,6 +260,7 @@ const waitForExecutor = (timeoutMs) =>
       cleanup();
       waiters = waiters.filter((w) => w !== onReady);
       lastLoadFailed = true;
+      recoveryGen += 1;
       recoveryInFlight = null;
       reject(new RecaptchaNotReadyError());
     }, timeoutMs);
