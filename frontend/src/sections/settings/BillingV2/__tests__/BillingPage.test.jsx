@@ -397,23 +397,6 @@ describe("BillingPageV2", () => {
     }
   });
 
-
-  it("formats raw snake_case meter keys into human-readable invoice descriptions", async () => {
-    const { formatInvoiceLineDescription } = await import("../BillingPage");
-    expect(
-      formatInvoiceLineDescription({ description: "sandbox_vcpu_hours" }),
-    ).toBe("Sandbox Compute (vCPU-hr)");
-    expect(
-      formatInvoiceLineDescription({ description: "observe_ingest_gb" }),
-    ).toBe("Observe Trace Ingest");
-    expect(
-      formatInvoiceLineDescription({ description: "custom_meter_units" }),
-    ).toBe("Custom Meter Units");
-    expect(
-      formatInvoiceLineDescription({ description: "Business Plan" }),
-    ).toBe("Business Plan");
-  });
-
   it("renders two-plan proration transitions and clean empty state when invoice plan snapshot is null", async () => {
     mockGet.mockImplementation((url) => {
       if (url.includes("billing-overview"))

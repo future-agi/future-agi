@@ -254,7 +254,7 @@ class LLM:
         self.last_finish_reason: str | None = None
 
         # Initialize usage tracking
-        self.cost: dict[str, Any] = {
+        self.cost = {
             "total_cost": 0,
             "prompt_cost": 0,
             "completion_cost": 0,
@@ -822,7 +822,7 @@ class LLM:
         """
         catalog = calculate_total_cost(self.model_name, self.token_usage)
 
-        if catalog.get("pricing_source") not in ("default", "unknown"):
+        if catalog.get("pricing_source") != "default":
             self.cost.update(catalog)
             return
 
@@ -833,8 +833,7 @@ class LLM:
                 response_cost = hidden.get("response_cost", 0) or 0
 
         if response_cost > 0:
-            self.cost["total_cost"] = (self.cost.get("total_cost") or 0) + response_cost
-            self.cost["pricing_source"] = "response"
+            self.cost["total_cost"] = self.cost.get("total_cost", 0) + response_cost
         else:
             self.cost.update(catalog)
 
