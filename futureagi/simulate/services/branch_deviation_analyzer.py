@@ -1,6 +1,7 @@
 import hashlib
 import json
 import traceback
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -88,7 +89,15 @@ class BranchDeviationAnalyzer:
         org_id = getattr(run_test, "organization_id", None) or getattr(
             test_exec, "organization_id", None
         )
-        return str(org_id) if org_id else None
+        if not org_id:
+            return None
+        # Only a real organization UUID counts; anything else (for example a
+        # partially populated execution) skips usage metering instead of
+        # failing the analysis.
+        try:
+            return str(uuid.UUID(str(org_id)))
+        except (ValueError, AttributeError, TypeError):
+            return None
 
     @staticmethod
     def _check_ai_credit_usage(org_id: str | None) -> None:
