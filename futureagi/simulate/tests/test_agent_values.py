@@ -851,6 +851,10 @@ def test_retrying_a_failed_build_of_a_browser_agent_starts_no_build(
     with (
         patch("simulate.services.harness_usage.require_harness_authoring"),
         patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
             "simulate.temporal.client.start_hosted_harness_gateway_workflow"
         ) as start,
     ):
