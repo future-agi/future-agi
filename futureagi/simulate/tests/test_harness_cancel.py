@@ -1010,6 +1010,50 @@ class TestLiveKitRooms:
 
         assert cleaned.call_args.kwargs["url"] == "wss://configured.example"
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "wss://169.254.169.254",
+            "https://10.0.0.5:7880",
+            "https://127.0.0.1:7880",
+            "wss://[::ffff:127.0.0.1]",
+        ],
+    )
+    def test_an_internal_livekit_url_is_never_called(self, url):
+        secrets = {**_LIVEKIT_SECRETS, "LIVEKIT_URL": url}
+
+        with (
+            patch.object(harness_cancel, "_job_secrets", return_value=secrets),
+            patch("simulate.services.phone_telephony.requests.post") as post,
+        ):
+            assert provider_calls(_job(_LIVEKIT)) is ProviderCalls.UNREACHABLE
+
+        post.assert_not_called()
+
+    def test_a_livekit_redirect_is_not_followed(self, monkeypatch):
+        monkeypatch.setattr(
+            "tfc.utils.ssrf_guard.socket.getaddrinfo",
+            lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))],
+        )
+        redirect = SimpleNamespace(
+            status_code=302,
+            headers={"Location": "http://169.254.169.254/"},
+            content=b"",
+            raise_for_status=lambda: None,
+        )
+
+        with (
+            patch.object(harness_cancel, "_job_secrets", return_value=_LIVEKIT_SECRETS),
+            patch(
+                "simulate.services.phone_telephony.requests.post",
+                return_value=redirect,
+            ) as post,
+        ):
+            assert provider_calls(_job(_LIVEKIT)) is ProviderCalls.UNREACHABLE
+
+        assert post.call_count == 1
+        assert post.call_args.kwargs["allow_redirects"] is False
+
 
 class TestProviderCheckTask:
     @pytest.fixture

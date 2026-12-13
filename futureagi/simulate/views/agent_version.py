@@ -8,6 +8,10 @@ from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.serializers.requests.agent_definition import (
+    stored_livekit_url,
+    validate_livekit_url_value,
+)
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
@@ -74,6 +78,25 @@ def _error_response(message, status_code, *, code=None):
         build_error_envelope(message, status_code=status_code, code=code),
         status=status_code,
     )
+
+
+def _refuse_unsafe_livekit_url(livekit_url, source, agent) -> None:
+    """Run the save-time LiveKit URL check (scheme and public host) on a new version.
+
+    A URL carried over unchanged from the source version may keep a legacy
+    ws/http scheme, but its host must still be public.
+    """
+    cleaned = str(livekit_url or "").strip()
+    if not cleaned:
+        return
+    carried = {
+        str(getattr(source.row, "server_url", "") or "").strip(),
+        stored_livekit_url(agent),
+    } - {""}
+    try:
+        validate_livekit_url_value(cleaned, allow_legacy_schemes=cleaned in carried)
+    except serializers.ValidationError as exc:
+        raise serializers.ValidationError({"livekit_url": exc.detail}) from exc
 
 
 def _agents_page_only(agent):
@@ -192,6 +215,7 @@ class CreateAgentVersionView(APIView):
                 data = ProviderCredentialsInput.from_request(
                     validated, request.data, source.provider or agent.provider or ""
                 )
+                _refuse_unsafe_livekit_url(data.livekit_url, source, agent)
                 plan = plan_write(source, data, copying=True)
                 merge_definition_identity(agent, validated, plan)
 
