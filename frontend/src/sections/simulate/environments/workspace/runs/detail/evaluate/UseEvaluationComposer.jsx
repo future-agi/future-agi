@@ -44,12 +44,16 @@ import useAskCheck from "./useAskCheck";
 
 // Refusals that mean what the person saw is out of date: check again.
 // `answers_changed` and `answers_required`: an ask priced by use is held to
-// the number of answers its check showed.
+// the number of answers its check showed. `question_changed` and
+// `fingerprints_required`: one of the run's own evals is held to the digest its
+// check gave.
 const STALE = new Set([
   "selection_changed",
   "cost_changed",
   "answers_changed",
   "answers_required",
+  "question_changed",
+  "fingerprints_required",
 ]);
 
 const cellSx = { typography: "s1", color: "text.secondary", py: 0, px: 1.5 };
