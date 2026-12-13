@@ -25,7 +25,7 @@ COMPOSE=(docker compose --env-file "$ENV_FILE"
 SERVICES=(frontend backend worker worker-reading worker-exact-aggregation worker-sql-workbench code-executor link-canary link-worker-canary
   postgres clickhouse redis minio
   temporal agentcc-gateway fi-collector fi-property-catalog-consumer mock-llm mock-slack mock-daytona mock-google skills-fakes
-  posthog-flags peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio)
+  peerdb-server peerdb-flow-worker peerdb-flow-snapshot-worker peerdb-minio)
 # E2E_STACK=standalone: the same suite against the Standalone setup
 # (docker-compose.yml: one `app` container plus Postgres and ClickHouse) on the
 # same host ports. See e2e/stack/docker-compose.standalone-e2e.yml.
@@ -34,7 +34,7 @@ if [[ "${E2E_STACK:-distributed}" == standalone ]]; then
   COMPOSE=(docker compose --env-file "$ENV_FILE"
     -f "$ROOT/docker-compose.yml" -f "$ROOT/e2e/stack/docker-compose.standalone-e2e.yml"
     -p futureagi-e2e-standalone)
-  SERVICES=(app postgres clickhouse mock-llm mock-google posthog-flags code-executor link-canary link-worker-canary)
+  SERVICES=(app postgres clickhouse mock-llm mock-google code-executor link-canary link-worker-canary)
   case "${E2E_STANDALONE_NETWORK:-managed-mock}" in
     native) COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.standalone-native.yml"); SERVICES+=(native-runtime) ;;
     typescript) COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.standalone-typescript.yml") ;;
@@ -52,6 +52,17 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
     --project-directory "${TH8613_BIND_ROOT:-$ROOT}"
     -f "$ROOT/docker-compose.distributed.yml" -f "$ROOT/e2e/stack/docker-compose.e2e.yml"
     -f "$ROOT/e2e/stack/docker-compose.error-feed-e2e.yml" -p futureagi-th8613-e2e)
+fi
+
+# The one Skills cohort that runs with PostHog on (e2e/README.md, "PostHog
+# feature flags"): its frontend gets a test PostHog key and a same-origin
+# /ingest/ route to the posthog-flags mock. Every other leg and cohort, and
+# Standalone, keeps PostHog off. CI sets SKILLS_COHORT in the job's env, so
+# `up` and every later command here pick the same files.
+POSTHOG_COHORT=campaign-installation-only
+if [[ "${E2E_STACK:-distributed}" == distributed && "${SKILLS_COHORT:-}" == "$POSTHOG_COHORT" ]]; then
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.posthog-e2e.yml")
+  SERVICES+=(posthog-flags)
 fi
 
 # Telemetry registration from an E2E stack always goes to loopback, whatever

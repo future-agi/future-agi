@@ -14,7 +14,8 @@ export const E2E = {
   googleMockUrl: process.env.E2E_GOOGLE_MOCK_URL ?? 'https://localhost:28443',
   slackMockUrl: process.env.E2E_SLACK_MOCK_URL ?? 'http://localhost:28081',
   daytonaMockUrl: process.env.E2E_DAYTONA_MOCK_URL ?? 'http://localhost:28084',
-  // e2e/stack/posthog-flags: the opted-in pages and the harness both reach it here.
+  // e2e/stack/posthog-flags' control API, for the test process (lib/posthog-flags.ts).
+  // Pages reach the mock through the frontend's /ingest/ route, in the PostHog cohort only.
   posthogFlagsUrl: process.env.E2E_POSTHOG_FLAGS_URL ??
     `http://127.0.0.1:${process.env.E2E_POSTHOG_FLAGS_PORT ?? '28086'}`,
   chUrl: process.env.E2E_CH_URL ?? 'http://localhost:28123',

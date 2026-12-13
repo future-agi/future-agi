@@ -156,22 +156,6 @@ services:
     ports:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
-  # PostHog feature flags for posthog-js (e2e/lib/posthog-flags.ts), as in
-  # docker-compose.e2e.yml. Only the browser calls it; `app` gets no PostHog key.
-  posthog-flags:
-    networks: [default]
-    image: node:22-alpine
-    command: ["node", "/srv/server.mjs"]
-    volumes:
-      - ./e2e/stack/posthog-flags/server.mjs:/srv/server.mjs:ro
-    ports:
-      - "127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}:8080"
-    healthcheck:
-      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
-      interval: 2s
-      timeout: 2s
-      retries: 15
-    restart: "no"
   mock-llm:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
