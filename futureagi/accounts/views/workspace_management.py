@@ -1945,6 +1945,9 @@ class DeactivateUserAPIView(APIView):
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
+                    # Close any pending invites in this organization before updating memberships.
+                    OrganizationInvite.cancel_pending_for(target_user, organization)
+
                     # Deactivate organization membership for this org
                     OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, organization=organization
