@@ -5420,11 +5420,16 @@ def _diff_and_update_configs(experiment, new_entries, organization):
     return rerun_prompt_ids, rerun_agent_ids
 
 
-def _has_eval_changed(metric, entry, translated_mapping):
+def _has_eval_changed(metric, entry, translated_mapping, normalized_config=None):
     """Check if any field on an eval metric has changed."""
     old_mapping = (metric.config or {}).get("mapping", {})
     old_config_inner = (metric.config or {}).get("config", {})
-    new_config_inner = (entry.get("config") or {}).get("config", {})
+    old_params = (metric.config or {}).get("params", {})
+    incoming_cfg = (
+        normalized_config if normalized_config is not None else (entry.get("config") or {})
+    )
+    new_config_inner = incoming_cfg.get("config", {})
+    new_params = incoming_cfg.get("params", {})
 
     if str(metric.template_id) != str(entry["template_id"]):
         return True
@@ -5434,6 +5439,10 @@ def _has_eval_changed(metric, entry, translated_mapping):
         return True
     if json.dumps(old_config_inner, sort_keys=True) != json.dumps(
         new_config_inner, sort_keys=True
+    ):
+        return True
+    if json.dumps(old_params, sort_keys=True) != json.dumps(
+        new_params, sort_keys=True
     ):
         return True
     if (metric.model or "") != (entry.get("model") or ""):
@@ -5489,16 +5498,20 @@ def _diff_and_update_evals(
             if template is None:
                 raise ValueError("Eval template not found")
             _validate_eval_metric_mapping(template, {"mapping": incoming_mapping})
+            normalized_config = normalize_eval_runtime_config(
+                template.config, _with_default_reason_column(entry["config"])
+            )
+            normalized_config["mapping"] = incoming_mapping
 
-            if _has_eval_changed(metric, entry, incoming_mapping):
+            if _has_eval_changed(
+                metric, entry, incoming_mapping, normalized_config=normalized_config
+            ):
                 # Update in-place — same metric ID → same column source_ids → no duplicates
-                new_config = _with_default_reason_column(entry["config"])
-                new_config["mapping"] = incoming_mapping
                 metric.name = entry["name"]
                 if str(metric.template_id) != str(entry["template_id"]):
                     metric.pinned_version = None
                 metric.template_id = entry["template_id"]
-                metric.config = new_config
+                metric.config = normalized_config
                 metric.model = entry.get("model", "")
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")

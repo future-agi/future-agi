@@ -176,7 +176,7 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
     with patch(
         "tfc.temporal.experiments.start_experiment_v2_workflow",
         return_value="wf-test-1",
-    ):
+    ) as mock_wf:
         # 1a. Create without params -> 400 rejecting missing required param
         bad_resp = exp_client.post(
             "/model-hub/experiments/v2/",
@@ -269,3 +269,27 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
             name="Word Count Updated Good",
         )
         assert updated_metric.config["params"] == {"min_words": 2, "max_words": 40}
+
+        # 5. In-place params-only PUT on existing metric ID -> coerces ints & triggers re-run
+        mock_wf.reset_mock()
+        inplace_put = exp_client.put(
+            f"/model-hub/experiments/v2/{exp_id}/",
+            {
+                "user_eval_metrics": [
+                    {
+                        "id": str(updated_metric.id),
+                        "template_id": str(word_count_template.id),
+                        "name": updated_metric.name,
+                        "config": {
+                            "mapping": {"text": snap_col_id},
+                            "params": {"min_words": "5", "max_words": "50"},
+                        },
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert inplace_put.status_code == 200, inplace_put.data
+        updated_metric.refresh_from_db()
+        assert updated_metric.config["params"] == {"min_words": 5, "max_words": 50}
+        assert mock_wf.called
