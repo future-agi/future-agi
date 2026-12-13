@@ -294,3 +294,96 @@ class TestAPIKeyBulkComplete:
 
         assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
         assert "complete" not in response.json()
+
+
+class TestAPIKeyBulkPaginationAndQueryShape:
+    def test_bulk_export_orders_by_id_and_projects_values(
+        self, organization, workspace
+    ):
+        _make_key(organization, workspace, "key_shape_1", "7" * 64, None)
+        key_table = AgentccAPIKey._meta.db_table
+        seen = []
+
+        def record(execute, sql, params, many, context):
+            if key_table in sql:
+                seen.append(sql)
+            return execute(sql, params, many, context)
+
+        request = APIRequestFactory().get(
+            "/agentcc/api-keys/bulk/", HTTP_AUTHORIZATION=f"Bearer {ADMIN_TOKEN}"
+        )
+        with connection.execute_wrapper(record):
+            response = APIKeyBulkView.as_view()(request)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert len(seen) == 1
+        sql_lower = seen[0].lower()
+        assert 'order by "agentcc_api_key"."id" asc' in sql_lower
+        assert "created_at" not in sql_lower
+        assert '"last_used_at"' not in sql_lower
+
+    def test_keyset_pagination_traverses_all_live_keys_without_gaps_or_dupes(
+        self, admin_client, organization, workspace
+    ):
+        created_ids = {f"key_page_{i}" for i in range(5)}
+        for gid in sorted(created_ids):
+            _make_key(organization, workspace, gid, (gid[-1]) * 64, None)
+
+        seen_ids = []
+        after_id = None
+        pages = 0
+        while True:
+            url = "/agentcc/api-keys/bulk/?limit=2"
+            if after_id:
+                url += f"&after_id={after_id}"
+            resp = admin_client.get(url)
+            assert resp.status_code == status.HTTP_200_OK
+            body = resp.json()
+            assert APIKeyBulkResponseSerializer(data=body).is_valid()
+            assert body["complete"] is True
+            seen_ids.extend(item["id"] for item in body["result"])
+            pages += 1
+            after_id = body.get("next_after_id")
+            if not after_id:
+                break
+
+        assert pages == 3
+        assert len(seen_ids) == len(set(seen_ids))
+        assert created_ids <= set(seen_ids)
+
+    def test_keyset_page_with_hashless_key_omits_complete_marker(
+        self, admin_client, organization, workspace
+    ):
+        _make_key(organization, workspace, "key_pg_hash", "8" * 64, None)
+        _make_key(organization, workspace, "key_pg_no_hash", "", None)
+
+        complete_flags = []
+        after_id = None
+        while True:
+            url = "/agentcc/api-keys/bulk/?limit=1"
+            if after_id:
+                url += f"&after_id={after_id}"
+            resp = admin_client.get(url)
+            assert resp.status_code == status.HTTP_200_OK
+            body = resp.json()
+            complete_flags.append(body.get("complete") is True)
+            after_id = body.get("next_after_id")
+            if not after_id:
+                break
+
+        assert any(flag is False for flag in complete_flags)
+        assert any(flag is True for flag in complete_flags)
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "limit=0",
+            "limit=-5",
+            "limit=5001",
+            "limit=abc",
+            "after_id=not-a-uuid",
+        ],
+    )
+    def test_invalid_pagination_params_return_400(self, admin_client, query):
+        resp = admin_client.get(f"/agentcc/api-keys/bulk/?{query}")
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST

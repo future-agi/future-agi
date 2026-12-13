@@ -305,3 +305,79 @@ func TestKeySyncResponse_OlderGatewayEnvelopeIgnoresComplete(t *testing.T) {
 		t.Fatalf("older envelope = %+v, want status true and key_a", older)
 	}
 }
+
+func TestSyncKeysFromControlPlane_KeysetPagination(t *testing.T) {
+	hash1 := HashKey("sk-agentcc-page-one-key")
+	hash2 := HashKey("sk-agentcc-page-two-key")
+	cursor1 := "00000000-0000-0000-0000-000000000001"
+	var seenQueries []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenQueries = append(seenQueries, r.URL.RawQuery)
+		w.Header().Set("Content-Type", "application/json")
+		afterID := r.URL.Query().Get("after_id")
+		if afterID == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":        true,
+				"complete":      true,
+				"next_after_id": cursor1,
+				"result": []map[string]any{
+					{"id": "k1", "name": "k1", "key_hash": hash1, "key_prefix": "sk-1"},
+				},
+			})
+			return
+		}
+		if afterID == cursor1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status":   true,
+				"complete": true,
+				"result": []map[string]any{
+					{"id": "k2", "name": "k2", "key_hash": hash2, "key_prefix": "sk-2"},
+				},
+			})
+			return
+		}
+		http.Error(w, "unexpected cursor", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	ks := NewKeyStore(authCfg())
+	if err := SyncKeysFromControlPlane(context.Background(), srv.URL, "adm", ks); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(seenQueries) != 2 {
+		t.Fatalf("expected 2 paginated requests, got %d (%v)", len(seenQueries), seenQueries)
+	}
+	if k := ks.Authenticate("sk-agentcc-page-one-key"); k == nil || k.ID != "k1" {
+		t.Fatal("expected key from page 1 in KeyStore")
+	}
+	if k := ks.Authenticate("sk-agentcc-page-two-key"); k == nil || k.ID != "k2" {
+		t.Fatal("expected key from page 2 in KeyStore")
+	}
+}
+
+func TestSyncKeysFromControlPlane_NonAdvancingCursorFailsWithoutMutatingStore(t *testing.T) {
+	existingHash := HashKey("sk-agentcc-existing-key")
+	ks := NewKeyStore(authCfg())
+	ks.LoadFromHashes([]SyncedKey{{ID: "existing", KeyHash: existingHash}})
+
+	cursor := "00000000-0000-0000-0000-000000000001"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status":        true,
+			"complete":      true,
+			"next_after_id": cursor,
+			"result":        []map[string]any{},
+		})
+	}))
+	defer srv.Close()
+
+	err := SyncKeysFromControlPlane(context.Background(), srv.URL, "adm", ks)
+	if err == nil {
+		t.Fatal("expected error for non-advancing cursor")
+	}
+	if k := ks.Authenticate("sk-agentcc-existing-key"); k == nil || k.ID != "existing" {
+		t.Fatal("existing synced key must remain untouched when paginated pull fails")
+	}
+}
