@@ -2787,11 +2787,16 @@ def relay(
 def relay_buffered(
     session: RlSession, method: str, path: str, body: bytes, *, query: str = ""
 ):
-    """A call whose answer names the session: read whole, so the caller can answer with
-    the trainer's session id instead of the sandbox's. ``query`` is an already-vetted query
-    string (a test evaluation asks for its tools in one format)."""
-    upstream = _upstream(session, method, path, body, stream=True, query=query)
-    # Bounded reads: an oversized answer is cut at the limit, never held whole.
+    """A call whose answer names the session: read into memory up to the size limit, so the
+    caller can answer with the trainer's session id instead of the sandbox's. ``query`` is an
+    already-vetted query string (a test evaluation asks for its tools in one format)."""
+    # A 503/504 JSON answer is pre-read to tell ALK's errors from the provider edge's; those
+    # bytes come back as ``prefix`` and must start the answer, or it is lost or truncated.
+    upstream, prefix, prefix_eof = _send_upstream(
+        session, method, path, body, stream=True, query=query
+    )
+    # Bounded reads: reading stops at the first chunk that passes the limit (at most one
+    # 64 KiB chunk over it), so an oversized answer is never held whole.
     try:
         try:
             declared = int(upstream.headers.get("Content-Length") or 0)
@@ -2799,13 +2804,16 @@ def relay_buffered(
             declared = 0
         if declared > MAX_RESPONSE_BYTES:
             raise _too_large()
-        parts: list[bytes] = []
-        total = 0
-        for chunk in upstream.iter_content(chunk_size=65536):
-            total += len(chunk)
-            if total > MAX_RESPONSE_BYTES:
-                raise _too_large()
-            parts.append(chunk)
+        parts: list[bytes] = [prefix] if prefix else []
+        total = len(prefix)
+        if total > MAX_RESPONSE_BYTES:
+            raise _too_large()
+        if not prefix_eof:
+            for chunk in upstream.iter_content(chunk_size=65536):
+                total += len(chunk)
+                if total > MAX_RESPONSE_BYTES:
+                    raise _too_large()
+                parts.append(chunk)
         return (
             upstream.status_code,
             b"".join(parts),
