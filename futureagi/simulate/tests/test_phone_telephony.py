@@ -1,10 +1,10 @@
-import logging
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import jwt
 import pytest
 
+import simulate.services.phone_telephony as phone_telephony_mod
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.phone_telephony import (
     PHONE_CALL_CAP_EXCEEDED,
@@ -209,12 +209,21 @@ def test_cancel_cleanup_fails_until_room_absence_is_verified(settings, monkeypat
         cleanup_hosted_phone_rooms(job)
 
 
-def test_dial_destination_policy_unset_allows_all_and_logs_warning(settings, caplog):
+def test_dial_destination_policy_unset_allows_all_and_logs_warning_once(
+    settings, monkeypatch
+):
     settings.PLATFORM_DIAL_ALLOWED_PREFIXES = []
     settings.PLATFORM_DIAL_BLOCKED_PREFIXES = []
-    with caplog.at_level(logging.WARNING, logger="simulate.services.phone_telephony"):
-        assert dial_destination_error("+88123456789") is None
-    assert any("unset" in record.message for record in caplog.records)
+    monkeypatch.setattr(phone_telephony_mod, "_UNSET_POLICY_WARNED", False)
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        phone_telephony_mod.logger,
+        "warning",
+        lambda event, **kwargs: warnings.append(event),
+    )
+    assert dial_destination_error("+88123456789") is None
+    assert dial_destination_error("+88123456789") is None
+    assert warnings == ["outbound_dial_destination_policy_unset"]
 
 
 @pytest.mark.parametrize(
@@ -238,6 +247,10 @@ def test_dial_destination_policy_unset_allows_all_and_logs_warning(settings, cap
         # Comma-separated strings and whitespace are normalized cleanly.
         ("+1, +44 ", " +1876 ", "+14155551234", True),
         ("+1, +44 ", " +1876 ", "+18765551234", False),
+        # Formatted blocklist entries (+1 900, +1-900, 001900) still block cleanly.
+        (["+1"], ["+1 900"], "+19005551234", False),
+        (["+1"], ["+1-900"], "+19005551234", False),
+        (["+1"], ["001900"], "+19005551234", False),
     ],
 )
 def test_dial_destination_policy_prefix_rules(

@@ -1747,8 +1747,20 @@ def _optional_positive_env_int(name: str) -> int | None:
     try:
         value = int(raw)
     except ValueError:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "invalid_dial_call_cap_env", setting=name, raw_value=raw
+        )
         return None
-    return value if value > 0 else None
+    if value <= 0:
+        import structlog
+
+        structlog.get_logger(__name__).warning(
+            "non_positive_dial_call_cap_env", setting=name, raw_value=raw
+        )
+        return None
+    return value
 
 
 # Outbound SIP dial destination policy (TH-12113).

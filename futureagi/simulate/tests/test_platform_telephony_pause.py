@@ -301,6 +301,8 @@ class TestLaunch:
             pytest.raises(HostedHarnessError) as paused_refused,
         ):
             gateway_paused.launch(job, endpoint_base_url=ENDPOINT)
+        assert paused_refused.value.code == PHONE_DESTINATION_NOT_ALLOWED
+        assert paused_refused.value.status_code == 422
         assert paused_refused.value.retryable is False
         assert not gateway_paused.client.mock_calls
         assert not job.attempts.exists()

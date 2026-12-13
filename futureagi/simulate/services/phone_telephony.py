@@ -8,7 +8,6 @@ for another trunk or caller ID.
 
 from __future__ import annotations
 
-import logging
 import os
 import re
 import time
@@ -18,9 +17,11 @@ from typing import Any
 
 import jwt
 import requests
+import structlog
 from django.conf import settings
 
-logger = logging.getLogger(__name__)
+logger = structlog.get_logger(__name__)
+_UNSET_POLICY_WARNED = False
 
 # Single source of truth for E.164 format across platform phone validation lanes
 # (mirrors ALK src/fi/simulate/agent/definition.py).
@@ -84,11 +85,19 @@ def _normalize_prefixes(raw: Any) -> tuple[str, ...]:
     items = raw.split(",") if isinstance(raw, str) else raw
     prefixes: list[str] = []
     for item in items:
-        cleaned = str(item or "").strip()
-        if cleaned:
-            if not cleaned.startswith("+"):
-                cleaned = f"+{cleaned}"
-            prefixes.append(cleaned)
+        cleaned = re.sub(r"[\s()-]+", "", str(item or ""))
+        if not cleaned:
+            continue
+        if cleaned.startswith("+"):
+            digits = cleaned[1:]
+        elif cleaned.startswith("00"):
+            digits = cleaned[2:]
+        else:
+            digits = cleaned
+        if not digits or not digits.isdigit():
+            logger.warning("malformed_dial_prefix_ignored", raw_prefix=str(item))
+            continue
+        prefixes.append(f"+{digits}")
     return tuple(prefixes)
 
 
@@ -100,6 +109,7 @@ def dial_destination_error(number: str) -> str | None:
     prefix wins ties. When both lists are empty, every valid number is allowed and a
     warning is logged (OSS-safe default; Cloud sets explicit prefix lists).
     """
+    global _UNSET_POLICY_WARNED
     # shortcut: prefix lists rather than phonenumbers.number_type() to avoid pulling
     # phonenumbers into the base OSS image; carrier geo permissions remain the primary backstop.
     allowed = _normalize_prefixes(
@@ -109,11 +119,15 @@ def dial_destination_error(number: str) -> str | None:
         getattr(settings, "PLATFORM_DIAL_BLOCKED_PREFIXES", ())
     )
     if not allowed and not blocked:
-        logger.warning(
-            "Outbound SIP dial destination policy is unset "
-            "(PLATFORM_DIAL_ALLOWED_PREFIXES and PLATFORM_DIAL_BLOCKED_PREFIXES are empty); "
-            "allowing destination without prefix restriction."
-        )
+        if not _UNSET_POLICY_WARNED:
+            _UNSET_POLICY_WARNED = True
+            logger.warning(
+                "outbound_dial_destination_policy_unset",
+                detail=(
+                    "PLATFORM_DIAL_ALLOWED_PREFIXES and PLATFORM_DIAL_BLOCKED_PREFIXES "
+                    "are empty; allowing destination without prefix restriction."
+                ),
+            )
         return None
 
     cleaned = str(number or "").strip()
