@@ -186,9 +186,7 @@ def _scoped_experiment_queryset(request, organization=None):
     )
 
 
-def _scoped_prompt_template_queryset(
-    organization, *, request=None, workspace=None
-):
+def _scoped_prompt_template_queryset(organization, *, request=None, workspace=None):
     from model_hub.utils.workspace_scope import workspace_filter
 
     qs = PromptTemplate.objects.filter(
@@ -202,9 +200,7 @@ def _scoped_prompt_template_queryset(
     return qs
 
 
-def _scoped_prompt_version_queryset(
-    organization, *, request=None, workspace=None
-):
+def _scoped_prompt_version_queryset(organization, *, request=None, workspace=None):
     from model_hub.utils.workspace_scope import workspace_filter
 
     qs = PromptVersion.objects.select_related("original_template").filter(
@@ -4846,23 +4842,31 @@ def _check_config_entries_before_write(
             effective_workspace = workspace or getattr(
                 experiment.dataset, "workspace", None
             )
-            prompt_template = _scoped_prompt_template_queryset(
-                organization,
-                request=request,
-                workspace=effective_workspace,
-            ).filter(id=entry["prompt_id"]).first()
+            prompt_template = (
+                _scoped_prompt_template_queryset(
+                    organization,
+                    request=request,
+                    workspace=effective_workspace,
+                )
+                .filter(id=entry["prompt_id"])
+                .first()
+            )
             if prompt_template is None:
                 raise ValueError(f"Prompt {entry['prompt_id']} not found.")
             prompt_version_id = entry.get("prompt_version")
             if prompt_version_id:
-                prompt_version = _scoped_prompt_version_queryset(
-                    organization,
-                    request=request,
-                    workspace=effective_workspace,
-                ).filter(
-                    id=prompt_version_id,
-                    original_template=prompt_template,
-                ).first()
+                prompt_version = (
+                    _scoped_prompt_version_queryset(
+                        organization,
+                        request=request,
+                        workspace=effective_workspace,
+                    )
+                    .filter(
+                        id=prompt_version_id,
+                        original_template=prompt_template,
+                    )
+                    .first()
+                )
                 if prompt_version is None:
                     raise ValueError(f"PromptVersion {prompt_version_id} not found.")
         if prompt_version is not None and prompt_version.is_draft:
@@ -5335,23 +5339,31 @@ def _diff_and_update_configs(
                     effective_workspace = workspace or getattr(
                         experiment.dataset, "workspace", None
                     )
-                    prompt_template = _scoped_prompt_template_queryset(
-                        organization,
-                        request=request,
-                        workspace=effective_workspace,
-                    ).filter(id=entry["prompt_id"]).first()
+                    prompt_template = (
+                        _scoped_prompt_template_queryset(
+                            organization,
+                            request=request,
+                            workspace=effective_workspace,
+                        )
+                        .filter(id=entry["prompt_id"])
+                        .first()
+                    )
                     if prompt_template is None:
                         raise ValueError(f"Prompt {entry['prompt_id']} not found.")
                     prompt_version_id = entry.get("prompt_version")
                     if prompt_version_id:
-                        prompt_version = _scoped_prompt_version_queryset(
-                            organization,
-                            request=request,
-                            workspace=effective_workspace,
-                        ).filter(
-                            id=prompt_version_id,
-                            original_template=prompt_template,
-                        ).first()
+                        prompt_version = (
+                            _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                                workspace=effective_workspace,
+                            )
+                            .filter(
+                                id=prompt_version_id,
+                                original_template=prompt_template,
+                            )
+                            .first()
+                        )
                         if prompt_version is None:
                             raise ValueError(
                                 f"PromptVersion {prompt_version_id} not found."
