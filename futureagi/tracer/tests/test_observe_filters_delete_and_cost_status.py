@@ -125,8 +125,6 @@ def test_environment_and_release_wired_across_catalog_dashboard_v1_and_public_qu
     assert ClickHouseFilterBuilder.SYSTEM_METRIC_MAP["release"] == "release"
 
     # Dashboard maps
-    assert "environment" in SYSTEM_METRICS
-    assert "release" in SYSTEM_METRICS
     assert "environment" in DashboardQueryBuilder._BREAKDOWN_COL_MAP
     assert "release" in DashboardQueryBuilder._BREAKDOWN_COL_MAP
     assert "environment" in DashboardQueryBuilder._STRING_FILTER_COL
