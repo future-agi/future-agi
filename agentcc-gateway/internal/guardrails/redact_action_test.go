@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -264,4 +265,69 @@ func TestPlugin_OrgAndKeyPolicyActionRedactMetadataAndMonitor(t *testing.T) {
 			t.Fatalf("errored redact result = %+v, want outcome logged", rc.GuardrailResults)
 		}
 	})
+}
+
+type asyncReadObserver struct {
+	started chan struct{}
+	release chan struct{}
+	done    chan struct{}
+	saw     string
+	mu      sync.Mutex
+}
+
+func (a *asyncReadObserver) Name() string { return "async-read-observer" }
+func (a *asyncReadObserver) Stage() Stage { return StagePre }
+func (a *asyncReadObserver) Check(_ context.Context, input *CheckInput) *CheckResult {
+	close(a.started)
+	<-a.release
+	var content string
+	if input != nil && input.Request != nil && len(input.Request.Messages) > 0 {
+		_ = json.Unmarshal(input.Request.Messages[0].Content, &content)
+	}
+	a.mu.Lock()
+	a.saw = content
+	a.mu.Unlock()
+	close(a.done)
+	return &CheckResult{Pass: true}
+}
+
+func TestEngine_RunAsyncClonesReadOnlyObserver(t *testing.T) {
+	obs := &asyncReadObserver{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+		done:    make(chan struct{}),
+	}
+	cfg := config.GuardrailsConfig{
+		Enabled:        true,
+		DefaultTimeout: 5 * time.Second,
+		Rules: []config.GuardrailRuleConfig{{
+			Name:   "async-read-observer",
+			Stage:  "pre",
+			Mode:   "async",
+			Action: "log",
+		}},
+	}
+	eng := NewEngine(cfg, map[string]Guardrail{"async-read-observer": obs})
+	origRaw, _ := json.Marshal("original prompt")
+	mutRaw, _ := json.Marshal("mutated after return")
+	input := &CheckInput{
+		Request: &models.ChatCompletionRequest{
+			Model:    "gpt-4o",
+			Messages: []models.Message{{Role: "user", Content: origRaw}},
+		},
+		Metadata: map[string]string{},
+	}
+	_ = eng.RunPre(context.Background(), input, nil, policy.RequestPolicyNone)
+	<-obs.started
+	// Simulate caller, subsequent sync remediator, or rc.Release mutating input concurrently.
+	input.Request.Messages[0].Content = mutRaw
+	input.Request.Messages = nil
+	close(obs.release)
+	<-obs.done
+	obs.mu.Lock()
+	saw := obs.saw
+	obs.mu.Unlock()
+	if saw != "original prompt" {
+		t.Fatalf("async observer saw %q, want %q", saw, "original prompt")
+	}
 }

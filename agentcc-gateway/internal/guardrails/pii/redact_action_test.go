@@ -82,3 +82,35 @@ func TestPIIGuardrail_OverlappingSpansAndMultipartPreservation(t *testing.T) {
 		t.Fatalf("overlapping PII text = %q, want %q", textPart, "Connect [REDACTED:url_credentials]")
 	}
 }
+
+func TestPIIGuardrail_StagePostDoesNotMutateRequestMessages(t *testing.T) {
+	for _, cfg := range []map[string]interface{}{
+		{"entities": []interface{}{"email"}},
+		{"entities": []interface{}{"email"}, "remediation": "redact"},
+	} {
+		g := New(cfg)
+		reqRaw, _ := json.Marshal("Email alice@example.com for help")
+		respRaw, _ := json.Marshal("Reply to bob@example.com")
+		input := &guardrails.CheckInput{
+			Request: &models.ChatCompletionRequest{
+				Model:    "gpt-4o",
+				Messages: []models.Message{{Role: "user", Content: reqRaw}},
+			},
+			Response: &models.ChatCompletionResponse{
+				Choices: []models.Choice{{Message: models.Message{Role: "assistant", Content: respRaw}}},
+			},
+			Action: guardrails.ActionRedact,
+		}
+		r := g.Check(context.Background(), input)
+		if r.Pass {
+			t.Fatal("expected post-stage PII detection")
+		}
+		var gotReq string
+		if err := json.Unmarshal(input.Request.Messages[0].Content, &gotReq); err != nil {
+			t.Fatal(err)
+		}
+		if gotReq != "Email alice@example.com for help" {
+			t.Fatalf("post-stage mutated request message to %q", gotReq)
+		}
+	}
+}

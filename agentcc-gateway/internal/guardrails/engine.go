@@ -318,7 +318,9 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 }
 
 func (e *Engine) runAsync(rule resolvedRule, effectiveAction Action, input *CheckInput) {
-	if input != nil && (input.InspectionOnly || willMutateInput(rule.guardrail, effectiveAction)) {
+	// Async checks outlive the caller and may run concurrently with sync remediators
+	// or request context release, so always snapshot the input.
+	if input != nil {
 		owned, err := cloneCheckInput(input)
 		if err != nil {
 			e.handleError(rule, err)

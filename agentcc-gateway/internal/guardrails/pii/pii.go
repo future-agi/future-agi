@@ -155,10 +155,11 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 	}
 	var targets []msgTarget
 	if input.Request != nil {
+		// Post-stage checks inspect both sides without changing an already sent request.
 		for i := range input.Request.Messages {
 			targets = append(targets, msgTarget{
 				msg:    &input.Request.Messages[i],
-				mutate: rem != RemediationBlock,
+				mutate: rem != RemediationBlock && input.Response == nil,
 			})
 		}
 	}
