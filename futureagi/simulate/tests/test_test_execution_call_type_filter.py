@@ -41,8 +41,8 @@ def seeded_execution(organization, workspace):
         {"call_type": None, "call_metadata": {"call_direction": "inbound"}},
         # Empty metadata dict -> serializer defaults to "Inbound"
         {"call_type": None, "call_metadata": {}},
-        # Null metadata -> serializer defaults to "Inbound"
-        {"call_type": None, "call_metadata": None},
+        # Null call_direction in metadata -> serializer defaults to "Inbound"
+        {"call_type": None, "call_metadata": {"call_direction": None}},
         # Legacy call_type disagrees with call_metadata -> metadata wins ("Inbound")
         {
             "call_type": "outboundPhoneCall",
