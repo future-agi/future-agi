@@ -1,21 +1,25 @@
 """The code executor's network layers with CODE_EXECUTOR_ALLOW_NETWORK.
 
-Kernel: the nftables table inet codeexec the server loads at start, without
-which it does not start. In process: each run's guard, which resolves before
-it connects and lets a run reach public IPv4 addresses only. Neither nft nor a
-real connection runs here: subprocess.run is replaced while the server loads,
-the guard's helpers are called directly (install=False installs nothing in
-this process), and a run that installs the guard is a child process whose
-connects stop in an audit hook before any packet is sent.
+Kernel, the boundary: each run's own network namespace, whose only way out is
+the nftables table inet codeexec the server loads at start (it does not start
+without the table and working per-run namespaces). In process, an aid that
+gives a clear early error: each run's guard, which resolves before it
+connects and raises on any address that is not public. Neither nft, ip nor a
+real connection runs here: subprocess.run is replaced (FakeNet), the guard's
+helpers are called directly (install=False installs nothing in this
+process), and a run that installs the guard is a child process whose connects
+stop in an audit hook before any packet is sent.
 """
 
 import contextlib
+import fnmatch
 import importlib.util
 import ipaddress
 import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -49,17 +53,26 @@ def _falcon_stub():
     return falcon
 
 
-def load_executor(env=None, run=None, *, nsjail=True):
+def load_executor(env=None, run=None, *, nsjail=True, tmp=None):
     """server.py loaded with `env` over a clean network setting, and with
     subprocess.run replaced by `run` while it loads. `nsjail` says whether the
-    nsjail binary is found (network on needs it)."""
+    nsjail binary is found (network on needs it). `tmp` holds the slot locks,
+    the runs' resolv.conf and a /proc/sys stand-in with ip_forward at 0."""
     values = {
         "CODE_EXECUTOR_ALLOW_NETWORK": "",
         "CODE_EXECUTOR_EGRESS_PORTS": "",
         "CODE_EXECUTOR_DNS_IP": "",
         "CODE_EXECUTOR_BLOCKED_CIDRS": "",
+        "CODE_EXECUTOR_NET_POOL": "",
+        "CODE_EXECUTOR_NET_SLOTS": "",
         **(env or {}),
     }
+    if tmp is not None:
+        forward = Path(tmp) / "sys" / "net" / "ipv4" / "ip_forward"
+        forward.parent.mkdir(parents=True, exist_ok=True)
+        forward.write_text("0\n")
+        values["CODE_EXECUTOR_NET_STATE_DIR"] = str(Path(tmp) / "state")
+        values["CODE_EXECUTOR_PROC_SYS"] = str(Path(tmp) / "sys")
     real_which = shutil.which
 
     def which(name, *args, **kwargs):
@@ -87,11 +100,22 @@ def executor():
 # --- Kernel: the nftables table ---------------------------------------------
 
 
-def chain_rules(ruleset):
-    """The rules of chain out, in order, without its hook line."""
+def _chain(ruleset, name):
+    """(rules, policy) of chain `name`; the policy is None for a regular
+    chain, which returns to its caller when no rule decides."""
     lines = [line.strip() for line in ruleset.splitlines()]
-    start = lines.index("chain out {") + 2
-    return lines[start : lines.index("}", start)]
+    start = lines.index(f"chain {name} {{") + 1
+    body = lines[start : lines.index("}", start)]
+    policy = None
+    if body and body[0].startswith("type "):
+        policy = re.search(r"policy (\w+);", body[0])[1]
+        body = body[1:]
+    return body, policy
+
+
+def chain_rules(ruleset, name="out"):
+    """The rules of chain `name`, in order, without its hook line."""
+    return _chain(ruleset, name)[0]
 
 
 def set_elements(ruleset):
@@ -105,49 +129,202 @@ def set_elements(ruleset):
     return [ipaddress.ip_network(item.strip()) for item in inner.split(",")]
 
 
-ORIGINAL_DESTINATION = re.compile(
-    r"meta l4proto (udp|tcp) ct original ip daddr (\S+) ct original proto-dst (\d+)"
-)
+# One condition each, read left to right; a rule matches when all do.
+CONDITIONS = [
+    (
+        r"meta l4proto (udp|tcp) ct original ip daddr (\S+) ct original "
+        r"proto-dst (\d+)",
+        lambda p, m: p["proto"] == m[1] and p["original"] == (m[2], int(m[3])),
+    ),
+    (r"meta skuid (!= )?(\d+)", lambda p, m: (p["uid"] == int(m[2])) != bool(m[1])),
+    (
+        r"(iif|oif)name (!= )?\"([^\"]+)\"",
+        lambda p, m: fnmatch.fnmatchcase(p[m[1]], m[3]) != bool(m[2]),
+    ),
+    (r"meta nfproto ipv6", lambda p, m: p["daddr"].version == 6),
+    (
+        r"ip saddr (!= )?(\S+)",
+        lambda p, m: (
+            p["daddr"].version == 4
+            and (p["saddr"] in ipaddress.ip_network(m[2])) != bool(m[1])
+        ),
+    ),
+    (
+        r"ip daddr @blocked4",
+        lambda p, m: (
+            p["daddr"].version == 4 and any(p["daddr"] in n for n in p["blocked"])
+        ),
+    ),
+    (r"ip daddr (\S+)", lambda p, m: p["daddr"] == ipaddress.ip_address(m[1])),
+    (
+        r"tcp dport \{ ([\d, ]+) \}",
+        lambda p, m: p["proto"] == "tcp" and p["dport"] in map(int, m[1].split(",")),
+    ),
+    (
+        r"(udp|tcp) dport (\d+)",
+        lambda p, m: (p["proto"], p["dport"]) == (m[1], int(m[2])),
+    ),
+    (r"ct state ([a-z,]+)", lambda p, m: p["ct"] in m[1].split(",")),
+]
 
 
-def _matches(condition, ip, blocked, *, uid, proto, dport, original):
-    if not condition:
-        return True
-    if found := re.fullmatch(r"meta skuid != (\d+)", condition):
-        return uid != int(found[1])
-    if found := ORIGINAL_DESTINATION.fullmatch(condition):
-        return proto == found[1] and original == (found[2], int(found[3]))
-    if condition == 'oifname "lo"':
-        return ip.is_loopback
-    if condition == "meta nfproto ipv6":
-        return ip.version == 6
-    if condition == "ip daddr @blocked4":
-        return ip.version == 4 and any(ip in network for network in blocked)
-    if found := re.fullmatch(r"tcp dport \{ ([\d, ]+) \}", condition):
-        return proto == "tcp" and dport in {int(p) for p in found[1].split(",")}
-    raise AssertionError(f"no reading for the rule condition {condition!r}")
+def _matches(condition, packet):
+    rest = condition
+    while rest:
+        for pattern, test in CONDITIONS:
+            found = re.match(pattern + r"(?: |$)", rest)
+            if found:
+                if not test(packet, found):
+                    return False
+                rest = rest[found.end() :]
+                break
+        else:
+            raise AssertionError(f"no reading for the rule condition {rest!r}")
+    return True
+
+
+def evaluate(ruleset, name, packet):
+    """What chain `name` does with `packet`: a verdict, or None when a
+    regular chain returns to its caller."""
+    rules, policy = _chain(ruleset, name)
+    for rule in rules:
+        if found := re.fullmatch(r"(.*?) ?jump (\w+)", rule):
+            if _matches(found[1], packet):
+                result = evaluate(ruleset, found[2], packet)
+                if result is not None:
+                    return result
+            continue
+        condition, _, action = rule.rpartition(" ")
+        if _matches(condition, packet):
+            return action
+    return policy
+
+
+def _packet(ruleset, *, daddr, dport, proto="tcp", **fields):
+    ip = ipaddress.ip_address(daddr)
+    packet = {
+        "uid": 0,
+        "iif": "eth0",
+        "oif": "lo" if ip.is_loopback else "eth0",
+        "saddr": ipaddress.ip_address("198.18.0.2"),
+        "daddr": ip,
+        "proto": proto,
+        "dport": dport,
+        "original": (str(ip), dport),
+        "ct": "new",
+        "blocked": set_elements(ruleset),
+    }
+    for key, value in fields.items():
+        if value is not None:
+            packet[key] = ipaddress.ip_address(value) if key == "saddr" else value
+    return packet
 
 
 def verdict(ruleset, *, uid, proto, daddr, dport, original=None):
-    """What chain out does with one packet, first matching rule first.
-    `original` is the connection's original (address, port) when NAT changed
-    it before the hook; by default the packet's own."""
-    ip = ipaddress.ip_address(daddr)
-    blocked = set_elements(ruleset)
-    original = original or (str(ip), dport)
-    for rule in chain_rules(ruleset):
-        condition, _, action = rule.rpartition(" ")
-        if _matches(
-            condition,
-            ip,
-            blocked,
-            uid=uid,
-            proto=proto,
-            dport=dport,
-            original=original,
-        ):
-            return action
-    return "accept"  # the chain's policy
+    """What chain out does with one packet a socket of `uid` in the server's
+    namespace sends. `original` is the connection's original (address, port)
+    when NAT changed it before the hook; by default the packet's own."""
+    packet = _packet(
+        ruleset, uid=uid, proto=proto, daddr=daddr, dport=dport, original=original
+    )
+    return evaluate(ruleset, "out", packet)
+
+
+def forward_verdict(ruleset, *, daddr, dport, proto="tcp", **fields):
+    """What chain fwd does with one packet: by default one a run (198.18.0.2,
+    in through cxr0h) sends out of eth0 to open a connection."""
+    packet = _packet(
+        ruleset, daddr=daddr, dport=dport, proto=proto, iif="cxr0h", **fields
+    )
+    return evaluate(ruleset, "fwd", packet)
+
+
+JAIL_SUCCESS = '{"status": "success", "data": {"result": 1.0}}'
+POD_ADDRESSES = [
+    {"ifname": "lo", "addr_info": [{"local": "127.0.0.1", "prefixlen": 8}]},
+    {"ifname": "eth0", "addr_info": [{"local": "10.4.0.7", "prefixlen": 32}]},
+]
+
+
+def listed(ruleset):
+    """The table as `nft list` shows it: not the text it was given."""
+    lines = ruleset.splitlines()[2:]
+    return "\n".join(line.replace("    ", "\t") for line in lines) + "\n"
+
+
+class FakeNet:
+    """subprocess.run for network on: answers nft, ip, conntrack and the tool
+    probes as a working privileged container would. `fail(argv, input)` may
+    return a CompletedProcess to answer instead, or raise."""
+
+    def __init__(self, fail=None, routes=None, links=(), pids="", jail_error=None):
+        self.calls = []
+        self.fail = fail
+        self.ruleset = None
+        self.links = list(links)
+        self.pids = pids
+        # A jail (nsenter ... nsjail) answers JAIL_SUCCESS, or raises this.
+        self.jail_error = jail_error
+        self.routes = routes or [
+            {"dst": "default", "gateway": "169.254.1.1", "dev": "eth0"},
+            {"dst": "169.254.1.1", "dev": "eth0", "scope": "link"},
+        ]
+
+    def __call__(self, argv, **kwargs):
+        argv = list(argv)
+        stdin = kwargs.get("input")
+        self.calls.append((argv, stdin))
+        if self.fail is not None:
+            injected = self.fail(argv, stdin)
+            if injected is not None:
+                return injected
+
+        def answer(stdout="", stderr="", rc=0):
+            return subprocess.CompletedProcess(argv, rc, stdout, stderr)
+
+        tail = argv[1:]
+        if tail and tail[0].startswith("--net="):
+            if self.jail_error is not None:
+                raise self.jail_error
+            return answer(JAIL_SUCCESS)
+        if tail == ["-f", "-"]:
+            self.ruleset = stdin
+            return answer()
+        if tail == ["list", "table", "inet", "codeexec"]:
+            if self.ruleset is None:
+                return answer(rc=1, stderr="No such file or directory")
+            return answer(listed(self.ruleset))
+        if tail == ["--version"]:
+            return answer("version 1")
+        if tail == ["-4", "-j", "route", "show", "default"]:
+            return answer(json.dumps(self.routes[:1]))
+        if tail[:3] == ["-j", "link", "show"]:
+            if len(tail) == 3:
+                return answer(json.dumps(self.links))
+            return answer(json.dumps([{"ifname": tail[-1], "mtu": 1450}]))
+        if tail == ["-4", "-j", "addr", "show"]:
+            return answer(json.dumps(POD_ADDRESSES))
+        if tail == ["-4", "-j", "route", "show", "table", "all"]:
+            return answer(json.dumps(self.routes))
+        if tail[:1] == ["-n"] and tail[2:] == ["-4", "-j", "route", "show", "default"]:
+            route = {"dst": "default", "gateway": "198.18.0.1", "dev": f"{tail[1]}j"}
+            return answer(json.dumps([route]))
+        if tail[:1] == ["-force"]:
+            return answer(self.pids)
+        if tail[:1] == ["-D"]:
+            return answer(
+                rc=1, stderr="conntrack v1.4.7: 0 flow entries have been deleted."
+            )
+        return answer()
+
+    def argvs(self):
+        return [argv for argv, _ in self.calls]
+
+
+def network_on(tmp_path, fake=None, env=None):
+    fake = fake or FakeNet()
+    executor = load_executor({**NETWORK_ON, **(env or {})}, run=fake, tmp=tmp_path)
+    return executor, fake
 
 
 def test_the_ruleset_text_holds_every_rule_in_order(executor):
@@ -158,8 +335,10 @@ def test_the_ruleset_text_holds_every_rule_in_order(executor):
     assert ruleset.startswith(
         "table inet codeexec\ndelete table inet codeexec\ntable inet codeexec {\n"
     )
-    assert chain_rules(ruleset) == [
-        "meta skuid != 65534 accept",
+    # Only the jail uid's packets enter the filter, so the server's own,
+    # including packets no socket owns any more, pass.
+    assert chain_rules(ruleset) == ["meta skuid 65534 jump jail_out"]
+    assert chain_rules(ruleset, "jail_out") == [
         f"meta l4proto udp ct original ip daddr {DNS_IP} ct original proto-dst 53"
         " accept",
         f"meta l4proto tcp ct original ip daddr {DNS_IP} ct original proto-dst 53"
@@ -171,6 +350,103 @@ def test_the_ruleset_text_holds_every_rule_in_order(executor):
         "drop",
     ]
     assert "type filter hook output priority 0; policy accept;" in ruleset
+    assert "#" not in ruleset
+
+
+def test_the_ruleset_adds_forward_input_and_nat_chains(executor):
+    ruleset = executor._nftables_ruleset(65534, DNS_IP, POD_CIDRS, (80, 443))
+    assert _chain(ruleset, "fwd") == (
+        [
+            'iifname "cxr*" jump run_out',
+            'oifname "cxr*" ct state established,related accept',
+        ],
+        "drop",
+    )
+    assert _chain(ruleset, "run_out") == (
+        [
+            'oifname "cxr*" drop',
+            "meta nfproto ipv6 drop",
+            "ip saddr != 198.18.0.0/24 drop",
+            "ct state invalid drop",
+            f"ip daddr {DNS_IP} udp dport 53 accept",
+            f"ip daddr {DNS_IP} tcp dport 53 accept",
+            "ip daddr @blocked4 drop",
+            "tcp dport { 80, 443 } accept",
+            "drop",
+        ],
+        None,
+    )
+    assert _chain(ruleset, "in") == (['iifname "cxr*" drop'], "accept")
+    assert _chain(ruleset, "post") == (
+        ['ip saddr 198.18.0.0/24 oifname != "cxr*" masquerade'],
+        "accept",
+    )
+    assert "type filter hook forward priority 0; policy drop;" in ruleset
+    assert "type nat hook postrouting priority srcnat; policy accept;" in ruleset
+    assert set(executor.NFT_CHAINS) == {
+        line.strip().split()[1]
+        for line in ruleset.splitlines()
+        if line.strip().startswith("chain ")
+    }
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"daddr": PUBLIC, "dport": 443}, "accept"),
+        ({"daddr": PUBLIC, "dport": 80}, "accept"),
+        ({"daddr": DNS_IP, "dport": 53, "proto": "udp"}, "accept"),
+        ({"daddr": DNS_IP, "dport": 53, "proto": "tcp"}, "accept"),
+        ({"daddr": PUBLIC, "dport": 22}, "drop"),
+        ({"daddr": PUBLIC, "dport": 443, "proto": "udp"}, "drop"),
+        ({"daddr": "8.8.8.8", "dport": 53, "proto": "udp"}, "drop"),
+        ({"daddr": DNS_IP, "dport": 80}, "drop"),
+        ({"daddr": "169.254.169.254", "dport": 80}, "drop"),
+        ({"daddr": "10.96.0.1", "dport": 443}, "drop"),
+        ({"daddr": "34.118.224.5", "dport": 443}, "drop"),
+        ({"daddr": "10.4.0.7", "dport": 8060}, "drop"),
+        # Another run, through its own veth.
+        ({"daddr": "198.18.0.6", "dport": 443, "oif": "cxr1h"}, "drop"),
+        ({"daddr": "2606:4700:4700::1111", "dport": 443}, "drop"),
+        ({"daddr": PUBLIC, "dport": 443, "saddr": "10.4.0.9"}, "drop"),
+        ({"daddr": PUBLIC, "dport": 443, "ct": "invalid"}, "drop"),
+    ],
+)
+def test_a_run_reaches_public_ipv4_only_through_the_forward_chain(
+    executor, fields, expected
+):
+    ruleset = executor._nftables_ruleset(65534, DNS_IP, POD_CIDRS, (80, 443))
+    assert forward_verdict(ruleset, **fields) == expected
+
+
+def test_replies_reach_a_run_only_for_its_own_connections(executor):
+    ruleset = executor._nftables_ruleset(65534, DNS_IP, POD_CIDRS, (80, 443))
+    inbound = {"daddr": "198.18.0.2", "dport": 41000, "iif": "eth0", "oif": "cxr0h"}
+    assert forward_verdict(ruleset, ct="established", **inbound) == "accept"
+    assert forward_verdict(ruleset, ct="new", **inbound) == "drop"
+    # Nothing else is forwarded: the chain's policy.
+    through = {"daddr": PUBLIC, "dport": 443, "iif": "eth0", "oif": "eth0"}
+    assert forward_verdict(ruleset, **through) == "drop"
+
+
+def test_no_address_of_the_server_namespace_is_reachable_from_a_run(executor):
+    ruleset = executor._nftables_ruleset(65534, DNS_IP, POD_CIDRS, (80, 443))
+    for daddr, dport in (("10.4.0.7", 8060), ("198.18.0.1", 8060), (DNS_IP, 53)):
+        packet = _packet(ruleset, daddr=daddr, dport=dport, iif="cxr7h")
+        assert evaluate(ruleset, "in", packet) == "drop", daddr
+    packet = _packet(ruleset, daddr="10.4.0.7", dport=8060, iif="eth0")
+    assert evaluate(ruleset, "in", packet) == "accept"
+
+
+def test_the_pool_is_blocked_and_masqueraded_away_from_runs(executor):
+    ruleset = executor._nftables_ruleset(
+        65534, DNS_IP, (), (80, 443), pool="100.127.0.0/24"
+    )
+    elements = set_elements(ruleset)
+    pool = ipaddress.ip_network("100.127.0.0/24")
+    assert any(pool.subnet_of(network) for network in elements)
+    assert 'ip saddr 100.127.0.0/24 oifname != "cxr*" masquerade' in ruleset
+    assert "ip saddr != 100.127.0.0/24 drop" in ruleset
 
 
 def test_the_blocked_set_holds_each_range_and_the_cluster_cidrs(executor):
@@ -213,12 +489,19 @@ def test_the_blocked_set_holds_each_range_and_the_cluster_cidrs(executor):
 
 def test_the_ruleset_opens_only_the_configured_ports(executor):
     ruleset = executor._nftables_ruleset(65534, DNS_IP, (), (8443,))
-    port_rules = [rule for rule in chain_rules(ruleset) if rule.startswith("tcp dport")]
-    assert port_rules == ["tcp dport { 8443 } accept"]
+    for chain in ("jail_out", "run_out"):
+        port_rules = [
+            rule
+            for rule in chain_rules(ruleset, chain)
+            if rule.startswith("tcp dport")
+        ]
+        assert port_rules == ["tcp dport { 8443 } accept"]
     jail = {"uid": 65534, "proto": "tcp", "daddr": PUBLIC}
     assert verdict(ruleset, dport=8443, **jail) == "accept"
     assert verdict(ruleset, dport=443, **jail) == "drop"
     assert verdict(ruleset, dport=80, **jail) == "drop"
+    assert forward_verdict(ruleset, daddr=PUBLIC, dport=8443) == "accept"
+    assert forward_verdict(ruleset, daddr=PUBLIC, dport=443) == "drop"
 
 
 @pytest.mark.parametrize(
@@ -253,7 +536,7 @@ def test_a_loopback_resolver_is_reached_on_port_53_only(executor):
     """Docker's embedded DNS answers on 127.0.0.11: its port 53 stays open
     and every other loopback destination stays dropped."""
     ruleset = executor._nftables_ruleset(65534, "127.0.0.11", (), (80, 443))
-    rules = chain_rules(ruleset)
+    rules = chain_rules(ruleset, "jail_out")
     loopback_drop = rules.index('oifname "lo" drop')
     for proto in ("udp", "tcp"):
         rule = (
@@ -317,21 +600,47 @@ NETWORK_ON = {
 }
 
 
-def test_network_on_loads_the_table_before_the_server_starts():
-    calls = []
+def test_network_on_loads_the_table_then_checks_a_run_namespace(tmp_path):
+    forward = tmp_path / "sys" / "net" / "ipv4" / "ip_forward"
+    seen = []
 
-    def run(argv, **kwargs):
-        calls.append((list(argv), kwargs.get("input")))
-        return subprocess.CompletedProcess(argv, 0, "", "")
+    def fail(argv, stdin):
+        # ip_forward as each call finds it.
+        seen.append((argv[1:], forward.read_text().strip()))
 
-    executor = load_executor(NETWORK_ON, run=run)
-    (apply_argv, ruleset), (list_argv, _) = calls
-    assert apply_argv[1:] == ["-f", "-"]
-    assert list_argv[1:] == ["list", "table", "inet", "codeexec"]
-    uid = executor.NSJAIL_RUN_UID if executor.NSJAIL_AVAILABLE else os.geteuid()
-    assert f"meta skuid != {uid} accept" in ruleset
+    executor, fake = network_on(tmp_path, FakeNet(fail=fail))
+    argvs = [argv[1:] for argv in fake.argvs()]
+    (_, ruleset), _ = fake.calls[:2]
+    assert argvs[:5] == [
+        ["-f", "-"],
+        ["list", "table", "inet", "codeexec"],
+        ["--version"],
+        ["--version"],
+        ["--version"],
+    ]
+    uid = executor.NSJAIL_RUN_UID
+    assert f"meta skuid {uid} jump jail_out" in ruleset
     assert f"ct original ip daddr {DNS_IP} ct original proto-dst 53 accept" in ruleset
     assert all(cidr in ruleset for cidr in POD_CIDRS)
+    # Forwarding goes on only after the table is loaded and listed and the
+    # pool is checked; the stale-slot scan and the self-test come after.
+    reap = argvs.index(["-j", "link", "show"])
+    assert argvs[reap - 1] == ["-4", "-j", "route", "show", "table", "all"]
+    assert {state for _, state in seen[:reap]} == {"0"}
+    assert {state for _, state in seen[reap:]} == {"1"}
+    adds = [i for i, argv in enumerate(argvs) if argv[:2] == ["netns", "add"]]
+    assert len(adds) == 1
+    namespace = argvs[adds[0]][2]
+    route = ["-n", namespace, "-4", "-j", "route", "show", "default"]
+    assert argvs[adds[0] + 1 : adds[0] + 5] == [
+        ["-batch", "-"],
+        ["-n", namespace, "-batch", "-"],
+        route,
+        ["-force", "-batch", "-"],
+    ]
+    assert (tmp_path / "state" / "resolv.conf").read_text().startswith(
+        f"nameserver {DNS_IP}\n"
+    )
 
 
 @pytest.mark.parametrize(
@@ -377,38 +686,336 @@ def test_the_server_does_not_start_without_an_ipv4_resolver():
     run.assert_not_called()
 
 
+def test_a_loopback_resolver_is_not_used_with_network_on(tmp_path):
+    """A run's namespace has a loopback of its own: Docker's 127.0.0.11 is not
+    reachable from it, so network on needs a resolver address that is not."""
+    run = mock.Mock(side_effect=AssertionError("nothing may run"))
+    with pytest.raises(RuntimeError, match="loopback"):
+        load_executor(
+            {**NETWORK_ON, "CODE_EXECUTOR_DNS_IP": "127.0.0.11"}, run=run, tmp=tmp_path
+        )
+    run.assert_not_called()
+
+
+def test_pool_and_slot_settings(executor, monkeypatch):
+    assert executor._slot_addresses(0) == ("198.18.0.1", "198.18.0.2")
+    assert executor._slot_addresses(15) == ("198.18.0.61", "198.18.0.62")
+    assert all(len(name) <= 15 for name in executor._slot_names(255))
+    assert executor._net_slots_setting() == 16
+    for pool, slots in (("198.18.0.0/28", "16"), ("fd00::/64", "1"), ("x", "1")):
+        monkeypatch.setenv("CODE_EXECUTOR_NET_POOL", pool)
+        monkeypatch.setenv("CODE_EXECUTOR_NET_SLOTS", slots)
+        with pytest.raises(ValueError, match="CODE_EXECUTOR_NET_POOL"):
+            executor._net_slots_setting()
+    monkeypatch.setenv("CODE_EXECUTOR_NET_POOL", "198.18.0.0/24")
+    for slots in ("0", "257", "many"):
+        monkeypatch.setenv("CODE_EXECUTOR_NET_SLOTS", slots)
+        with pytest.raises(ValueError, match="CODE_EXECUTOR_NET_SLOTS"):
+            executor._net_slots_setting()
+
+
+def _answer(argv, rc, stderr=""):
+    return subprocess.CompletedProcess(argv, rc, "", stderr)
+
+
+def _no_nsenter(argv, stdin):
+    if argv[1:] == ["--version"] and argv[0].endswith("nsenter"):
+        raise FileNotFoundError(argv[0])
+
+
+def _netns_add_fails(argv, stdin):
+    if argv[1:3] == ["netns", "add"]:
+        return _answer(argv, 1, "File exists")
+
+
+def _pool_is_routed(argv, stdin):
+    if argv[1:] == ["-4", "-j", "route", "show", "table", "all"]:
+        routes = [{"dst": "198.18.0.0/24", "dev": "eth0"}]
+        return subprocess.CompletedProcess(argv, 0, json.dumps(routes), "")
+
+
+SETUP_FAILURES = {
+    "no-nsenter": _no_nsenter,
+    "netns-add-fails": _netns_add_fails,
+    "pool-is-routed": _pool_is_routed,
+}
+
+
+@pytest.mark.parametrize("failure", sorted(SETUP_FAILURES))
+def test_the_server_does_not_start_when_per_run_namespaces_fail(tmp_path, failure):
+    fake = FakeNet(fail=SETUP_FAILURES[failure])
+    with pytest.raises(RuntimeError, match="per-run network namespaces could not"):
+        network_on(tmp_path, fake)
+
+
+def test_the_server_does_not_start_when_the_pool_is_a_blocked_cidr(tmp_path):
+    """The pool must not overlap CODE_EXECUTOR_BLOCKED_CIDRS."""
+    env = {"CODE_EXECUTOR_BLOCKED_CIDRS": "198.18.0.0/16"}
+    with pytest.raises(RuntimeError, match="per-run network namespaces could not"):
+        network_on(tmp_path, env=env)
+
+
+def test_the_server_does_not_start_when_forwarding_cannot_be_set(tmp_path):
+    def fail(argv, stdin):
+        if argv[1:] == ["-4", "-j", "route", "show", "table", "all"]:
+            # The /proc/sys stand-in goes away before ip_forward is written.
+            shutil.rmtree(tmp_path / "sys")
+
+    with pytest.raises(RuntimeError, match="per-run network namespaces could not"):
+        network_on(tmp_path, FakeNet(fail=fail))
+
+
+def test_the_pool_check_ignores_the_runs_own_veths(tmp_path):
+    routes = [
+        *FakeNet().routes,
+        {"dst": "198.18.0.12/30", "dev": "cxr3h", "prefsrc": "198.18.0.13"},
+    ]
+    executor, _ = network_on(tmp_path, FakeNet(routes=routes))
+    assert executor._NFT_LISTING is not None
+
+
+def test_a_changed_table_counts_as_not_loaded(tmp_path):
+    executor, fake = network_on(tmp_path)
+    with mock.patch.object(executor.subprocess, "run", fake):
+        assert executor._nftables_table_loaded() is True
+        fake.ruleset = fake.ruleset.replace("tcp dport { 80, 443 }", "tcp dport { 22 }")
+        assert executor._nftables_table_loaded() is False
+        fake.ruleset = None
+        assert executor._nftables_table_loaded() is False
+
+
 def test_network_off_never_runs_nft():
     run = mock.Mock(side_effect=AssertionError("nft must not run"))
     executor = load_executor(run=run)
     response = types.SimpleNamespace(media=None, status="200 OK")
     with mock.patch.object(executor.subprocess, "run", run):
         executor.HealthResource().on_get(None, response)
+        with executor._run_network() as netns_path:
+            assert netns_path is None
     run.assert_not_called()
     assert response.media["network_guard"] == "off"
     assert response.media["network_table_loaded"] is False
+    assert response.media["network_isolation"] == "off"
+    assert response.media["network_forwarding"] is False
     assert response.media["status"] == "ok"
 
 
 @pytest.mark.parametrize("loaded", [True, False])
-def test_health_reports_the_table_with_network_on(executor, monkeypatch, loaded):
+@pytest.mark.parametrize("forwarding", [True, False])
+def test_health_reports_the_table_with_network_on(
+    executor, monkeypatch, loaded, forwarding
+):
     monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
     monkeypatch.setattr(executor, "_nftables_table_loaded", lambda: loaded)
+    monkeypatch.setattr(executor, "_ip_forward_enabled", lambda: forwarding)
     response = types.SimpleNamespace(media=None, status="200 OK")
     executor.HealthResource().on_get(None, response)
+    healthy = loaded and forwarding
     assert response.media["network_guard"] == "nftables"
+    assert response.media["network_isolation"] == "per-run-netns"
     assert response.media["network_table_loaded"] is loaded
-    assert response.media["status"] == ("ok" if loaded else "error")
-    assert response.status == ("200 OK" if loaded else executor.falcon.HTTP_503)
+    assert response.media["network_forwarding"] is forwarding
+    assert response.media["status"] == ("ok" if healthy else "error")
+    assert response.status == ("200 OK" if healthy else executor.falcon.HTTP_503)
 
 
 @pytest.mark.parametrize("allow", [True, False])
-def test_nsjail_shares_the_pod_network_only_with_network_on(
+def test_nsjail_joins_the_runs_own_namespace_with_network_on(
     executor, tmp_path, monkeypatch, allow
 ):
     monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", allow)
     monkeypatch.setattr(executor, "NSJAIL_PATH", "/usr/local/bin/nsjail")
-    cmd = executor._nsjail_command(str(tmp_path), [], ["python", "/sandbox/eval.py"])
+    cmd = executor._nsjail_command(
+        str(tmp_path),
+        [],
+        ["python", "/sandbox/eval.py"],
+        netns_path="/run/netns/cxr3" if allow else None,
+    )
+    if allow:
+        assert cmd[:6] == [
+            executor.NSENTER_PATH,
+            "--net=/run/netns/cxr3",
+            executor.SETPRIV_PATH,
+            "--pdeathsig",
+            "KILL",
+            "/usr/local/bin/nsjail",
+        ]
+        assert cmd.index("--") > 5
+        root = cmd.index("/")
+        assert cmd[root + 1 : root + 3] == [
+            "-R",
+            f"{executor._resolv_conf_path()}:/etc/resolv.conf",
+        ]
+    else:
+        assert cmd[0] == "/usr/local/bin/nsjail"
+        assert "/etc/resolv.conf" not in " ".join(cmd)
     assert ("-N" in cmd) is allow
+
+
+def test_nsjail_never_shares_the_server_namespace(executor, tmp_path, monkeypatch):
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    with pytest.raises(executor.NetworkSetupError):
+        executor._nsjail_command(str(tmp_path), [], ["python", "/sandbox/eval.py"])
+
+
+# --- Kernel: one run's namespace ---------------------------------------------
+
+RUNS = {
+    "python": ("_execute_python_nsjail", "def evaluate(**kw): return 1"),
+    "javascript": ("_execute_javascript", "function evaluate(i) { return 1; }"),
+}
+
+
+@pytest.fixture()
+def net(tmp_path, monkeypatch):
+    """A network-on executor and its FakeNet, with the load's calls cleared,
+    runs staged under tmp_path and slot 2 tried first."""
+    executor, fake = network_on(tmp_path)
+    fake.calls.clear()
+    monkeypatch.setattr(executor.subprocess, "run", fake)
+    monkeypatch.setattr(executor, "RUN_BASE_DIR", str(tmp_path / "runs"))
+    monkeypatch.setattr(executor, "NODE_PATH", "/usr/bin/node")
+    monkeypatch.setattr(executor, "NETNS_RUN_DIR", str(tmp_path / "netns"))
+    monkeypatch.setattr(executor, "_slot_order", lambda: [2, 3])
+    return executor, fake
+
+
+def run_code(executor, language):
+    launcher, code = RUNS[language]
+    return getattr(executor, launcher)(code, {}, 10)
+
+
+def teardown_input(n):
+    return f"link del dev cxr{n}h\nnetns pids cxr{n}\nnetns del cxr{n}\n"
+
+
+@pytest.mark.parametrize("language", sorted(RUNS))
+def test_a_run_sets_up_and_tears_down_its_namespace_in_order(net, language):
+    executor, fake = net
+    assert run_code(executor, language) == json.loads(JAIL_SUCCESS)
+    steps = [(argv[1:], stdin) for argv, stdin in fake.calls]
+    flush = (["-D", "--orig-src", "198.18.0.10"], None)
+    jail = steps[7]
+    assert steps[:7] == [
+        (["list", "table", "inet", "codeexec"], None),
+        (["-force", "-batch", "-"], teardown_input(2)),
+        flush,
+        flush,
+        (["netns", "add", "cxr2"], None),
+        (
+            ["-batch", "-"],
+            "link add cxr2h mtu 1450 type veth peer name cxr2j mtu 1450 netns cxr2\n"
+            "addr add 198.18.0.9/30 dev cxr2h\n"
+            "link set dev cxr2h up\n",
+        ),
+        (
+            ["-n", "cxr2", "-batch", "-"],
+            "link set dev lo up\n"
+            "addr add 198.18.0.10/30 dev cxr2j\n"
+            "link set dev cxr2j up\n"
+            "route add default via 198.18.0.9 dev cxr2j\n",
+        ),
+    ]
+    netns = os.path.join(executor.NETNS_RUN_DIR, "cxr2")
+    assert fake.calls[7][0][:2] == [executor.NSENTER_PATH, f"--net={netns}"]
+    assert jail[0][1:4] == [executor.SETPRIV_PATH, "--pdeathsig", "KILL"]
+    assert steps[8:] == [(["-force", "-batch", "-"], teardown_input(2)), flush]
+    # The slot is free again.
+    fd = executor._try_lock_slot(2)
+    assert fd is not None
+    os.close(fd)
+
+
+def test_stale_processes_of_a_slot_are_killed_before_it_is_used(net):
+    executor, fake = net
+    fake.pids = "4242\n"
+    with mock.patch.object(executor.os, "kill") as kill:
+        run_code(executor, "python")
+    first_add = next(
+        i for i, (argv, _) in enumerate(fake.calls) if argv[1:3] == ["netns", "add"]
+    )
+    assert kill.call_args_list[0] == mock.call(4242, signal.SIGKILL)
+    teardowns = [i for i, (argv, _) in enumerate(fake.calls) if argv[1:2] == ["-force"]]
+    assert teardowns[0] < first_add
+
+
+def _fail_on(match, stderr="Operation not permitted"):
+    def fail(argv, stdin):
+        if match(argv[1:]):
+            return _answer(argv, 1, stderr)
+
+    return fail
+
+
+RUN_FAILURES = {
+    "netns-add": _fail_on(lambda tail: tail[:2] == ["netns", "add"]),
+    "server-side-batch": _fail_on(lambda tail: tail == ["-batch", "-"]),
+    "run-side-batch": _fail_on(lambda tail: tail[:1] == ["-n"] and "-batch" in tail),
+    "conntrack": _fail_on(lambda tail: tail[:1] == ["-D"]),
+}
+
+
+@pytest.mark.parametrize("language", sorted(RUNS))
+@pytest.mark.parametrize("failure", [*sorted(RUN_FAILURES), "table-changed"])
+def test_a_failed_setup_never_starts_the_jail(net, language, failure):
+    executor, fake = net
+    if failure == "table-changed":
+        fake.ruleset = fake.ruleset.replace("ct state invalid drop", "")
+    else:
+        fake.fail = RUN_FAILURES[failure]
+    result = run_code(executor, language)
+    assert result == {"status": "error", "data": executor.NETWORK_SETUP_FAILED}
+    assert not any(argv[1].startswith("--net=") for argv, _ in fake.calls)
+    assert fake.calls[-2][0][1:] == ["-force", "-batch", "-"]
+    for n in (2, 3):
+        fd = executor._try_lock_slot(n)
+        assert fd is not None
+        os.close(fd)
+
+
+@pytest.mark.parametrize("language", sorted(RUNS))
+def test_the_namespace_is_removed_after_a_timeout(net, language):
+    executor, fake = net
+    fake.jail_error = subprocess.TimeoutExpired("nsjail", 15)
+    result = run_code(executor, language)
+    assert result["status"] == "error"
+    assert "imed out" in result["data"]
+    jail = next(
+        i for i, (argv, _) in enumerate(fake.calls) if argv[1].startswith("--net=")
+    )
+    assert fake.calls[jail + 1][0][1:] == ["-force", "-batch", "-"]
+
+
+def test_slots_are_held_by_one_run_at_a_time(net, tmp_path):
+    executor, _ = net
+    first, first_fd = executor._acquire_slot()
+    second, second_fd = executor._acquire_slot()
+    assert (first, second) == (2, 3)
+    with pytest.raises(executor.NetworkSetupError, match="no free network slot"):
+        executor._acquire_slot()
+    os.close(first_fd)
+    again, again_fd = executor._acquire_slot()
+    assert again == 2
+    os.close(again_fd)
+    os.close(second_fd)
+    slots = tmp_path / "state" / "slots"
+    assert oct(slots.stat().st_mode & 0o777) == "0o700"
+    assert oct((slots / "2.lock").stat().st_mode & 0o777) == "0o600"
+
+
+def test_start_cleans_up_only_slots_no_run_holds(net, tmp_path):
+    executor, fake = net
+    (tmp_path / "netns").mkdir()
+    (tmp_path / "netns" / "cxr7").touch()
+    (tmp_path / "netns" / "other").touch()
+    fake.links = [{"ifname": "cxr5h"}, {"ifname": "cxr6h"}, {"ifname": "eth0"}]
+    held = executor._try_lock_slot(6)
+    try:
+        executor._reap_idle_slots()
+    finally:
+        os.close(held)
+    removed = [stdin for argv, stdin in fake.calls if argv[1:2] == ["-force"]]
+    assert removed == [teardown_input(5), teardown_input(7)]
 
 
 @pytest.mark.parametrize("allow", [True, False])
@@ -419,7 +1026,12 @@ def test_with_network_on_the_jail_uid_is_the_same_outside_its_namespace(
     network on the jail maps its uid and gid to the same numbers outside."""
     monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", allow)
     monkeypatch.setattr(executor, "NSJAIL_PATH", "/usr/local/bin/nsjail")
-    cmd = executor._nsjail_command(str(tmp_path), [], ["python", "/sandbox/eval.py"])
+    cmd = executor._nsjail_command(
+        str(tmp_path),
+        [],
+        ["python", "/sandbox/eval.py"],
+        netns_path="/run/netns/cxr0" if allow else None,
+    )
     uid, gid = executor.NSJAIL_RUN_UID, executor.NSJAIL_RUN_GID
     expected_uid = f"{uid}:{uid}:1" if allow else str(uid)
     expected_gid = f"{gid}:{gid}:1" if allow else str(gid)
