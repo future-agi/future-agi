@@ -1,5 +1,6 @@
 import uuid
 from datetime import timedelta
+from typing import Any
 
 from django.db import models, transaction
 from django.db.models.functions import Collate, Lower
@@ -287,7 +288,7 @@ class OrganizationInvite(BaseModel):
         )[0]
         chosen_id = str(chosen.id)
 
-        changes = {}
+        changes: dict[str, Any] = {}
         existing_org_ws_id = org_ws_map.get(org_key)
         if not _is_valid_workspace(existing_org_ws_id, organization=self.organization):
             legacy_id = config.get("currentWorkspaceId") or config.get(
