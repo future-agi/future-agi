@@ -180,8 +180,10 @@ class InviteUsersTool(BaseTool):
     name = "invite_users"
     description = (
         "Invites users to the organization and adds them to specified workspaces. "
-        "Creates new user accounts for emails that don't exist yet, or adds existing "
-        "users to the specified workspaces. Requires admin permissions."
+        "Creates new user accounts for emails that don't exist yet, and adds "
+        "existing members to the specified workspaces. Any other existing account "
+        "is sent an invite email and joins by following its link. Requires admin "
+        "permissions."
     )
     category = "users"
     input_model = InviteUsersInput
@@ -575,14 +577,31 @@ class InviteUsersTool(BaseTool):
                         workspace_access=workspace_access,
                     )
                     invite.refresh_expiration()
-                    if target_user.is_active:
+                    # The invite is accepted here only where a Members page
+                    # invite makes the membership active at once: an account
+                    # this run made, an active member here, or an active
+                    # account removed from here and not waiting on an
+                    # earlier invite (allowed by the rule above). Any other
+                    # account joins only from the link in the invite email:
+                    # one not yet activated, one whose membership here waits
+                    # on an earlier invite or was taken away when its invite
+                    # was cancelled, and one with no membership here.
+                    active_here = any(
+                        row.is_active and not row.deleted for row in membership_rows
+                    )
+                    joins_now = target_user.is_active and (
+                        status == "created"
+                        or active_here
+                        or (removed is not None and not waiting)
+                    )
+                    if joins_now:
                         invite.accept(target_user)
                     else:
                         # As a Members page resend does (its invite create
                         # does not refresh the expiry): a fresh expiry
-                        # (above) and the invite email with the link.
-                        # Accepting there adds the memberships.
-                        send_invite_email(email, org, inviter)
+                        # (above) and the invite email with the link for
+                        # this invite. Following it adds the memberships.
+                        send_invite_email(email, org, inviter, offer=invite)
                         status = "pending"
 
                     # What was written: the organization level and each
@@ -683,6 +702,11 @@ class InviteUsersTool(BaseTool):
         content = section(
             f"Invite Results ({len(results)} succeeded, {len(errors)} failed)", table
         )
+        if any(r["status"] == "pending" for r in results):
+            content += (
+                "\n\nA pending invite was emailed. That person joins by "
+                "following the link in the invite email."
+            )
 
         if errors:
             error_rows = [[e["email"], e["error"]] for e in errors]
