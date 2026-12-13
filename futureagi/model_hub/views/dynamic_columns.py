@@ -571,12 +571,9 @@ class AddVectorDBColumnView(APIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
-            secret_ref = config.get("api_key")
-            try:
-                uuid.UUID(str(secret_ref))
-            except (ValueError, TypeError, AttributeError):
-                return self._gm.bad_request("Invalid vector database secret reference.")
-            scoped_secret = scoped_secrets(dataset).filter(id=secret_ref).first()
+            scoped_secret = _resolve_scoped_vector_db_secret(
+                dataset, config.get("api_key")
+            )
             if not scoped_secret:
                 return self._gm.bad_request("Invalid vector database secret reference.")
 
@@ -1968,15 +1965,30 @@ class ConditionalColumnView(APIView):
             )
 
 
+def _resolve_scoped_vector_db_secret(dataset, secret_ref):
+    """Return the dataset-scoped SecretModel matching ``secret_ref``, or None."""
+    if not secret_ref:
+        return None
+    try:
+        uuid.UUID(str(secret_ref))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return scoped_secrets(dataset).filter(id=secret_ref).first()
+
+
 def _sanitize_operation_metadata(operation_column: Column):
     """Omit secret/credential keys from operation-config responses."""
     metadata = operation_column.metadata
-    if (
-        operation_column.source == SourceChoices.VECTOR_DB.value
-        and isinstance(metadata, dict)
-        and "api_key" in metadata
+    if operation_column.source == SourceChoices.VECTOR_DB.value and isinstance(
+        metadata, dict
     ):
-        return {k: v for k, v in metadata.items() if k != "api_key"}
+        sanitized = {k: v for k, v in metadata.items() if k != "api_key"}
+        nested = sanitized.get("vector_db_config")
+        if isinstance(nested, dict) and "api_key" in nested:
+            sanitized["vector_db_config"] = {
+                k: v for k, v in nested.items() if k != "api_key"
+            }
+        return sanitized
     return metadata
 
 
@@ -2223,6 +2235,18 @@ class RerunOperationView(APIView):
                 provider_error = vector_db_config_error(provider_config)
                 if provider_error:
                     return self._gm.bad_request(provider_error)
+                provided_api_key = (
+                    metadata.get("api_key") if isinstance(metadata, dict) else None
+                )
+                if provided_api_key:
+                    scoped_secret = _resolve_scoped_vector_db_secret(
+                        column.dataset, provided_api_key
+                    )
+                    if not scoped_secret:
+                        return self._gm.bad_request(
+                            "Invalid vector database secret reference."
+                        )
+                    effective_metadata["api_key"] = str(scoped_secret.id)
 
             config_error = self._rerun_config_error(operation_type, effective_metadata)
             if config_error:
