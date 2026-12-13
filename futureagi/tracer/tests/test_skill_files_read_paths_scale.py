@@ -107,7 +107,11 @@ from tracer.utils.skill_files_read import (
 MARKER = "reported-text-" + uuid.uuid4().hex
 PROJECT_ID = str(uuid.uuid4())
 ORG_ID = str(uuid.uuid4())
-BASE_TIME = datetime(2026, 8, 1, 12, 30, tzinfo=UTC)
+# Recent, so the spans table's 90-day TTL never drops seeded rows mid-test, and
+# on the half hour, so a batch cannot straddle the toDate partition edge.
+BASE_TIME = (datetime.now(UTC) - timedelta(hours=1)).replace(
+    minute=30, second=0, microsecond=0
+)
 
 SPAN_CAP = trace_detail_reads._MAX_PHYSICAL_SPANS
 TRACE_SPAN_COUNTS = {"capped": SPAN_CAP, "over": SPAN_CAP + 1}
@@ -1242,6 +1246,7 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
         CONCURRENT_BASE + CONCURRENT_BATCH * n for n in range(CONCURRENT_BATCHES + 1)
     }
     stop = threading.Event()
+    writer_done = threading.Event()
     errors = []
     seen = {position: [] for position in range(CONCURRENT_READERS)}
     barriers = [
@@ -1297,9 +1302,12 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
                 for barrier in barriers:
                     seen[position].append(detail_count(analytics))
                     seen[position].append(attribute_count(reader, values))
+                    # Released with the writer, which inserts the next batch
+                    # while this reader reads again.
                     if not wait_for_phase(barrier):
                         return
-                    if not wait_for_phase(barrier):
+                while not writer_done.wait(timeout=1):
+                    if stop.is_set():
                         return
                 seen[position].append(detail_count(analytics))
                 seen[position].append(attribute_count(reader, values))
@@ -1317,8 +1325,7 @@ def test_concurrent_readers_see_whole_batches_and_no_evidence(evidence_store):
                     evidence_store.http,
                     _trace_rows(trace_id, tag, range(first, first + CONCURRENT_BATCH)),
                 )
-                if not wait_for_phase(barrier):
-                    return
+            writer_done.set()
         except BaseException as exc:  # noqa: BLE001 - reported below
             errors.append(exc)
             abort_barriers()
