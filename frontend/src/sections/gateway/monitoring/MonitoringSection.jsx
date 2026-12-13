@@ -20,7 +20,11 @@ import { paths } from "src/routes/paths";
 
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
-import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
+import {
+  useGatewayConfig,
+  useProviderHealth,
+} from "../providers/hooks/useGatewayConfig";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import {
   GatewayEmptyState,
   GatewayGrid,
@@ -271,6 +275,9 @@ export default function MonitoringSection() {
     gatewayId,
   });
   const health = useProviderHealth(gatewayId);
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const stacked = useCardLayout();
   const lastOverview = useRef({ gatewayId, at: 0, range });
   useEffect(() => {
@@ -335,6 +342,7 @@ export default function MonitoringSection() {
           suffix="."
         />
       </Typography>
+      <RequestLoggingOffBanner logging={gatewayConfig?.data?.logging} />
       {(overview.isFetching || overview.isPlaceholderData) && (
         <Typography role="status" typography="s2">
           Updating overview…

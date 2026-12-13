@@ -165,8 +165,9 @@ class TestOmegaDeploymentObserveOwnership:
         assert resp.status_code == 200
         mock_ensure.assert_called_once()
 
-
-    def test_missing_ee_url_fails_closed_with_503_and_creates_nothing(self, monkeypatch):
+    def test_missing_ee_url_fails_closed_with_503_and_creates_nothing(
+        self, monkeypatch
+    ):
         org, w1, _ = self._make_org_and_workspaces()
         owner = self._make_user("owner503@acme.example", org, OrganizationRoles.OWNER)
         monkeypatch.delenv("OMEGA_EE_INTERNAL_URL", raising=False)
@@ -190,7 +191,10 @@ class TestOmegaDeploymentObserveOwnership:
             r_unknown = self._post(owner, w1, "dep:unknown.001")
         assert r_unknown.status_code == 404
         assert OmegaDeploymentObserveLink.objects.count() == 0
-        assert mock_get.call_args.kwargs["headers"]["Authorization"] == "Bearer ee-verify-token"
+        assert (
+            mock_get.call_args.kwargs["headers"]["Authorization"]
+            == "Bearer ee-verify-token"
+        )
 
         resp_200_other_ws = MagicMock(status_code=200)
         resp_200_other_ws.json.return_value = {

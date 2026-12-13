@@ -22,7 +22,7 @@ from simulate.services.harness_source_writer import (
     missing_snapshot_error,
 )
 from simulate.services.harness_versioning import archives, assembly, drafts, versions
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, default_pair_unsealed
 
 
 def _conflict():
@@ -38,6 +38,7 @@ _UNSEALED_MESSAGE = (
     "The generated scenarios could not be sealed against this Environment."
 )
 UNSAVED_SCENARIO_EDITS = "source_import_unsaved_scenario_edits"
+DEFAULT_UNSEALED = "source_import_default_unsealed"
 # Recorded on a generation refused for unsaved scenario edits, before any paid call.
 BEFORE_GENERATION = "failed_before_generation"
 
@@ -307,6 +308,15 @@ def require_no_unsaved_scenario_edits(owner) -> None:
             "Save or discard your scenario edits before importing a source.",
             status_code=409,
         )
+    # A Save of scenario edits no reseal sealed leaves the saved pair with no bundle
+    # to extend, so generation could only fail after its paid calls.
+    if drafts.fresh_draft(owner, "suite") is None and default_pair_unsealed(owner):
+        raise HostedHarnessError(
+            DEFAULT_UNSEALED,
+            "The saved suite has no sealed bundle to add generated scenarios to, "
+            "so this source cannot be imported yet.",
+            status_code=409,
+        )
 
 
 def _suite_bundle(owner):
@@ -321,6 +331,11 @@ def _suite_bundle(owner):
     """
     suite, environment, kept = _suite_seals(owner)
     if suite is None:
+        # The saved default pair's bundle, checked as ``_seal`` will check it, so a
+        # pair saved without one fails before the paid generation, not after it.
+        default = drafts._default_authoring(owner)
+        if default is None or assembly.manifest_facts(default.sealed)[0] is None:
+            raise _UnsealedSuiteEdits()
         return None
     if not kept:
         raise _UnsealedSuiteEdits()

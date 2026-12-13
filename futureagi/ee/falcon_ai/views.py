@@ -668,7 +668,7 @@ def build_falcon_file_download_url(request, falcon_file: FalconFile) -> str:
         }
     )
     path = reverse("falcon-file-download", kwargs={"token": token})
-    return request.build_absolute_uri(path)
+    return str(request.build_absolute_uri(path))
 
 
 class FalconFileDownloadView(APIView):
@@ -690,27 +690,18 @@ class FalconFileDownloadView(APIView):
                 token, max_age=FALCON_DOWNLOAD_URL_TTL_SECONDS
             )
         except (SignatureExpired, BadSignature, ValueError):
-            return Response(
-                {"status": False, "message": "Invalid or expired download link"},
-                status=403,
-            )
+            return _gm.forbidden_response("Invalid or expired download link")
 
         file_id = payload.get("file_id") if isinstance(payload, dict) else None
         org_id = payload.get("org_id") if isinstance(payload, dict) else None
         if not file_id or not org_id:
-            return Response(
-                {"status": False, "message": "Invalid download link"},
-                status=403,
-            )
+            return _gm.forbidden_response("Invalid download link")
 
         falcon_file = FalconFile.objects.filter(
             id=file_id, organization_id=org_id
         ).first()
         if falcon_file is None or not falcon_file.storage_key:
-            return Response(
-                {"status": False, "message": "File not found"},
-                status=404,
-            )
+            return _gm.not_found("File not found")
 
         try:
             client = storage_client.get_storage_client()
@@ -732,8 +723,11 @@ class FalconFileDownloadView(APIView):
                     obj.close()
                     if hasattr(obj, "release_conn"):
                         obj.release_conn()
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as close_err:  # noqa: BLE001 - best-effort stream cleanup after read
+                    structlog.get_logger(__name__).warning(
+                        "falcon_file_stream_close_failed",
+                        error=str(close_err),
+                    )
 
         safe_content_type = (
             falcon_file.content_type

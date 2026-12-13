@@ -543,6 +543,7 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
         ):
             mock_create.return_value = SimpleNamespace(
                 id="file-1",
+                organization_id="org-1",
                 name="report.txt",
                 size=11,
                 content_type="text/plain",

@@ -135,7 +135,10 @@ class TestHubTokensFollowActiveMemberships:
             person.user.organization_id == tenants.a.organization.pk
         )  # legacy key kept
         session_status, session_code = me_status(client_for(person))
-        assert (session_status, session_code) in ((403, None), (404, p.REASON_NOT_ADMITTED))
+        assert (session_status, session_code) in (
+            (403, None),
+            (404, p.REASON_NOT_ADMITTED),
+        )
         assert me_status(token_client(plaintext)) == (404, p.REASON_NOT_ADMITTED)
 
     def test_a_token_is_admitted_through_an_active_membership_whatever_the_legacy_key_says(

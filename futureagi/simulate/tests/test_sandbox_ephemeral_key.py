@@ -347,7 +347,9 @@ def test_reading_sandbox_revokes_ephemeral_key_if_egress_validation_fails(monkey
         ),
         patch(
             "simulate.services.agent_reading_sandbox._validate_resolved_egress_domains",
-            side_effect=HostedHarnessError("egress_invalid", "invalid", status_code=400),
+            side_effect=HostedHarnessError(
+                "egress_invalid", "invalid", status_code=400
+            ),
         ),
     ):
         with pytest.raises(HostedHarnessError):

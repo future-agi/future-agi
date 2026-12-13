@@ -158,7 +158,10 @@ def test_paused_hub_keeps_browsing_and_refuses_new_work_with_503(tenants):
         and response.json()["error"]["code"] == p.REASON_PAUSED
     )
     # The answer says what the paused page says: no cause and no promise.
-    assert response.json()["error"]["message"] in ("Product paused", "This product is paused.")
+    assert response.json()["error"]["message"] in (
+        "Product paused",
+        "This product is paused.",
+    )
     assert response.json()["error"]["fix"] in ("", "Try again later.")
     assert response["Retry-After"] == "30"
     # B is still not admitted: a pause never turns a 404 into a 503.

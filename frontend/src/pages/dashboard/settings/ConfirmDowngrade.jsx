@@ -24,7 +24,7 @@ const ConfirmDowngrade = ({
   previewLoading = false,
   previewError = null,
 }) => {
-  const targetLabel = preview?.target_plan_display_name || "Developer (Free)";
+  const targetLabel = preview?.target_plan_display_name || "Developer";
   const removedAddons = Array.isArray(preview?.removed_addons)
     ? preview.removed_addons
     : [];
@@ -138,10 +138,14 @@ const ConfirmDowngrade = ({
               </Box>
             )}
           </Stack>
+        ) : previewError ? (
+          <Alert severity="error" data-testid="downgrade-preview-error">
+            {previewError}
+          </Alert>
         ) : (
           <Typography variant="body2" color="text.secondary">
-            {previewError ||
-              "Your paid subscription and ineligible add-ons will end at the close of the current billing period."}
+            Your paid subscription and ineligible add-ons will end at the close
+            of the current billing period.
           </Typography>
         )}
       </DialogContent>
@@ -153,7 +157,7 @@ const ConfirmDowngrade = ({
 
         <LoadingButton
           loading={isLoading || previewLoading}
-          disabled={isLoading || previewLoading}
+          disabled={isLoading || previewLoading || Boolean(previewError) || !preview}
           onClick={onConfirm}
           variant="outlined"
           autoFocus
