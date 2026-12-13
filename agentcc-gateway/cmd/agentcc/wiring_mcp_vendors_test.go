@@ -6,7 +6,9 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/catalog/connectors"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/mcp"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -97,4 +99,60 @@ func TestK2VendorsWiring(t *testing.T) {
 			t.Fatalf("Validate = %v", err)
 		}
 	})
+}
+
+func TestK2VendorsOffSkipsEmbeddedCatalogLoad(t *testing.T) {
+	var embeddedCalls atomic.Int32
+	original := connectors.Embedded
+	connectors.Embedded = func() (*connectors.Catalog, error) {
+		embeddedCalls.Add(1)
+		return nil, fmt.Errorf("unexpected connectors.Embedded call")
+	}
+	t.Cleanup(func() { connectors.Embedded = original })
+
+	got, err := k2Wired(t, func(c *config.Config) {
+		c.MCP.K2AppsEnabled = false
+		c.MCP.UpstreamOAuthEnabled = false
+		c.MCP.Egress.ConnectorsRuntime = ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if embeddedCalls.Load() != 0 {
+		t.Fatalf("connectors.Embedded called %d time(s), want 0 when k2_apps_enabled and connectors_runtime are off", embeddedCalls.Load())
+	}
+	if got != "*vendors.UnavailableRuntime" {
+		t.Fatalf("credential step = %s, want *vendors.UnavailableRuntime", got)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.MCP.Enabled = true
+	deps := &mcp.Deps{}
+	if err := initMCPVendors(&wiringDeps{cfg: cfg}, deps); err != nil {
+		t.Fatal(err)
+	}
+	if embeddedCalls.Load() != 0 {
+		t.Fatalf("connectors.Embedded called %d time(s), want 0", embeddedCalls.Load())
+	}
+	if deps.ClientAdmission == nil {
+		t.Fatal("ClientAdmission is nil")
+	}
+	refused := deps.ClientAdmission.AdmitClient(mcp.ClientAdmissionRequest{
+		OrgID:          "org-a",
+		ServerID:       "gmail",
+		CatalogRef:     "gmail/futureagi-rest@1.0.0",
+		CredentialMode: "per_user",
+	})
+	if refused.Denial == nil || refused.Denial.Code != mcp.CredentialUnavailable().Code {
+		t.Fatalf("K2 ref admission = %+v, want credential_unavailable refusal", refused)
+	}
+	ordinary := deps.ClientAdmission.AdmitClient(mcp.ClientAdmissionRequest{
+		OrgID:          "org-a",
+		ServerID:       "ordinary",
+		CatalogRef:     "ordinary/vendor-mcp@1.0.0",
+		CredentialMode: "shared",
+	})
+	if ordinary.Denial != nil {
+		t.Fatalf("ordinary ref admission = %+v, want nil denial", ordinary)
+	}
 }

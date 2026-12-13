@@ -13,13 +13,13 @@ from simulate.services import harness_usage
 
 def test_billed_rl_environment_model_usd_applies_1_2x_markup():
     with patch.object(harness_usage, "is_oss", return_value=False):
-        assert harness_usage.billed_rl_environment_model_usd(Decimal("10.00")) == Decimal(
-            "12.000000"
-        )
+        assert harness_usage.billed_rl_environment_model_usd(
+            Decimal("10.00")
+        ) == Decimal("12.000000")
     with patch.object(harness_usage, "is_oss", return_value=True):
-        assert harness_usage.billed_rl_environment_model_usd(Decimal("10.00")) == Decimal(
-            "10.00"
-        )
+        assert harness_usage.billed_rl_environment_model_usd(
+            Decimal("10.00")
+        ) == Decimal("10.00")
 
 
 def test_emit_rl_environment_model_usage_emits_provider_micros():
@@ -83,7 +83,9 @@ def test_record_sandbox_runtime_emits_only_canonical_second_events_with_watermar
         with patch.object(harness_usage.timezone, "now", return_value=end_ts):
             harness_usage.record_sandbox_runtime(current, final=True)
         # Re-calling after final must be a no-op (no double billing).
-        with patch.object(harness_usage.timezone, "now", return_value=end_ts + timedelta(seconds=30)):
+        with patch.object(
+            harness_usage.timezone, "now", return_value=end_ts + timedelta(seconds=30)
+        ):
             harness_usage.record_sandbox_runtime(current, final=True)
 
     event_types = [ev.event_type for ev in emitted]

@@ -516,6 +516,7 @@ export function useRerunResultCells(datasetId, options = {}) {
           getSafeActionErrorMessage(
             failure,
             "Could not confirm this rerun. Check the results.",
+            { allowPermissionDenied: true },
           ),
         );
         enqueueSnackbar(

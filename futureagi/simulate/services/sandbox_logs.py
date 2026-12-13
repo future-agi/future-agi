@@ -50,6 +50,7 @@ from simulate.models import (
 )
 from simulate.models.chat_message import ChatMessageModel
 from simulate.selectors.agent_fix import candidate_display_numbers
+from simulate.services.agent_definition import mask_websocket_url
 from simulate.services.hosted_harness_diagnostics import (
     load_sandbox_diagnostics,
     redact_log_text,
@@ -322,6 +323,15 @@ def _url_hostname(raw_url: Any) -> str:
     return str(parsed.hostname or "").strip()
 
 
+def _shown_url(url: str) -> str:
+    """An endpoint URL as the API returns it: credentials in its userinfo or query
+    are masked, as the agent's own reads mask them."""
+    try:
+        return mask_websocket_url(url) or ""
+    except ValueError:
+        return ""
+
+
 def _resolve_host_from_parts(
     *,
     connector: str = "",
@@ -360,11 +370,13 @@ def _resolve_host_from_parts(
             }
         label = _PLATFORM_LABELS[conn]
         if conn in {"livekit", "livekit_bridge"}:
-            where = str(
-                cfg.get("livekit_url")
-                or cfg.get("agent_name")
-                or src.get("livekit_url")
-                or ""
+            where = _shown_url(
+                str(
+                    cfg.get("livekit_url")
+                    or cfg.get("agent_name")
+                    or src.get("livekit_url")
+                    or ""
+                )
             )
         else:
             where = str(
@@ -392,11 +404,13 @@ def _resolve_host_from_parts(
             return {"kind": "platform", "label": label, "where": where}
 
     if src_kind == "livekit":
-        where = str(
-            cfg.get("livekit_url")
-            or src.get("livekit_url")
-            or cfg.get("agent_name")
-            or ""
+        where = _shown_url(
+            str(
+                cfg.get("livekit_url")
+                or src.get("livekit_url")
+                or cfg.get("agent_name")
+                or ""
+            )
         )
         return {"kind": "platform", "label": "LiveKit", "where": where}
 
@@ -431,7 +445,7 @@ def _resolve_host_from_parts(
         return {
             "kind": "endpoint",
             "label": hostname or fallback,
-            "where": url,
+            "where": _shown_url(url),
         }
 
     if src_kind in {"github", "archive"} or conn in {
@@ -469,14 +483,14 @@ def _resolve_host_from_parts(
                 return {
                     "kind": "endpoint",
                     "label": _url_hostname(url) or "your endpoint",
-                    "where": url,
+                    "where": _shown_url(url),
                 }
         ws_url = str(getattr(definition, "websocket_url", None) or "").strip()
         if ws_url:
             return {
                 "kind": "endpoint",
                 "label": _url_hostname(ws_url) or "your endpoint",
-                "where": ws_url,
+                "where": _shown_url(ws_url),
             }
         contact = str(getattr(definition, "contact_number", None) or "").strip()
         if contact:
@@ -2731,8 +2745,8 @@ def count_trial_event_lines(
     for ex in executions:
         call = ex.call_execution
         job = jobs.get(ex.job_id)
-        attempt = latest.get(ex.job_id)
-        if _trial_logs_expired(call, attempt, job):
+        latest_attempt = latest.get(ex.job_id)
+        if _trial_logs_expired(call, latest_attempt, job):
             continue
         execution_key, scenario_key, _title = _trial_identity(call, ex)
         match_keys = _trial_match_keys(

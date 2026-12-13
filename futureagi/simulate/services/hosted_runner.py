@@ -212,7 +212,15 @@ def _provider_profile(provider: str) -> dict[str, Any]:
 
 
 class HostedRunnerBuildError(Exception):
-    """Raised when a runner job cannot be assembled from the run test."""
+    """Raised when a runner job cannot be assembled from the run test.
+
+    ``public_message``, when set, is safe to show the user and is recorded on the
+    run as its ``error_reason``.
+    """
+
+    def __init__(self, message: str, *, public_message: str | None = None) -> None:
+        super().__init__(message)
+        self.public_message = public_message
 
 
 def resolve_runner_mode(agent_definition, agent_version=None) -> str:
@@ -368,6 +376,16 @@ def build_start_runner_job(
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
 
+    try:
+        target = _build_target(agent_definition, run_id=run_id)
+    except HostedRunnerBuildError as error:
+        # A failure meant for the user is shown on the run, not only logged.
+        if error.public_message:
+            TestExecution.no_workspace_objects.filter(id=test_execution.id).update(
+                error_reason=error.public_message
+            )
+        raise
+
     spec = {
         "schema_version": _SPEC_SCHEMA_VERSION,
         "run_id": run_id,
@@ -378,7 +396,7 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": _build_target(agent_definition, run_id=run_id),
+        "target": target,
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -548,6 +566,13 @@ _TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
 
 def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
     credentials = _chat_target_credentials(agent_definition)
+    if getattr(credentials, "https_required", False):
+        from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
+
+        raise HostedRunnerBuildError(
+            "the chat endpoint is not https, so its stored key is not sent",
+            public_message=STORED_KEY_NEEDS_HTTPS,
+        )
     server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
         from tracer.services.simulation_mark import simulation_request_headers
@@ -594,11 +619,16 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
 def _chat_target_credentials(agent_definition):
     """The stored row naming the http chat endpoint and its key, if any.
 
-    Voice provider rows (Vapi, Retell, LiveKit) are NEVER read here so a text
-    agent cannot accidentally send a voice provider's key to a voice server.
     Only an explicit HTTP / OpenAI-compatible chat endpoint (``provider="others"``
     and ``agent_type="text"`` with an ``http://`` or ``https://`` ``websocket_url``)
-    returns a chat target credential object.
+    returns a chat target credential object. Its key is the agent's own stored
+    row's; a save that switches the agent away from a voice provider (Vapi,
+    Retell, LiveKit) does not carry that provider's key onto the row, and a save
+    that moves the endpoint URL needs the key typed again.
+
+    A stored key is only ever sent over https. For an ``http://`` endpoint the
+    object carries no key and sets ``https_required``, so the build refuses the
+    run rather than send the key in clear text.
     """
     from types import SimpleNamespace
 
@@ -616,19 +646,29 @@ def _chat_target_credentials(agent_definition):
         getattr(latest_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
     ):
-        if candidate is None:
-            continue
-        cand_provider = str(getattr(candidate, "provider", "") or "").strip().lower()
-        if cand_provider in ("others", ""):
+        if candidate is not None:
             cred_row = candidate
             break
 
     api_key = str(getattr(cred_row, "api_key", "") or "").strip() if cred_row else ""
     cred_id = getattr(cred_row, "id", None) if cred_row else None
+    if cred_id is None:
+        api_key = ""
+    https_required = bool(api_key) and not endpoint_url.startswith("https://")
+    if https_required:
+        # Neither the key nor the URL is logged.
+        logger.warning(
+            "hosted_chat_target_key_withheld",
+            reason="endpoint_not_https",
+            agent_definition_id=str(getattr(agent_definition, "id", "") or ""),
+            credential_id=str(cred_id),
+        )
+        api_key = ""
     return SimpleNamespace(
         id=cred_id,
         server_url=endpoint_url,
-        api_key=api_key if cred_id is not None else "",
+        api_key=api_key,
+        https_required=https_required,
     )
 
 

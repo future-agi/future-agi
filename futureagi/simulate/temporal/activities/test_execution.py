@@ -18,7 +18,6 @@ from asgiref.sync import sync_to_async
 from django.db import close_old_connections, transaction
 from temporalio import activity
 
-from simulate.services.agent_definition import resolve_api_key_for_version
 from simulate.services.call_rerun import has_active_eval_only_claim
 from simulate.temporal.activities.rerun import _current_activity_context
 from simulate.temporal.constants import RERUN_COORDINATOR_WORKFLOW_ID_PREFIX

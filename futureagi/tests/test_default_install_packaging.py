@@ -8,11 +8,13 @@ fallback runner is the exception: it runs real (tiny) subprocesses."""
 from __future__ import annotations
 
 import configparser
+import contextlib
 import ctypes
 import importlib.util
 import json
 import os
 import re
+import signal
 import socket
 import sys
 import time
@@ -226,15 +228,29 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
-    assert f"--config {SECRETS_DIR}/agentcc.yaml" in gateway["command"]
+    assert gateway["user"] == "appuser"
+    assert _programs()["sandbox"]["user"] == "sandbox"
+    assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
-        f'GOOGLE_APPLICATION_CREDENTIALS="{SECRETS_DIR}/vertex.json"'
-        in (gateway["environment"])
+        'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
+        in gateway["environment"]
     )
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert "chmod 700 /data " in start
+    assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
+    assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert "install -d -m 0750 -o root -g appuser /run/futureagi/secrets" in start
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/agentcc.yaml "
+        "/run/futureagi/secrets/agentcc.yaml" in start
+    )
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/vertex.json "
+        "/run/futureagi/secrets/vertex.json" in start
+    )
 
 
 def _image_healthcheck() -> str:
@@ -342,6 +358,7 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "objects",
         "bootstrap",
         "api",
+        "billing_consumer",
         "collector",
         "gateway",
         "sandbox",
@@ -702,17 +719,101 @@ def test_start_points_google_credentials_at_the_mounted_key(
     """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
     docker-compose.yml mounts the file at SECRETS_DIR/vertex.json."""
     key = tmp_path / "vertex.json"
+    staged_dir = tmp_path / "run-secrets"
+    staged_dir.mkdir()
     # Without a key, compose mounts /dev/null there.
     key.write_text('{"type": "service_account"}' if key_mounted else "")
-    section = _start_section(
-        f"if [ -s {SECRETS_DIR}/vertex.json ]; then", "fi\n"
-    ).replace(f"{SECRETS_DIR}/vertex.json", str(key))
+    section = (
+        _start_section(
+            f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json",
+            "\nfi\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(f"{SECRETS_DIR}/vertex.json", str(key))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
     out = _run_start_section(
         section,
         {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
-        'printf %s "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}"',
+        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" "$STANDALONE_VERTEX_CREDENTIALS"',
     )
-    assert out == (str(key) if key_mounted else "<unset>")
+    gac, svc = out.split("|", 1)
+    staged_key = staged_dir / "vertex.json"
+    expected_key = str(staged_key if staged_key.exists() else key)
+    assert svc == expected_key
+    assert gac == (expected_key if key_mounted else "<unset>")
+
+
+@pytest.mark.parametrize("readable_by_appuser", [False, True])
+def test_start_stages_unreadable_gateway_secrets_for_appuser(
+    tmp_path, readable_by_appuser
+) -> None:
+    """When host permissions block appuser from reading bind-mounted secrets,
+    bin/start stages 0640 root:appuser copies under /run/futureagi/secrets."""
+    secrets_dir = tmp_path / "etc-secrets"
+    secrets_dir.mkdir()
+    agentcc = secrets_dir / "agentcc.yaml"
+    vertex = secrets_dir / "vertex.json"
+    agentcc.write_text("providers: {}\n", encoding="utf-8")
+    vertex.write_text('{"type": "service_account"}\n', encoding="utf-8")
+    staged_dir = tmp_path / "run-secrets"
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    install_log = tmp_path / "install.log"
+    (bin_dir / "id").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bin_dir / "su").write_text(
+        f"#!/bin/sh\nexit {0 if readable_by_appuser else 1}\n", encoding="utf-8"
+    )
+    (bin_dir / "install").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{install_log}"\n'
+        'if [ "$1" = "-d" ]; then\n'
+        "  shift\n"
+        '  while [ "$#" -gt 1 ]; do shift; done\n'
+        '  mkdir -p "$1"\n'
+        "else\n"
+        '  src=""\n'
+        '  while [ "$#" -gt 1 ]; do src="$1"; shift; done\n'
+        '  cp "$src" "$1"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    for tool in ("id", "su", "install"):
+        (bin_dir / tool).chmod(0o755)
+
+    section = (
+        _start_section(
+            "install -d -m 0750 -o root -g appuser /run/futureagi/secrets",
+            "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(SECRETS_DIR, str(secrets_dir))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
+    out = _run_start_section(
+        section,
+        {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        'printf "%s|%s|%s" "$AGENTCC_CONFIG_FILE" "$STANDALONE_VERTEX_CREDENTIALS" "$GOOGLE_APPLICATION_CREDENTIALS"',
+    )
+    agentcc_env, vertex_env, gac_env = out.split("|")
+    calls = install_log.read_text(encoding="utf-8").splitlines()
+    assert f"-d -m 0750 -o root -g appuser {staged_dir}" in calls
+    if readable_by_appuser:
+        assert agentcc_env == str(agentcc)
+        assert vertex_env == str(vertex)
+        assert gac_env == str(vertex)
+        assert len(calls) == 1
+    else:
+        staged_agentcc = staged_dir / "agentcc.yaml"
+        staged_vertex = staged_dir / "vertex.json"
+        assert agentcc_env == str(staged_agentcc)
+        assert vertex_env == str(staged_vertex)
+        assert gac_env == str(staged_vertex)
+        assert staged_agentcc.read_text(encoding="utf-8") == "providers: {}\n"
+        assert (
+            staged_vertex.read_text(encoding="utf-8") == '{"type": "service_account"}\n'
+        )
+        assert f"-m 0640 -o root -g appuser {agentcc} {staged_agentcc}" in calls
+        assert f"-m 0640 -o root -g appuser {vertex} {staged_vertex}" in calls
 
 
 @pytest.mark.parametrize(
@@ -1079,6 +1180,15 @@ def _alive(pid: int) -> bool:
 # down on a busy shared runner.
 KILLED_PROCESS_EXIT_SECONDS = 60
 
+# The run's child sleeps far longer than the wait above, so only a kill can
+# end it inside that wait; a child that exits on its own proves nothing.
+CHILD_SLEEP_SECONDS = 10 * KILLED_PROCESS_EXIT_SECONDS
+CHILD_SLEEP = f"time.sleep({CHILD_SLEEP_SECONDS})"
+SLEEPING_CHILD = (
+    "    child = subprocess.Popen("
+    f"[sys.executable, '-c', 'import time; {CHILD_SLEEP}'])\n"
+)
+
 
 def _wait_until_gone(pid: int) -> bool:
     """True once ``pid`` has exited (or is a zombie), polled for up to a minute."""
@@ -1088,6 +1198,33 @@ def _wait_until_gone(pid: int) -> bool:
             return False
         time.sleep(0.1)
     return True
+
+
+def _is_sleeping_child(pid: int) -> bool:
+    """Whether ``pid`` is still alive and still the run's sleeping child, not a
+    reused pid. Without /proc (macOS) a live pid is taken to be the child."""
+    if not _alive(pid):
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as cmdline:
+            return CHILD_SLEEP.encode() in cmdline.read()
+    except OSError:
+        return True
+
+
+@pytest.fixture()
+def child_pid_file(tmp_path):
+    """Where the run writes its child's pid. A child still alive when the test
+    ends, passed or failed, is killed, so no test leaves it running."""
+    pid_file = tmp_path / "child.pid"
+    yield pid_file
+    try:
+        pid = int(pid_file.read_text())
+    except (OSError, ValueError):
+        return
+    if _is_sleeping_child(pid):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.kill(pid, signal.SIGKILL)
 
 
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
@@ -1113,14 +1250,14 @@ def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> 
 
 
 def test_fallback_timeout_kills_everything_the_run_started(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, child_pid_file
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
+    pid_file = child_pid_file
     code = (
         "import subprocess, sys, time\n"
         "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"{SLEEPING_CHILD}"
         f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
         "    time.sleep(60)\n"
     )
@@ -1133,14 +1270,14 @@ def test_fallback_timeout_kills_everything_the_run_started(
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, child_pid_file
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
+    pid_file = child_pid_file
     code = (
         "import subprocess, sys\n"
         "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"{SLEEPING_CHILD}"
         f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
         "    return True\n"
     )

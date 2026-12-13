@@ -86,19 +86,19 @@ def _message(
     limit = _plan_limit(refusal)
     if limit is not None and limit < needed:
         # No number of deletions makes room for the pair; only an upgrade does.
-        return get_error_message(f"{message_prefix}_ALERTS_PLAN_TOO_SMALL").format(
+        return str(get_error_message(f"{message_prefix}_ALERTS_PLAN_TOO_SMALL")).format(
             needed=needed, limit=limit
         )
     if limit is not None:
-        return get_error_message(f"{message_prefix}_ALERTS_AT_LIMIT").format(
+        return str(get_error_message(f"{message_prefix}_ALERTS_AT_LIMIT")).format(
             needed=needed,
             limit=limit,
             current=current,
             to_free=max(current + needed - limit, 1),
         )
     if "limit" in refusal.metadata:
-        return get_error_message(f"{message_prefix}_ALERTS_NOT_ON_PLAN")
-    return get_error_message(f"{message_prefix}_ALERTS_PLAN_UNAVAILABLE")
+        return str(get_error_message(f"{message_prefix}_ALERTS_NOT_ON_PLAN"))
+    return str(get_error_message(f"{message_prefix}_ALERTS_PLAN_UNAVAILABLE"))
 
 
 def defaults_deferred(

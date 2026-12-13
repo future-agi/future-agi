@@ -210,10 +210,9 @@ test('EVAL-E2E-015: Recalculate on an eval task\'s result replaces it in place',
     await test.step('UI: Edit Feedback, pick Re-calculate and submit', async () => {
       await page.goto(`/dashboard/evaluations/${templateId}`);
       await page.getByRole('tab', { name: /^Feedback/ }).click({ timeout: UI_READY });
-      // The Feedback History table shows the feedback's explanation as its
-      // "Improvement Note" (components/EvalFeedbackTab.jsx); the form sends the
-      // result's explanation there, which carries this run's minted verdict.
-      await page.getByText(`${verdict} saw ${firstAnswer}`).click({ timeout: UI_READY });
+      // The Feedback History table shows the user's improvement note
+      // (components/EvalFeedbackTab.jsx:feedbackNote -> feedback_improvement).
+      await page.getByText(note).click({ timeout: UI_READY });
       await page.getByRole('button', { name: 'Edit Feedback' }).click({ timeout: UI_READY });
       await page.getByText('Re-calculate and re-tune').click({ timeout: UI_READY });
       const recalculated = page.waitForResponse(

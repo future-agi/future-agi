@@ -83,7 +83,9 @@ def _check_workspace_plan_limit(organization) -> dict | None:
     try:
         from ee.usage.deployment import DeploymentMode
 
-        if DeploymentMode.is_oss():
+        # Count limits are a cloud-plan concept (see Entitlements.can_create):
+        # OSS and self-hosted EE deployments are uncapped.
+        if not DeploymentMode.is_cloud():
             return None
     except ImportError:
         return None
@@ -129,12 +131,17 @@ def _check_workspace_plan_limit(organization) -> dict | None:
             "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
         )
 
-    # 2. Fallback to Entitlements.get_limit("workspaces") when ee.cloud is absent.
+    # 2. Fallback to Entitlements.get_entitlement("workspaces") when ee.cloud is absent.
     try:
         from ee.usage.services.entitlements import Entitlements
 
-        limit_val = Entitlements.get_limit(org_id, "workspaces")
-        if isinstance(limit_val, int) and limit_val >= 0 and current_count >= limit_val:
+        limit_val = Entitlements.get_entitlement(org_id, "workspaces")
+        if (
+            not isinstance(limit_val, bool)
+            and isinstance(limit_val, int)
+            and limit_val >= 0
+            and current_count >= limit_val
+        ):
             return {
                 "status": False,
                 "error_code": "PLAN_LIMIT_EXCEEDED",
@@ -754,6 +761,26 @@ class WorkspaceManagementView(APIView):
         # Prevent deletion of default workspace
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
+
+        # The workspace's gateway keys are revoked first, each recorded as soon as
+        # the gateway confirms it, so none keeps working once the workspace is gone.
+        # When the gateway does not confirm one, nothing below runs and the delete
+        # can be retried.
+        from agentcc.services.auth_bridge import retire_workspace_keys
+        from agentcc.services.gateway_client import GatewayClientError
+
+        try:
+            retire_workspace_keys(workspace)
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_gateway_keys_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
+            return self._gm.bad_request(
+                "The workspace's gateway keys could not be revoked, so the "
+                "workspace was not deleted. Try again."
+            )
 
         # Both writes land together or not at all, so a failure part way never
         # leaves active memberships in an inactive workspace.

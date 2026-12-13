@@ -330,12 +330,14 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     def _page_source_sql(self, consumer_sql: str) -> str:
         """Latest-state spans of the page's hours only (bucketing source)."""
 
-        return self._latest_state_source_sql(
-            "latest_page_spans",
-            scope_sql=f"""{self.project_filter_sql()}
+        return str(
+            self._latest_state_source_sql(
+                "latest_page_spans",
+                scope_sql=f"""{self.project_filter_sql()}
               AND toStartOfHour(start_time) >= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_start_us)s, 'UTC'))
               AND toStartOfHour(start_time) <= toStartOfHour(fromUnixTimestamp64Micro(%(public_page_end_us)s - 1, 'UTC'))""",
-            consumer_sql=consumer_sql,
+                consumer_sql=consumer_sql,
+            )
         )
 
     def build_public_daily_traces(
@@ -464,7 +466,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     _METRICS_PACKED_COLUMNS = ("environment", "release")
     _extra_packed_columns: tuple[str, ...] = ()
 
-    def _latest_state_packed_columns(self, consumer_sql):
+    def _latest_state_packed_columns(self, consumer_sql):  # type: ignore[override]
         columns = SpanListQueryBuilderV2._latest_state_packed_columns(consumer_sql)
         extra = tuple(
             name

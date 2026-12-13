@@ -24,10 +24,7 @@ import re
 
 import httpx
 
-from ee.falcon_ai._ssrf_compat import (
-    guarded_async_httpx_client,
-    guarded_httpx_client,
-)
+from ee.falcon_ai import _ssrf_compat
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.ssrf_httpx import check_outbound_url, pinned_async_client, pinned_client
 
@@ -138,7 +135,7 @@ def header_name_allowed(name: str) -> bool:
 def client(timeout: float) -> httpx.Client:
     if pinned_client is not _DEFAULT_PINNED_CLIENT:
         return pinned_client(allow_private=private_targets_allowed(), timeout=timeout)
-    return guarded_httpx_client(timeout=timeout)
+    return _ssrf_compat.guarded_httpx_client(timeout=timeout)
 
 
 def async_client(timeout: float) -> httpx.AsyncClient:
@@ -146,16 +143,20 @@ def async_client(timeout: float) -> httpx.AsyncClient:
         return pinned_async_client(
             allow_private=private_targets_allowed(), timeout=timeout
         )
-    return guarded_async_httpx_client(timeout=timeout)
+    return _ssrf_compat.guarded_async_httpx_client(timeout=timeout)
 
 
 def redirecting_client(timeout: float) -> httpx.Client:
     """A client that follows redirects, each hop checked. OAuth metadata
     discovery uses ``get_json``, which follows them without reading their
     bodies."""
-    return pinned_client(
-        allow_private=private_targets_allowed(), follow_redirects=True, timeout=timeout
-    )
+    if pinned_client is not _DEFAULT_PINNED_CLIENT:
+        return pinned_client(
+            allow_private=private_targets_allowed(),
+            follow_redirects=True,
+            timeout=timeout,
+        )
+    return _ssrf_compat.guarded_httpx_client(timeout=timeout)
 
 
 def _send_following_redirects(
@@ -168,9 +169,10 @@ def _send_following_redirects(
     sent on the same pinned client. The final response is returned open, with
     none of its body read; the caller closes it.
     """
+    follow = pinned_client is not _DEFAULT_PINNED_CLIENT
     for _ in range(MAX_REDIRECTS + 1):
         response = http.send(request, stream=True, follow_redirects=False)
-        if response.next_request is None:
+        if not follow or response.next_request is None:
             return response
         request = response.next_request
         response.close()
