@@ -1,6 +1,5 @@
-import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
-/* eslint-disable react/prop-types */
-import React, { useId, useState } from "react";
+/* eslint-disable react/prop-types, react-refresh/only-export-components */
+import React, { useState } from "react";
 import {
   Box,
   Stack,
@@ -20,19 +19,8 @@ import {
 } from "@mui/material";
 import Section from "src/components/section";
 import { Icon } from "@iconify/react";
-import { CARD_QUERY } from "../components/useCardLayout";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
-import { ORG_DIALOG_KEYS, budgetRows } from "../budgets/budgetLevels";
-import {
-  ALERT_PERCENT_ERROR,
-  isOrgAlertEntryValid,
-  orgBudgetAlert,
-  percentFromFraction,
-} from "../budgets/alertThreshold";
-import { normalizeBudgets } from "../budgets/admission/admissionAliases";
-import { formatCostUpperBound } from "../utils/formatters";
-import { GATEWAY_MONO } from "../utils/fonts";
 
 export const matchBudgetKeyEntry = (identifier, apiKeys = []) => {
   const token = String(identifier || "").trim();
@@ -41,12 +29,9 @@ export const matchBudgetKeyEntry = (identifier, apiKeys = []) => {
     apiKeys.find((k) => {
       if (!k) return false;
       const candidates = [
-        k.id,
         k.gateway_key_id,
         k.gatewayKeyId,
         k.name,
-        k.key_prefix,
-        k.keyPrefix,
       ]
         .filter(Boolean)
         .map((c) => String(c).trim());
@@ -62,17 +47,10 @@ const PERIODS = [
   { value: "total", label: "Total (no reset)" },
 ];
 
-// The org budget's warn_threshold is stored as the gateway reads it: a
-// fraction of the limit in (0, 1]. With none, or one outside that range, the
-// gateway alerts at 80% (tenant WarnFraction). The form takes it as a
-// percent, like Budgets > Set budget's Alert threshold (%).
-const DEFAULT_ALERT_PERCENT = 80;
-
 // ---------------------------------------------------------------------------
 // Per-model sub-budgets within a hierarchy level entry
 // ---------------------------------------------------------------------------
 const PerModelBudgets = ({ perModel, onUpdate }) => {
-  const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const entries = perModel || {};
   const [newModelName, setNewModelName] = useState("");
@@ -88,16 +66,13 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
   };
 
   const handleRemove = (model) => {
-    requestRemoval(`Per-model budget ${model}`, () => {
-      const updated = { ...entries };
-      delete updated[model];
-      onUpdate(updated);
-    });
+    const updated = { ...entries };
+    delete updated[model];
+    onUpdate(updated);
   };
 
   return (
     <Box sx={{ pl: 2, pt: 1 }}>
-      {confirmation}
       <Typography
         variant="caption"
         color="text.secondary"
@@ -131,7 +106,6 @@ const PerModelBudgets = ({ perModel, onUpdate }) => {
           <IconButton
             sx={{ color: "status.danger.fg" }}
             size="small"
-            aria-label={`Remove model limit ${model}`}
             onClick={() => handleRemove(model)}
           >
             <Icon icon="solar:close-linear" width={16} />
@@ -189,36 +163,23 @@ const BudgetLevelSection = ({
   placeholder,
   apiKeys,
 }) => {
-  const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const [expanded, setExpanded] = useState(false);
-  const bodyId = useId();
   const [newName, setNewName] = useState("");
-  const [duplicateError, setDuplicateError] = useState("");
   const items = entries || {};
   const count = Object.keys(items).length;
-  const entryLabel = title.toLowerCase().replace(/budgets$/, "budget");
 
   const handleAdd = () => {
-    const name = newName.trim();
-    if (!name) return;
-    if (Object.prototype.hasOwnProperty.call(items, name)) {
-      setDuplicateError(`This ${entryLabel} already exists.`);
-      return;
-    }
-    const updated = { ...items, [name]: { limit: 0 } };
+    if (!newName.trim()) return;
+    const updated = { ...items, [newName.trim()]: { limit: 0 } };
     onUpdate(updated);
     setNewName("");
-    setDuplicateError("");
     setExpanded(true);
   };
 
   const handleRemove = (name) => {
-    requestRemoval(`${title}: ${name}`, () => {
-      const updated = { ...items };
-      delete updated[name];
-      if (newName.trim() === name) setDuplicateError("");
-      onUpdate(updated);
-    });
+    const updated = { ...items };
+    delete updated[name];
+    onUpdate(updated);
   };
 
   const handleEntryChange = (name, field, value) => {
@@ -229,7 +190,6 @@ const BudgetLevelSection = ({
 
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
-      {confirmation}
       <Stack
         direction="row"
         alignItems="center"
@@ -244,28 +204,17 @@ const BudgetLevelSection = ({
         {count > 0 && (
           <Chip label={count} size="small" color="primary" variant="outlined" />
         )}
-        <IconButton
-          size="small"
-          aria-label={title}
-          aria-expanded={expanded}
-          aria-controls={bodyId}
-          onClick={(e) => {
-            e.stopPropagation();
-            setExpanded(!expanded);
-          }}
-        >
-          <Icon
-            icon={
-              expanded
-                ? "solar:alt-arrow-up-linear"
-                : "solar:alt-arrow-down-linear"
-            }
-            width={20}
-          />
-        </IconButton>
+        <Icon
+          icon={
+            expanded
+              ? "solar:alt-arrow-up-linear"
+              : "solar:alt-arrow-down-linear"
+          }
+          width={20}
+        />
       </Stack>
 
-      <Collapse in={expanded} id={bodyId}>
+      <Collapse in={expanded}>
         <Box sx={{ mt: 2 }}>
           {count === 0 && (
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
@@ -298,29 +247,26 @@ const BudgetLevelSection = ({
                     color="secondary"
                     variant="outlined"
                   />
-                  {levelKey === "keys" &&
-                    Array.isArray(apiKeys) &&
-                    (() => {
-                      const matched = matchBudgetKeyEntry(name, apiKeys);
-                      return matched ? (
-                        <Typography
-                          variant="caption"
-                          color="success.main"
-                          data-testid={`budget-key-match-${name}`}
-                        >
-                          matches key{" "}
-                          {matched.name || matched.keyPrefix || matched.id}
-                        </Typography>
-                      ) : (
-                        <Typography
-                          variant="caption"
-                          color="warning.main"
-                          data-testid={`budget-key-nomatch-${name}`}
-                        >
-                          No key matches
-                        </Typography>
-                      );
-                    })()}
+                  {levelKey === "keys" && Array.isArray(apiKeys) && (() => {
+                    const matched = matchBudgetKeyEntry(name, apiKeys);
+                    return matched ? (
+                      <Typography
+                        variant="caption"
+                        color="success.main"
+                        data-testid={`budget-key-match-${name}`}
+                      >
+                        matches key {matched.name || matched.keyPrefix || matched.id}
+                      </Typography>
+                    ) : (
+                      <Typography
+                        variant="caption"
+                        color="warning.main"
+                        data-testid={`budget-key-nomatch-${name}`}
+                      >
+                        No key matches
+                      </Typography>
+                    );
+                  })()}
                   <TextField
                     size="small"
                     type="number"
@@ -370,7 +316,6 @@ const BudgetLevelSection = ({
                   <IconButton
                     sx={{ color: "status.danger.fg" }}
                     size="small"
-                    aria-label={`Remove ${entryLabel} ${name}`}
                     onClick={() => handleRemove(name)}
                   >
                     <Icon icon="solar:trash-bin-trash-linear" width={18} />
@@ -384,28 +329,18 @@ const BudgetLevelSection = ({
             );
           })}
 
-          <Stack
-            direction="row"
-            spacing={1}
-            alignItems="flex-start"
-            sx={{ mt: 1 }}
-          >
+          <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
             <TextField
               size="small"
               placeholder={placeholder}
               value={newName}
-              onChange={(e) => {
-                setNewName(e.target.value);
-                if (duplicateError) setDuplicateError("");
-              }}
+              onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
                   e.preventDefault();
                   handleAdd();
                 }
               }}
-              error={Boolean(duplicateError)}
-              helperText={duplicateError || undefined}
               sx={{ width: 220 }}
             />
             <Button
@@ -413,7 +348,6 @@ const BudgetLevelSection = ({
               variant="outlined"
               onClick={handleAdd}
               disabled={!newName.trim()}
-              sx={{ mt: 0.5 }}
             >
               Add
             </Button>
@@ -425,56 +359,6 @@ const BudgetLevelSection = ({
 };
 
 // ---------------------------------------------------------------------------
-// The org budget saved from Budgets > Set budget (read here, edited there)
-// ---------------------------------------------------------------------------
-const DialogOrgBudgets = ({ budgets }) => {
-  const rows = budgetRows(budgets).filter((r) =>
-    ORG_DIALOG_KEYS.includes(r.level),
-  );
-  return (
-    <Stack spacing={0.75}>
-      {rows.map((row) => {
-        const details = [row.period, row.action];
-        if (row.action === "throttle") {
-          details.push(
-            `${row.throttleRpm ?? 1} requests a minute per gateway replica past the limit`,
-          );
-        }
-        // The gateway reads the stored number as a percentage of the limit
-        // (config_push._budget_alert_fraction), so 0.8 alerts at 0.8%; shown
-        // as the Budgets page "Alert at" column shows it.
-        if (row.alertThreshold != null) {
-          details.push(`alert at ${row.alertThreshold}%`);
-        }
-        if (!row.inForce) details.push("not in force");
-        return (
-          <Stack
-            key={row.id}
-            direction="row"
-            spacing={1}
-            alignItems="baseline"
-            flexWrap="wrap"
-          >
-            <Typography variant="body2" fontWeight={500}>
-              {row.label}
-            </Typography>
-            <Typography variant="body2" sx={{ fontFamily: GATEWAY_MONO }}>
-              {row.limit > 0 ? formatCostUpperBound(row.limit) : "No limit"}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {details.join(" \u00b7 ")}
-            </Typography>
-          </Stack>
-        );
-      })}
-      <Typography variant="caption" color="text.secondary">
-        Set from Budgets &gt; Set budget; edit or remove it there.
-      </Typography>
-    </Stack>
-  );
-};
-
-// ---------------------------------------------------------------------------
 // Main component
 // ---------------------------------------------------------------------------
 const BudgetsConfigTab = ({
@@ -482,51 +366,20 @@ const BudgetsConfigTab = ({
   costTracking,
   onBudgetsChange,
   onCostTrackingChange,
-  alertEntry: controlledAlertEntry,
-  onAlertEntryChange,
-  admissionActive: loadedAdmissionActive = false,
   apiKeys: apiKeysProp,
   gatewayId,
 }) => {
-  const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
   const { data: fetchedApiKeys = [] } = useApiKeys(gatewayId);
   const apiKeys = apiKeysProp ?? fetchedApiKeys;
   const budgetConfig = budgets || {};
-  // Active admission caps keep budgets on. Org Config also says whether the
-  // config loaded now has them, for a draft taken before it arrived.
-  const admissionActive =
-    loadedAdmissionActive ||
-    normalizeBudgets(budgetConfig).admission_caps_enabled === true;
   const costConfig = costTracking || {};
   const customPricing =
     costConfig.custom_pricing || costConfig.customPricing || {};
   const [newModel, setNewModel] = useState("");
-  const [localAlertEntry, setLocalAlertEntry] = useState(null);
-  const alertEntry = onAlertEntryChange
-    ? controlledAlertEntry
-    : localAlertEntry;
-  const setAlertEntry = onAlertEntryChange ?? setLocalAlertEntry;
-  const {
-    enabled,
-    dialogOrgBudget,
-    percent: alertPercent,
-    valid: alertPercentValid,
-  } = orgBudgetAlert(budgetConfig, alertEntry);
-  const alertNumber = Number(alertPercent);
 
   const updateBudget = (key, value) => {
-    if (key === "enabled" && value === false && admissionActive) return;
     onBudgetsChange({ ...budgetConfig, [key]: value });
-  };
-
-  const handleAlertInput = (e) => {
-    const { value, validity } = e.target;
-    const entry = { value, badInput: validity.badInput };
-    setAlertEntry(entry);
-    if (isOrgAlertEntryValid(entry)) {
-      updateBudget("warn_threshold", Number(value) / 100);
-    }
   };
 
   const updateCost = (key, value) => {
@@ -550,85 +403,59 @@ const BudgetsConfigTab = ({
   };
 
   const handleRemovePricing = (model) => {
-    requestRemoval(`Custom price for ${model}`, () => {
-      const updated = { ...customPricing };
-      delete updated[model];
-      updateCost("custom_pricing", updated);
-    });
+    const updated = { ...customPricing };
+    delete updated[model];
+    updateCost("custom_pricing", updated);
   };
 
   return (
     <Box>
-      {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:wallet-linear" width={16} />
-        <Typography component="h3" variant="subtitle1" fontWeight="600">
-          Budgets and cost tracking
-        </Typography>
+        <Icon icon="solar:wallet-linear" width={24} />
+        <Typography variant="h6">Budgets & Cost Tracking</Typography>
       </Stack>
 
       {/* ===== BUDGETS ===== */}
-      <Typography
-        variant="body2"
-        color="text.secondary"
-        component="p"
-        sx={{ mb: 1 }}
-      >
-        Set spend budgets for the organization, teams, users, keys and tags.
-        Requests over a budget are blocked or flagged. This switch does not turn
-        on daily admission caps; those are in the Admission cap activation panel
-        below.
-      </Typography>
+      <Alert severity="info" sx={{ mb: 2 }}>
+        Set hierarchical spend budgets at org, team, user, key, and tag levels.
+        When a budget is exceeded, requests can be blocked (hard limit) or
+        flagged with warnings.
+      </Alert>
 
       <FormControlLabel
         control={
           <Switch
-            checked={enabled || admissionActive}
-            disabled={admissionActive}
+            checked={budgetConfig.enabled || false}
             onChange={(e) => updateBudget("enabled", e.target.checked)}
           />
         }
         label="Enable per-org budgets"
         sx={{ mb: 2 }}
       />
-      {admissionActive && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Deactivate daily admission caps in the Admission cap activation panel
-          below before turning per-org budgets off.
-        </Alert>
-      )}
 
-      {enabled && (
+      {budgetConfig.enabled && (
         <Stack spacing={3}>
-          {/* Organization budget (existing) */}
+          {/* Organization Budget (existing) */}
           <Paper variant="outlined" sx={{ p: 2 }}>
             <Typography variant="subtitle1" fontWeight="600" gutterBottom>
-              Organization budget
+              Organization Budget
             </Typography>
-            {dialogOrgBudget && <DialogOrgBudgets budgets={budgetConfig} />}
-            <Stack
-              direction="row"
-              spacing={2}
-              flexWrap="wrap"
-              sx={dialogOrgBudget ? { mt: 1.5 } : undefined}
-            >
-              {!dialogOrgBudget && (
-                <TextField
-                  label="Spend limit (USD)"
-                  type="number"
-                  size="small"
-                  value={budgetConfig.org_limit || budgetConfig.orgLimit || ""}
-                  onChange={(e) =>
-                    updateBudget("org_limit", Number(e.target.value) || 0)
-                  }
-                  helperText="0 = unlimited"
-                  sx={{ width: 160 }}
-                  inputProps={{ step: 0.01, min: 0 }}
-                />
-              )}
+            <Stack direction="row" spacing={2} flexWrap="wrap">
+              <TextField
+                label="Spend Limit (USD)"
+                type="number"
+                size="small"
+                value={budgetConfig.org_limit || budgetConfig.orgLimit || ""}
+                onChange={(e) =>
+                  updateBudget("org_limit", Number(e.target.value) || 0)
+                }
+                helperText="0 = unlimited"
+                sx={{ width: 160 }}
+                inputProps={{ step: 0.01, min: 0 }}
+              />
               <TextField
                 select
-                label="Budget period"
+                label="Budget Period"
                 size="small"
                 value={
                   budgetConfig.org_period ||
@@ -646,68 +473,45 @@ const BudgetsConfigTab = ({
                   </MenuItem>
                 ))}
               </TextField>
-              {!dialogOrgBudget && (
-                <TextField
-                  label="Alert threshold (%)"
-                  type="number"
-                  size="small"
-                  value={alertPercent}
-                  placeholder={String(DEFAULT_ALERT_PERCENT)}
-                  onChange={(e) => {
-                    if (e.nativeEvent.type !== "input") handleAlertInput(e);
-                  }}
-                  error={!alertPercentValid}
-                  helperText={
-                    !alertPercentValid
-                      ? ALERT_PERCENT_ERROR
-                      : alertNumber > 0 && alertNumber < 1
-                        ? `Alerts at ${alertNumber}% of the limit, not ${percentFromFraction(alertNumber)}%.`
-                        : `Percent of the limit: 80 means 80%, 0.8 means 0.8%. Empty = ${DEFAULT_ALERT_PERCENT}%.`
-                  }
-                  sx={{
-                    width: 250,
-                    maxWidth: "100%",
-                    [`@media ${CARD_QUERY}`]: {
-                      "& .MuiOutlinedInput-root": { minHeight: 44 },
-                    },
-                  }}
-                  inputProps={{
-                    step: "any",
-                    min: 0,
-                    max: 100,
-                    // A malformed number and a true blank both expose "".
-                    // React can skip onChange when only badInput has changed.
-                    onInput: handleAlertInput,
-                  }}
-                />
-              )}
-            </Stack>
-            {!dialogOrgBudget && (
-              <FormControlLabel
-                control={
-                  <Switch
-                    size="small"
-                    checked={
-                      budgetConfig.hard_limit ?? budgetConfig.hardLimit ?? true
-                    }
-                    onChange={(e) =>
-                      updateBudget("hard_limit", e.target.checked)
-                    }
-                  />
+              <TextField
+                label="Warning Threshold"
+                type="number"
+                size="small"
+                value={
+                  budgetConfig.warn_threshold ||
+                  budgetConfig.warnThreshold ||
+                  0.8
                 }
-                label={
-                  <Typography variant="body2">
-                    Hard limit (block requests when exceeded)
-                  </Typography>
+                onChange={(e) =>
+                  updateBudget("warn_threshold", Number(e.target.value) || 0)
                 }
-                sx={{ mt: 1 }}
+                helperText="0-1 (e.g. 0.8 = 80%)"
+                sx={{ width: 160 }}
+                inputProps={{ step: 0.05, min: 0, max: 1 }}
               />
-            )}
+            </Stack>
+            <FormControlLabel
+              control={
+                <Switch
+                  size="small"
+                  checked={
+                    budgetConfig.hard_limit ?? budgetConfig.hardLimit ?? true
+                  }
+                  onChange={(e) => updateBudget("hard_limit", e.target.checked)}
+                />
+              }
+              label={
+                <Typography variant="body2">
+                  Hard limit (block requests when exceeded)
+                </Typography>
+              }
+              sx={{ mt: 1 }}
+            />
           </Paper>
 
           {/* Hierarchical Budget Levels */}
           <BudgetLevelSection
-            title="Team budgets"
+            title="Team Budgets"
             icon="solar:users-group-rounded-linear"
             levelKey="teams"
             entries={budgetConfig.teams}
@@ -715,7 +519,7 @@ const BudgetsConfigTab = ({
             placeholder="Team name (e.g. engineering)"
           />
           <BudgetLevelSection
-            title="User budgets"
+            title="User Budgets"
             icon="solar:user-linear"
             levelKey="users"
             entries={budgetConfig.users}
@@ -723,7 +527,7 @@ const BudgetsConfigTab = ({
             placeholder="User name (e.g. alice)"
           />
           <BudgetLevelSection
-            title="Key budgets"
+            title="Key Budgets"
             icon="solar:key-linear"
             levelKey="keys"
             entries={budgetConfig.keys}
@@ -732,7 +536,7 @@ const BudgetsConfigTab = ({
             apiKeys={apiKeys}
           />
           <BudgetLevelSection
-            title="Tag budgets"
+            title="Tag Budgets"
             icon="solar:tag-linear"
             levelKey="tags"
             entries={budgetConfig.tags}
@@ -748,7 +552,7 @@ const BudgetsConfigTab = ({
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
         <Icon icon="solar:banknote-linear" width={20} />
         <Typography variant="subtitle1" fontWeight="600">
-          Custom pricing
+          Custom Pricing
         </Typography>
       </Stack>
 
@@ -819,7 +623,6 @@ const BudgetsConfigTab = ({
                 <IconButton
                   sx={{ color: "status.danger.fg" }}
                   size="small"
-                  aria-label={`Remove custom pricing ${model}`}
                   onClick={() => handleRemovePricing(model)}
                 >
                   <Icon icon="solar:trash-bin-trash-linear" width={18} />

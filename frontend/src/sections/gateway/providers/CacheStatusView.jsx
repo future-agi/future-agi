@@ -1,83 +1,34 @@
-import {
-  moneySign,
-  multiplyMoneyValues,
-} from "src/sections/common/format/money";
+/* eslint-disable react-refresh/only-export-components */
 import React, { useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Typography,
   Box,
   Stack,
   Grid,
   Button,
   Divider,
+  Link,
 } from "@mui/material";
 import Section from "src/components/section";
-import GatewayAdminOnly from "../components/GatewayAdminOnly";
-import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import Iconify from "src/components/iconify";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
-import { perRequest, val } from "../utils/analyticsHelpers";
-import { costTotal, EMPTY } from "../utils/formatters";
+import { val } from "../utils/analyticsHelpers";
 import { useOrgConfig, useCreateOrgConfig } from "./hooks/useOrgConfig";
 import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
-import { useNavigate } from "react-router-dom";
-import { paths } from "src/routes/paths";
-import GatewayEmptyState from "../components/GatewayEmptyState";
-import {
-  notEnforcedReason,
-  sectionEnforcement,
-} from "../settings/sectionEnforcement";
 
-// Whether this gateway runs response caching for orgs, from its own
-// org_sections_enforced (contract K2), never from anything else: null when it
-// does (nothing to say).
-function cacheEnforcementText(enforced) {
-  if (!Array.isArray(enforced)) return "Enforcement unknown";
-  if (enforced.includes("cache")) return null;
-  return "Off on this gateway: saved, not applied (response caching is off on this gateway)";
-}
+export const CACHE_SETUP_DOCS_URL =
+  "https://github.com/future-agi/future-agi/blob/dev/INSTALLATION.md#gateway-response-cache";
 
-// Providers > Cache: what the org's cache stores and applies, and the last
-// week's cache figures. Configure cache opens the org config editor, which
-// anyone can read and only an Owner or Admin can save (it gates its own
-// Save & Activate); Enable cache is Owner or Admin only (useGatewayAdmin).
 const CacheStatusView = ({ config, gatewayId }) => {
-  if (sectionEnforcement({ data: config }, "cache") === "not_enforced") {
-    return <CacheOffState config={config} />;
-  }
-  return <ActiveCacheStatusView config={config} gatewayId={gatewayId} />;
-};
-
-// Caching off on this gateway: one tile that says so, with the gateway's own
-// reason when it gives one, and one way forward. Gateway settings list the
-// organization sections this gateway runs; the console cannot turn the
-// gateway's cache on.
-const CacheOffState = ({ config }) => {
-  const navigate = useNavigate();
-  const reason = notEnforcedReason({ data: config }, "cache");
-  return (
-    <GatewayEmptyState
-      icon="cache"
-      title="Response caching is off"
-      titleComponent="h2"
-      description={`This gateway does not run a response cache, so no request is answered from cache.${
-        reason ? ` Reason: ${reason.replace(/\.$/, "")}.` : ""
-      }`}
-      actionLabel="Open gateway settings"
-      onAction={() => navigate(paths.dashboard.gateway.settings)}
-    />
-  );
-};
-
-CacheOffState.propTypes = {
-  config: PropTypes.object,
-};
-
-const ActiveCacheStatusView = ({ config, gatewayId }) => {
-  const { canEdit } = useGatewayAdmin();
-  const enforcementText = cacheEnforcementText(config?.org_sections_enforced);
   const cache = config?.cache;
+  const gatewayCacheEnabled = config?.gateway?.cache_enabled;
+  const runtimeDisabled =
+    gatewayCacheEnabled === false ||
+    (gatewayCacheEnabled === undefined && !cache?.enabled);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorTab] = useState(3); // Cache tab index
 
   const { data: activeConfig } = useOrgConfig();
   const createMutation = useCreateOrgConfig();
@@ -96,18 +47,15 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
     return d.toISOString();
   }, []);
 
-  const { data: loaded, isError: overviewFailed } = useAnalyticsOverview({
+  const { data: overview } = useAnalyticsOverview({
     start: weekAgo,
     end: now,
     gatewayId,
   });
-  // A failed read gives no figures: each one reads a dash, never a zero.
-  const overview = overviewFailed ? undefined : loaded;
 
   // Compute cache hits from hit rate and total requests
-  // A week with no requests has no hit rate (a dash, not 0.0%).
+  const cacheHitRate = val(overview?.cache_hit_rate);
   const totalRequests = val(overview?.total_requests);
-  const cacheHitRate = perRequest(totalRequests, val(overview?.cache_hit_rate));
   const totalCost = val(overview?.total_cost);
 
   let cacheHits = val(overview?.cache_hits);
@@ -115,133 +63,141 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
     cacheHits = Math.round(
       (Number(cacheHitRate) / 100) * Number(totalRequests),
     );
-  } else if (cacheHits == null && totalRequests != null) {
-    // No requests: no hits either, a true 0.
-    if (Number(totalRequests) === 0) cacheHits = 0;
   }
 
-  // Estimate savings: cache hits * avg cost per non-cached request. A request
-  // the gateway found no price for counts 0 in the total, so with some the
-  // estimate is a floor and with all of them it is unknown. The API counts
-  // unpriced requests over the whole week, so the note does too.
+  // Estimate savings: cache hits * avg cost per non-cached request
   let estSavings = val(overview?.cacheSavings);
-  let savingsDivisor = 1;
-  // A supplied unknown is authoritative. Only an absent field permits an
-  // estimate; retain its exact numerator/count instead of rounding division.
-  const hits = Number(cacheHits);
-  const requests = Number(totalRequests);
   if (
-    overview &&
-    !Object.prototype.hasOwnProperty.call(overview, "cacheSavings") &&
-    Number.isSafeInteger(hits) &&
-    hits > 0 &&
-    Number.isSafeInteger(requests) &&
-    requests > 0
+    estSavings == null &&
+    cacheHits > 0 &&
+    totalCost != null &&
+    totalRequests > 0
   ) {
-    savingsDivisor = requests > hits ? requests - hits : requests;
-    estSavings = multiplyMoneyValues(totalCost, hits);
+    const nonCacheRequests = Number(totalRequests) - cacheHits;
+    const avgCostPerRequest =
+      nonCacheRequests > 0
+        ? Number(totalCost) / nonCacheRequests
+        : Number(totalCost) / Number(totalRequests);
+    estSavings = cacheHits * avgCostPerRequest;
   }
-  const savingsDisplay = costTotal(estSavings, {
-    unpriced: overview?.total_cost?.unpriced_requests,
-    requests: totalRequests,
-    of: "estimate",
-  });
-  const showSavingsDivisor =
-    savingsDivisor > 1 &&
-    savingsDisplay.text !== EMPTY &&
-    moneySign(estSavings) !== 0;
-
-  const servedFromCache = Number(cacheHits) > 0;
 
   return (
     <Stack spacing={2}>
       {/* Cache config + configure button */}
-      <Section
-        variant="panel"
-        component="section"
-        data-testid="cache-configuration"
-      >
+      <Section variant="panel">
         <Stack
           direction="row"
           justifyContent="space-between"
           alignItems="center"
-          flexWrap="wrap"
-          gap={1}
           mb={1.5}
         >
-          <Typography
-            component="h2"
-            typography="m3"
-            fontWeight="fontWeightMedium"
+          <Typography variant="h6">Cache Configuration</Typography>
+          <Button
+            variant="contained"
+            size="small"
+            startIcon={<Iconify icon="solar:settings-linear" width={20} />}
+            onClick={() => setEditorOpen(true)}
           >
-            Cache configuration
-          </Typography>
-          <Button variant="outlined" onClick={() => setEditorOpen(true)}>
-            Configure cache
+            Configure Cache
           </Button>
         </Stack>
-        <Typography typography="s2" color="text.secondary" mb={1.5}>
-          {overviewFailed
-            ? "The cache figures for the last 7 days could not be loaded."
-            : servedFromCache
-              ? `The gateway served ${Number(cacheHits).toLocaleString()} responses from cache in the last 7 days.`
-              : "No response was served from cache in the last 7 days. Enabled and TTL apply only where this gateway runs its cache."}
-        </Typography>
-        {!canEdit && (
-          <Typography typography="s2" color="text.secondary" mb={1.5}>
-            Only an organization owner or admin can change the cache.
-          </Typography>
-        )}
-        {/* Only what the gateway applies for an org's cache: on or off and
-            the default TTL. Backend, max entries, semantic and edge
-            settings are never read for an org, so they are not shown. */}
         <Stack spacing={1}>
-          <InfoLine label="Enabled" value={cache?.enabled ? "Yes" : "No"} />
+          <InfoLine
+            label="Enabled"
+            value={
+              gatewayCacheEnabled === false
+                ? "Disabled on gateway runtime"
+                : cache?.enabled
+                  ? "Yes"
+                  : "No"
+            }
+          />
+          <InfoLine
+            label="L1 Backend"
+            value={(cache?.backend || "memory").replace(/-/g, " ")}
+          />
           <InfoLine
             label="Default TTL"
-            value={cache?.defaultTtl ?? cache?.default_ttl ?? EMPTY}
+            value={cache?.defaultTtl ?? cache?.default_ttl ?? "\u2014"}
           />
-          {enforcementText && (
-            <InfoLine label="On this gateway" value={enforcementText} />
-          )}
+          <InfoLine
+            label="Max Entries"
+            value={cache?.maxEntries ?? cache?.max_entries ?? "\u2014"}
+          />
+          <InfoLine
+            label="Semantic Cache"
+            value={
+              cache?.semantic?.enabled
+                ? `Enabled (${cache?.semantic?.backend || "memory"})`
+                : "Disabled"
+            }
+          />
+          <InfoLine
+            label="Edge Cache"
+            value={cache?.edge?.enabled ?? false ? "Enabled" : "Disabled"}
+          />
         </Stack>
 
-        {!cache?.enabled && (
+        {runtimeDisabled && (
           <>
             <Divider sx={{ my: 2 }} />
-            <Stack alignItems="flex-start" spacing={1}>
-              <Typography typography="s1" color="text.secondary">
-                Cache is not enabled. Turn it on to answer repeated requests
-                from cache where this gateway runs one.
-              </Typography>
-              <GatewayAdminOnly allowed={canEdit}>
+            <Alert
+              severity="info"
+              data-testid="gateway-cache-runtime-notice"
+              sx={{ mb: 1.5 }}
+            >
+              Response caching is off on this gateway. Organization cache
+              settings take effect only after an operator enables{" "}
+              <code>cache.enabled: true</code> in the gateway config referenced
+              by <code>AGENTCC_CONFIG_PATH</code> (see{" "}
+              <Link
+                href={CACHE_SETUP_DOCS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="gateway-cache-docs-link"
+              >
+                INSTALLATION.md#gateway-response-cache
+              </Link>
+              ).
+            </Alert>
+            {!cache?.enabled && (
+              <Stack alignItems="center" spacing={1} sx={{ py: 2 }}>
+                <Iconify
+                  icon="solar:refresh-linear"
+                  width={40}
+                  sx={{ color: "text.disabled" }}
+                />
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  textAlign="center"
+                >
+                  Configure your organization&apos;s cache defaults so they apply
+                  as soon as gateway caching is enabled.
+                </Typography>
                 <Button
                   variant="outlined"
+                  size="small"
                   onClick={() => setEditorOpen(true)}
-                  disabled={!canEdit}
+                  startIcon={<Iconify icon="solar:add-linear" width={20} />}
                 >
-                  Enable cache
+                  Configure Org Cache
                 </Button>
-              </GatewayAdminOnly>
-            </Stack>
+              </Stack>
+            )}
           </>
         )}
       </Section>
 
       {/* Cache analytics */}
       <Section variant="panel">
-        <Typography
-          component="h2"
-          typography="m3"
-          fontWeight="fontWeightMedium"
-          mb={2}
-        >
-          Cache performance (last 7 days)
+        <Typography variant="h6" mb={2}>
+          Cache Performance (Last 7 days)
         </Typography>
         <Grid container spacing={3}>
           <Grid item xs={6} sm={3}>
             <StatBox
-              label="Cache hit rate"
+              label="Cache Hit Rate"
               value={
                 cacheHitRate != null
                   ? `${Number(cacheHitRate).toFixed(1)}%`
@@ -251,17 +207,13 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
           </Grid>
           <Grid item xs={6} sm={3}>
             <StatBox
-              label="Total requests"
-              value={
-                totalRequests != null
-                  ? Number(totalRequests).toLocaleString()
-                  : "\u2014"
-              }
+              label="Total Requests"
+              value={Number(totalRequests ?? 0).toLocaleString()}
             />
           </Grid>
           <Grid item xs={6} sm={3}>
             <StatBox
-              label="Cache hits"
+              label="Cache Hits"
               value={
                 cacheHits != null
                   ? Number(cacheHits).toLocaleString()
@@ -271,12 +223,11 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
           </Grid>
           <Grid item xs={6} sm={3}>
             <StatBox
-              label="Est. savings"
+              label="Est. Savings"
               value={
-                <Box component="span" title={savingsDisplay.title ?? undefined}>
-                  {savingsDisplay.text}
-                  {showSavingsDivisor ? ` / ${savingsDivisor}` : ""}
-                </Box>
+                estSavings != null
+                  ? `$${Number(estSavings).toFixed(2)}`
+                  : "\u2014"
               }
             />
           </Grid>
@@ -290,18 +241,19 @@ const ActiveCacheStatusView = ({ config, gatewayId }) => {
         onSave={handleSave}
         initialConfig={activeConfig || null}
         isSaving={createMutation.isPending}
-        defaultTab="cache"
+        defaultTab={editorTab}
+        gatewayCacheEnabled={gatewayCacheEnabled}
       />
     </Stack>
   );
 };
 
 const StatBox = ({ label, value }) => (
-  <Box>
-    <Typography typography="s2" color="text.secondary">
+  <Box textAlign="center">
+    <Typography variant="caption" color="text.secondary">
       {label}
     </Typography>
-    <Typography typography="m2" fontWeight="fontWeightMedium">
+    <Typography variant="h5" fontWeight={600}>
       {value}
     </Typography>
   </Box>
@@ -309,23 +261,15 @@ const StatBox = ({ label, value }) => (
 
 StatBox.propTypes = {
   label: PropTypes.string.isRequired,
-  value: PropTypes.node,
+  value: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
 };
 
-// An org's cache backend, size, semantic and edge settings are never
-// read by the gateway; only enabled and TTL are (the card's one note).
 const InfoLine = ({ label, value }) => (
-  <Stack
-    direction="row"
-    spacing={2}
-    alignItems="center"
-    flexWrap="wrap"
-    rowGap={0.5}
-  >
-    <Typography typography="s1" color="text.secondary" sx={{ minWidth: 140 }}>
+  <Stack direction="row" spacing={2}>
+    <Typography variant="body2" color="text.secondary" sx={{ minWidth: 140 }}>
       {label}
     </Typography>
-    <Typography typography="s1">{String(value)}</Typography>
+    <Typography variant="body2">{String(value)}</Typography>
   </Stack>
 );
 
@@ -335,11 +279,6 @@ InfoLine.propTypes = {
 };
 
 CacheStatusView.propTypes = {
-  config: PropTypes.object,
-  gatewayId: PropTypes.string,
-};
-
-ActiveCacheStatusView.propTypes = {
   config: PropTypes.object,
   gatewayId: PropTypes.string,
 };
