@@ -1798,7 +1798,9 @@ class TestHarnessImageWorldAPI:
             organization=organization, digest=pub_v2["release_digest"]
         ).exists()
         # list_releases shows v2 as newest under name "billing_world"
-        listed = {item["name"]: item for item in list_releases(organization, ANY_WORKSPACE)}
+        listed = {
+            item["name"]: item for item in list_releases(organization, ANY_WORKSPACE)
+        }
         assert listed["billing_world"]["digest"] == pub_v2["release_digest"]
         assert listed["billing_world"]["container_image"]["image_ref"] == digest_v2
         assert (
@@ -2929,7 +2931,9 @@ class TestRealALKContainerImageIntegration:
         assert published.suite_digest is None
         assert published.scenario_count == 0
         assert len(uploaded) == 1
-        listed = {item["digest"]: item for item in list_releases(organization, ANY_WORKSPACE)}
+        listed = {
+            item["digest"]: item for item in list_releases(organization, ANY_WORKSPACE)
+        }
         assert published.release_digest in listed
         assert (
             listed[published.release_digest]["container_image"]["image_ref"]

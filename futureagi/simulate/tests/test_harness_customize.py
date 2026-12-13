@@ -17,10 +17,10 @@ from simulate.models import (
 )
 from simulate.services import harness_releases
 from simulate.services.harness_releases import (
+    ANY_WORKSPACE,
     complete_customization,
     customization_launch_for,
     design_name,
-    ANY_WORKSPACE,
     list_releases,
 )
 from simulate.tests.test_harness_release_fit import retail, shopmate  # noqa: F401

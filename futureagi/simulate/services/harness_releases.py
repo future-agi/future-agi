@@ -52,6 +52,8 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
+from simulate.selectors.agent_environments import in_scope
+from simulate.services.harness_credentials import ANY_WORKSPACE
 from simulate.services.harness_versioning.world_sqlite import (
     UnquotableNameError,
     open_world,
