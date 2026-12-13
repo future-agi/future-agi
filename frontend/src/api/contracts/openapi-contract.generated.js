@@ -138008,6 +138008,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        allowed_ips: {
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
         metadata: {
           title: "Metadata",
           type: "object",

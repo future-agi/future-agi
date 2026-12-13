@@ -5113,6 +5113,7 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       key_prefix: zod.string(),
       models: zod.array(zod.string().min(1)),
       providers: zod.array(zod.string().min(1)),
+      allowed_ips: zod.array(zod.string().min(1)).optional(),
       metadata: zod.record(zod.string(), zod.string()),
       metadata_enforcement: zod
         .enum(["off", "log_only", "reject"])
