@@ -120,6 +120,10 @@ def two_workspaces(organization, user):
 
 @pytest.fixture
 def scoped_keys(organization, workspace, two_workspaces):
+    # The workspace fixture depends on user, which leaves the default workspace
+    # bound in thread-local context; clear it so workspace=None test keys stay
+    # organization-level instead of being auto-assigned by post_save signals.
+    clear_workspace_context()
     workspace_a, workspace_b = two_workspaces
     project_a = AgentccProject.no_workspace_objects.create(
         organization=organization,
