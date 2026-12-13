@@ -1281,14 +1281,14 @@ class Auth0CallbackView(APIView):
                 login_next_url = request.session.get("login_next_url", None)
                 if login_next_url:
                     del request.session["login_next_url"]
-                response = login_handoff_redirect(
+                handoff_response = login_handoff_redirect(
                     next_url,
                     KIND_SSO,
                     str(access_token_encrypted),
                     extra={"is_new_user": new_org, "next": login_next_url or None},
                 )
-                response["new_org"] = new_org
-                return response
+                handoff_response["new_org"] = new_org
+                return handoff_response
 
             # A 200 from the token endpoint without an ID token used to end
             # here with no log line at all.
