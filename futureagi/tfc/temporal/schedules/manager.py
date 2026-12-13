@@ -616,7 +616,12 @@ async def a_pause_stale_product_schedules(
             continue
         try:
             description = await a_describe_schedule(client, schedule_id)
-        except Exception:  # noqa: BLE001 - best-effort stale check; skip unreadable schedule
+        except Exception as exc:  # noqa: BLE001 - best-effort stale check; skip unreadable schedule
+            logger.debug(
+                "stale_schedule_describe_skipped",
+                schedule_id=schedule_id,
+                error=str(exc),
+            )
             continue
         live = getattr(description, "schedule", None)
         if live is None:

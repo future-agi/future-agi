@@ -662,11 +662,10 @@ def main(argv=None):
         # NativeBootstrapError and core.BootstrapError messages are fixed and
         # credential-free by design; print the full reason so schema mismatches
         # can be diagnosed without running code inside the container (OME-2633).
-        print(
+        sys.stderr.write(
             f"CDC setup failed ({type(error).__name__}: {error}); "
             "no automatic retry or cleanup. Check ClickHouse schema compatibility, "
-            "CH_HOST/CH_PORT/CH_HTTP_PORT/CH_DATABASE, and table permissions.",
-            file=sys.stderr,
+            "CH_HOST/CH_PORT/CH_HTTP_PORT/CH_DATABASE, and table permissions.\n"
         )
     except Exception as error:
         # Driver responses/default expressions can contain credentials or data.
