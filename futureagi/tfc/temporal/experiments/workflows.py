@@ -1687,6 +1687,23 @@ class RunExperimentV2Workflow:
                     )
                     total_failed_rows += get_result_field(result, "failed_rows", 0)
 
+            if any(isinstance(r, Exception) for r in all_results):
+                # If a child workflow failed or was terminated, mark any leftover
+                # RUNNING cells as ERROR so the experiment does not stay stuck.
+                try:
+                    await workflow.execute_activity(
+                        "cleanup_running_cells_activity",
+                        CleanupRunningCellsInput(experiment_id=input.experiment_id),
+                        start_to_close_timeout=timedelta(minutes=2),
+                        retry_policy=SETUP_RETRY_POLICY,
+                    )
+                except Exception as exc:  # noqa: BLE001 - best-effort cleanup before final status check
+                    workflow.logger.warning(
+                        "cleanup_running_cells_failed experiment_id=%s error=%s",
+                        input.experiment_id,
+                        exc,
+                    )
+
             # Step 5: Check final experiment status
             status_result = await workflow.execute_activity(
                 "check_experiment_status_activity",
@@ -2196,7 +2213,7 @@ class RerunCellsV2Workflow:
                         start_to_close_timeout=timedelta(minutes=2),
                         retry_policy=SETUP_RETRY_POLICY,
                     )
-                except Exception:  # noqa: BLE001
+                except Exception:  # noqa: BLE001, S110
                     pass
 
             # On failure, mark experiment as failed
@@ -2282,7 +2299,7 @@ class ProcessHttpSourceWorkflow:
                 )
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception:  # noqa: BLE001
                 result = {"status": "BLOCKED"}
             # A voice call takes minutes: the row activity only started it.
             # Read the call on a timer (idempotent, never starts a call) until

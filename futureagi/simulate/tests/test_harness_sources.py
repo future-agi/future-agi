@@ -1005,6 +1005,71 @@ def test_scenario_edits_refuse_a_source_import_up_front(
     assert drafts.fresh_draft(environment, "environment") is None
 
 
+def _save_unsealed_scenario_edit(environment, user, processor, key):
+    """A Scenarios-tab edit saved on its own: the saved pair has no sealed bundle."""
+    _edit_scenarios(environment, user, processor)
+    saved = _save_scenario_edits(environment, user, key)
+    environment.refresh_from_db()
+    assert set(saved["saved"]) == {"suite"}
+    assert drafts.fresh_draft(environment, "suite") is None
+    assert environment.payload["metadata"]["default_pair_sealed"] is False
+
+
+def test_suite_only_save_without_bundle_refuses_import_before_generation(
+    user, workspace, request, source_processor
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-import-unsealed")
+    _save_unsealed_scenario_edit(
+        environment, user, source_processor, "save-unsealed-edit"
+    )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        _prepare_reference(
+            storage, source_processor, environment, user, workspace, "guide.txt"
+        )
+
+    assert (refused.value.code, refused.value.status_code) == (
+        "source_import_default_unsealed",
+        409,
+    )
+    # Nothing was prepared, accepted, queued or spent.
+    assert source_processor.calls == []
+    assert not reviews.HarnessSourceReview.objects.filter(owner=environment).exists()
+    assert not reviews.HarnessSourceScenarioGeneration.objects.filter(
+        review__owner=environment
+    ).exists()
+
+
+def test_queued_import_on_a_saved_pair_without_bundle_fails_before_generation(
+    user, workspace, request, source_processor, monkeypatch
+):
+    storage = request.getfixturevalue("_storage_fixture")
+    environment = _sourced_environment(user, workspace, "source-queued-unsealed")
+    _save_unsealed_scenario_edit(
+        environment, user, source_processor, "save-unsealed-queued"
+    )
+    # A job queued before the up-front refusal existed, or past it.
+    monkeypatch.setattr(
+        harness_source_generation,
+        "require_no_unsaved_scenario_edits",
+        lambda owner: None,
+    )
+    generation = _import_reference(
+        storage, source_processor, environment, user, workspace, "guide.txt"
+    )
+
+    failed = harness_source_generation.process(generation.id)
+
+    assert (failed["state"], failed["error"]) == (
+        "failed",
+        "source_generation_unsealed",
+    )
+    assert failed[harness_source_generation.BEFORE_GENERATION] is True
+    # Refused before the scenario model, the writer sandbox or the reseal ran.
+    assert not _PAID & set(source_processor.calls)
+
+
 def test_scenario_edit_after_prepare_refuses_the_accept(
     user, workspace, request, auth_client, source_processor
 ):
@@ -1813,6 +1878,9 @@ def test_source_generation_reports_exhausted_activity_retries(
     def offline(*args):
         raise error
 
+    # The fixture's Environment has no sealed bundle, which generation now refuses
+    # before the paid call; this test is about the paid call failing.
+    monkeypatch.setattr(harness_source_generation, "_suite_bundle", lambda owner: None)
     monkeypatch.setattr(harness_source_generation, "_generate", offline)
     env = ActivityEnvironment()
     for attempt in (1, 2):

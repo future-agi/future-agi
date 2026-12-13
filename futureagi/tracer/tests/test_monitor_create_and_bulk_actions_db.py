@@ -160,7 +160,7 @@ def test_monitor_bulk_mute_unmute_and_select_all_exclude_delete(
 
 
 def test_daily_cost_monitor_builds_clickhouse_cost_queries_and_daily_window():
-    from datetime import datetime, timezone
+    from datetime import UTC, datetime
     from types import SimpleNamespace
 
     from tracer.services.clickhouse.query_builders.monitor_metrics import (

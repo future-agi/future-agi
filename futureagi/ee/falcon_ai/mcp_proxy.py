@@ -11,8 +11,6 @@ from django.conf import settings
 from django.utils import timezone
 
 from agentcc.services.credential_manager import decrypt_token
-
-_ORIG_DECRYPT_TOKEN = decrypt_token
 from ee.falcon_ai import outbound
 from ee.falcon_ai._ssrf_compat import (
     EndpointPolicy,
@@ -28,6 +26,7 @@ from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
 
+_ORIG_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
 
 

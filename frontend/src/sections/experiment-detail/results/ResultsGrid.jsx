@@ -65,7 +65,7 @@ function NoRowsOverlay({ context }) {
     <Box sx={{ pointerEvents: "auto", maxWidth: 520 }}>
       <EmptyState
         compact
-        icon="mdi:filter-remove-outline"
+        icon="solar:filter-linear"
         title={e.title ?? "No rows match these filters"}
         body={e.body}
         actions={e.actions}
