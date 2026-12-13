@@ -56,7 +56,11 @@ import {
   useCommandStore,
 } from "./commandRegistry";
 import { currentProtoStage } from "src/sections/experiment-detail/results/shareLink";
-import { activePaletteHost, registerPaletteHost } from "./shortcutOwner";
+import {
+  activePaletteHost,
+  commandKOwner,
+  registerPaletteHost,
+} from "./shortcutOwner";
 import { guardedNavigate } from "./navigationGuard";
 import { AREA_LABEL, areaOf, goToRank, inArea } from "./paletteAreas";
 import {
@@ -292,9 +296,11 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette"),
-  // Cmd/Ctrl+Shift+K, and plain Cmd/Ctrl+K (when not already claimed by
-  // FalconAIFab and not focused in a text input, textarea, or contenteditable).
+  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
+  // Cmd/Ctrl+Shift+K always. Plain Cmd/Ctrl+K only when commandKOwner gives
+  // it to the palette (Falcon AI takes it where the deployment allows Falcon,
+  // except while the palette is open), and not from a text input, textarea
+  // or contenteditable while the palette is closed.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
@@ -305,8 +311,13 @@ export default function CommandPalette({ host = "app" }) {
         String(e.key).toLowerCase() === "k";
       if (!isPaletteAction && !isModK) return;
       if (!isPaletteAction && !e.shiftKey) {
-        if (e.defaultPrevented) return;
-        if (!useShortcutStore.getState().paletteOpen && (isTextInput(e.target) || isTextInput(document.activeElement))) return;
+        const { paletteOpen } = useShortcutStore.getState();
+        if (commandKOwner({ falconAllowed, paletteOpen }) !== "palette") return;
+        if (
+          !paletteOpen &&
+          (isTextInput(e.target) || isTextInput(document.activeElement))
+        )
+          return;
       }
       e.preventDefault();
       e.stopPropagation();
@@ -315,7 +326,7 @@ export default function CommandPalette({ host = "app" }) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [setOpen, hostId]);
+  }, [setOpen, hostId, falconAllowed]);
 
   useEffect(() => {
     if (open) {
