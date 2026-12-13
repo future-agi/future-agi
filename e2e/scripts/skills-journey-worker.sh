@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-# Runs one registered Skills journey on its own ephemeral Blacksmith runner
-# (skills-e2e-journeys.yml). No cloud credentials exist on the runner; the
+# Runs one registered Skills journey on its own ephemeral runner
+# (skills-e2e-journeys.yml): GitHub-hosted ubuntu-24.04 by default, Blacksmith
+# only on the repository override. No cloud credentials exist on the runner; the
 # workflow passes the tested source identity, and all output stays private.
 set -Eeu -o pipefail
 op=identity
 trap 'rc=$?; printf "failed %s %d %d\n" "$op" "$rc" "$LINENO" >> "$HOME/worker.log"; exit "$rc"' ERR
 stage() { op=$1; printf "stage %s\n" "$op" >> "$HOME/worker.log"; echo "$1" > "$HOME/stage"; printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" >> "$HOME/stages.log"; }
-[[ $(uname -sm) == 'Linux x86_64' && ${RUNNER_LABEL:-} =~ ^blacksmith-[0-9]+vcpu-ubuntu-[0-9]{4}$ && ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ ]]
+[[ $(uname -sm) == 'Linux x86_64' && ${GITHUB_RUN_ID:-} =~ ^[0-9]+$ ]]
+# Exactly two runner identities, both from the job's own env. GitHub sets
+# RUNNER_ENVIRONMENT=github-hosted on its own runners.
+case ${JOURNEY_ENVIRONMENT:-} in
+  blacksmith) [[ ${RUNNER_LABEL:-} =~ ^blacksmith-[0-9]+vcpu-ubuntu-[0-9]{4}$ ]] ;;
+  github) [[ ${RUNNER_LABEL:-} == ubuntu-24.04 && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] ;;
+  *) false ;;
+esac
 : "${SKILLS_JOURNEY_CASE:?}" "${SKILLS_JOURNEY_BASE:?}" "${SKILLS_JOURNEY_TREE:?}"
 SKILLS_JOURNEY_HEAD=$(git rev-parse HEAD)
 export SKILLS_JOURNEY_CASE SKILLS_JOURNEY_HEAD
@@ -105,6 +113,13 @@ else
   export CODE_EXECUTOR_VERSION=e2e-local E2E_FI_COLLECTOR_VERSION=e2e-local E2E_GOOGLE_IMAGE_TAG=e2e-local
   service=backend
 fi
+if [[ $JOURNEY_ENVIRONMENT == github ]]; then
+  # The hosted runner's disk is far smaller: drop the build cache and
+  # intermediate stages (the tagged images stay), as e2e-ci.yml drops its
+  # buildkit copy after the builds.
+  op=build-cache-prune
+  docker builder prune -af >/dev/null
+fi
 stage boot
 bin/e2e up
 if [[ ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false} == true ]]; then
@@ -120,10 +135,10 @@ dirty=false
 if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then dirty=true; fi
 # J3/J4/J6 complete their own fixture hashes after provisioning; J5's
 # synthetic 40-repository input is deterministic and fully known before boot.
-jq -n --arg runner "$RUNNER_LABEL" --arg run_id "$GITHUB_RUN_ID" --arg base "$base" --arg head "$SKILLS_JOURNEY_HEAD" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
+jq -n --arg environment "$JOURNEY_ENVIRONMENT" --arg runner "$RUNNER_LABEL" --arg run_id "$GITHUB_RUN_ID" --arg base "$base" --arg head "$SKILLS_JOURNEY_HEAD" --arg tree "$(git rev-parse 'HEAD^{tree}')" \
   --arg sdk "$sdk" --argjson dirty "$dirty" --arg image "${image#sha256:}" --arg wheel "$(sha256sum "$sdk_wheel" | cut -d' ' -f1)" \
   --arg lock "$(sha256sum e2e/yarn.lock | cut -d' ' -f1)" \
-  '{environment:"blacksmith",runner:$runner,run_id:$run_id,product_base:$base,product_head:$head,product_tree:$tree,sdk_commit:$sdk,dirty:$dirty,runtime_digest:$image,package_hashes:[$wheel],lockfile_hashes:[$lock]}' > "$private/provenance.json"
+  '{environment:$environment,runner:$runner,run_id:$run_id,product_base:$base,product_head:$head,product_tree:$tree,sdk_commit:$sdk,dirty:$dirty,runtime_digest:$image,package_hashes:[$wheel],lockfile_hashes:[$lock]}' > "$private/provenance.json"
 if [[ -n ${J5_PROVENANCE_JSON:-} ]]; then
   fixture=$(node --input-type=module -e "import {fixtureRepositories} from './e2e/benchmarks/context-hub/drivers/j5.mjs'; import {digest} from './e2e/lib/skills-r3/canonical.mjs'; console.log(digest(fixtureRepositories()))")
   jq --arg hash "$fixture" '. + {fixture_hash:$hash}' "$private/provenance.json" > "$private/j5-provenance.json"
