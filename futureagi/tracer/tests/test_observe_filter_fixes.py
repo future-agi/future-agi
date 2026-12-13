@@ -61,6 +61,41 @@ def test_output_is_null_and_is_not_null_filter_handles_empty_json_string():
     assert "output IS NOT NULL AND output != ''" in sql_not_null
 
 
+@pytest.mark.parametrize(
+    "builder_class", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
+)
+@pytest.mark.parametrize("col_id", ["input", "output"])
+def test_input_output_filters_unwrap_json_strings_and_count_quoted_empty_as_empty(
+    builder_class, col_id
+):
+    # A value stored as a JSON string ("lighthouse-birch") is compared unwrapped.
+    unwrapped = (
+        f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
+        f"AND JSONType({col_id}) = 'String', "
+        f"JSONExtractString({col_id}), {col_id})"
+    )
+    where_sql, params = builder_class(query_mode="span").translate(
+        _trace_filter(col_id, "equals", "lighthouse-birch")
+    )
+    assert unwrapped in where_sql
+    assert "col_id}" not in where_sql
+    assert "lighthouse-birch" in params.values()
+
+    # An empty JSON string ("") counts as empty, as an empty string does.
+    quoted_empty = "'\"\"'"
+    sql_null, _ = builder_class(query_mode="span").translate(
+        _trace_filter(col_id, "is_null", None)
+    )
+    assert f"{col_id} = ''" in sql_null
+    assert f"{col_id} = {quoted_empty}" in sql_null
+
+    sql_not_null, _ = builder_class(query_mode="span").translate(
+        _trace_filter(col_id, "is_not_null", None)
+    )
+    assert f"{col_id} != ''" in sql_not_null
+    assert f"{col_id} != {quoted_empty}" in sql_not_null
+
+
 def test_environment_and_release_extract_otel_precedence():
     assert (
         extract_environment(
