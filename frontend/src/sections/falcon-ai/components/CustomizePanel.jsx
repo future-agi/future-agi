@@ -445,6 +445,8 @@ function ConnectorsListPanel({
   onSelect,
   onCreateClick,
   loading,
+  loadState,
+  onRetry,
 }) {
   const [search, setSearch] = useState("");
 
@@ -549,6 +551,26 @@ function ConnectorsListPanel({
           </Box>
         )}
 
+        {!loading && loadState && (
+          // A failed or partial load must not read as a complete list: the
+          // empty block below would otherwise say no connectors exist.
+          <Alert
+            severity={loadState === "failed" ? "error" : "warning"}
+            sx={{ mx: 0.5, my: 1, typography: "s3" }}
+            action={
+              onRetry ? (
+                <Button color="inherit" size="small" onClick={onRetry}>
+                  Retry
+                </Button>
+              ) : undefined
+            }
+          >
+            {loadState === "failed"
+              ? "Connectors could not be loaded."
+              : "Some connectors could not be loaded, so this list may be incomplete."}
+          </Alert>
+        )}
+
         {!loading &&
           categoryOrder.map((cat) => {
             const items = grouped[cat];
@@ -637,7 +659,7 @@ function ConnectorsListPanel({
             );
           })}
 
-        {!loading && Object.keys(grouped).length === 0 && (
+        {!loading && !loadState && Object.keys(grouped).length === 0 && (
           <Box sx={{ textAlign: "center", py: 4, px: 2 }}>
             <Iconify
               icon="solar:widget-linear"
@@ -673,6 +695,8 @@ ConnectorsListPanel.propTypes = {
   onSelect: PropTypes.func.isRequired,
   onCreateClick: PropTypes.func.isRequired,
   loading: PropTypes.bool,
+  loadState: PropTypes.oneOf([null, "failed", "partial"]),
+  onRetry: PropTypes.func,
 };
 
 // ---------------------------------------------------------------------------
@@ -2149,6 +2173,9 @@ export default function CustomizePanel() {
   });
   const [loadingSkills, setLoadingSkills] = useState(false);
   const [loadingConnectors, setLoadingConnectors] = useState(false);
+  // null when the last list read was complete; "partial" when a source
+  // failed but rows came back; "failed" when the read failed outright.
+  const [connectorsLoadState, setConnectorsLoadState] = useState(null);
   const [isEditingSkill, setIsEditingSkill] = useState(false);
   const [isEditingConnector, setIsEditingConnector] = useState(false);
   // Sign-in failures worth showing on a connector, keyed by connector id: a
@@ -2206,8 +2233,9 @@ export default function CustomizePanel() {
       const data = await fetchConnectors();
       const results = data.results || data || [];
       setConnectors(Array.isArray(results) ? results : []);
+      setConnectorsLoadState(data?.partial === true ? "partial" : null);
     } catch {
-      // silent
+      setConnectorsLoadState("failed");
     } finally {
       setLoadingConnectors(false);
     }
@@ -2581,6 +2609,8 @@ export default function CustomizePanel() {
             onSelect={handleSelectItem}
             onCreateClick={handleCreateConnector}
             loading={loadingConnectors}
+            loadState={connectorsLoadState}
+            onRetry={loadConnectors}
           />
         )}
 
