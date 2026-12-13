@@ -1564,7 +1564,7 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                     f"— Binary file, content not readable as text. URL: {f.storage_url}"
                 )
 
-        result = {"text": "\n\n".join(text_parts), "images": images}
+        result: dict[str, object] = {"text": "\n\n".join(text_parts), "images": images}
         if file_notices:
             result["file_notices"] = file_notices
         return result
