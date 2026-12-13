@@ -688,6 +688,10 @@ import type {
   GatewayHealthResponseApi,
   GatewayListResponseApi,
   GatewayMCPGuardrailsUpdateRequestApi,
+  GatewayMCPPromptGetRequestApi,
+  GatewayMCPPromptGetResponseApi,
+  GatewayMCPResourceReadRequestApi,
+  GatewayMCPResourceReadResponseApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
   GatewayMCPServerUpdateResponseApi,
@@ -15622,6 +15626,59 @@ export const agentccGatewaysMcpPrompts = async (
   );
 };
 
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse200 = {
+  data: GatewayMCPPromptGetResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess =
+  agentccGatewaysMcpPromptsGetMcpPromptResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseError = (
+  | agentccGatewaysMcpPromptsGetMcpPromptResponse400
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse =
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseError;
+
+export const getAgentccGatewaysMcpPromptsGetMcpPromptUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/mcp-prompts/get/`;
+};
+
+/**
+ * Render an MCP prompt through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpPromptsGetMcpPrompt = async (
+  id: string,
+  gatewayMCPPromptGetRequestApi: GatewayMCPPromptGetRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpPromptsGetMcpPromptResponse> => {
+  return apiMutator<agentccGatewaysMcpPromptsGetMcpPromptResponse>(
+    getAgentccGatewaysMcpPromptsGetMcpPromptUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPPromptGetRequestApi),
+    },
+  );
+};
+
 export type agentccGatewaysMcpResourcesResponse200 = {
   data: AgentccListResultResponseApi;
   status: 200;
@@ -15662,6 +15719,61 @@ export const agentccGatewaysMcpResources = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse200 = {
+  data: GatewayMCPResourceReadResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess =
+  agentccGatewaysMcpResourcesReadMcpResourceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseError = (
+  | agentccGatewaysMcpResourcesReadMcpResourceResponse400
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse =
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseError;
+
+export const getAgentccGatewaysMcpResourcesReadMcpResourceUrl = (
+  id: string,
+) => {
+  return `/agentcc/gateways/${id}/mcp-resources/read/`;
+};
+
+/**
+ * Read an MCP resource through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpResourcesReadMcpResource = async (
+  id: string,
+  gatewayMCPResourceReadRequestApi: GatewayMCPResourceReadRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpResourcesReadMcpResourceResponse> => {
+  return apiMutator<agentccGatewaysMcpResourcesReadMcpResourceResponse>(
+    getAgentccGatewaysMcpResourcesReadMcpResourceUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPResourceReadRequestApi),
     },
   );
 };

@@ -6498,6 +6498,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/agentcc/gateways/{id}/mcp-prompts/get/": {
+      post: {
+        operationId: "agentcc_gateways_mcp-prompts_get_mcp_prompt",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayMCPPromptGetRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMCPPromptGetResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/agentcc/gateways/{id}/mcp-resources/": {
       get: {
         operationId: "agentcc_gateways_mcp_resources",
@@ -6508,6 +6530,28 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/AgentccListResultResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/agentcc/gateways/{id}/mcp-resources/read/": {
+      post: {
+        operationId: "agentcc_gateways_mcp-resources_read_mcp_resource",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/GatewayMCPResourceReadRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/GatewayMCPResourceReadResponse",
+          },
+          400: {
+            $ref: "#/definitions/AgentccErrorResponse",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -97253,6 +97297,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPPromptGetRequest: {
+      required: ["name"],
+      type: "object",
+      properties: {
+        name: {
+          title: "Name",
+          type: "string",
+          maxLength: 512,
+          minLength: 1,
+        },
+        arguments: {
+          title: "Arguments",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+          },
+          default: {},
+        },
+      },
+    },
+    GatewayMCPPromptGetResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayMCPPromptGetResult",
+        },
+      },
+    },
+    GatewayMCPResourceReadRequest: {
+      required: ["uri"],
+      type: "object",
+      properties: {
+        uri: {
+          title: "Uri",
+          type: "string",
+          maxLength: 2048,
+          minLength: 1,
+        },
+      },
+    },
+    GatewayMCPResourceReadResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/GatewayMCPResourceReadResult",
+        },
+      },
+    },
     GatewayMCPServerRemoveRequest: {
       required: ["server_id"],
       type: "object",
@@ -155251,6 +155353,64 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPPromptGetResult: {
+      type: "object",
+      properties: {
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        messages: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/GatewayMCPPromptMessage",
+          },
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+        },
+      },
+    },
+    GatewayMCPResourceReadResult: {
+      type: "object",
+      properties: {
+        contents: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/GatewayMCPResourceContent",
+          },
+        },
+        error: {
+          title: "Error",
+          type: "string",
+        },
+        server_id: {
+          title: "Server id",
+          type: "string",
+        },
+        code: {
+          title: "Code",
+          type: "string",
+        },
+        duration_ms: {
+          title: "Duration ms",
+          type: "number",
+        },
+      },
+    },
     GatewayMCPServerUpdateResult: {
       required: ["gateway_synced", "config_saved", "connection_state"],
       type: "object",
@@ -198590,6 +198750,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    GatewayMCPPromptMessage: {
+      required: ["role", "content"],
+      type: "object",
+      properties: {
+        role: {
+          title: "Role",
+          type: "string",
+          minLength: 1,
+        },
+        content: {
+          $ref: "#/definitions/GatewayMCPPromptContentPart",
+        },
+      },
+    },
+    GatewayMCPResourceContent: {
+      required: ["uri"],
+      type: "object",
+      properties: {
+        uri: {
+          title: "Uri",
+          type: "string",
+          minLength: 1,
+        },
+        mimeType: {
+          title: "Mimetype",
+          type: "string",
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        blob: {
+          title: "Blob",
+          type: "string",
+        },
+      },
+    },
     GatewayMCPToolTestContent: {
       required: ["type"],
       type: "object",
@@ -220339,6 +220536,73 @@ export const OPENAPI_CONTRACT = Object.freeze({
         status: {
           title: "Status",
           type: "string",
+        },
+      },
+    },
+    GatewayMCPPromptContentPart: {
+      required: ["type"],
+      type: "object",
+      properties: {
+        type: {
+          title: "Type",
+          type: "string",
+          minLength: 1,
+        },
+        text: {
+          title: "Text",
+          type: "string",
+        },
+        data: {
+          title: "Data",
+          type: "string",
+        },
+        mimeType: {
+          title: "Mimetype",
+          type: "string",
+        },
+        uri: {
+          title: "Uri",
+          type: "string",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+        },
+        title: {
+          title: "Title",
+          type: "string",
+        },
+        description: {
+          title: "Description",
+          type: "string",
+        },
+        size: {
+          title: "Size",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        resource: {
+          title: "Resource",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        annotations: {
+          title: "Annotations",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
+        },
+        icons: {
+          title: "Icons",
+          type: "object",
+          "x-nullable": true,
+          "x-json-value": true,
+          description: "Any valid JSON value.",
         },
       },
     },

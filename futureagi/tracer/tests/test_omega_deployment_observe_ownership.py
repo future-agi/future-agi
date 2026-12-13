@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -244,3 +245,17 @@ class TestOmegaDeploymentObserveOwnership:
             r_ok = self._post(owner, w1, "dep:real.001", name="svc-real")
         assert r_ok.status_code == 200
         mock_ensure.assert_called_once()
+
+
+def test_helm_backend_deployment_includes_omega_issuer_env_and_internal_token():
+    repo_root = Path(__file__).resolve().parents[3]
+    backend_tpl = (
+        repo_root / "deploy/helm/futureagi/templates/backend/deployment.yaml"
+    ).read_text()
+    env_tpl = (repo_root / "deploy/helm/futureagi/templates/_env.tpl").read_text()
+    omega_tpl = (
+        repo_root / "deploy/helm/futureagi/templates/omega/_omega.tpl"
+    ).read_text()
+    assert 'include "futureagi.omega.issuer.env"' in backend_tpl
+    assert "OMEGA_EE_INTERNAL_URL" in omega_tpl
+    assert "OMEGA_EE_INTERNAL_TOKEN" in env_tpl
