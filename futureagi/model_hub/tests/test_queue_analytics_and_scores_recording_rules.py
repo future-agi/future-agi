@@ -60,6 +60,20 @@ from tracer.tests.test_simulation_call_recordings import linked_attributes, link
 
 pytestmark = pytest.mark.django_db
 
+
+@pytest.fixture(autouse=True)
+def _clear_cache_between_tests():
+    from django.core.cache import cache
+
+    from tfc.middleware.workspace_context import clear_workspace_context
+
+    cache.clear()
+    clear_workspace_context()
+    yield
+    cache.clear()
+    clear_workspace_context()
+
+
 QUEUE_URL = "/model-hub/annotation-queues/"
 SCORE_URL = "/model-hub/scores/"
 
@@ -314,7 +328,7 @@ def test_queue_analytics_label_distribution_strips_urls_for_withheld_and_keeps_k
     dist = resp.data["result"]["label_distribution"]
     text_values = dist[str(text_label.id)]["values"]
     key_values = dist[str(key_label.id)]["values"]
-    dumped = json.dumps(dist)
+    dumped = json.dumps(dist, default=str)
 
     if kept:
         assert RECORDING_URL in dumped
@@ -423,7 +437,7 @@ def test_scores_for_source_strips_urls_on_withheld_and_preserves_kept(
     assert resp.status_code == status.HTTP_200_OK, resp.data
     assert len(resp.data["result"]) == 1
     score_payload = resp.data["result"][0]
-    score_text = json.dumps(score_payload)
+    score_text = json.dumps(score_payload, default=str)
 
     if kind == "span":
         # Single lean scope_by_ids call reused across scores and span_notes.
@@ -431,7 +445,7 @@ def test_scores_for_source_strips_urls_on_withheld_and_preserves_kept(
         assert len(reader.root_calls) == 0
         span_notes = resp.data["span_notes"]
         assert len(span_notes) == 3
-        notes_text = json.dumps(span_notes)
+        notes_text = json.dumps(span_notes, default=str)
     else:
         notes_text = ""
 
@@ -526,13 +540,13 @@ def test_scores_list_and_retrieve_apply_recording_rules(
     assert str(row_score.id) in by_id
 
     # Dataset row score is never recording-gated.
-    assert DATASET_URL in json.dumps(by_id[str(row_score.id)])
+    assert DATASET_URL in json.dumps(by_id[str(row_score.id)], default=str)
 
     retrieve_resp = client.get(f"{SCORE_URL}{score.id}/")
     assert retrieve_resp.status_code == status.HTTP_200_OK, retrieve_resp.data
 
     for payload in (by_id[str(score.id)], retrieve_resp.data):
-        dumped = json.dumps(payload)
+        dumped = json.dumps(payload, default=str)
         if kept:
             assert RECORDING_URL in dumped
             assert KEY_URL in dumped
@@ -609,11 +623,13 @@ def test_call_execution_scores_apply_recording_rules_on_analytics_and_scores(
     assert list_resp.status_code == status.HTTP_200_OK, list_resp.data
     assert retrieve_resp.status_code == status.HTTP_200_OK, retrieve_resp.data
 
-    analytics_text = json.dumps(analytics_resp.data["result"]["label_distribution"])
+    analytics_text = json.dumps(
+        analytics_resp.data["result"]["label_distribution"], default=str
+    )
     score_texts = [
-        json.dumps(for_source_resp.data["result"][0]),
-        json.dumps(list_resp.data["results"][0]),
-        json.dumps(retrieve_resp.data),
+        json.dumps(for_source_resp.data["result"][0], default=str),
+        json.dumps(list_resp.data["results"][0], default=str),
+        json.dumps(retrieve_resp.data, default=str),
     ]
     if kept:
         assert RECORDING_URL in analytics_text
@@ -797,8 +813,10 @@ def test_call_execution_lookup_unavailable_fails_closed(
     )
     assert analytics_resp.status_code == status.HTTP_200_OK, analytics_resp.data
     assert for_source_resp.status_code == status.HTTP_200_OK, for_source_resp.data
-    assert "://" not in json.dumps(analytics_resp.data["result"]["label_distribution"])
-    assert "://" not in json.dumps(for_source_resp.data["result"])
+    assert "://" not in json.dumps(
+        analytics_resp.data["result"]["label_distribution"], default=str
+    )
+    assert "://" not in json.dumps(for_source_resp.data["result"], default=str)
 
 
 @pytest.mark.parametrize("kind", ("span", "trace"))
@@ -869,12 +887,14 @@ def test_unavailable_recording_evidence_fails_closed_on_analytics_and_scores(
     assert list_resp.status_code == status.HTTP_200_OK, list_resp.data
     assert retrieve_resp.status_code == status.HTTP_200_OK, retrieve_resp.data
 
-    assert "://" not in json.dumps(analytics_resp.data["result"]["label_distribution"])
-    assert "://" not in json.dumps(for_source_resp.data["result"])
+    assert "://" not in json.dumps(
+        analytics_resp.data["result"]["label_distribution"], default=str
+    )
+    assert "://" not in json.dumps(for_source_resp.data["result"], default=str)
     if kind == "span":
-        assert "://" not in json.dumps(for_source_resp.data["span_notes"])
-    assert "://" not in json.dumps(list_resp.data["results"])
-    assert "://" not in json.dumps(retrieve_resp.data)
+        assert "://" not in json.dumps(for_source_resp.data["span_notes"], default=str)
+    assert "://" not in json.dumps(list_resp.data["results"], default=str)
+    assert "://" not in json.dumps(retrieve_resp.data, default=str)
 
 
 def test_missing_trace_in_batch_withholds_only_itself_and_preserves_kept_trace(
@@ -927,15 +947,17 @@ def test_missing_trace_in_batch_withholds_only_itself_and_preserves_kept_trace(
     assert analytics_resp.status_code == status.HTTP_200_OK, analytics_resp.data
     assert list_resp.status_code == status.HTTP_200_OK, list_resp.data
 
-    dist_text = json.dumps(analytics_resp.data["result"]["label_distribution"])
+    dist_text = json.dumps(
+        analytics_resp.data["result"]["label_distribution"], default=str
+    )
     assert KEPT_BATCH_URL in dist_text
     assert MISSING_BATCH_URL not in dist_text
     assert "Missing trace" in dist_text
 
     by_id = {entry["id"]: entry for entry in list_resp.data["results"]}
-    assert KEPT_BATCH_URL in json.dumps(by_id[str(kept_score.id)])
-    assert "://" not in json.dumps(by_id[str(missing_score.id)])
-    assert "Missing trace" in json.dumps(by_id[str(missing_score.id)])
+    assert KEPT_BATCH_URL in json.dumps(by_id[str(kept_score.id)], default=str)
+    assert "://" not in json.dumps(by_id[str(missing_score.id)], default=str)
+    assert "Missing trace" in json.dumps(by_id[str(missing_score.id)], default=str)
 
 
 def test_trace_marked_only_in_resources_withholds_analytics_and_scores(
@@ -981,5 +1003,7 @@ def test_trace_marked_only_in_resources_withholds_analytics_and_scores(
 
     assert analytics_resp.status_code == status.HTTP_200_OK, analytics_resp.data
     assert for_source_resp.status_code == status.HTTP_200_OK, for_source_resp.data
-    assert "://" not in json.dumps(analytics_resp.data["result"]["label_distribution"])
-    assert "://" not in json.dumps(for_source_resp.data["result"])
+    assert "://" not in json.dumps(
+        analytics_resp.data["result"]["label_distribution"], default=str
+    )
+    assert "://" not in json.dumps(for_source_resp.data["result"], default=str)
