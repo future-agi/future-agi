@@ -1206,4 +1206,4 @@ async def _hosted_harness_gateway_workflow_running_async(job_id: str) -> bool:
         if exc.status == RPCStatusCode.NOT_FOUND:
             return False
         raise
-    return description.status == WorkflowExecutionStatus.RUNNING
+    return bool(description.status == WorkflowExecutionStatus.RUNNING)
