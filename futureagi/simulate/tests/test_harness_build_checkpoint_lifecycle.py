@@ -397,6 +397,8 @@ class TestStopCheckpointOrderAndStage:
             raise AssertionError(f"unexpected exec: {cmd}")
 
         def fake_download(path, timeout=None):
+            if path.endswith("exit.json") or "exit" in path:
+                raise FileNotFoundError(path)
             order.append("download_tar")
             assert timeout == cp._CANCEL_DOWNLOAD_TIMEOUT_SECONDS
             assert f"/tmp/build-checkpoint-a{attempt.attempt_number}-" in path
@@ -409,7 +411,7 @@ class TestStopCheckpointOrderAndStage:
         gateway = object.__new__(HostedHarnessGateway)
         gateway._provider_error = None
         gateway.client = SimpleNamespace(name="e2b", get=lambda _ref: sandbox)
-        gateway._await_guest_seal = lambda _a: order.append("seal")
+        gateway._await_guest_seal = lambda _a, **_kw: order.append("seal")
         gateway._delete_and_record = lambda _a, **_kw: order.append("delete") or job
 
         attempt_mgr = MagicMock()

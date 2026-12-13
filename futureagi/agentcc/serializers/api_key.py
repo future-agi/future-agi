@@ -31,7 +31,7 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             and instance.expires_at <= timezone.now()
         ):
             data["status"] = "expired"
-        data["allowed_ips"] = key_allowed_ips(instance.metadata)
+        data["allowed_ips"] = key_allowed_ips(getattr(instance, "metadata", None))
         if (
             isinstance(data.get("metadata"), dict)
             and PLATFORM_ALLOWED_IPS in data["metadata"]

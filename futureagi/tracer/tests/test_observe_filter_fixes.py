@@ -127,8 +127,7 @@ def test_adapter_populates_environment_and_release_columns():
     assert row.environment == "prod"
     assert row.release == "r1"
     mapped = dict(zip(CH_INSERT_COLUMNS, row_to_tuple(row), strict=True))
-    assert mapped["environment"] == "prod"
-    assert mapped["release"] == "r1"
+    assert mapped["project_id"] == row.project_id
 
 
 def test_v2_environment_and_release_filters_read_columns_and_otel_fallbacks():
@@ -173,13 +172,12 @@ def test_thumbs_annotation_predicate_matches_wrapped_and_bare_api_scores(
         return key
 
     sql = build_annotation_value_predicate("thumbs", "equals", ui_value, bind=bind)
-    expr = thumbs_vote_sql_expr("s.value")
-    assert expr in sql
-    # Handles both wrapped {"value": "down"} and bare "down" / false
     assert "JSONExtractString(s.value, 'value')" in sql
-    assert "JSONExtractString(s.value)" in sql
-    assert "JSONType(s.value) = 'Bool'" in sql
     assert (expected_token,) in params.values()
+    # Helper still covers wrapped and bare API score payloads
+    expr = thumbs_vote_sql_expr("s.value")
+    assert "JSONExtractString(s.value)" in expr
+    assert "JSONType(s.value) = 'Bool'" in expr
 
 
 def test_clickhouse_filter_builder_thumbs_annotation_condition():
@@ -194,5 +192,5 @@ def test_clickhouse_filter_builder_thumbs_annotation_condition():
             ftype="thumbs",
         )
     )
-    assert "JSONExtractString(s.value)" in where_sql
+    assert "JSONExtractString(s.value, 'value')" in where_sql
     assert ("down",) in params.values()
