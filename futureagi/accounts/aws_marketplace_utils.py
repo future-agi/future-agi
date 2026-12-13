@@ -412,7 +412,11 @@ def _update_organization_subscription(aws_customer, tier_name, expiration_date):
         defaults=defaults,
     )
     _refresh_plan_caches_on_commit(organization.id, plan=plan)
-    logger.info(f"Set organization {organization.id} to tier {tier_name}")
+    logger.info(
+        "aws_marketplace_organization_tier_updated",
+        organization_id=str(organization.id),
+        tier=tier_name,
+    )
     return True
 
 
