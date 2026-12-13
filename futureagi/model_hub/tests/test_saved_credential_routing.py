@@ -295,6 +295,41 @@ def test_validation_refuses_a_saved_key_under_another_providers_model(monkeypatc
     provider_call.assert_not_called()
 
 
+def test_validation_reports_why_an_api_base_is_refused(monkeypatch):
+    from model_hub.utils.utils import validate_model_working
+
+    provider_call = Mock(return_value=_completion_response())
+    monkeypatch.setattr(litellm, "completion", provider_call)
+    saved = {"api_key": "k", "api_base": "http://internal-host:8080/v1"}
+
+    result = validate_model_working("gpt-4o", saved, "openai")
+
+    assert isinstance(result, Exception)
+    assert str(result) == "URL host 'internal-host' is an internal name."
+    provider_call.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "raised, expected",
+    [
+        ("plain failure", "plain failure"),
+        ("litellm.BadRequestError: x\nTraceback y", "BadRequestError: x\n"),
+    ],
+    ids=["plain", "litellm-prefixed"],
+)
+def test_validation_failure_returns_the_provider_message(monkeypatch, raised, expected):
+    from model_hub.utils.utils import validate_model_working
+
+    provider_call = Mock(side_effect=Exception(raised))
+    monkeypatch.setattr(litellm, "completion", provider_call)
+
+    result = validate_model_working("gpt-4o", {"key": "synthetic-key"}, "openai")
+
+    assert isinstance(result, Exception)
+    assert str(result) == expected
+    provider_call.assert_called_once()
+
+
 # ---------------------------------------------------------------------------
 # Transcription
 # ---------------------------------------------------------------------------
