@@ -1122,6 +1122,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
             billable_mins = voice_billable_minutes(call.duration_seconds)
             if billable_secs <= 0 or billable_mins <= 0:
                 return
+            emitted_amount: float = float(billable_mins)
             event_id = str(
                 uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}")
             )
@@ -1130,7 +1131,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                     event_id=event_id,
                     org_id=org_id,
                     event_type=BillingEventType.VOICE_CALL,
-                    amount=float(billable_mins),
+                    amount=emitted_amount,
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
