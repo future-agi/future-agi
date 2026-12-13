@@ -14,11 +14,9 @@ import (
 // record AND that digest is in qualificationAllowlist below AND the running
 // deployment environment is one the entry names.
 //
-// Only a sealed fi-security qualification record under
-// release/security/qualifications/ counts. Adding or rotating an entry is a
-// reviewed code change on the release train once its security bar is met. An
-// operator cannot self-qualify by configuration alone; omitting or mismatching
-// the digest always fails closed.
+// Only an fi-security record counts. The allowlist ships EMPTY; adding an
+// entry is a reviewed code change on the train, made by fi-security once its
+// bar is met. An operator cannot self-qualify by configuration alone.
 //
 // fi-security's bars (verbatim):
 //
@@ -55,8 +53,8 @@ const (
 	// AGENTCC_HOSTED_TOOLS_QUALIFICATION alongside a matching deployment
 	// environment (AGENTCC_DEPLOYMENT_ENVIRONMENT or CLOUD_DEPLOYMENT). Omitting
 	// the digest always fails closed.
-	DefaultHostedMCPQualificationDigest   = "d02f3340f7d0ca52ce556b2e66dd50e22e9d07aa18079049a159023f0be434cd"
-	DefaultHostedToolsQualificationDigest = "d2d70f0ed65c198b306c08e2423e0bb23ed9bb46ec918073aaa06deabbdaf6cd"
+	DefaultHostedMCPQualificationDigest   = "7956758e65d98e91d533953dd89f4e1e691f1bc484bfd8b95a2d8e6bb58e68ef"
+	DefaultHostedToolsQualificationDigest = "8297b693c1ee0027c03d971250a3fe9b49a3047b7a9004e5efa237b455c8b41b"
 )
 
 type qualification struct {
