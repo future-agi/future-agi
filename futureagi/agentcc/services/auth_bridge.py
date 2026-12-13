@@ -420,9 +420,7 @@ def retire_workspace_keys(workspace, *, resend_revoked=True):
     With ``resend_revoked=False`` only keys not yet revoked are sent, as in the
     pass a workspace delete makes after deactivating the workspace.
     """
-    keys = AgentccAPIKey.no_workspace_objects.filter(
-        workspace=workspace, deleted=False
-    )
+    keys = AgentccAPIKey.no_workspace_objects.filter(workspace=workspace, deleted=False)
     # Read before the first loop marks keys revoked, so none is sent twice.
     already_revoked = (
         list(keys.filter(status=AgentccAPIKey.REVOKED).order_by("created_at", "id"))
