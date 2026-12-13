@@ -19,7 +19,7 @@ local key = KEYS[1]
 local limit = tonumber(ARGV[1])
 local amount = tonumber(ARGV[2]) or 1
 local current = tonumber(redis.call('GET', key) or '0')
-if limit <= 0 then return current end
+if limit < 0 then return current end
 if (current + amount) > limit then return -1 end
 return current
 `
@@ -29,17 +29,21 @@ return current
 var checkQuota = redis.NewScript(checkQuotaLua)
 
 var freeTierAllowances = map[string]int64{
-	"tracing_events": 50_000,
-	"storage":        50 * 1024 * 1024 * 1024,
+	"tracing_events":    50_000,
+	"storage":           50 * 1024 * 1024 * 1024,
+	"observe_ingest_gb": 1_000_000_000, // Developer 1 GB/month cap
 }
 
 var hardCapPlans = map[string]bool{
-	"free": true,
+	"free":      true,
+	"developer": true,
 }
 
 var eventTypeToDimension = map[string]string{
-	"tracing_event": "tracing_events",
-	"observe_add":   "storage",
+	"tracing_event":        "tracing_events",
+	"observe_add":          "storage",
+	"observe_ingest_bytes": "observe_ingest_gb",
+	"observe_ingest_gb":    "observe_ingest_gb",
 }
 
 // CheckResult holds the outcome of a quota check.
@@ -113,9 +117,35 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
-		if hasAllowance && allowance > 0 {
-			period := time.Now().UTC().Format("2006-01")
-			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
+		// Honor explicit Cloud EE per-org quota override (including strict 0)
+		// and non-expiring lifetime counter when present (OME-1595).
+		qMetaCtx, qMetaCancel := context.WithTimeout(ctx, redisRequestTimeout)
+		metaPipe := m.rdb.Pipeline()
+		quotaOverrideCmd := metaPipe.Get(qMetaCtx, fmt.Sprintf("quota:%s:%s", orgID, dimension))
+		lifetimeExistsCmd := metaPipe.Exists(qMetaCtx, LifetimeUsageKey(orgID, dimension))
+		_, metaErr := metaPipe.Exec(qMetaCtx)
+		qMetaCancel()
+		if metaErr != nil && !errors.Is(metaErr, redis.Nil) {
+			m.log.Warn("quota metadata read failed, refusing", "err", metaErr, "org", orgID)
+			return quotaUnavailable(dimension)
+		}
+		if overrideRaw, oErr := quotaOverrideCmd.Result(); oErr == nil && overrideRaw != "" {
+			var parsed int64
+			if _, scanErr := fmt.Sscanf(overrideRaw, "%d", &parsed); scanErr == nil {
+				allowance = parsed
+				hasAllowance = true
+			}
+		}
+		if hasAllowance && allowance >= 0 {
+			now := time.Now().UTC()
+			var usageKey string
+			if lifetimeExistsCmd.Val() > 0 {
+				usageKey = LifetimeUsageKey(orgID, dimension)
+			} else if dimension == "observe_ingest_gb" {
+				usageKey = ObserveIngestKey(orgID, now)
+			} else {
+				usageKey = fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, now.Format("2006-01"))
+			}
 
 			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
@@ -138,26 +168,72 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		}
 	}
 
-	// Check budget pause flag. No key (redis.Nil) means not paused; any other
-	// error leaves the flag unknown, so the action is refused.
-	pauseKey := fmt.Sprintf("pause:%s:%s", orgID, dimension)
-	pauseCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
-	paused, err := m.rdb.Get(pauseCtx, pauseKey).Result()
-	cancel()
-	if err != nil && !errors.Is(err, redis.Nil) {
-		m.log.Warn("budget pause check failed, refusing", "err", err, "org", orgID)
-		return quotaUnavailable(dimension)
-	}
-	if err == nil && paused != "" {
-		return CheckResult{
-			Allowed:   false,
-			ErrorCode: "BUDGET_PAUSED",
-			Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", dimension),
-			Dimension: dimension,
+	// Check budget pause flags (per-dimension and org-wide total_spend).
+	// No key (redis.Nil) means not paused; any other error leaves the flag
+	// unknown, so the action is refused (fail closed).
+	for _, pauseDim := range []string{dimension, "total_spend"} {
+		pauseKey := fmt.Sprintf("pause:%s:%s", orgID, pauseDim)
+		pauseCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+		paused, err := m.rdb.Get(pauseCtx, pauseKey).Result()
+		cancel()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			m.log.Warn("budget pause check failed, refusing", "err", err, "org", orgID, "pause_dim", pauseDim)
+			return quotaUnavailable(dimension)
+		}
+		if err == nil && paused != "" {
+			return CheckResult{
+				Allowed:   false,
+				ErrorCode: "BUDGET_PAUSED",
+				Reason:    fmt.Sprintf("Usage paused — budget limit set for %s", pauseDim),
+				Dimension: dimension,
+			}
 		}
 	}
 
 	return CheckResult{Allowed: true, Dimension: dimension}
+}
+
+// CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
+// against the collector-owned monthly byte counter obsbytes:{org}:{period}
+// (and total_spend / dimension budget pause flags) for both storage and events
+// tracing modes. Keeping raw bytes on a dedicated key avoids colliding with
+// the float GB counter maintained by the billing consumer on
+// usage:{org}:observe_ingest_gb:{period}.
+func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
+	if payloadBytes <= 0 {
+		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
+	}
+	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
+}
+
+// ObserveIngestKey returns the collector-owned monthly Redis byte-counter key
+// read by CheckIngestBytes and incremented with INCRBY by UsageEmitter.
+// It is intentionally distinct from usage:{org}:observe_ingest_gb:{period},
+// which the billing consumer updates in floating-point GB with INCRBYFLOAT.
+const DecimalBytesPerGB = 1_000_000_000.0
+
+// BytesToGB converts raw payload bytes to decimal gigabytes (1 GB = 10^9 bytes)
+// matching Pricing V2 observe_ingest_gb rating (OME-2283).
+func BytesToGB(rawBytes int64) float64 {
+	if rawBytes <= 0 {
+		return 0
+	}
+	return float64(rawBytes) / DecimalBytesPerGB
+}
+
+// ObserveIngestKey returns the collector-owned monthly Redis byte-counter key
+// read by CheckIngestBytes and incremented with INCRBY by UsageEmitter.
+// It is intentionally distinct from usage:{org}:observe_ingest_gb:{period},
+// which the billing consumer updates in floating-point GB with INCRBYFLOAT.
+func ObserveIngestKey(orgID string, at time.Time) string {
+	return fmt.Sprintf("obsbytes:%s:%s", orgID, at.UTC().Format("2006-01"))
+}
+
+// LifetimeUsageKey returns the non-expiring Developer lifetime counter key
+// written by Cloud EE so UTC month rollover does not restore exhausted signup
+// allowances (OME-1595).
+func LifetimeUsageKey(orgID, dimension string) string {
+	return fmt.Sprintf("usage:%s:%s:lifetime", orgID, dimension)
 }
 
 // getCachedPlan returns the org's billing plan from the Redis cache, reading
