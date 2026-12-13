@@ -25,7 +25,6 @@ import ast
 import json
 import math
 import os
-import re
 import uuid
 from collections import defaultdict
 from enum import StrEnum
@@ -38,6 +37,7 @@ from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
 from simulate.models.scenarios import run_test_scenario_scope
 from simulate.services.call_provider import record_hosted_voice_target
+from simulate.services.phone_telephony import E164_PATTERN as _E164
 
 logger = structlog.get_logger(__name__)
 
@@ -150,12 +150,6 @@ def _require(value, label: str):
     if value is None or (isinstance(value, str) and not value.strip()):
         raise HostedRunnerBuildError(f"voice runner job missing {label}")
     return value
-
-
-# Duplicated from the SDK's source of truth (agent-learning-kit
-# src/fi/simulate/agent/definition.py:7) so a malformed number is caught here,
-# before any DID is leased, rather than only at SDK hydration.
-_E164 = re.compile(r"^\+[1-9]\d{6,14}$")
 
 
 def _require_e164(value, label: str):
@@ -1085,6 +1079,13 @@ def _voice_agent_definition(
                 }
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
     elif transport_kind == "sip_outbound":
+        sip_call_to = _require_e164(field("contact_number"), "agent contact_number")
+        from simulate.services.phone_telephony import dial_destination_error
+
+        if destination_error := dial_destination_error(sip_call_to):
+            raise HostedRunnerBuildError(
+                f"voice runner job disallowed agent contact_number: {destination_error}"
+            )
         agent_def["transport"] = {
             "kind": "sip_outbound",
             "sip_trunk_id": _require(
@@ -1093,7 +1094,7 @@ def _voice_agent_definition(
             "sip_number": _require(
                 _voice_setting("PSTN_CALLER_NUMBER"), "PSTN_CALLER_NUMBER"
             ),
-            "sip_call_to": _require(field("contact_number"), "agent contact_number"),
+            "sip_call_to": sip_call_to,
             "participant_identity": "sip-caller-{invocation_id}-{test_case_id}",
             "answer_timeout_seconds": 60,
         }

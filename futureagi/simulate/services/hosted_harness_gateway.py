@@ -5963,9 +5963,14 @@ class HostedHarnessGateway:
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
         from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
             refuse_while_platform_telephony_paused,
         )
 
+        # Re-check the saved PSTN destination against current dial policy before any
+        # attempt or sandbox is created, whether or not the pause is on (a permanently
+        # disallowed destination gets a permanent 422 rather than a transient 503 pause).
+        refuse_disallowed_destination(job.payload)
         # A run or rerun that would call over the platform LiveKit project stops while
         # it is paused, before source, attempt or sandbox. Its credential names resolve
         # `auto` as the egress policy does; resolve_authored_connector below only ever
