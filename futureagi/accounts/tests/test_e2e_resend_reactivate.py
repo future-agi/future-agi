@@ -4042,3 +4042,32 @@ class TestBulkResendReachesOnlyWaitingInvitees:
         former_member.refresh_from_db()
         assert former_member.is_active is False
         assert not _has_active_membership(former_member, org)
+
+
+@pytest.mark.django_db
+class TestInviteLinkCannotSetAnActiveAccountsPassword:
+    """An invite link never sets an active account's password, even with a
+    pending invite for its address and a correctly minted token. GET and POST
+    get the invalid link answer and the password stays as it was."""
+
+    def test_active_account_link_is_refused(self, owner, org, default_ws):
+        active = _make_user(
+            org, "active_link@example.com", "Member", Level.MEMBER, default_ws
+        )
+        _pending_invite(org, owner, default_ws, active.email)
+        password = active.password
+        url = _accept_url(active, invite_token_generator.make_token(active))
+        client = _anonymous()
+
+        refused = client.get(url)
+        assert refused.status_code == status.HTTP_400_BAD_REQUEST
+        assert client.get(_accept_url(active, NOT_A_LINK)).json() == refused.json()
+
+        response = client.post(url, ACCEPT_BODY, format="json")
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json() == refused.json()
+
+        active.refresh_from_db()
+        assert active.is_active is True
+        assert active.password == password
+        assert not active.check_password(NEW_PASSWORD)

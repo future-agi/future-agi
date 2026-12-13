@@ -1104,6 +1104,14 @@ def accept_invitation_mail(request, uidb64, token):
         if user.is_deactivated:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
+        # An active account already has a password, and an invite link never
+        # sets it. Only the account itself, signed in, may still accept its
+        # pending invite here; any other caller gets the invalid link answer.
+        caller = request.user
+        is_invitee = caller.is_authenticated and str(caller.pk) == str(user.pk)
+        if user.is_active and not is_invitee:
+            return _gm.bad_request("Invitation link is invalid or has expired.")
+
         # ------------------------------------------------------------------
         # Check if invite was cancelled - OrganizationInvite must be pending
         # ------------------------------------------------------------------
@@ -1177,7 +1185,7 @@ def accept_invitation_mail(request, uidb64, token):
             # accept of this link, since the checks above is seen here. Every
             # refusal comes before anything is written.
             user = User.objects.select_for_update(no_key=True).get(pk=user.pk)
-            if user.is_deactivated:
+            if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
             invite = (
@@ -1198,9 +1206,10 @@ def accept_invitation_mail(request, uidb64, token):
             if invite.is_expired:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            user.password = make_password(new_password)
-            user.is_active = True
-            user.save()  # this consumes the token
+            if not user.is_active:
+                user.password = make_password(new_password)
+                user.is_active = True
+                user.save()  # this consumes the token
 
             # Accept the invite — activates OrganizationMembership and
             # WorkspaceMembership records created during dual-write.
