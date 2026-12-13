@@ -2317,7 +2317,9 @@ def test_unknown_egress_twirp_not_found_returns_403_not_503():
     ):
         assert asyncio.run(_egress_room("EG_unknown")) is None
 
-    response, repo = _patch_call(_livekit_write(egress_id="EG_unknown"), egress_room=None)
+    response, repo = _patch_call(
+        _livekit_write(egress_id="EG_unknown"), egress_room=None
+    )
     assert response.status_code == 403
     repo.update_lifecycle.assert_not_awaited()
 
@@ -2360,9 +2362,13 @@ def test_token_signed_with_django_secret_key_is_refused_while_call_token_key_is_
 def test_call_token_key_must_differ_from_django_secret_key(name):
     from tfc.settings.settings import _not_django_secret_key
 
-    assert _not_django_secret_key(name, "distinct-key", "django-secret") == "distinct-key"
+    assert (
+        _not_django_secret_key(name, "distinct-key", "django-secret") == "distinct-key"
+    )
     for bad in ("django-secret", " django-secret ", "django-secret\n"):
-        with pytest.raises(ImproperlyConfigured, match=f"{name} must differ from SECRET_KEY"):
+        with pytest.raises(
+            ImproperlyConfigured, match=f"{name} must differ from SECRET_KEY"
+        ):
             _not_django_secret_key(name, bad, "django-secret")
 
 
@@ -2384,9 +2390,7 @@ def test_phone_resolution_legacy_switch_requires_phone_resolution_secret(
     if starts:
         assert _voice_phone_resolution_credential(legacy_on, phone_secret) is legacy_on
     else:
-        with pytest.raises(
-            ImproperlyConfigured, match="VOICE_PHONE_RESOLUTION_SECRET"
-        ):
+        with pytest.raises(ImproperlyConfigured, match="VOICE_PHONE_RESOLUTION_SECRET"):
             _voice_phone_resolution_credential(legacy_on, phone_secret)
 
 

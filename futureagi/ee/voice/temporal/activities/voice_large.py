@@ -1223,7 +1223,9 @@ async def calculate_conversation_metrics(
         sim_metrics = _extract_livekit_simulator_metrics(provider_call_data)
         if sim_metrics:
             raw_latency = metrics_dict.get("avg_agent_latency_ms")
-            if raw_latency is not None:
+            if isinstance(raw_latency, int | float) and not isinstance(
+                raw_latency, bool
+            ):
                 bridge_overhead_ms = _livekit_bridge_overhead_ms(sim_metrics)
                 adjusted = int(raw_latency - bridge_overhead_ms)
                 if adjusted > 0:
@@ -1312,12 +1314,12 @@ def _livekit_bridge_overhead_ms(sim_metrics: dict[str, object]) -> float:
     endpointing = sim_metrics.get("endpointing", 0)
     transcriber = sim_metrics.get("transcriber", 0)
     ep_val = (
-        float(endpointing)
+        max(0.0, float(endpointing))
         if isinstance(endpointing, int | float) and not isinstance(endpointing, bool)
         else 0.0
     )
     tr_val = (
-        float(transcriber)
+        max(0.0, float(transcriber))
         if isinstance(transcriber, int | float) and not isinstance(transcriber, bool)
         else 0.0
     )

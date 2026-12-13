@@ -1780,9 +1780,7 @@ def _apply_payload(
         existing = dict(call_execution.provider_call_data or {})
         existing_lk = existing.get("livekit")
         bound_workflow_id = (
-            existing_lk.get("workflow_id")
-            if isinstance(existing_lk, dict)
-            else None
+            existing_lk.get("workflow_id") if isinstance(existing_lk, dict) else None
         )
         if provider_data and set(provider_data.keys()).issubset(SupportedProviders):
             for provider_key, provider_val in provider_data.items():

@@ -1000,9 +1000,7 @@ class LivekitService(VoiceServiceBlueprint):
                 result.assistant_recording_url
             )
         if result.customer_recording_url:
-            recording_updates["customer_recording_url"] = (
-                result.customer_recording_url
-            )
+            recording_updates["customer_recording_url"] = result.customer_recording_url
 
         recording_dict: dict[str, str] = {}
         if result.stereo_recording_url:

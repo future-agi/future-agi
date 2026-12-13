@@ -160,6 +160,7 @@ def calculate_call_costs(
         ``{"stt": ..., "llm": ..., "tts": ..., "storage": ..., "total": ...}``
         with all values as ``Decimal`` in USD.
     """
+
     def _non_neg_float(raw: object) -> float:
         if isinstance(raw, int | float) and not isinstance(raw, bool):
             val = float(raw)

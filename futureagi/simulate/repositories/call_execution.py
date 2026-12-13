@@ -329,7 +329,9 @@ class CallExecutionRepository:
                     try:
                         call_uuid = UUID(str(call_id))
                     except ValueError:
-                        raise PermissionDenied("The room belongs to another call") from None
+                        raise PermissionDenied(
+                            "The room belongs to another call"
+                        ) from None
                     for room in token_guard.get("sip_rooms_to_bind") or ():
                         already_held = (
                             CallExecution.objects.filter(

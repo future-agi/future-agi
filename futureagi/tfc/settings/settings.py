@@ -1116,9 +1116,7 @@ def _not_the_shared_secret(
 
 def _not_django_secret_key(name: str, value: str, secret_key: str) -> str:
     """Voice signing keys must not reuse Django's SECRET_KEY."""
-    return _not_the_shared_secret(
-        name, value, secret_key, forbidden_name="SECRET_KEY"
-    )
+    return _not_the_shared_secret(name, value, secret_key, forbidden_name="SECRET_KEY")
 
 
 # Signing key for per-call voice worker tokens; empty turns the tokens off.
