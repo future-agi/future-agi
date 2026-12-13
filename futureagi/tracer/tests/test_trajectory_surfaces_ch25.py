@@ -26,6 +26,7 @@ import uuid
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import sleep
 from types import SimpleNamespace
 
 import pytest
@@ -886,6 +887,431 @@ def test_rca_search_fails_closed_when_items_are_gone(ch, monkeypatch):
     ):
         cluster_rca_spans.search_trace_ids(gone, [T1], "needle-early")
     assert caught.value.code == "logical_content_unavailable"
+
+
+# --------------------------------------------------------------------------- #
+# RD-10 cost: the RCA search reads only the searched traces past PREWHERE
+# --------------------------------------------------------------------------- #
+GROWN = "7c000000-0000-4000-8000-0000000c0575"
+# Spans per growth batch, each with its own scope and items. One batch's
+# items fill more than a granule (8192 rows), so the granule the searched
+# traces' items share is full after the first batch and stays the same.
+GROWN_SPANS = 4096
+GROWN_ITEMS = 3
+STAMP = "%Y-%m-%d %H:%M:%S.%f"
+
+
+class _QueryLoggedAnalytics(_Analytics):
+    """``_Analytics`` that runs every statement under a query id of its own,
+    to read the statement's query-log row afterwards."""
+
+    def __init__(self, native):
+        super().__init__(native)
+        self.query_ids: list[str] = []
+
+    def execute_ch_query(self, sql, params=None, timeout_ms=None, settings=None):
+        query_id = f"rca_cost_{uuid.uuid4().hex}"
+        self.query_ids.append(query_id)
+        self.statements.append(sql)
+        rows, columns = self.native.execute(
+            sql, params or None, with_column_types=True, query_id=query_id
+        )
+        names = [name for name, _type in columns]
+        return SimpleNamespace(
+            data=[dict(zip(names, row, strict=True)) for row in rows],
+            columns=names,
+        )
+
+
+def _rows_read_past_prewhere(native, query_ids):
+    """``RowsReadByMainReader`` summed over the statements: the rows each one
+    read after its PREWHERE filter, from every table it read."""
+    expected = set(query_ids)
+    for _attempt in range(50):
+        native.execute("SYSTEM FLUSH LOGS")
+        rows = native.execute(
+            "SELECT query_id, ProfileEvents['RowsReadByMainReader'] "
+            "FROM system.query_log "
+            "WHERE query_id IN %(ids)s AND type = 'QueryFinish'",
+            {"ids": sorted(expected)},
+        )
+        if {query_id for query_id, _n in rows} == expected:
+            return sum(n for _query_id, n in rows)
+        sleep(0.1)
+    pytest.fail(f"no query-log row for every RCA statement: {sorted(expected)}")
+
+
+def _statement_costs(native, query_ids):
+    """Per statement, in the order of ``query_ids``: ``(query_id, query_kind,
+    RowsReadByPrewhereReaders, RowsReadByMainReader, SelectedRows,
+    SelectedMarks, read_rows, read_bytes, the first 300 characters of the
+    text)``. A statement with no query-log row is left out."""
+    expected = set(query_ids)
+    rows = []
+    for _attempt in range(50):
+        native.execute("SYSTEM FLUSH LOGS")
+        rows = native.execute(
+            "SELECT query_id, query_kind, "
+            "ProfileEvents['RowsReadByPrewhereReaders'], "
+            "ProfileEvents['RowsReadByMainReader'], "
+            "ProfileEvents['SelectedRows'], ProfileEvents['SelectedMarks'], "
+            "read_rows, read_bytes, leftUTF8(query, 300) "
+            "FROM system.query_log "
+            "WHERE query_id IN %(ids)s AND type = 'QueryFinish'",
+            {"ids": sorted(expected)},
+        )
+        if {row[0] for row in rows} == expected:
+            break
+        sleep(0.1)
+    order = {query_id: n for n, query_id in enumerate(query_ids)}
+    return sorted(rows, key=lambda row: order[row[0]])
+
+
+def _cost_line(label, row):
+    """One statement's counters on one line."""
+    _query_id, kind, prewhere, main, rows, marks, read_rows, read_bytes, text = row
+    return (
+        f"  {label} {kind}: prewhere={prewhere} main={main} "
+        f"selected_rows={rows} selected_marks={marks} "
+        f"read_rows={read_rows} read_bytes={read_bytes} | {' '.join(text.split())}"
+    )
+
+
+def _cost_probes():
+    """``(label, sql)`` reads of GROWN's spans, each one read shape of the
+    RCA search on its own: the statement's PREWHERE read, and each side's
+    envelopes read, referenced-items read and whole relation, with the trace
+    scope as the search writes it (cte), as a literal set and as a WITH
+    constant (const). "reject-all" rejects every row in PREWHERE: past
+    PREWHERE it reads nothing unless the counter counts rejected ranges."""
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    forms = (
+        (
+            "cte",
+            cluster_rca_spans._RCA_TRACE_SCOPE_CTE,
+            cluster_rca_spans._RCA_TRACE_SCOPE,
+        ),
+        ("literal", "", "toString(trace_id) IN %(tids)s"),
+        ("const", "WITH %(tids)s AS rca_traces", "toString(trace_id) IN rca_traces"),
+    )
+    head = (
+        "SELECT sum(length(payload_envelope)) FROM spans "
+        "PREWHERE project_id = %(pid)s AND "
+    )
+    probes = [("reject-all", f"{head}length(trace_id) = 0 WHERE is_deleted = 0")]
+    for form, with_sql, scope in forms:
+        probes.append(
+            (f"main/{form}", f"{with_sql} {head}{scope} WHERE is_deleted = 0")
+        )
+        for side in (trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE):
+            for shape, build in (
+                ("envelopes", trajectory_sql._compacted_envelopes_sql),
+                ("referenced", trajectory_sql._referenced_items_sql),
+                ("relation", trajectory_sql.logical_content_relation_sql),
+            ):
+                inner = build(
+                    side,
+                    project_sql="project_id = %(pid)s",
+                    table="spans",
+                    span_scope_sql=scope,
+                )
+                probes.append(
+                    (
+                        f"{shape}-{side.envelope_key}/{form}",
+                        f"{with_sql} SELECT count() FROM ({inner})",
+                    )
+                )
+            # count() prunes the items read's content; these read it, as the
+            # search does (lc_text needs it). "items-typed" and "items-prefix"
+            # test the same set against the items key as typed, and against
+            # its (project, scope) prefix alone.
+            relation = trajectory_sql.logical_content_relation_sql(
+                side, project_sql="project_id = %(pid)s", span_scope_sql=scope
+            )
+            referenced = trajectory_sql._referenced_items_sql(
+                side,
+                project_sql="project_id = %(pid)s",
+                table="spans",
+                span_scope_sql=scope,
+            )
+            refs = f"(SELECT tuple(*) AS r FROM ({referenced}))"
+            items = (
+                f"{with_sql} SELECT sum(length(content)) FROM trajectory_items "
+                "PREWHERE (project_id = %(pid)s) AND "
+            )
+            key = f"{side.envelope_key}/{form}"
+            probes += [
+                (
+                    f"relation-text-{key}",
+                    f"{with_sql} SELECT sum(length(lc_text)) FROM ({relation})",
+                ),
+                (
+                    f"items-{key}",
+                    f"{items}(project_id, scope_id, toString(item_hash)) "
+                    f"IN ({referenced})",
+                ),
+                (
+                    f"items-typed-{key}",
+                    f"{items}(project_id, scope_id, item_hash) IN ("
+                    "SELECT r.1, r.2, toFixedString(substring(r.3, 1, 32), 32) "
+                    f"FROM {refs} WHERE length(r.3) = 32)",
+                ),
+                (
+                    f"items-prefix-{key}",
+                    f"{items}(project_id, scope_id) IN (SELECT r.1, r.2 FROM {refs})",
+                ),
+            ]
+    return probes
+
+
+def _cost_report(native, read, control, search_ids, control_ids, statements, trace_ids):
+    """The failure message of the RCA cost test: the counters of every search
+    and control statement of both batches and of every ``_cost_probes`` read,
+    the PREWHERE and filter columns of three probes, the reads and sets in
+    the plan of each logical statement, and the parts read. An error is
+    printed, never raised, so the report cannot hide the failure."""
+    lines = [f"read={read} control={control}"]
+    params = {"pid": GROWN, "tids": list(trace_ids)}
+    try:
+        for batch, (ids, controls) in enumerate(
+            zip(search_ids, control_ids, strict=True), 1
+        ):
+            for row in _statement_costs(native, ids):
+                lines.append(_cost_line(f"batch {batch} search", row))
+            for row in _statement_costs(native, controls):
+                lines.append(_cost_line(f"batch {batch} control", row))
+        probes = _cost_probes()
+        labels = {}
+        for label, sql in probes:
+            query_id = f"rca_probe_{uuid.uuid4().hex}"
+            try:
+                native.execute(sql, params, query_id=query_id)
+            except Exception as exc:  # printed, never raised
+                lines.append(f"  probe {label} failed: {str(exc)[:240]!r}")
+                continue
+            labels[query_id] = label
+        for row in _statement_costs(native, list(labels)):
+            lines.append(_cost_line(f"probe {labels[row[0]]}", (*row[:8], "")))
+        sql_of = dict(probes)
+        for label in ("main/cte", "envelopes-in/cte", "referenced-in/cte"):
+            try:
+                plan = native.execute(f"EXPLAIN actions = 1 {sql_of[label]}", params)
+            except Exception as exc:  # printed, never raised
+                lines.append(f"  explain {label} failed: {str(exc)[:240]!r}")
+                continue
+            shown = [
+                " ".join(line.split())[:240]
+                for (line,) in plan
+                if "Prewhere filter column" in line or "Filter column" in line
+            ]
+            lines += [f"  explain {label}: {line}" for line in shown[:8]]
+        search_params = {**params, "q": "needle-early", "limit": 50}
+        logical = [sql for sql in statements if "lc_found" in sql][-2:]
+        for n, sql in enumerate(logical, 1):
+            rows = native.execute(f"EXPLAIN PLAN {sql}", search_params)
+            plan = [line for (line,) in rows]
+            reads = [line for line in plan if "ReadFromMergeTree" in line]
+            spans = sum(".spans)" in line for line in reads)
+            items = sum(".trajectory_items)" in line for line in reads)
+            sets = sum("CreatingSet (" in line for line in plan)
+            lines.append(
+                f"  plan logical {n}: ReadFromMergeTree={len(reads)} "
+                f"spans={spans} trajectory_items={items} CreatingSet={sets}"
+            )
+        days = [T0.date().isoformat(), (T0 + timedelta(days=2)).date().isoformat()]
+        parts = native.execute(
+            "SELECT table, partition, part_type, rows, marks FROM system.parts "
+            "WHERE database = currentDatabase() AND active AND ("
+            "(table = 'spans' AND partition IN %(days)s) OR "
+            "(table = 'trajectory_items' AND "
+            "partition = toString(modulo(cityHash64(toUUID(%(pid)s)), 32)))) "
+            "ORDER BY table, partition, name",
+            {"pid": GROWN, "days": days},
+        )
+        lines += [f"  part {row}" for row in parts]
+    except Exception as exc:  # printed, never raised
+        lines.append(f"report failed: {type(exc).__name__}: {str(exc)[:300]!r}")
+    return "\n".join(lines)
+
+
+def _merge_items(native):
+    """Merge each trajectory_items partition into one part, and check it: an
+    OPTIMIZE that merged nothing would leave the granule layout to chance."""
+    for _attempt in range(20):
+        native.execute("OPTIMIZE TABLE trajectory_items FINAL")
+        (parts,) = native.execute(
+            "SELECT max(n) FROM (SELECT count() AS n FROM system.parts "
+            "WHERE database = currentDatabase() AND table = 'trajectory_items' "
+            "AND active GROUP BY partition_id)"
+        )
+        if parts[0] == 1:
+            return
+        sleep(0.1)
+    pytest.fail("trajectory_items did not merge to one part per partition")
+
+
+def _grown_rows(batch):
+    """``GROWN_SPANS`` compacted llm spans of GROWN outside the searched
+    traces, two days later (another partition), each with ``GROWN_ITEMS``
+    items in a scope of its own that sorts after the searched scopes."""
+    spans, items = [], []
+    day = T0 + timedelta(days=2)
+    for n in range(GROWN_SPANS):
+        scope = f"zz-{batch}-{n:06d}"
+        messages = [
+            {"role": "user", "content": f"filler {batch} {n} {k}"}
+            for k in range(GROWN_ITEMS)
+        ]
+        text, cuts = _conversation(messages)
+        gaps, hashes, pos = [], [], 0
+        for start, end, _project_scoped in cuts:
+            gaps.append(text[pos:start])
+            digest = payload_checksum(text[start:end])
+            hashes.append(digest)
+            items.append(
+                {
+                    "project_id": GROWN,
+                    "scope_id": scope,
+                    "item_hash": digest,
+                    "item_type": "message",
+                    "role": "",
+                    "content": text[start:end],
+                    "persisted_at": OLD,
+                }
+            )
+            pos = end
+        gaps.append(text[pos:])
+        template = {
+            "g": gaps,
+            "r": "m" * len(cuts),
+            "il": len(text),
+            "x": payload_checksum(text),
+        }
+        start_at = day + timedelta(seconds=n)
+        spans.append(
+            {
+                **{k: v for k, v in _BASE.items() if k not in ("input", "output")},
+                "project_id": GROWN,
+                "id": f"7d{batch:02d}{n:012d}",
+                "trace_id": f"7c7b{batch:04d}-0000-4000-8000-{n:012d}",
+                "parent_span_id": "",
+                "observation_type": "llm",
+                "name": "llm.filler",
+                "start_time": start_at.strftime(STAMP),
+                "end_time": (start_at + timedelta(seconds=1)).strftime(STAMP),
+                "created_at": OLD,
+                "trace_session_id": None,
+                "status": "UNSET",
+                "attrs_string": {"user.tag": "filler"},
+                "attributes_extra": json.dumps({"user.tag": "filler"}),
+                "input": PREVIEW,
+                "output": "filler answer",
+                "payload_encoding": "items_v1",
+                "payload_envelope": json.dumps({"v": 2, "in": template}),
+                "input_item_hashes": hashes,
+                "output_item_hashes": [],
+                "tool_def_hashes": [],
+                "item_scope_id": scope,
+            }
+        )
+    return spans, items
+
+
+def _relation_scoped_in_where(side, scope):
+    """The trace-scoped relation as the RCA search ran it before: the scope
+    in WHERE behind the project-only PREWHERE, and the referenced-items set
+    filtering the item read in WHERE."""
+    sql = trajectory_sql.logical_content_relation_sql(
+        side, project_sql="project_id = %(pid)s", span_scope_sql=scope
+    )
+    suffix = f"\n              AND ({scope})"
+    inline = f"AND NOT {trajectory_sql.side_is_inline_sql(side)}"
+    items = "(project_id, scope_id, toString(item_hash)) IN ("
+    typed = trajectory_sql._TYPED_ITEM_KEYS_OPEN
+    prewhere_items = f"PREWHERE (project_id = %(pid)s)\n                AND {typed}"
+    where_items = f"PREWHERE project_id = %(pid)s\n                WHERE {items}"
+    typed_close = f"\n                {trajectory_sql._TYPED_ITEM_KEYS_CLOSE}\n"
+    assert sql.count(suffix) == sql.count(inline) == 2
+    assert sql.count(prewhere_items) == sql.count(typed_close) == 1
+    sql = sql.replace(suffix, "").replace(inline, inline + suffix)
+    sql = sql.replace(typed_close, "\n                )\n")
+    return sql.replace(prewhere_items, where_items)
+
+
+def test_rca_search_reads_no_other_trace_past_prewhere(ch, monkeypatch):
+    """Grown by compacted spans and items outside the searched traces, the
+    project's RCA search reads no more rows past PREWHERE, and finds what
+    the inline spans give. The control is the relation as it was, with the
+    trace scope in WHERE: it reads the growth past PREWHERE, so the count
+    can see the cost the search had (it grew with the project's compacted
+    content, not with the traces searched)."""
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    analytics = _QueryLoggedAnalytics(ch.native)
+    monkeypatch.setattr(cluster_rca_spans, "_analytics", analytics)
+    trace_ids = [T1, T2, T3, T4]
+    scope = cluster_rca_spans._RCA_TRACE_SCOPE
+    cte = cluster_rca_spans._RCA_TRACE_SCOPE_CTE
+
+    def search(project, state):
+        with pinned_read_state(state):
+            spans = cluster_rca_spans.search_spans_in_traces(
+                project, trace_ids, "needle-early", limit=50
+            )
+            traces = cluster_rca_spans.search_trace_ids(
+                project, trace_ids, "needle-early"
+            )
+        found = sorted((s["span_id"], s["input"], s["output"]) for s in spans)
+        return found, sorted(traces)
+
+    expected = search(INLINE, NOT_READY)
+    assert expected[1]
+    span_rows, item_rows = _rows(COMPACT)
+    for table, rows in (("trajectory_items", item_rows), ("spans", span_rows)):
+        _insert(ch.http, table, [{**row, "project_id": GROWN} for row in rows])
+    read, control = [], []
+    search_ids, control_id_sets = [], []
+    for batch in (1, 2):
+        grown_spans, grown_items = _grown_rows(batch)
+        _insert(ch.http, "trajectory_items", grown_items)
+        _insert(ch.http, "spans", grown_spans)
+        # One items layout per measurement, whatever merges ran in between:
+        # the searched items' granule holds the first batch's items.
+        _merge_items(ch.native)
+        analytics.query_ids.clear()
+        assert search(GROWN, READY) == expected
+        read.append(_rows_read_past_prewhere(ch.native, analytics.query_ids))
+        search_ids.append(list(analytics.query_ids))
+        control_ids = []
+        for side in (trajectory_sql.INPUT_SIDE, trajectory_sql.OUTPUT_SIDE):
+            query_id = f"rca_cost_{uuid.uuid4().hex}"
+            relation = _relation_scoped_in_where(side, scope)
+            ch.native.execute(
+                f"{cte} SELECT count() FROM ({relation})",
+                {"pid": GROWN, "tids": trace_ids},
+                query_id=query_id,
+            )
+            control_ids.append(query_id)
+        control.append(_rows_read_past_prewhere(ch.native, control_ids))
+        control_id_sets.append(control_ids)
+    # The counter is live: the searched spans and their items are read.
+    assert read[0] > 0, read
+    # The second batch added GROWN_SPANS spans and GROWN_SPANS * GROWN_ITEMS
+    # items to the project, outside the searched traces: none is read past
+    # PREWHERE (the margin covers merges of the searched traces' small part).
+    assert read[1] - read[0] < GROWN_SPANS // 4, _cost_report(
+        ch.native,
+        read,
+        control,
+        search_ids,
+        control_id_sets,
+        analytics.statements,
+        trace_ids,
+    )
+    # With the scope in WHERE, every span of the second batch is read past
+    # PREWHERE (at least once per side): the count sees the old cost.
+    assert control[1] - control[0] >= GROWN_SPANS, control
 
 
 # --------------------------------------------------------------------------- #
