@@ -418,36 +418,39 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _TRACE_TAGS_VERSION = "_version"
     _TRACE_TAGS_DELETED = "is_deleted"
 
-    @staticmethod
-    def _environment_expr() -> str:
-        return (
-            "multiIf("
-            "environment != '' AND environment != 'default', toString(environment), "
-            "mapContains(attrs_string, 'langfuse.environment') AND attrs_string['langfuse.environment'] != '', attrs_string['langfuse.environment'], "
-            "mapContains(attrs_string, 'deployment.environment.name') AND attrs_string['deployment.environment.name'] != '', attrs_string['deployment.environment.name'], "
-            "mapContains(attrs_string, 'deployment.environment') AND attrs_string['deployment.environment'] != '', attrs_string['deployment.environment'], "
-            "mapContains(attrs_string, 'environment') AND attrs_string['environment'] != '', attrs_string['environment'], "
-            "ifNull(resource_attrs.`langfuse.environment`.:String, '') != '', toString(resource_attrs.`langfuse.environment`.:String), "
-            "ifNull(resource_attrs.`deployment.environment.name`.:String, '') != '', toString(resource_attrs.`deployment.environment.name`.:String), "
-            "ifNull(resource_attrs.`deployment.environment`.:String, '') != '', toString(resource_attrs.`deployment.environment`.:String), "
-            "'default'"
-            ")"
-        )
+    # Environment and release are read from the span's and the resource's OTEL
+    # attributes, so these filters work on every install's spans table. The
+    # first non-blank value wins, trimmed: the span's attributes in key order,
+    # then the resource's in the same order (extract_environment and
+    # extract_release in v2/adapter.py read them the same way).
+    _ENVIRONMENT_KEYS = (
+        "langfuse.environment",
+        "deployment.environment.name",
+        "deployment.environment",
+        "environment",
+    )
+    _RELEASE_KEYS = ("langfuse.release", "release", "service.version")
 
     @staticmethod
-    def _release_expr() -> str:
-        return (
-            "multiIf("
-            "release != '', toString(release), "
-            "mapContains(attrs_string, 'langfuse.release') AND attrs_string['langfuse.release'] != '', attrs_string['langfuse.release'], "
-            "mapContains(attrs_string, 'release') AND attrs_string['release'] != '', attrs_string['release'], "
-            "mapContains(attrs_string, 'service.version') AND attrs_string['service.version'] != '', attrs_string['service.version'], "
-            "ifNull(resource_attrs.`langfuse.release`.:String, '') != '', toString(resource_attrs.`langfuse.release`.:String), "
-            "ifNull(resource_attrs.`release`.:String, '') != '', toString(resource_attrs.`release`.:String), "
-            "ifNull(resource_attrs.`service.version`.:String, '') != '', toString(resource_attrs.`service.version`.:String), "
-            "''"
-            ")"
-        )
+    def _first_attribute_expr(keys: tuple[str, ...], default: str) -> str:
+        arms = []
+        for key in keys:
+            value = f"trimBoth(attrs_string['{key}'])"
+            arms.append(
+                f"mapContains(attrs_string, '{key}') AND {value} != '', {value}"
+            )
+        for key in keys:
+            value = f"trimBoth(ifNull(resource_attrs.`{key}`.:String, ''))"
+            arms.append(f"{value} != '', {value}")
+        return "multiIf(" + ", ".join(arms) + f", '{default}')"
+
+    @classmethod
+    def _environment_expr(cls) -> str:
+        return cls._first_attribute_expr(cls._ENVIRONMENT_KEYS, "default")
+
+    @classmethod
+    def _release_expr(cls) -> str:
+        return cls._first_attribute_expr(cls._RELEASE_KEYS, "")
 
     def _build_system_metric_condition(
         self,

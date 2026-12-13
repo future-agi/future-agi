@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -21,6 +22,18 @@ from tracer.services.clickhouse.v2.adapter import (
 )
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
+)
+from tracer.services.clickhouse.v2.query_builders.span_list import (
+    _ENVIRONMENT_RELEASE_COLUMNS,
+    _PHYSICAL_SPAN_COLUMNS,
+    SpanListQueryBuilderV2,
+)
+from tracer.services.public_query.builder import PublicObserveQueryBuilder
+
+# A bare environment or release column: not a quoted attribute key such as
+# 'environment' and not a path segment such as 'deployment.environment'.
+_BARE_ENVIRONMENT_OR_RELEASE = re.compile(
+    r"(?<![\w.'`])(environment|release)(?![\w.'`])"
 )
 
 
@@ -144,7 +157,9 @@ def test_environment_and_release_extract_otel_precedence():
     assert extract_release({}, {}) == ""
 
 
-def test_adapter_populates_environment_and_release_columns():
+def test_spans_inserts_name_only_columns_every_spans_table_has():
+    # A fresh install's spans table has no environment or release column, so
+    # span inserts do not name them; the OTEL attributes stay in the row.
     row = adapt(
         {
             "id": str(uuid4()),
@@ -159,29 +174,72 @@ def test_adapter_populates_environment_and_release_columns():
             "resource_attributes": {},
         }
     )
-    assert row.environment == "prod"
-    assert row.release == "r1"
+    assert "environment" not in CH_INSERT_COLUMNS
+    assert "release" not in CH_INSERT_COLUMNS
     mapped = dict(zip(CH_INSERT_COLUMNS, row_to_tuple(row), strict=True))
-    assert mapped["environment"] == "prod"
-    assert mapped["release"] == "r1"
+    assert "deployment.environment" in mapped["attrs_string"]
+    assert "service.version" in mapped["attrs_string"]
 
 
-def test_v2_environment_and_release_filters_read_columns_and_otel_fallbacks():
+def test_v2_environment_and_release_filters_read_otel_attributes():
     env_builder = ClickHouseFilterBuilderV2(query_mode="trace")
     env_sql, env_params = env_builder.translate(
         _trace_filter("environment", "equals", "prod")
     )
-    assert "deployment.environment" in env_sql
-    assert "toString(environment)" in env_sql
+    assert "attrs_string['deployment.environment']" in env_sql
+    assert "resource_attrs.`deployment.environment`" in env_sql
+    # Every key the writers read, on the span and on the resource, trimmed.
+    assert "resource_attrs.`environment`" in env_sql
+    assert "trimBoth(attrs_string['langfuse.environment'])" in env_sql
+    assert "toString(environment)" not in env_sql
+    assert "environment != ''" not in env_sql
     assert "prod" in env_params.values()
 
     rel_builder = ClickHouseFilterBuilderV2(query_mode="trace")
     rel_sql, rel_params = rel_builder.translate(
         _trace_filter("release", "equals", "r1")
     )
-    assert "service.version" in rel_sql
-    assert "toString(release)" in rel_sql
+    assert "attrs_string['service.version']" in rel_sql
+    assert "resource_attrs.`service.version`" in rel_sql
+    assert "toString(release)" not in rel_sql
+    assert "release != ''" not in rel_sql
     assert "r1" in rel_params.values()
+
+
+def test_span_list_collapse_packs_no_028_column_for_env_release_filters():
+    # A fresh install's spans table has the 002 columns and not the 028 ones;
+    # the filters' attribute keys must not pull either 028 column into the
+    # latest-state collapse.
+    consumer_sql = " AND ".join(
+        ClickHouseFilterBuilderV2(query_mode="span").translate(
+            _trace_filter(col_id, "equals", "prod")
+        )[0]
+        for col_id in ("environment", "release")
+    )
+    packed = set(SpanListQueryBuilderV2._latest_state_packed_columns(consumer_sql))
+
+    assert packed <= set(_PHYSICAL_SPAN_COLUMNS)
+    assert not packed & set(_ENVIRONMENT_RELEASE_COLUMNS)
+    assert {"attrs_string", "resource_attrs"} <= packed
+
+
+@pytest.mark.parametrize("group", ["environment", "release"])
+def test_public_metrics_group_by_environment_and_release_reads_otel_attributes(group):
+    builder = PublicObserveQueryBuilder(project_id=str(uuid4()), filters=[])
+    sql, _ = builder.build_public_metrics(
+        start=datetime(2026, 12, 1, tzinfo=UTC),
+        end=datetime(2026, 12, 2, tzinfo=UTC),
+        interval="day",
+        group=group,
+        group_key=None,
+        metrics=["trace_count"],
+        groups_limit=11,
+    )
+
+    # Neither 028 column is read or packed, so a fresh install can answer it.
+    assert not _BARE_ENVIRONMENT_OR_RELEASE.search(sql)
+    assert "attrs_string" in sql
+    assert "resource_attrs" in sql
 
 
 @pytest.mark.parametrize(

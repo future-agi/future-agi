@@ -82,6 +82,7 @@ from tracer.services.clickhouse.query_builders.dashboard_base import (
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DatasetQueryBuilder,
 )
+from tracer.services.clickhouse.query_builders.filters import thumbs_vote_sql_expr
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
 from tracer.services.clickhouse.server_readonly import without_query_settings
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
@@ -12293,10 +12294,8 @@ class TestDashboardV2RewriteRouting:
             _single_metric_config(metric)
         ).build_all_queries()[0]
 
-        assert (
-            "JSONExtract(annotation_ann_metric_filter_0.value, 'value', "
-            "'Nullable(String)') IN %(ann_metric_0_val)s"
-        ) in " ".join(sql.split())
+        vote = thumbs_vote_sql_expr("annotation_ann_metric_filter_0.value")
+        assert f"{vote} IN %(ann_metric_0_val)s" in " ".join(sql.split())
         assert params["ann_metric_0_val"] == ["up", "down"]
 
     def test_annotation_membership_maps_observation_rows_without_fanout(self):

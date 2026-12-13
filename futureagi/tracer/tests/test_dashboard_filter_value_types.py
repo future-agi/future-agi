@@ -10,6 +10,7 @@ authoritative resolution and the build-time rejection that replaces it.
 
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 import pytest
@@ -20,7 +21,10 @@ from tracer.services.clickhouse.query_builders.dashboard import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.clickhouse.query_builders.filters import EvalFilterMetadata
+from tracer.services.clickhouse.query_builders.filters import (
+    EvalFilterMetadata,
+    thumbs_vote_sql_expr,
+)
 from tracer.views.dashboard import (
     DashboardExactReadError,
     DashboardViewSet,
@@ -177,7 +181,11 @@ def test_thumbs_annotation_filter_compiles_the_vote_payload(annotation_label_typ
         )
     )
 
-    assert "'value', 'Nullable(String)'" in sql
+    # The vote reads up or down from a {"value": …} payload or a bare API
+    # value, strings and booleans alike.
+    alias = re.search(r"FROM model_hub_score AS (\w+) FINAL", sql)
+    assert alias
+    assert thumbs_vote_sql_expr(f"{alias.group(1)}.value") in sql
     assert "Nullable(Float64)" not in sql
 
 

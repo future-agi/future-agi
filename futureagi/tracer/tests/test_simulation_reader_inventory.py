@@ -1828,6 +1828,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why="dead code: no file names it",
         ),
     },
+    "tracer.services.clickhouse.v2.query_builders.filters": {
+        # The environment and release filter leaf; every other system metric
+        # falls through to ClickHouseFilterBuilder's, filed above.
+        "ClickHouseFilterBuilderV2._build_system_metric_condition": _FILTER_LEAF,
+    },
     "tracer.services.clickhouse.v2.query_builders.eval_metrics": {
         "EvalMetricsQueryBuilderV2._filter_fragment": filed(
             PROJECT_SET,

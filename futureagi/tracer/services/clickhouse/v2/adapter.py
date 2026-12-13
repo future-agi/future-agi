@@ -117,8 +117,6 @@ class CHSpanRow:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     is_deleted: int = 0
-    environment: str = "default"
-    release: str = ""
 
 
 # ─── Public errors ────────────────────────────────────────────────────────────
@@ -617,13 +615,6 @@ def adapt(pg_row: dict[str, Any]) -> CHSpanRow:
             pg_row.get("updated_at") or pg_row.get("created_at") or start_time
         ),
         is_deleted=1 if pg_row.get("deleted") else 0,
-        environment=(
-            _as_str(pg_row.get("environment"), "")
-            or extract_environment(s_map, resource_attrs)
-        ),
-        release=(
-            _as_str(pg_row.get("release"), "") or extract_release(s_map, resource_attrs)
-        ),
     )
     return row
 
@@ -676,8 +667,6 @@ CH_INSERT_COLUMNS: tuple[str, ...] = (
     "created_at",
     "updated_at",
     "is_deleted",
-    "environment",
-    "release",
 )
 
 
@@ -729,6 +718,4 @@ def row_to_tuple(r: CHSpanRow) -> tuple:
         r.created_at,
         r.updated_at,
         r.is_deleted,
-        r.environment,
-        r.release,
     )

@@ -17,6 +17,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.v2.query_builders.filters import (
+    ClickHouseFilterBuilderV2,
+)
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
@@ -411,11 +414,13 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # Each dimension reads the latest-state run and yields a String; an empty
     # string is "no value" and the service turns it into the null group. The
     # expressions mirror the dashboard breakdown columns (``_BREAKDOWN_COL_MAP``)
-    # so the public API groups exactly like the in-app charts.
+    # so the public API groups exactly like the in-app charts. Environment and
+    # release read the span's and the resource's OTEL attributes, as the
+    # environment and release filters do.
     _GROUP_SQL = {
         "model": "toString(ifNull(model, ''))",
-        "environment": "toString(environment)",
-        "release": "toString(release)",
+        "environment": ClickHouseFilterBuilderV2._environment_expr(),
+        "release": ClickHouseFilterBuilderV2._release_expr(),
         "end_user": (
             f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
             "dictGetOrDefault('end_users_dict', 'user_id', "
@@ -459,11 +464,11 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         "p95_latency_ms": "quantileExact(0.95)(latency_ms)",
     }
 
-    # ``environment`` and ``release`` are stored columns of the spans table
-    # (schema 028) that the shared collapse does not know by name. Only the
-    # metrics statement groups by them, so only it carries them in the winner
-    # tuple; every other read of this builder keeps the shared column set.
-    _METRICS_PACKED_COLUMNS = ("environment", "release")
+    # Stored columns the shared collapse does not know by name that the metrics
+    # statement carries in the winner tuple; every other read of this builder
+    # keeps the shared column set. None today: environment and release are
+    # grouped from the OTEL attributes, which the shared set already carries.
+    _METRICS_PACKED_COLUMNS: tuple[str, ...] = ()
     _extra_packed_columns: tuple[str, ...] = ()
 
     def _latest_state_packed_columns(self, consumer_sql):  # type: ignore[override]
