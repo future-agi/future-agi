@@ -1,0 +1,2506 @@
+"""Seed a live Topics demo for the Insights hub.
+
+``seed_insights_demo`` writes three synthetic projects into one organization
+and workspace, with the Topics rows the live overview reads directly:
+
+- ``support-agent``: 14 topics of "What users want" over about 184,000
+  sessions this week and a similar number the week before. After a release
+  named "Prompt v2.4", Refund status falls from 92% to 61% resolved. Cancel
+  subscription is new this week, and Change delivery address is a request the
+  agent has no tool for. The project also gets a saved explanation of the
+  refund drop scoped to that topic, the two prompt versions it names, and one
+  usage report with findings.
+- ``coding-agent`` and ``voice-concierge`` (a simulator project): smaller, so
+  the project picker has more than one project to show.
+
+Every row has a fixed id derived from the organization, the workspace and the
+row's place in the data, so a run is repeatable. A second run refuses to
+write over the first unless ``--reset`` is given. ``--reset`` deletes what an
+earlier run wrote (the Topics rows of the seeded projects, and the seed's own
+release markers, explanation, report and prompt) and writes it all again.
+Nothing else in the organization is touched, and the seeded project rows
+themselves are kept.
+
+Days follow the UTC calendar and end at ``--end`` (default: now). This week
+is the seven days up to ``--end`` and the week before is the seven days ahead
+of it. The sessions of the two partial days are placed so that each window
+holds exactly its own week until the next UTC midnight, so run it again with
+``--reset`` on the day of a demo.
+
+The data is synthetic. Nothing is written to ClickHouse, so drill-downs into
+Observe, conversation text and hub filters find no spans.
+"""
+
+from __future__ import annotations
+
+import random
+import uuid
+from collections import Counter
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from itertools import accumulate
+
+from django.core.exceptions import ValidationError
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from accounts.models import Organization
+from accounts.models.user import User
+from accounts.models.workspace import Workspace
+from model_hub.models.ai_model import AIModel
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
+from tracer.models.project import Project
+from tracer.models.topics import (
+    Topic,
+    TopicAssignment,
+    TopicCentroid,
+    TopicConfig,
+    TopicMapPoint,
+    TopicReviewItem,
+    TopicSessionFact,
+    TopicTaxonomyVersion,
+)
+from tracer.models.why import ChangeMarker, WhyExplanation
+
+SEED_NAMESPACE = uuid.uuid5(
+    uuid.NAMESPACE_URL, "https://futureagi.com/seed/insights-demo"
+)
+SEED_MARK = "seed_insights_demo"
+DAYS = 14
+# The first day of this week. Releases land at the end of the day before it.
+WEEK = 7
+DEFAULT_BATCH = 5000
+MIN_BATCH = 100
+MAX_SCALE = 2.0
+# Day 13 (today) and day 6 are squeezed into the part of the day already
+# gone, so the run needs a little of today behind it.
+MIN_ELAPSED = timedelta(minutes=1)
+MARKER_LEAD = timedelta(minutes=1)
+READ_DELAY = timedelta(minutes=10)
+TAXONOMY_VERSION = 1
+LENSES = ("want", "short")
+MEASURE = "resolution_rate"
+# A weekday rhythm for the 14 days, oldest first.
+DAY_SHAPE = (
+    1.04,
+    1.03,
+    0.98,
+    0.86,
+    0.84,
+    1.06,
+    1.05,
+    1.04,
+    1.03,
+    0.98,
+    0.86,
+    0.84,
+    1.06,
+    1.05,
+)
+BUCKETS = ("resolved", "partial", "escalated", "unresolved")
+FACT_OUTCOME = {
+    "resolved": "resolved",
+    "partial": "partially_resolved",
+    "escalated": "escalated",
+    "unresolved": "unresolved",
+}
+# The share of unresolved units where the user simply left.
+ABANDONED_SHARE = 0.15
+FEELINGS = ("satisfied", "neutral", "confused", "frustrated")
+FEELING_WEIGHTS = {
+    "resolved": (0.70, 0.25, 0.04, 0.01),
+    "partial": (0.25, 0.40, 0.22, 0.13),
+    "escalated": (0.08, 0.30, 0.20, 0.42),
+    "unresolved": (0.03, 0.15, 0.27, 0.55),
+}
+FEELING_CUM = {
+    bucket: tuple(accumulate(weights)) for bucket, weights in FEELING_WEIGHTS.items()
+}
+SENTIMENT = {
+    "satisfied": (4, 5),
+    "neutral": (3,),
+    "confused": (2, 3),
+    "frustrated": (1, 2),
+}
+# How often each signal shows, by outcome bucket (resolved, partial,
+# escalated, unresolved). A topic may set its own rate for a signal.
+SIGNAL_RATES = {
+    "reasked": (0.03, 0.12, 0.14, 0.22),
+    "corrected": (0.02, 0.07, 0.08, 0.10),
+    "left_mid": (0.0, 0.04, 0.02, 0.18),
+    "asked_human": (0.01, 0.03, 0.35, 0.06),
+}
+# How often a unit logs an error, by outcome bucket. Every topic but the
+# silent one stays above 2%, so only that one reads as a silent failure.
+ERROR_RATES = (0.03, 0.06, 0.08, 0.12)
+# How often a unit has something that fell short, by outcome bucket.
+PROBLEM_RATES = (0.10, 0.90, 0.90, 0.95)
+SUB_WEIGHTS = (0.4, 0.25, 0.2, 0.15)
+LANGUAGE_CODES = {"English": "en", "Spanish": "es", "German": "de", "Hindi": "hi"}
+
+REPORT_SAMPLE = 1000
+REPORT_QUESTION = "What do customers need help with?"
+REPORT_ATTRIBUTES = [
+    {"key": "prompt_version", "type": "string", "description": "Prompt version"},
+    {"key": "channel", "type": "string", "description": "Support channel"},
+    {"key": "plan", "type": "string", "description": "Plan tier"},
+    {"key": "country", "type": "string", "description": "Country"},
+    {"key": "language", "type": "string", "description": "Language"},
+]
+# The examples the report cites: (name, topic, outcome bucket, needs the
+# release, how many).
+REPORT_PICKS = (
+    ("refund", "refund-status", "unresolved", True, 2),
+    ("cancel", "cancel-sub", "unresolved", None, 1),
+    ("address", "change-address", "unresolved", None, 1),
+    ("track", "track-order", "resolved", None, 1),
+)
+PROMPT_NAME = "support-agent system prompt"
+PROMPT_ORIGIN = "Saved prompt version"
+PROMPT_TEXT = {
+    "v2.3": (
+        "You are the support assistant for an online store. Look up the refund "
+        "using the customer's order number. Only confirm a refund after the "
+        "refund tool returns issued."
+    ),
+    "v2.4": (
+        "You are the support assistant for an online store. Ask the customer to "
+        "confirm the order number before lookup. Confirm the refund once the "
+        "refund tool replies."
+    ),
+}
+PROMPT_DIFF = [
+    {"op": "-", "text": "Look up the refund using the customer's order number."},
+    {"op": "+", "text": "Ask the customer to confirm the order number before lookup."},
+    {"op": "-", "text": "Only confirm a refund after the refund tool returns issued."},
+    {"op": "+", "text": "Confirm the refund once the refund tool replies."},
+]
+
+ALREADY_SEEDED = (
+    "This workspace already has the Insights demo. Run again with --reset to "
+    "rebuild it."
+)
+NAME_TAKEN = (
+    "A project named {name} already exists in this workspace. Rename it or "
+    "choose another workspace."
+)
+
+
+# ── Specs ───────────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class TopicSpec:
+    """One topic of "What users want" and how its units behave."""
+
+    key: str
+    name: str
+    rates: tuple  # resolved, partial, escalated, unresolved
+    description: str
+    subtopics: tuple
+    asks: tuple
+    share: float = 0.0
+    count: int | None = None
+    prev_rates: tuple | None = None
+    # Fixed daily volumes over the 14 days, at full size.
+    daily: tuple | None = None
+    new_since: int | None = None
+    growth: float = 1.03
+    cost: float = 1.0
+    no_tool: float = 0.02
+    signals: tuple = ()  # (signal, rate) pairs that replace the defaults
+    errors: float = 1.0
+    silent: bool = False
+    handoff: bool = False
+    # The fewest units a week, so the story holds at a small --scale.
+    floor: int = 0
+    broke: str = ""
+    failure: str = ""
+    failure_summary: str = ""
+    root_cause: tuple | None = None  # (text, fix)
+    # Takes the units the named topics leave over.
+    absorb: bool = False
+
+
+@dataclass(frozen=True)
+class ShortSpec:
+    """One topic of "Where it falls short"."""
+
+    key: str
+    name: str
+    description: str
+    weights: tuple  # by outcome bucket
+
+
+@dataclass(frozen=True)
+class ReleaseSpec:
+    """A release at the start of this week that one topic gets worse on."""
+
+    name: str
+    previous: str
+    topic: str
+    share: float
+    component: str
+    summary: str
+    short_topic: str = ""
+    short_boost: float = 1.0
+    version: str = ""
+    previous_version: str = ""
+    broke: str = ""
+    failure: str = ""
+    failure_summary: str = ""
+
+
+@dataclass(frozen=True)
+class ProjectSpec:
+    key: str
+    name: str
+    unit: str
+    source: str
+    total: int
+    fraction: float
+    user_prefix: str
+    user_ratio: float
+    cost: float
+    latency: tuple
+    turn_ms: tuple
+    outcome_words: tuple
+    broke_words: tuple  # partial, escalated, unresolved
+    attrs: tuple  # (key, values, weights)
+    want: tuple
+    short: tuple
+    boost: tuple = ()  # (want topic, ((short topic, factor), ...))
+    release: ReleaseSpec | None = None
+    report: bool = False
+
+
+def _t(key, name, rates, description, subtopics, asks, **extra) -> TopicSpec:
+    return TopicSpec(
+        key=key,
+        name=name,
+        rates=tuple(rates),
+        description=description,
+        subtopics=tuple(subtopics),
+        asks=tuple(asks),
+        **extra,
+    )
+
+
+SUPPORT = ProjectSpec(
+    key="support",
+    name="support-agent",
+    unit="sessions",
+    source="prototype",
+    total=184_230,
+    fraction=1.0,
+    user_prefix="customer",
+    user_ratio=0.86,
+    cost=0.042,
+    latency=(900, 2600),
+    turn_ms=(15_000, 40_000),
+    outcome_words=(
+        "the agent sorted it out and the user confirmed.",
+        "the agent explained the next step but could not finish it.",
+        "the conversation was handed to a person.",
+        "the user left without what they came for.",
+    ),
+    broke_words=(
+        "I can explain the policy, but I can't confirm the date yet.",
+        "I'll pass you to a teammate who can help with this.",
+        "Is there anything else I can help with?",
+    ),
+    attrs=(
+        ("channel", ("web", "iOS", "Android", "email"), (0.46, 0.24, 0.21, 0.09)),
+        ("plan", ("free", "plus", "business"), (0.58, 0.30, 0.12)),
+        (
+            "country",
+            ("US", "UK", "Germany", "India", "Canada"),
+            (0.44, 0.14, 0.12, 0.18, 0.12),
+        ),
+        (
+            "language",
+            ("English", "Spanish", "German", "Hindi"),
+            (0.78, 0.08, 0.09, 0.05),
+        ),
+        ("model", ("gpt-5.1-mini", "claude-haiku-5-5"), (0.62, 0.38)),
+    ),
+    want=(
+        _t(
+            "track-order",
+            "Track an order",
+            (0.86, 0.06, 0.03, 0.05),
+            "Where an order is, delivery dates and tracking links.",
+            (
+                "Where is my order",
+                "Delivery date changed",
+                "Tracking link not working",
+                "Marked delivered but not received",
+            ),
+            (
+                "Where is my order RO-44789? It said Tuesday.",
+                "The tracking page has not changed in 4 days.",
+                "Has my second parcel shipped yet?",
+            ),
+            share=0.26,
+            # Priced below a fifth of all spend, so it reads as an ordinary topic.
+            cost=0.6,
+        ),
+        _t(
+            "refund-status",
+            "Refund status",
+            (0.61, 0.045, 0.031, 0.3141),
+            "Checking whether a refund was issued and when it arrives.",
+            (
+                "Refund promised but not issued",
+                "When will my refund arrive",
+                "Refund to a different card",
+                "Partial refund amount",
+            ),
+            (
+                "I was charged twice for order RO-58985. Has the refund gone through?",
+                "Where is my refund for the duplicate charge?",
+                "Has my refund for RO-57318 been issued?",
+            ),
+            count=12_480,
+            prev_rates=(0.92, 0.03, 0.02, 0.03),
+            growth=1.06,
+            cost=1.2,
+            floor=270,
+            root_cause=(
+                "Since Prompt v2.4, the agent tells customers a refund is done when "
+                'the refund tool returned "pending" or an error.',
+                'Only confirm a refund after the refund tool returns "issued". For '
+                '"pending", say when it will settle and offer a reminder.',
+            ),
+        ),
+        _t(
+            "return-item",
+            "Return an item",
+            (0.79, 0.08, 0.05, 0.08),
+            "Starting a return, return labels and drop-off points.",
+            (
+                "Start a return",
+                "Return label not received",
+                "Return window question",
+                "Exchange instead of refund",
+            ),
+            (
+                "How do I return the jacket from my last order?",
+                "My return label never arrived.",
+                "Can I swap these shoes for a bigger size instead of a refund?",
+            ),
+            share=0.11,
+        ),
+        _t(
+            "cancel-sub",
+            "Cancel subscription",
+            (0.12, 0.07, 0.10, 0.71),
+            "Cancelling a Plus membership or a recurring order.",
+            (
+                "Cancel Plus membership",
+                "Stop a recurring order",
+                "Cancel before renewal",
+            ),
+            (
+                "I want to cancel my Plus subscription before it renews.",
+                "Cancel my subscription please.",
+                "How do I stop the monthly box?",
+            ),
+            daily=(0, 0, 0, 0, 0, 0, 0, 0, 1150, 1205, 1236, 1258, 1280, 1240),
+            new_since=8,
+            cost=1.1,
+            no_tool=0.3,
+            signals=(("reasked", 0.35), ("asked_human", 0.25)),
+            floor=45,
+            broke="Before you go, I can offer you 50% off your next month.",
+            failure="Repeated a discount offer instead of cancelling",
+            failure_summary=(
+                "Cancel subscription: the agent repeated a discount offer "
+                "instead of cancelling."
+            ),
+            root_cause=(
+                "There is no cancel tool in chat, so the agent offers a discount and "
+                "then repeats it when the user declines.",
+                'Add a cancel action, or hand over to a person after the first "no '
+                'thanks".',
+            ),
+        ),
+        _t(
+            "change-address",
+            "Change delivery address",
+            (0.04, 0.03, 0.05, 0.88),
+            "Changing where an order ships after it was placed.",
+            ("Order already shipped", "Moved house", "Typo in the address"),
+            (
+                "Can you change the delivery address on my order? I moved.",
+                "I typed the wrong street number on RO-24914.",
+                "Please redirect order RO-17685 to our new office.",
+            ),
+            count=3_410,
+            growth=1.04,
+            cost=0.9,
+            no_tool=0.9,
+            floor=45,
+            broke="I'm sorry, I can't change the address on an order.",
+            failure="No tool to edit a placed order",
+            failure_summary=(
+                "Change delivery address: the agent has no tool to edit a placed order."
+            ),
+            root_cause=(
+                "The agent cannot edit an order after it is placed, and it does not "
+                "explain what the user can do instead.",
+                "Add an address-change tool for unshipped orders and a carrier "
+                "redirect link for shipped ones.",
+            ),
+        ),
+        _t(
+            "update-payment",
+            "Update payment method",
+            (0.74, 0.08, 0.06, 0.12),
+            "Changing a card, a declined payment or adding a wallet.",
+            ("Card expired", "Payment declined", "Add PayPal"),
+            (
+                "My card expired, how do I add a new one?",
+                "My payment keeps getting declined.",
+                "Can I pay with PayPal instead?",
+            ),
+            share=0.06,
+        ),
+        _t(
+            "promo-code",
+            "Promo code not working",
+            (0.55, 0.15, 0.06, 0.24),
+            "Codes that will not apply at checkout.",
+            ("Code expired", "Code not applying at checkout", "Stacking two codes"),
+            (
+                "The code WINTER20 is not working at checkout.",
+                "Why won't my welcome code apply?",
+                "Can I use two codes on one order?",
+            ),
+            share=0.05,
+            # Users ask again and again while nothing is logged as an error.
+            signals=(("reasked", 0.38), ("corrected", 0.18)),
+            errors=0.0,
+            silent=True,
+            broke="That code should work. Please try it again.",
+            failure="Asked the user to try the same code again",
+        ),
+        _t(
+            "product-questions",
+            "Product questions",
+            (0.88, 0.06, 0.02, 0.04),
+            "Sizing, stock, materials and comparing products.",
+            (
+                "Sizing and fit",
+                "Stock and restock dates",
+                "Compare two products",
+                "Materials and care",
+            ),
+            (
+                "Does the trail runner come in a wide fit?",
+                "When will the green jacket be back in stock?",
+                "What is the difference between the Trail and the Trail Pro?",
+            ),
+            share=0.12,
+            cost=1.1,
+        ),
+        _t(
+            "login",
+            "Login and password",
+            (0.72, 0.10, 0.06, 0.12),
+            "Reset links, lockouts and changing the account email.",
+            ("Reset link not arriving", "Locked out", "Change email on account"),
+            (
+                "I can't log in, it says my password is wrong.",
+                "The reset link never arrives.",
+                "How do I change the email on my account?",
+            ),
+            share=0.08,
+            cost=0.8,
+        ),
+        _t(
+            "talk-human",
+            "Talk to a human",
+            (0.18, 0.04, 0.66, 0.12),
+            "Asking for a person instead of the assistant. Handing over is the "
+            "right outcome here, so most end as Escalated.",
+            (
+                "Asked for a person straight away",
+                "Asked after a failed answer",
+                "Asked for a phone number",
+            ),
+            (
+                "Can I talk to a real person please?",
+                "I want to speak to someone.",
+                "What is your phone number?",
+            ),
+            share=0.05,
+            cost=0.7,
+            signals=(("asked_human", 0.96),),
+            handoff=True,
+        ),
+        _t(
+            "warranty",
+            "Warranty claim",
+            (0.52, 0.12, 0.20, 0.16),
+            "Items that stopped working and what the warranty covers.",
+            ("Item stopped working", "Proof of purchase", "Warranty length"),
+            (
+                "My headphones stopped charging after 3 months.",
+                "Is the blender still under warranty?",
+                "Do I need the receipt for a warranty claim?",
+            ),
+            share=0.03,
+            cost=1.3,
+        ),
+        _t(
+            "gift-cards",
+            "Gift cards",
+            (0.81, 0.07, 0.04, 0.08),
+            "Balances, buying and applying gift cards.",
+            ("Check balance", "Gift card not applying", "Buy a gift card"),
+            (
+                "How much is left on my gift card?",
+                "My gift card will not apply at checkout.",
+                "Can I buy a gift card for a friend?",
+            ),
+            share=0.03,
+            cost=0.8,
+        ),
+        _t(
+            "shipping-costs",
+            "Shipping costs",
+            (0.90, 0.05, 0.01, 0.04),
+            "Delivery prices, thresholds and international shipping.",
+            (
+                "Free shipping threshold",
+                "International shipping",
+                "Express delivery price",
+            ),
+            (
+                "How much is express shipping to Canada?",
+                "What do I need to spend for free shipping?",
+                "Do you ship to Ireland?",
+            ),
+            share=0.05,
+            cost=0.7,
+        ),
+        _t(
+            "other",
+            "Other",
+            (0.60, 0.12, 0.10, 0.18),
+            "Everything that does not fit a topic yet. New groups are found here "
+            "each night.",
+            ("Store hours", "Feedback and complaints", "Job applications"),
+            (
+                "Are your stores open on Sunday?",
+                "I'd like to leave some feedback.",
+                "Are you hiring?",
+            ),
+            growth=1.0,
+            absorb=True,
+        ),
+    ),
+    short=(
+        ShortSpec(
+            "tool-failed",
+            "Said it was done but the tool failed",
+            "The agent confirmed an action the tool did not complete.",
+            (2, 10, 8, 18),
+        ),
+        ShortSpec(
+            "repeated",
+            "Repeated the same answer",
+            "The same reply came back after the user said it did not help.",
+            (12, 20, 15, 18),
+        ),
+        ShortSpec(
+            "no-tool",
+            "Can't do this (no tool)",
+            "The user asked for something the agent has no tool for.",
+            (2, 8, 12, 10),
+        ),
+        ShortSpec(
+            "ignored-human",
+            "Ignored request for a human",
+            "The user asked for a person and the agent kept answering.",
+            (1, 6, 20, 12),
+        ),
+        ShortSpec(
+            "wrong-policy",
+            "Quoted the wrong policy",
+            "An out-of-date or wrong policy was quoted.",
+            (6, 14, 10, 10),
+        ),
+        ShortSpec(
+            "timeout",
+            "Tool timed out",
+            "A tool call took too long and the agent had to retry or give up.",
+            (14, 14, 10, 10),
+        ),
+        ShortSpec(
+            "asked-again",
+            "Asked for info it already had",
+            "The agent asked for an order number or email it already had.",
+            (30, 14, 8, 6),
+        ),
+        ShortSpec(
+            "wrong-order",
+            "Wrong order looked up",
+            "The agent looked up a different order than the one the user meant.",
+            (8, 8, 6, 8),
+        ),
+        ShortSpec(
+            "other",
+            "Other",
+            "Small issues that do not fit a group yet.",
+            (25, 6, 11, 8),
+        ),
+    ),
+    boost=(
+        ("refund-status", (("tool-failed", 8.0),)),
+        ("change-address", (("no-tool", 60.0),)),
+        ("talk-human", (("ignored-human", 6.0),)),
+        ("cancel-sub", (("repeated", 3.0), ("ignored-human", 3.0), ("no-tool", 2.0))),
+        ("promo-code", (("wrong-policy", 3.0),)),
+        ("track-order", (("wrong-order", 3.0), ("timeout", 2.0))),
+        ("login", (("repeated", 2.0),)),
+        ("warranty", (("wrong-policy", 2.0),)),
+    ),
+    release=ReleaseSpec(
+        name="Prompt v2.4",
+        previous="Prompt v2.3",
+        topic="refund-status",
+        share=0.85,
+        component="prompt",
+        summary="Ask the customer to confirm the order number before lookup.",
+        short_topic="tool-failed",
+        short_boost=6.0,
+        version="v2.4",
+        previous_version="v2.3",
+        broke=(
+            "Done. I've refunded the charge; it should reach your account within "
+            "a week."
+        ),
+        failure="Confirmed a refund the tool reported as pending",
+        failure_summary=(
+            "Refund status: the agent said the refund was issued while the refund "
+            "tool still showed it as pending."
+        ),
+    ),
+    report=True,
+)
+
+CODING = ProjectSpec(
+    key="coding",
+    name="coding-agent",
+    unit="traces",
+    source="prototype",
+    total=61_904,
+    fraction=0.1,
+    user_prefix="dev",
+    user_ratio=0.11,
+    cost=0.62,
+    latency=(2_000, 9_000),
+    turn_ms=(20_000, 60_000),
+    outcome_words=(
+        "the change was made and the checks passed.",
+        "the change was only partly done.",
+        "the agent handed the task back.",
+        "the run ended without a working change.",
+    ),
+    broke_words=(
+        "I updated part of it; the rest still needs work.",
+        "I couldn't finish this. Handing it back to you.",
+        "The tests still fail. I'll stop here.",
+    ),
+    attrs=(
+        ("model", ("gpt-5.1-codex", "claude-sonnet-5-5"), (0.55, 0.45)),
+        (
+            "repo_language",
+            ("TypeScript", "Python", "Go", "Java"),
+            (0.38, 0.32, 0.16, 0.14),
+        ),
+        ("org_plan", ("team", "business", "enterprise"), (0.35, 0.40, 0.25)),
+        ("ide", ("VS Code", "JetBrains", "Cursor", "Neovim"), (0.52, 0.22, 0.18, 0.08)),
+    ),
+    want=(
+        _t(
+            "fix-test",
+            "Fix a failing test",
+            (0.64, 0.14, 0.08, 0.14),
+            "Making a red test pass without breaking others.",
+            (
+                "Flaky test",
+                "Assertion changed after refactor",
+                "Snapshot out of date",
+                "Missing fixture",
+            ),
+            (
+                "test_checkout_total is failing on main, can you fix it?",
+                "The snapshot test broke after the refactor.",
+            ),
+            share=0.22,
+        ),
+        _t(
+            "add-endpoint",
+            "Add an endpoint",
+            (0.71, 0.12, 0.07, 0.10),
+            "New API routes with handlers, validation and tests.",
+            (
+                "REST route with validation",
+                "Webhook receiver",
+                "Pagination on a list route",
+            ),
+            (
+                "Add a GET /orders/:id/refunds endpoint.",
+                "Add a webhook receiver for payment events.",
+            ),
+            share=0.14,
+        ),
+        _t(
+            "refactor",
+            "Refactor a module",
+            (0.81, 0.09, 0.04, 0.06),
+            "Restructuring code without changing behaviour.",
+            (
+                "Split a large file",
+                "Rename across the codebase",
+                "Extract a shared helper",
+            ),
+            (
+                "Split billing/service.ts into smaller modules.",
+                "Extract the retry logic into a shared helper.",
+            ),
+            share=0.12,
+            cost=2.9,
+        ),
+        _t(
+            "explain",
+            "Explain this code",
+            (0.93, 0.04, 0.01, 0.02),
+            "Questions about how a piece of code works.",
+            (
+                "What does this function do",
+                "Why is this slow",
+                "Where is this called from",
+            ),
+            ("What does reconcileLedger actually do?", "Why is this query slow?"),
+            share=0.18,
+            cost=0.35,
+        ),
+        _t(
+            "db-migration",
+            "Write a DB migration",
+            (0.58, 0.16, 0.10, 0.16),
+            "Schema changes and backfills.",
+            ("Add a column with backfill", "Rename a table", "Add an index"),
+            (
+                "Write a migration that adds refunded_at to orders.",
+                "Add an index on orders.customer_id.",
+            ),
+            share=0.06,
+        ),
+        _t(
+            "fix-ci",
+            "Fix CI",
+            (0.41, 0.18, 0.11, 0.30),
+            "Red pipelines: lint, type checks and build steps.",
+            ("Lint step failing", "Type check failing", "Docker build failing"),
+            (
+                "CI is red on the lint step, please fix.",
+                "The type check job is failing.",
+            ),
+            daily=(0, 0, 0, 0, 0, 0, 0, 0, 0, 480, 590, 610, 820, 595),
+            new_since=9,
+            floor=45,
+        ),
+        _t(
+            "upgrade-dep",
+            "Upgrade a dependency",
+            (0.52, 0.14, 0.08, 0.26),
+            "Bumping a library and fixing what breaks.",
+            ("Major version bump", "Security patch", "Replace a deprecated API"),
+            (
+                "Upgrade the go-redis client to v9.",
+                "Bump express to the latest major version.",
+            ),
+            share=0.09,
+            prev_rates=(0.66, 0.13, 0.07, 0.14),
+            floor=140,
+        ),
+        _t(
+            "unit-tests",
+            "Write unit tests",
+            (0.74, 0.12, 0.04, 0.10),
+            "New tests for existing code.",
+            ("Cover edge cases", "Tests for a new module", "Mock an external service"),
+            (
+                "Write unit tests for the discount calculator.",
+                "Cover the edge cases in parseDate.",
+            ),
+            share=0.10,
+        ),
+        _t(
+            "other",
+            "Other",
+            (0.60, 0.15, 0.08, 0.17),
+            "Everything that does not fit a topic yet.",
+            ("Set up a new repo", "Write docs", "Questions about the agent"),
+            (
+                "Can you write a README for this package?",
+                "Set up a new repo with our lint config.",
+            ),
+            growth=1.0,
+            absorb=True,
+        ),
+    ),
+    short=(
+        ShortSpec(
+            "tests-unverified",
+            "Said tests pass without running them",
+            "The agent reported green tests it never ran.",
+            (14, 16, 12, 20),
+        ),
+        ShortSpec(
+            "wrong-file",
+            "Edited the wrong file",
+            "Changes landed in a file the task did not need.",
+            (12, 14, 12, 14),
+        ),
+        ShortSpec(
+            "fake-api",
+            "Used an API that doesn't exist",
+            "Code called a function or method the library does not have.",
+            (8, 14, 12, 20),
+        ),
+        ShortSpec(
+            "stopped",
+            "Stopped halfway",
+            "The run ended with the task partly done and no note why.",
+            (2, 16, 14, 22),
+        ),
+        ShortSpec(
+            "lint-loop",
+            "Looped on lint errors",
+            "The agent kept re-running lint fixes that undid each other.",
+            (22, 16, 10, 10),
+        ),
+        ShortSpec(
+            "context",
+            "Ran out of context",
+            "The task needed more files than fit in the context window.",
+            (12, 14, 24, 10),
+        ),
+        ShortSpec(
+            "other",
+            "Other",
+            "Small issues that do not fit a group yet.",
+            (30, 10, 16, 4),
+        ),
+    ),
+    boost=(
+        ("upgrade-dep", (("fake-api", 4.0),)),
+        ("add-endpoint", (("fake-api", 2.0),)),
+        ("fix-test", (("tests-unverified", 2.5),)),
+        ("refactor", (("context", 2.0), ("wrong-file", 1.5))),
+        ("fix-ci", (("lint-loop", 2.5),)),
+    ),
+    release=ReleaseSpec(
+        name="Agent 1.9",
+        previous="Agent 1.8",
+        topic="upgrade-dep",
+        share=0.70,
+        component="code",
+        summary="New dependency resolver.",
+        short_topic="fake-api",
+        short_boost=3.0,
+        broke="Upgraded. I also switched to client.Pipeline().ExecAll(), the new API.",
+        failure="Called an API the library does not have",
+    ),
+)
+
+VOICE = ProjectSpec(
+    key="voice",
+    name="voice-concierge",
+    unit="traces",
+    source="simulator",
+    total=23_118,
+    fraction=0.1,
+    user_prefix="caller",
+    user_ratio=0.91,
+    cost=0.09,
+    latency=(500, 1_400),
+    turn_ms=(8_000, 20_000),
+    outcome_words=(
+        "the agent handled it and the caller confirmed.",
+        "the agent took a note but could not finish it.",
+        "the call was transferred to staff.",
+        "the caller hung up without what they called for.",
+    ),
+    broke_words=(
+        "I can note that, but I can't confirm it on this call.",
+        "Let me transfer you to our front desk.",
+        "Sorry, I didn't catch that.",
+    ),
+    attrs=(
+        ("language", ("English", "Spanish"), (0.78, 0.22)),
+        ("clinic", ("Downtown", "Northside", "Lakeview"), (0.42, 0.33, 0.25)),
+        ("time_of_day", ("Morning", "Afternoon", "Evening"), (0.44, 0.38, 0.18)),
+        ("voice_model", ("v3 standard", "v3 fast"), (0.60, 0.40)),
+    ),
+    want=(
+        _t(
+            "book",
+            "Book an appointment",
+            (0.78, 0.08, 0.06, 0.08),
+            "New appointments with a doctor or nurse.",
+            ("First visit", "Follow-up visit", "Same-day appointment"),
+            (
+                "I'd like to book a check-up next Thursday.",
+                "Can I see a nurse this afternoon?",
+            ),
+            share=0.31,
+        ),
+        _t(
+            "reschedule",
+            "Reschedule",
+            (0.62, 0.10, 0.08, 0.20),
+            "Moving an existing appointment to another day.",
+            ("Move to another day", "Move to another doctor", "Running late today"),
+            (
+                "Can I move my appointment from the 4th to the 14th?",
+                "I'm running late, can I come at 3 instead?",
+            ),
+            share=0.14,
+            prev_rates=(0.66, 0.10, 0.08, 0.16),
+        ),
+        _t(
+            "refill",
+            "Prescription refill",
+            (0.14, 0.10, 0.64, 0.12),
+            "Refilling a regular prescription.",
+            ("Repeat prescription", "Pharmacy changed", "Out of medication"),
+            (
+                "I need a refill of my blood pressure medication.",
+                "My pharmacy changed, can you send the prescription there?",
+            ),
+            share=0.12,
+            no_tool=0.85,
+            floor=45,
+            broke="I'm not able to send prescriptions. Let me transfer you.",
+            failure="No tool to send a prescription",
+        ),
+        _t(
+            "billing",
+            "Billing question",
+            (0.48, 0.14, 0.28, 0.10),
+            "Bills, co-pays and payment plans.",
+            ("Unexpected bill", "Co-pay amount", "Payment plan"),
+            ("Why did I get a bill for my last visit?", "Can I set up a payment plan?"),
+            share=0.09,
+        ),
+        _t(
+            "hours",
+            "Clinic hours and location",
+            (0.94, 0.03, 0.01, 0.02),
+            "Opening times, addresses and parking.",
+            ("Weekend hours", "Parking", "Which clinic is closest"),
+            (
+                "What time does the Lakeview clinic close today?",
+                "Is there parking at the Downtown clinic?",
+            ),
+            share=0.11,
+        ),
+        _t(
+            "nurse",
+            "Speak to a nurse",
+            (0.20, 0.06, 0.70, 0.04),
+            "Symptoms and questions that need a nurse.",
+            ("Symptoms after a visit", "Medication side effects", "Test results"),
+            (
+                "I need to talk to a nurse about my test results.",
+                "I have a side effect from my new medication.",
+            ),
+            share=0.08,
+            handoff=True,
+        ),
+        _t(
+            "cancel",
+            "Cancel appointment",
+            (0.80, 0.06, 0.06, 0.08),
+            "Cancelling an upcoming appointment.",
+            ("Cancel and rebook later", "Cancel today", "Cancel for a family member"),
+            ("Please cancel my appointment tomorrow.", "I need to cancel for my son."),
+            share=0.06,
+        ),
+        _t(
+            "insurance",
+            "Insurance check",
+            (0.41, 0.17, 0.22, 0.20),
+            "Whether a plan is accepted and what it covers.",
+            ("Is my plan accepted", "Pre-authorisation", "Out-of-network costs"),
+            ("Do you take Blue Shield?", "Is my plan accepted for physical therapy?"),
+            daily=(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 228, 214, 362, 352),
+            new_since=10,
+            floor=45,
+        ),
+        _t(
+            "other",
+            "Other",
+            (0.50, 0.15, 0.20, 0.15),
+            "Everything that does not fit a topic yet.",
+            ("Lost property", "Feedback", "Wrong number"),
+            (
+                "Is this the right number for the dental office?",
+                "I left my umbrella at the clinic.",
+            ),
+            growth=1.0,
+            absorb=True,
+        ),
+    ),
+    short=(
+        ShortSpec(
+            "talked-over",
+            "Talked over the caller",
+            "The agent started speaking while the caller was still talking.",
+            (20, 14, 10, 12),
+        ),
+        ShortSpec(
+            "misheard",
+            "Misheard a name or date",
+            "A name, date or time was heard wrong and confirmed wrong.",
+            (12, 18, 12, 16),
+        ),
+        ShortSpec(
+            "silence",
+            "Silence over 3 seconds",
+            "The caller waited more than 3 seconds for a reply.",
+            (18, 12, 8, 10),
+        ),
+        ShortSpec(
+            "transfer-no-context",
+            "Transferred without context",
+            "Staff picked up without the reason for the call.",
+            (2, 6, 40, 6),
+        ),
+        ShortSpec(
+            "asked-twice",
+            "Asked the same question twice",
+            "The caller had to answer the same question again.",
+            (24, 18, 10, 12),
+        ),
+        ShortSpec(
+            "hung-up",
+            "Hung up early",
+            "The caller ended the call before the task was done.",
+            (2, 8, 4, 30),
+        ),
+        ShortSpec(
+            "other",
+            "Other",
+            "Small issues that do not fit a group yet.",
+            (22, 24, 16, 14),
+        ),
+    ),
+    boost=(
+        ("book", (("misheard", 2.0),)),
+        ("reschedule", (("misheard", 2.5),)),
+        ("cancel", (("misheard", 1.6),)),
+        ("nurse", (("transfer-no-context", 2.0),)),
+        ("refill", (("transfer-no-context", 1.6),)),
+        ("billing", (("asked-twice", 1.5),)),
+    ),
+)
+
+PROJECTS = (SUPPORT, CODING, VOICE)
+
+
+# ── Ids and small helpers ───────────────────────────────────────────────────
+def seed_id(*parts) -> uuid.UUID:
+    """A fixed id for one seeded row, from the parts that name it."""
+    return uuid.uuid5(SEED_NAMESPACE, ":".join(str(part) for part in parts))
+
+
+def project_id(organization_id, workspace_id, key: str) -> uuid.UUID:
+    return seed_id(organization_id, workspace_id, "project", key)
+
+
+def marker_id(project_pk, name: str) -> uuid.UUID:
+    return seed_id(project_pk, "marker", name)
+
+
+def explanation_id(project_pk) -> uuid.UUID:
+    return seed_id(project_pk, "explanation", "release-topic")
+
+
+def report_config_id(project_pk) -> uuid.UUID:
+    return seed_id(project_pk, "report")
+
+
+def report_run_id(project_pk) -> uuid.UUID:
+    return seed_id(project_pk, "report-run")
+
+
+def prompt_template_id(project_pk) -> uuid.UUID:
+    return seed_id(project_pk, "prompt")
+
+
+def prompt_version_id(template_pk, version: str) -> uuid.UUID:
+    return seed_id(template_pk, "prompt-version", version)
+
+
+def allocate(total: int, weights) -> list[int]:
+    """Whole numbers in proportion to ``weights`` that add up to ``total``
+    exactly: each share rounded down, then the largest remainders get one
+    more."""
+    weights = [max(0.0, float(weight)) for weight in weights]
+    whole = sum(weights)
+    out = [0] * len(weights)
+    if total <= 0 or not out:
+        return out
+    if not whole:
+        out[0] = total
+        return out
+    raw = [weight / whole * total for weight in weights]
+    out = [int(value) for value in raw]
+    left = total - sum(out)
+    order = sorted(range(len(raw)), key=lambda i: (-(raw[i] - out[i]), i))
+    for i in order[:left]:
+        out[i] += 1
+    return out
+
+
+def _settle(values: list[int]) -> list[int]:
+    """The same total with no negative entry: a shortfall is taken from the
+    largest entry. The total is never negative here."""
+    values = list(values)
+    for i in range(len(values)):
+        while values[i] < 0:
+            j = max(range(len(values)), key=values.__getitem__)
+            values[j] -= 1
+            values[i] += 1
+    return values
+
+
+def _pct(value) -> str:
+    return f"{round(value * 100)}%"
+
+
+class Timeline:
+    """The 14 UTC days that end at ``end``: day 13 is ``end``'s date and day 7
+    starts this week.
+
+    Days 6 and 13 hold their sessions in the part of the day before ``end``'s
+    time. The window of the last seven days, read at any time later that
+    same UTC day, then holds days 7 to 13 exactly, and the seven days before
+    it hold days 0 to 6."""
+
+    def __init__(self, end: datetime):
+        end = end.astimezone(UTC)
+        self.end = end
+        self.today = end.replace(hour=0, minute=0, second=0, microsecond=0)
+        self.elapsed = end - self.today
+        if self.elapsed < MIN_ELAPSED:
+            raise ValueError("The end must be at least a minute past midnight UTC.")
+
+    def day_start(self, k: int) -> datetime:
+        return self.today - timedelta(days=DAYS - 1 - k)
+
+    def span(self, k: int) -> timedelta:
+        if k in (WEEK - 1, DAYS - 1):
+            return self.elapsed
+        return timedelta(days=1)
+
+    def at(self, k: int, fraction: float) -> datetime:
+        """A time on day ``k``; ``fraction`` from 0 (inclusive) to 1."""
+        span = self.span(k)
+        offset = min(span * fraction, span - timedelta(microseconds=1))
+        return self.day_start(k) + offset
+
+    def marker_at(self) -> datetime:
+        """A release at the end of the last day before this week."""
+        return self.day_start(WEEK) - MARKER_LEAD
+
+    def this_week(self) -> tuple[datetime, datetime]:
+        return self.end - timedelta(days=7), self.end
+
+    def window_end(self) -> datetime:
+        """``end`` rounded up to the hour."""
+        floor = self.end.replace(minute=0, second=0, microsecond=0)
+        return floor if floor == self.end else floor + timedelta(hours=1)
+
+
+def daily_volumes(spec: ProjectSpec, scale: float) -> dict[str, list[int]]:
+    """Each topic's units on each of the 14 days, at ``scale``. A topic that
+    absorbs takes what the others leave of the week's total."""
+    rng = random.Random(f"{SEED_MARK}:{spec.key}:volumes")
+    factor = spec.fraction * scale
+    week_total = round(spec.total * factor)
+    volumes: dict[str, list[int]] = {}
+    used = 0
+    absorbing = []
+    for topic in spec.want:
+        weights = [DAY_SHAPE[k] * rng.uniform(0.92, 1.08) for k in range(DAYS)]
+        if topic.absorb:
+            absorbing.append((topic, weights))
+            continue
+        days = _topic_days(topic, spec.total, factor, weights)
+        volumes[topic.key] = days
+        used += sum(days[WEEK:])
+    for topic, weights in absorbing:
+        this = max(0, week_total - used)
+        before = allocate(round(this / topic.growth), weights[:WEEK])
+        volumes[topic.key] = before + allocate(this, weights[WEEK:])
+    return {topic.key: volumes[topic.key] for topic in spec.want}
+
+
+def _topic_days(topic: TopicSpec, total: int, factor: float, weights) -> list[int]:
+    if topic.daily is not None:
+        days = [round(value * factor) for value in topic.daily]
+        if topic.floor:
+            live = [k for k, value in enumerate(topic.daily) if value]
+            least = -(-topic.floor // max(1, len(live)))
+            for k in live:
+                days[k] = max(days[k], least)
+        return days
+    base = topic.count if topic.count is not None else topic.share * total
+    this = max(round(base * factor), topic.floor)
+    prev = 0
+    if topic.new_since is None:
+        prev = max(round(this / topic.growth), topic.floor)
+    else:
+        weights = [0.0 if k < topic.new_since else w for k, w in enumerate(weights)]
+    return allocate(prev, weights[:WEEK]) + allocate(this, weights[WEEK:])
+
+
+# ── Writing one project ─────────────────────────────────────────────────────
+class ProjectSeed:
+    """Writes one project's Topics rows, and keeps what the explanation and
+    the report are built from."""
+
+    def __init__(self, spec, project, timeline, *, scale, batch, user):
+        self.spec = spec
+        self.project = project
+        self.timeline = timeline
+        self.batch = batch
+        self.user = user
+        self.rng = random.Random(f"{SEED_MARK}:{spec.key}")
+        self.volumes = daily_volumes(spec, scale)
+        self.week_total = sum(sum(days[WEEK:]) for days in self.volumes.values())
+        self.users = max(1, int(self.week_total * spec.user_ratio))
+        self.counts: Counter = Counter()
+        self.index = 0
+        self.facts: list = []
+        self.assignments: list = []
+        self.topic_ids: dict[tuple[str, str], uuid.UUID] = {}
+        self.sub_ids: dict[str, list[uuid.UUID]] = {}
+        self.attr_table = [
+            (key, values, tuple(accumulate(weights)))
+            for key, values, weights in spec.attrs
+        ]
+        self.signal_table = {
+            topic.key: {
+                name: (dict(topic.signals).get(name), rates)
+                for name, rates in SIGNAL_RATES.items()
+            }
+            for topic in spec.want
+        }
+        self.boosts = {want: dict(pairs) for want, pairs in spec.boost}
+        self.short_cache: dict = {}
+        self.first_failed: dict[str, tuple[str, str]] = {}
+        # What the explanation of the release reads: per day, the release
+        # topic's units and resolved units, on and off the release; per
+        # channel, the units and values before and after it.
+        self.story_days = [Counter() for _ in range(DAYS)]
+        self.story_channels: dict[str, list[float]] = {}
+        # This week's units the report reads.
+        self.sample: list[dict] = []
+        self.sample_every = max(1, self.week_total // REPORT_SAMPLE)
+        self.week_seen = 0
+        self.picks: dict[str, list[dict]] = {}
+
+    # ── Rows that frame the facts ──
+    def _config(self) -> None:
+        enabled_at = self.timeline.today - timedelta(days=30)
+        refit = self.timeline.today + timedelta(hours=2, minutes=10)
+        if refit > self.timeline.end:
+            refit -= timedelta(days=1)
+        TopicConfig.no_workspace_objects.create(
+            id=seed_id(self.project.id, "config"),
+            project=self.project,
+            created_by=self.user,
+            enabled=True,
+            status="live",
+            lenses=list(LENSES),
+            coverage_rate=1.0,
+            unit=self.spec.unit,
+            reading_model="balanced",
+            reading_mode="model",
+            enabled_at=enabled_at,
+            last_swept_at=self.timeline.end,
+            last_refit_at=refit,
+        )
+        TopicTaxonomyVersion.no_workspace_objects.bulk_create(
+            [
+                TopicTaxonomyVersion(
+                    id=seed_id(self.project.id, "taxonomy", lens),
+                    project=self.project,
+                    lens=lens,
+                    version=TAXONOMY_VERSION,
+                    frozen_at=enabled_at,
+                    source="setup",
+                )
+                for lens in LENSES
+            ]
+        )
+
+    def _topics(self) -> None:
+        tops = []
+        for topic in self.spec.want:
+            row = self._topic_row("want", topic.key, topic.name, topic.description)
+            if topic.new_since is not None:
+                row.first_seen_at = self.timeline.day_start(topic.new_since)
+            row.expected_handoff = topic.handoff
+            tops.append(row)
+        for short in self.spec.short:
+            tops.append(
+                self._topic_row("short", short.key, short.name, short.description)
+            )
+        Topic.no_workspace_objects.bulk_create(tops)
+        by_key = {(row.lens, row.id): row for row in tops}
+        subs = []
+        for topic in self.spec.want:
+            parent = by_key[("want", self.topic_ids[("want", topic.key)])]
+            ids = []
+            for j, name in enumerate(topic.subtopics):
+                row = Topic(
+                    id=seed_id(self.project.id, "subtopic", topic.key, j),
+                    project=self.project,
+                    lens="want",
+                    parent=parent,
+                    name=name,
+                    status="active",
+                    origin="discovered",
+                    created_version=TAXONOMY_VERSION,
+                    first_seen_at=parent.first_seen_at,
+                    named_by="model",
+                )
+                subs.append(row)
+                ids.append(row.id)
+            self.sub_ids[topic.key] = ids
+        Topic.no_workspace_objects.bulk_create(subs)
+        self.counts["want_topics"] = len(self.spec.want)
+        self.counts["short_topics"] = len(self.spec.short)
+        self.counts["subtopics"] = len(subs)
+
+    def _topic_row(self, lens, key, name, description) -> Topic:
+        pk = seed_id(self.project.id, "topic", lens, key)
+        self.topic_ids[(lens, key)] = pk
+        return Topic(
+            id=pk,
+            project=self.project,
+            lens=lens,
+            name=name,
+            description=description,
+            status="active",
+            origin="discovered",
+            created_version=TAXONOMY_VERSION,
+            named_by="model",
+        )
+
+    # ── Outcomes ──
+    def _week(self, topic: TopicSpec, week: int) -> list[list[tuple[str, bool]]]:
+        """Each day's ``(outcome bucket, on the release)`` for one week of a
+        topic. Outcomes are allocated exactly over the week, so a topic's
+        rate moves only where the data says it does; the days then vary a
+        little, as real days do."""
+        rng = self.rng
+        release = self.spec.release
+        days = range(0, WEEK) if week == 0 else range(WEEK, DAYS)
+        counts = [self.volumes[topic.key][k] for k in days]
+        after = release is not None and week == 1
+        news = [round(n * release.share) if after else 0 for n in counts]
+        total = sum(counts)
+        rates = topic.rates
+        if week == 0 and topic.prev_rates is not None:
+            rates = topic.prev_rates
+        if after and topic.key == release.topic:
+            old_n = total - sum(news)
+            whole = allocate(total, topic.rates)
+            old = allocate(old_n, topic.prev_rates or topic.rates)
+            new = _settle([w - o for w, o in zip(whole, old, strict=True)])
+            old_items = self._items(old, False)
+            new_items = self._items(new, True)
+            out = []
+            for n, n_new in zip(counts, news, strict=True):
+                day = old_items[: n - n_new] + new_items[:n_new]
+                del old_items[: n - n_new]
+                del new_items[:n_new]
+                rng.shuffle(day)
+                out.append(day)
+            return out
+        items = self._items(allocate(total, rates), False)
+        out = []
+        for n, n_new in zip(counts, news, strict=True):
+            day = [(bucket, i < n_new) for i, (bucket, _) in enumerate(items[:n])]
+            del items[:n]
+            out.append(day)
+        return out
+
+    def _items(self, counts, on_release: bool) -> list[tuple[str, bool]]:
+        items = [
+            (bucket, on_release)
+            for bucket, count in zip(BUCKETS, counts, strict=True)
+            for _ in range(count)
+        ]
+        self.rng.shuffle(items)
+        return items
+
+    # ── One unit ──
+    def _short_for(self, topic: TopicSpec, b: int, release_failure: bool):
+        key = (topic.key, b, release_failure)
+        table = self.short_cache.get(key)
+        if table is None:
+            boost = self.boosts.get(topic.key, {})
+            release = self.spec.release
+            weights = []
+            for short in self.spec.short:
+                weight = short.weights[b] * boost.get(short.key, 1.0)
+                if release_failure and short.key == release.short_topic:
+                    weight *= release.short_boost
+                weights.append(weight)
+            table = tuple(accumulate(weights))
+            self.short_cache[key] = table
+        return self.rng.choices(self.spec.short, cum_weights=table)[0]
+
+    def _unit(self, k: int, topic: TopicSpec, bucket: str, on_release: bool) -> None:
+        spec, rng, timeline = self.spec, self.rng, self.timeline
+        pid = self.project.id
+        i = self.index
+        self.index += 1
+        b = BUCKETS.index(bucket)
+        failed = b != 0
+        release = spec.release
+        story = release is not None and topic.key == release.topic
+        release_failure = story and on_release and failed
+        unit_id = str(seed_id(pid, "unit", i))
+        started = timeline.at(k, rng.random())
+
+        outcome = FACT_OUTCOME[bucket]
+        if bucket == "unresolved" and rng.random() < ABANDONED_SHARE:
+            outcome = "abandoned"
+        feeling = rng.choices(FEELINGS, cum_weights=FEELING_CUM[bucket])[0]
+        sentiment = rng.choice(SENTIMENT[feeling])
+        signals = {}
+        for name, (own, rates) in self.signal_table[topic.key].items():
+            rate = own if own is not None else rates[b]
+            signals[name] = int(rng.random() < rate)
+        if outcome == "abandoned":
+            signals["left_mid"] = 1
+        error_count = 0
+        if rng.random() < ERROR_RATES[b] * topic.errors:
+            error_count = 2 if rng.random() < 0.25 else 1
+        no_tool = rng.random() < topic.no_tool
+
+        attrs = {
+            key: rng.choices(values, cum_weights=cum)[0]
+            for key, values, cum in self.attr_table
+        }
+        if release is not None:
+            attrs["service_version"] = release.name if on_release else release.previous
+            if release.version:
+                attrs["prompt_version"] = (
+                    release.version if on_release else release.previous_version
+                )
+
+        subs = self.sub_ids.get(topic.key) or []
+        sub = None
+        if subs:
+            if release_failure and rng.random() < 0.7:
+                sub = 0
+            else:
+                # Every spec has at most four subtopics.
+                weights = SUB_WEIGHTS[: len(subs)]
+                sub = rng.choices(range(len(subs)), weights=weights)[0]
+
+        ask = rng.choice(topic.asks)
+        turns = rng.randint(4, 9) if failed else rng.randint(2, 5)
+        broke_turn = (2 if turns < 6 else 3) if failed else None
+        reply = ""
+        failure_mode = ""
+        summary = f"{topic.name}: {spec.outcome_words[b]}"
+        if failed:
+            reply = spec.broke_words[b - 1]
+            if release_failure and release.broke:
+                reply = release.broke
+                failure_mode = release.failure
+                summary = release.failure_summary or summary
+            elif bucket == "unresolved" and topic.broke:
+                reply = topic.broke
+                failure_mode = topic.failure
+                summary = topic.failure_summary or summary
+        quotes = [{"quote": ask, "turn": 1}]
+        if failed:
+            quotes.append({"quote": reply, "turn": broke_turn})
+
+        turn_ms = rng.randint(*spec.turn_ms)
+        spread = rng.uniform(0.7, 1.3) * (1.4 if failed else 1.0)
+        cost = spec.cost * topic.cost * spread
+        latency = rng.randint(*spec.latency) + (1400 if failed else 0)
+        duration = turns * turn_ms
+        metrics = {
+            "cost_usd": round(cost, 5),
+            "latency_ms": latency,
+            "tokens": rng.randint(600, 1400) * turns,
+            "error_count": error_count,
+            "traces": turns,
+            "turns": turns,
+            "duration_ms": duration,
+        }
+        last_seen = min(started + timedelta(milliseconds=duration), timeline.end)
+        read_at = min(last_seen + READ_DELAY, timeline.end)
+
+        short = None
+        if spec.short and rng.random() < PROBLEM_RATES[b]:
+            short = self._short_for(topic, b, release_failure)
+        user_id = f"{spec.user_prefix}-{rng.randrange(self.users):06d}"
+        distance = round(rng.uniform(0.06, 0.34), 4)
+
+        fact_pk = seed_id(pid, "fact", i)
+        self.facts.append(
+            TopicSessionFact(
+                id=fact_pk,
+                project_id=pid,
+                unit=spec.unit,
+                unit_id=unit_id,
+                user_id=user_id,
+                started_at=started,
+                last_seen_at=last_seen,
+                summary=summary,
+                lens_readings={
+                    "want": {"answer": ask, "label": topic.name},
+                    "short": {
+                        "answer": short.description if short else "",
+                        "label": short.name if short else "",
+                    },
+                },
+                outcome=outcome,
+                sentiment=sentiment,
+                feeling=feeling,
+                failure_present=failed,
+                failure_mode=failure_mode,
+                signals=signals,
+                no_tool=no_tool,
+                silent_failure=bool(topic.silent and signals["reasked"]),
+                language=LANGUAGE_CODES.get(attrs.get("language"), "en"),
+                quotes=quotes,
+                broke_turn=broke_turn,
+                metrics=metrics,
+                attrs=attrs,
+                reading_mode="model",
+                reads=1,
+                read_at=read_at,
+            )
+        )
+        self.assignments.append(
+            TopicAssignment(
+                id=seed_id(pid, "assignment", "want", i),
+                project_id=pid,
+                lens="want",
+                fact_id=fact_pk,
+                unit_id=unit_id,
+                started_at=started,
+                topic_id=self.topic_ids[("want", topic.key)],
+                sub_topic_id=subs[sub] if sub is not None else None,
+                distance=distance,
+                assigned_by="centroid",
+                taxonomy_version=TAXONOMY_VERSION,
+            )
+        )
+        self.counts["assignments_want"] += 1
+        if short is not None:
+            self.assignments.append(
+                TopicAssignment(
+                    id=seed_id(pid, "assignment", "short", i),
+                    project_id=pid,
+                    lens="short",
+                    fact_id=fact_pk,
+                    unit_id=unit_id,
+                    started_at=started,
+                    topic_id=self.topic_ids[("short", short.key)],
+                    distance=distance,
+                    assigned_by="centroid",
+                    taxonomy_version=TAXONOMY_VERSION,
+                )
+            )
+            self.counts["assignments_short"] += 1
+        self.counts["facts"] += 1
+        if k >= WEEK:
+            self.counts["this_week"] += 1
+
+        if story:
+            self._keep_story(k, on_release, bucket, attrs)
+        if failed and k >= WEEK and topic.key not in self.first_failed:
+            if not story or on_release:
+                self.first_failed[topic.key] = (unit_id, reply)
+        if spec.report and k >= WEEK:
+            self._keep_sample(
+                topic,
+                bucket,
+                on_release,
+                {
+                    "unit_id": unit_id,
+                    "user_id": user_id,
+                    "time": started,
+                    "topic": topic.key,
+                    "topic_name": topic.name,
+                    "sub": sub,
+                    "bucket": bucket,
+                    "outcome": outcome,
+                    "on_release": on_release,
+                    "sentiment": sentiment,
+                    "failed": failed,
+                    "attrs": attrs,
+                    "metrics": metrics,
+                    "ask": ask,
+                    "reply": reply,
+                    "summary": summary,
+                },
+            )
+        if len(self.facts) >= self.batch:
+            self._flush()
+
+    def _keep_story(self, k, on_release, bucket, attrs) -> None:
+        won = bucket == "resolved"
+        day = self.story_days[k]
+        day["n"] += 1
+        day["resolved"] += won
+        side = "new" if on_release else "old"
+        day[f"{side}_n"] += 1
+        day[f"{side}_resolved"] += won
+        key = str(attrs.get("channel") or attrs.get("repo_language") or "other")
+        segment = self.story_channels.setdefault(key, [0, 0.0, 0.0, 0, 0.0, 0.0])
+        at = 3 if k >= WEEK else 0
+        value = 100.0 if won else 0.0
+        segment[at] += 1
+        segment[at + 1] += value
+        segment[at + 2] += value * value
+
+    def _keep_sample(self, topic, bucket, on_release, entry) -> None:
+        self.week_seen += 1
+        sampled = (
+            self.week_seen % self.sample_every == 0
+            and len(self.sample) < REPORT_SAMPLE
+        )
+        pick = None
+        for name, key, wanted, needs_release, count in REPORT_PICKS:
+            if topic.key != key or bucket != wanted:
+                continue
+            if needs_release is not None and on_release != needs_release:
+                continue
+            if len(self.picks.get(name, [])) < count:
+                pick = name
+            break
+        if not sampled and pick is None:
+            return
+        self.sample.append(entry)
+        if pick is not None:
+            self.picks.setdefault(pick, []).append(entry)
+
+    def _flush(self) -> None:
+        if self.facts:
+            TopicSessionFact.no_workspace_objects.bulk_create(
+                self.facts, batch_size=self.batch
+            )
+        if self.assignments:
+            TopicAssignment.no_workspace_objects.bulk_create(
+                self.assignments, batch_size=self.batch
+            )
+        self.facts = []
+        self.assignments = []
+
+    def _root_causes(self) -> None:
+        as_of = self.timeline.end.isoformat()
+        for topic in self.spec.want:
+            if not topic.root_cause:
+                continue
+            text, fix = topic.root_cause
+            evidence = []
+            found = self.first_failed.get(topic.key)
+            if found:
+                evidence.append({"quote": found[1], "unit_id": found[0]})
+            pk = self.topic_ids[("want", topic.key)]
+            cause = {"text": text, "evidence": evidence, "fix": fix, "as_of": as_of}
+            Topic.no_workspace_objects.filter(pk=pk).update(root_cause=cause)
+
+    def _marker(self) -> None:
+        release = self.spec.release
+        ChangeMarker.no_workspace_objects.create(
+            id=marker_id(self.project.id, release.name),
+            project=self.project,
+            organization_id=self.project.organization_id,
+            workspace_id=self.project.workspace_id,
+            kind="release",
+            name=release.name,
+            at=self.timeline.marker_at(),
+            source="api",
+            metadata={
+                "component": release.component,
+                "previous": release.previous,
+                "current": release.name,
+                "summary": release.summary,
+            },
+        )
+        self.counts["markers"] += 1
+
+    def run(self) -> None:
+        self._config()
+        self._topics()
+        plans = {
+            topic.key: self._week(topic, 0) + self._week(topic, 1)
+            for topic in self.spec.want
+        }
+        for k in range(DAYS):
+            for topic in self.spec.want:
+                for bucket, on_release in plans[topic.key][k]:
+                    self._unit(k, topic, bucket, on_release)
+        self._flush()
+        self._root_causes()
+        if self.spec.release is not None:
+            self._marker()
+
+
+# ── The release's prompt versions, its explanation and the report ──────────
+def seed_prompt(seed: ProjectSeed) -> dict:
+    """The prompt the release changed, with the version before it and the
+    release's own version. ``{"template": id, version: id}``."""
+    release = seed.spec.release
+    project, timeline = seed.project, seed.timeline
+    template_pk = prompt_template_id(project.id)
+    template = PromptTemplate.no_workspace_objects.create(
+        id=template_pk,
+        name=PROMPT_NAME,
+        description="System prompt of the support assistant.",
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        created_by=seed.user,
+    )
+    found = {"template": template_pk}
+    versions = (
+        (release.previous_version, False, timeline.today - timedelta(days=40)),
+        (release.version, True, timeline.marker_at() - timedelta(hours=2)),
+    )
+    for version, default, created in versions:
+        pk = prompt_version_id(template_pk, version)
+        PromptVersion.no_workspace_objects.create(
+            id=pk,
+            original_template=template,
+            template_version=version,
+            prompt_config_snapshot={
+                "messages": [
+                    {
+                        "role": "system",
+                        "content": [{"type": "text", "text": PROMPT_TEXT[version]}],
+                    }
+                ],
+                "configuration": {
+                    "model": "gpt-5.1-mini",
+                    "temperature": 0.2,
+                    "response_format": "text",
+                },
+            },
+            is_default=default,
+            commit_message=f"Support prompt {version}",
+        )
+        PromptVersion._base_manager.filter(pk=pk).update(created_at=created)
+        found[version] = pk
+    return found
+
+
+def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
+    """A saved explanation of the release topic's drop in resolution rate,
+    scoped to that topic, built with the explainer's own analysis on the
+    seeded units: their daily rate, the units on and off the release on the
+    same days, and the split by channel."""
+    from tracer.services.why import (
+        change_points,
+        compare,
+        decompose,
+        explain,
+        explanations,
+        lanes,
+        topic_series,
+    )
+    from tracer.services.why.collectors import agent
+
+    spec, project, timeline = seed.spec, seed.project, seed.timeline
+    release = spec.release
+    topic = next(topic for topic in spec.want if topic.key == release.topic)
+    topic_pk = seed.topic_ids[("want", topic.key)]
+    start, end = timeline.day_start(0), timeline.window_end()
+
+    points = []
+    for k, day in enumerate(seed.story_days):
+        if day["n"]:
+            points.append(
+                {
+                    "t": timeline.day_start(k),
+                    "n": day["n"],
+                    "value": 100.0 * day["resolved"] / day["n"],
+                }
+            )
+    rollout = timeline.day_start(WEEK)
+    change = change_points.split_at(points, rollout)
+    ramp, cells = [], []
+    for k in range(WEEK, DAYS):
+        day = seed.story_days[k]
+        if not day["n"]:
+            continue
+        at = timeline.day_start(k)
+        ramp.append({"t": at, "share": day["new_n"] / day["n"]})
+        for had, n, won in (
+            (True, day["new_n"], day["new_resolved"]),
+            (False, day["old_n"], day["old_resolved"]),
+        ):
+            cells.append(
+                {
+                    **dict.fromkeys(compare.SUMS, 0),
+                    "day": at,
+                    "had": had,
+                    "traces": n,
+                    "m_sum": n,
+                    "m_sq": n,
+                    "y_sum": 100 * won,
+                    "ym_sum": 100 * won,
+                    "y_sq": 10_000 * won,
+                }
+            )
+    event = lanes.event(
+        "prompt",
+        f"{prompt['template']}:{release.version}",
+        timeline.marker_at(),
+        release.name,
+        PROMPT_ORIGIN,
+        ref=str(prompt[release.version]),
+        ramp=ramp,
+    )
+    event["diff"] = PROMPT_DIFF
+    comparisons = {}
+    gap = compare._stratified(cells, [compare.DAY]) if cells else None
+    if gap is not None:
+        sides = {}
+        for had, side in ((True, "with"), (False, "without")):
+            sums = compare._sums([cell for cell in cells if cell["had"] == had])
+            sides[side] = {**compare._side(sums), "ci": gap["ci_" + side]}
+        items = sum(side["items"] for side in sides.values())
+        comparisons[event["id"]] = {
+            **sides,
+            "effect": gap["gap"],
+            "p": compare.p_value(gap["gap"], gap["ci_with"], gap["ci_without"]),
+            "share": sides["with"]["items"] / items if items else None,
+        }
+    release_origin, releases = agent.collect(project, start, end, None)
+    events = [event, *releases]
+    claimed = {"prompt": PROMPT_ORIGIN}
+    if release_origin:
+        claimed["agent"] = release_origin
+    sources = lanes.source_states(claimed)
+    label = f"{topic.name} · Resolution rate"
+    answer = explain.explain(
+        change,
+        sources,
+        events,
+        comparisons,
+        bucket="day",
+        metric=f"{topic.name.lower()} resolution rate",
+    )
+    result = {
+        "series": {"points": points, "unit": "%"},
+        "change": change,
+        "events": events,
+        "lanes": sources,
+        "comparisons": comparisons,
+        **answer,
+    }
+    segments = [
+        decompose.Segment(key, "value", int(n0), s0, q0, int(n1), s1, q1)
+        for key, (n0, s0, q0, n1, s1, q1) in sorted(seed.story_channels.items())
+    ]
+    try:
+        split = decompose.split(segments, rate=True)
+    except (ValueError, ZeroDivisionError):
+        split = None
+    if split is not None:
+        result["decompose"] = {
+            "segment_key": "attr:channel",
+            "split": {**split, "unit": "%"},
+        }
+    asked = {
+        "type": topic_series.TYPE,
+        "id": MEASURE,
+        "topic_id": str(topic_pk),
+        "lens": "want",
+    }
+    fallback = {
+        **asked,
+        "name": topic.name,
+        "unit": spec.unit,
+        "higher_is_better": True,
+        "measure_label": "Resolution rate",
+    }
+    metric = topic_series.resolve(project, asked) or fallback
+    request = explanations.request_for(metric, label, start, end, "day")
+    return WhyExplanation.no_workspace_objects.create(
+        id=explanation_id(project.id),
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        created_by=seed.user,
+        status="completed",
+        stage="done",
+        progress={"step": len(explanations.STAGES), "steps": len(explanations.STAGES)},
+        request=request,
+        result=explanations.plain(result),
+        snapshot_at=timeline.end,
+        truth_status="still_true",
+        truth_checked_at=timeline.end,
+    )
+
+
+def _report_unit(entry: dict) -> dict:
+    keys = {item["key"] for item in REPORT_ATTRIBUTES}
+    metrics = entry["metrics"]
+    reply = entry["reply"] or "Happy to help. Anything else?"
+    return {
+        "unit_id": entry["unit_id"],
+        "session_id": entry["unit_id"],
+        "user_id": entry["user_id"],
+        "label": entry["topic_name"],
+        "time": entry["time"],
+        "excerpt": entry["ask"],
+        "summary": entry["summary"],
+        "content": f"Customer: {entry['ask']}\nAgent: {reply}",
+        "lens_answer": entry["topic_name"],
+        "topic": entry["topic_name"],
+        "category_id": entry["topic"],
+        "sub_category_id": (
+            f"{entry['topic']}-{entry['sub'] + 1}" if entry["sub"] is not None else ""
+        ),
+        "facets": {
+            "outcome": entry["outcome"],
+            "failure_present": entry["failed"],
+            "sentiment": entry["sentiment"],
+            "attributes": {
+                key: value for key, value in entry["attrs"].items() if key in keys
+            },
+        },
+        "metrics": {
+            "turns": metrics["turns"],
+            "errors": metrics["error_count"],
+            "latency_ms": metrics["latency_ms"],
+            "cost": metrics["cost_usd"],
+        },
+    }
+
+
+def _resolved(entries) -> float | None:
+    if not entries:
+        return None
+    return sum(entry["bucket"] == "resolved" for entry in entries) / len(entries)
+
+
+def _report_summary(seed: ProjectSeed) -> dict:
+    """Findings, highlights and examples, with numbers read from the report's
+    own units and citations to units it holds."""
+    release = seed.spec.release
+    refs: dict[str, int] = {}
+    cited: list[tuple[int, dict]] = []
+    for name, *_ in REPORT_PICKS:
+        for entry in seed.picks.get(name, []):
+            if entry["unit_id"] not in refs:
+                refs[entry["unit_id"]] = len(refs) + 1
+                cited.append((refs[entry["unit_id"]], entry))
+
+    def ref_list(name):
+        return [
+            {"ref": refs[entry["unit_id"]], "unit_id": entry["unit_id"]}
+            for entry in seed.picks.get(name, [])
+        ]
+
+    def tags(name):
+        return " ".join(f"#{item['ref']}" for item in ref_list(name))
+
+    def evidence(name):
+        return [
+            {"unit_id": entry["unit_id"], "quote": entry["reply"]}
+            for entry in seed.picks.get(name, [])
+            if entry["reply"]
+        ]
+
+    by_topic: dict[str, list[dict]] = {}
+    for entry in seed.sample:
+        by_topic.setdefault(entry["topic"], []).append(entry)
+    findings = []
+    refund = by_topic.get(release.topic, [])
+    if refund:
+        before = [entry for entry in refund if not entry["on_release"]]
+        rate = _pct(_resolved(refund))
+        headline = f"Refund status is resolved in {rate} of conversations"
+        if before:
+            headline += f", against {_pct(_resolved(before))} on {release.previous}"
+        findings.append(
+            {
+                "headline": headline + ".",
+                "detail": (
+                    f"On {release.name} the agent says a refund is done while the "
+                    f"refund tool still reports it as pending {tags('refund')}"
+                ).strip(),
+                "action": (
+                    'Only confirm a refund after the refund tool returns "issued". '
+                    'For "pending", say when it will settle.'
+                ),
+                "severity": "high",
+                "category_ids": [release.topic],
+                "refs": ref_list("refund"),
+                "evidence": evidence("refund"),
+            }
+        )
+    cancel = by_topic.get("cancel-sub", [])
+    if cancel:
+        ended = sum(entry["bucket"] == "unresolved" for entry in cancel)
+        unresolved = ended / len(cancel)
+        findings.append(
+            {
+                "headline": (
+                    f"Cancel subscription is new this week, and {_pct(unresolved)} "
+                    "of these conversations end unresolved."
+                ),
+                "detail": (
+                    "There is no cancel action in chat, so the agent repeats a "
+                    f"discount offer {tags('cancel')}"
+                ).strip(),
+                "action": (
+                    'Add a cancel action, or hand over to a person after the first "no '
+                    'thanks".'
+                ),
+                "severity": "medium",
+                "category_ids": ["cancel-sub"],
+                "refs": ref_list("cancel"),
+                "evidence": evidence("cancel"),
+            }
+        )
+    address = by_topic.get("change-address", [])
+    if address:
+        findings.append(
+            {
+                "headline": (
+                    "Change delivery address is resolved in "
+                    f"{_pct(_resolved(address))} of conversations."
+                ),
+                "detail": (
+                    "The agent cannot edit an order once it is placed, and does not "
+                    f"say what to do instead {tags('address')}"
+                ).strip(),
+                "action": (
+                    "Add an address-change tool for unshipped orders and a carrier "
+                    "redirect link for shipped ones."
+                ),
+                "severity": "medium",
+                "category_ids": ["change-address"],
+                "refs": ref_list("address"),
+                "evidence": evidence("address"),
+            }
+        )
+    titles = {
+        "refund": (
+            "Told the refund was done while it was still pending",
+            f"Shows the failure that started with {release.name}.",
+        ),
+        "cancel": (
+            "Asked to cancel and got the discount offer again",
+            "Shows why cancellations end unresolved.",
+        ),
+        "address": (
+            "Could not change the address on a placed order",
+            "The agent has no tool for this request.",
+        ),
+        "track": (
+            "Found the order and gave a delivery time",
+            "A typical resolved conversation.",
+        ),
+    }
+    pick_of = {
+        entry["unit_id"]: name for name in seed.picks for entry in seed.picks[name]
+    }
+    highlights = []
+    examples = []
+    for ref, entry in cited:
+        title, reason = titles[pick_of[entry["unit_id"]]]
+        highlights.append(
+            {
+                "ref": ref,
+                "unit_id": entry["unit_id"],
+                "category_id": entry["topic"],
+                "title": title,
+                "summary": entry["summary"],
+                "reason": reason,
+                "quote": entry["reply"] or entry["ask"],
+            }
+        )
+        examples.append(
+            {"ref": ref, "unit_id": entry["unit_id"], "category_id": entry["topic"]}
+        )
+    return {
+        "title": REPORT_QUESTION,
+        "findings": findings,
+        "highlights": highlights,
+        "examples": examples,
+        "verification": {"quotes": True},
+    }
+
+
+def seed_report(seed: ProjectSeed) -> InsightRun:
+    """One usage report over a sample of this week's units: categories are
+    the topics, subcategories their subtopics."""
+    from ee.agenthub.insights.stats import measure
+
+    spec, project, timeline = seed.spec, seed.project, seed.timeline
+    tops, subs = [], []
+    for topic in spec.want:
+        children = [f"{topic.key}-{j + 1}" for j in range(len(topic.subtopics))]
+        tops.append(
+            {
+                "id": topic.key,
+                "name": topic.name,
+                "description": topic.description,
+                "status": "active",
+                "level": 1,
+                "parent_id": None,
+                "children": children,
+                "has_children": bool(children),
+            }
+        )
+        subs.extend(
+            {
+                "id": child,
+                "name": name,
+                "description": "",
+                "status": "active",
+                "level": 2,
+                "parent_id": topic.key,
+                "children": [],
+                "has_children": False,
+            }
+            for child, name in zip(children, topic.subtopics, strict=True)
+        )
+    units = [_report_unit(entry) for entry in seed.sample]
+    rows = [
+        {**unit, "key": unit["unit_id"], "time": unit["time"].isoformat()}
+        for unit in units
+    ]
+    result = measure(rows, tops, subs, REPORT_ATTRIBUTES)
+    week_start = timeline.day_start(WEEK)
+    scope = {
+        "preset": "Custom",
+        "filters": [],
+        "window": [week_start.isoformat(), timeline.end.isoformat()],
+    }
+    taxonomy = {"tops": tops, "subs": subs}
+    result.update(
+        {
+            "taxonomy": taxonomy,
+            "sample_size": len(units),
+            "population_size": seed.week_total,
+            "excluded": 0,
+            "failed": 0,
+            "skipped": 0,
+            "engine": {"kind": "synthetic"},
+            "summary": _report_summary(seed),
+        }
+    )
+    config = InsightConfig.no_workspace_objects.create(
+        id=report_config_id(project.id),
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        created_by=seed.user,
+        name=REPORT_QUESTION,
+        unit="sessions",
+        lens="usage",
+        question=REPORT_QUESTION,
+        sample_size=REPORT_SAMPLE,
+        attributes=REPORT_ATTRIBUTES,
+        taxonomy=taxonomy,
+        scope=scope,
+    )
+    run = InsightRun.no_workspace_objects.create(
+        id=report_run_id(project.id),
+        config=config,
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        created_by=seed.user,
+        status="completed",
+        stage="done",
+        unit="sessions",
+        scope=scope,
+        settings={
+            "lens": "usage",
+            "name": REPORT_QUESTION,
+            "question": REPORT_QUESTION,
+            "attributes": REPORT_ATTRIBUTES,
+            "sampling": "random",
+        },
+        population_size=seed.week_total,
+        sample_size=len(units),
+        analysed_count=len(units),
+        taxonomy_mode="discover",
+        result=result,
+        started_at=timeline.end - timedelta(minutes=2),
+        finished_at=timeline.end,
+        source_created_at=week_start,
+    )
+    InsightUnit.objects.bulk_create(
+        [
+            InsightUnit(run=run, status="done", included=True, **unit)
+            for unit in units
+        ],
+        batch_size=500,
+    )
+    return run
+
+
+# ── Scope, projects and reset ───────────────────────────────────────────────
+def resolve_scope(options) -> tuple:
+    """(organization, workspace, user) from --org-id and --workspace-id, or
+    from --email: the user's organization and, without --workspace-id, its
+    default workspace. The email is never echoed."""
+    email = (options.get("email") or "").strip()
+    org_id = options.get("org_id")
+    workspace_id = options.get("workspace_id")
+    if not email and not (org_id and workspace_id):
+        raise CommandError("Pass --org-id and --workspace-id, or --email.")
+    user = None
+    if email:
+        user = User.objects.filter(email__iexact=email).first()
+        if user is None:
+            raise CommandError("No user has that email.")
+    try:
+        if org_id:
+            organization = Organization.objects.filter(pk=org_id).first()
+        else:
+            organization = getattr(user, "organization", None)
+        if organization is None:
+            raise CommandError("Organization not found.")
+        workspaces = Workspace.no_workspace_objects.filter(organization=organization)
+        if workspace_id:
+            workspace = workspaces.filter(pk=workspace_id).first()
+        else:
+            workspace = workspaces.filter(is_default=True).first()
+    except (ValueError, ValidationError) as exc:
+        raise CommandError("Check the organization and workspace ids.") from exc
+    if workspace is None:
+        raise CommandError("Workspace not found in that organization.")
+    return organization, workspace, user
+
+
+def ensure_project(spec: ProjectSpec, organization, workspace, user) -> Project:
+    """The seeded project, created on the first run with a fixed id. A
+    project of the same name that the seed did not create is never
+    adopted."""
+    pk = project_id(organization.id, workspace.id, spec.key)
+    found = Project._base_manager.filter(pk=pk).first()
+    clash = (
+        Project._base_manager.filter(
+            organization=organization,
+            workspace=workspace,
+            name=spec.name,
+            trace_type="observe",
+            deleted=False,
+        )
+        .exclude(pk=pk)
+        .exists()
+    )
+    if clash:
+        raise CommandError(NAME_TAKEN.format(name=spec.name))
+    if found is not None:
+        if (found.metadata or {}).get("seeded_by") != SEED_MARK:
+            raise CommandError(NAME_TAKEN.format(name=spec.name))
+        if found.deleted:
+            Project._base_manager.filter(pk=pk).update(deleted=False, deleted_at=None)
+            found.deleted = False
+        return found
+    project = Project(
+        id=pk,
+        name=spec.name,
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        source=spec.source,
+        metadata={"seeded_by": SEED_MARK},
+        user=user,
+    )
+    project.save()
+    return project
+
+
+def _seeded_extras(projects: list[Project]) -> dict:
+    """The seed's rows outside the Topics tables, by model."""
+    support = projects[0]
+    template = prompt_template_id(support.id)
+    markers = [
+        marker_id(project.id, spec.release.name)
+        for spec, project in zip(PROJECTS, projects, strict=True)
+        if spec.release is not None
+    ]
+    return {
+        ChangeMarker: markers,
+        WhyExplanation: [explanation_id(support.id)],
+        InsightConfig: [report_config_id(support.id)],
+        PromptTemplate: [template],
+    }
+
+
+def already_seeded(projects: list[Project]) -> bool:
+    ids = [project.id for project in projects]
+    if TopicConfig._base_manager.filter(project_id__in=ids).exists():
+        return True
+    if TopicSessionFact._base_manager.filter(project_id__in=ids).exists():
+        return True
+    return any(
+        model._base_manager.filter(pk__in=pks).exists()
+        for model, pks in _seeded_extras(projects).items()
+    )
+
+
+def reset(projects: list[Project], batch: int) -> int:
+    """Deletes what an earlier run wrote: every Topics row of the seeded
+    projects and the seed's own markers, explanation, report and prompt.
+    Returns how many rows went."""
+    removed = 0
+    for project in projects:
+        pid = project.id
+        removed += TopicMapPoint._base_manager.filter(project_id=pid).delete()[0]
+        removed += TopicAssignment._base_manager.filter(project_id=pid).delete()[0]
+        # Deleting a fact cascades in Python, which loads each row: in chunks.
+        facts = TopicSessionFact._base_manager.filter(project_id=pid)
+        while True:
+            chunk = list(facts.order_by("pk").values_list("pk", flat=True)[:batch])
+            if not chunk:
+                break
+            removed += TopicSessionFact._base_manager.filter(pk__in=chunk).delete()[0]
+        removed += TopicCentroid._base_manager.filter(project_id=pid).delete()[0]
+        removed += TopicReviewItem._base_manager.filter(project_id=pid).delete()[0]
+        removed += Topic._base_manager.filter(project_id=pid).delete()[0]
+        removed += TopicTaxonomyVersion._base_manager.filter(project_id=pid).delete()[0]
+        removed += TopicConfig._base_manager.filter(project_id=pid).delete()[0]
+    for model, pks in _seeded_extras(projects).items():
+        removed += model._base_manager.filter(pk__in=pks).delete()[0]
+    return removed
+
+
+def _end(value) -> datetime:
+    if value in (None, ""):
+        return timezone.now()
+    if isinstance(value, datetime):
+        end = value
+    else:
+        end = parse_datetime(str(value))
+        if end is None:
+            raise CommandError("--end must be an ISO date and time.")
+    if end.tzinfo is None:
+        end = end.replace(tzinfo=UTC)
+    return end
+
+
+class Command(BaseCommand):
+    help = (
+        "Seed a live Topics demo (support-agent, coding-agent and "
+        "voice-concierge) into one organization and workspace. Writes "
+        "customer-visible data: run it only where that is approved."
+    )
+
+    def add_arguments(self, parser):
+        parser.add_argument("--org-id", dest="org_id")
+        parser.add_argument("--workspace-id", dest="workspace_id")
+        parser.add_argument(
+            "--email",
+            help="Find the organization (and its default workspace) of this user.",
+        )
+        parser.add_argument(
+            "--scale",
+            type=float,
+            default=1.0,
+            help="Share of the full volume to write (default 1.0).",
+        )
+        parser.add_argument(
+            "--reset",
+            action="store_true",
+            help="Delete what an earlier run wrote, then seed again.",
+        )
+        parser.add_argument(
+            "--end",
+            help="The last moment of the data, ISO (default now).",
+        )
+        parser.add_argument(
+            "--batch-size",
+            dest="batch_size",
+            type=int,
+            default=DEFAULT_BATCH,
+        )
+
+    def handle(self, *args, **options):
+        scale = options.get("scale")
+        scale = 1.0 if scale is None else float(scale)
+        if not 0 < scale <= MAX_SCALE:
+            raise CommandError(f"--scale must be above 0 and at most {MAX_SCALE:g}.")
+        batch = int(options.get("batch_size") or DEFAULT_BATCH)
+        if batch < MIN_BATCH:
+            raise CommandError(f"--batch-size must be at least {MIN_BATCH}.")
+        organization, workspace, user = resolve_scope(options)
+        try:
+            timeline = Timeline(_end(options.get("end")))
+        except ValueError as exc:
+            raise CommandError(f"--end: {exc}") from exc
+
+        with transaction.atomic():
+            projects = [
+                ensure_project(spec, organization, workspace, user) for spec in PROJECTS
+            ]
+            removed = None
+            if options.get("reset"):
+                removed = reset(projects, batch)
+            elif already_seeded(projects):
+                raise CommandError(ALREADY_SEEDED)
+            seeds = []
+            for spec, project in zip(PROJECTS, projects, strict=True):
+                seed = ProjectSeed(
+                    spec, project, timeline, scale=scale, batch=batch, user=user
+                )
+                seed.run()
+                seeds.append(seed)
+            support = seeds[0]
+            prompt = seed_prompt(support)
+            seed_explanation(support, prompt)
+            run = seed_report(support)
+
+        if removed is not None:
+            self.stdout.write(f"Removed {removed:,} rows of an earlier run.")
+        for seed in seeds:
+            counts = seed.counts
+            self.stdout.write(
+                f"{seed.spec.name}: {counts['want_topics']} want topics, "
+                f"{counts['subtopics']} subtopics, {counts['short_topics']} "
+                f"falls-short topics, {counts['facts']:,} units "
+                f"({counts['this_week']:,} this week), "
+                f"{counts['assignments_want'] + counts['assignments_short']:,} "
+                "assignments"
+            )
+        markers = sum(seed.counts["markers"] for seed in seeds)
+        self.stdout.write(
+            f"Release markers: {markers}. Explanations: 1. Prompt versions: "
+            f"{len(prompt) - 1}. Reports: 1 ({run.sample_size:,} units)."
+        )
