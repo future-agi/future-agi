@@ -98,9 +98,9 @@ func (e *liveTrajectoryEnv) database(t *testing.T, name string, withItemsTable, 
 	t.Helper()
 	db := "traj_it_" + name + "_" + e.suffix
 	observedDatabases(t, e.origin, db)
-	// The rendered 028, whatever withSpansColumns says: the converter writes
-	// environment and release on every row, so a database without 040's
-	// columns differs from a complete one by those columns only.
+	// The rendered 028, whatever withSpansColumns says, so a span row that
+	// carries environment and release is accepted and a database without
+	// 040's columns differs from a complete one by those columns only.
 	for _, stmt := range e.schema["028_environment_release.sql"] {
 		if stmt = strings.TrimSuffix(strings.TrimSpace(stmt), ";"); stmt != "" {
 			observedLocalSQL(t, e.origin, db, stmt)
@@ -523,7 +523,7 @@ func newLiveTrajectoryGate(t *testing.T, w *chwriter.Writer, rdb *redis.Client) 
 	g.Check(context.Background())
 	if !g.Open() {
 		state, reason := g.State()
-		t.Fatalf("live stage gate did not open (state %s, reason %q): apply 028 and 040 first", state, reason)
+		t.Fatalf("live stage gate did not open (state %s, reason %q): apply 040 first", state, reason)
 	}
 	return g
 }

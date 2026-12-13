@@ -154,14 +154,14 @@ func (f *fakeTrajectoryCH) answerMetadata(w http.ResponseWriter, r *http.Request
 		var contract []trajectory.ColumnContract
 		switch table {
 		case "spans":
-			contract = append([]trajectory.ColumnContract{{Name: "span_id", Type: "String"}}, trajectory.SpansGateColumns()...)
+			contract = append([]trajectory.ColumnContract{{Name: "span_id", Type: "String"}}, trajectory.SpansPointerColumns...)
 		case trajectory.ItemsTable:
 			contract = trajectory.ItemsColumns
 		}
 		for _, col := range contract {
 			if !f.missingColumns[col.Name] {
-				// The writer reads defaults (DefinitionProber): answer the 028
-				// and 040 defaults, as ClickHouse does after 028 and 040.
+				// The writer reads defaults (DefinitionProber): answer the 040
+				// defaults, as ClickHouse does after 040.
 				_ = enc.Encode(map[string]string{"name": col.Name, "type": col.Type,
 					"default_kind": col.DefaultKind, "default_expression": col.DefaultExpression})
 			}

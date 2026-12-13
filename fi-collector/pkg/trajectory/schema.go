@@ -16,11 +16,10 @@ type ColumnContract struct {
 	Type string
 	// CheckDefault makes DefinitionProblems also compare system.columns
 	// default_kind and default_expression with DefaultKind and
-	// DefaultExpression. It is set for the spans columns the gate requires:
-	// the pointer columns are the ones the backend's read-state probe compares
-	// the same way (trajectory_hydration._exact_040_columns), so the gate and
-	// the readers agree on what an exact 040 schema is; the base columns
-	// (SpansBaseColumns) are pinned to 028 the same way.
+	// DefaultExpression. It is set for the spans pointer columns only: those
+	// are the columns the backend's read-state probe compares the same way
+	// (trajectory_hydration._exact_040_columns), so the gate and the readers
+	// agree on what an exact 040 schema is.
 	CheckDefault      bool
 	DefaultKind       string
 	DefaultExpression string
@@ -44,24 +43,6 @@ var SpansPointerColumns = []ColumnContract{
 	{Name: "item_scope_id", Type: "String", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "''"},
 	{Name: "payload_encoding", Type: "LowCardinality(String)", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "'inline'"},
 	{Name: "payload_envelope", Type: "String", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "''"},
-}
-
-// SpansBaseColumns are the spans columns newer than 002_spans_v2.sql that the
-// converter writes on every span row, as 028_environment_release.sql adds
-// them. A pointer row is inserted with input_format_skip_unknown_fields=0, so
-// ClickHouse refuses the whole batch when any of them is missing: the gate
-// requires them next to SpansPointerColumns.
-var SpansBaseColumns = []ColumnContract{
-	{Name: "environment", Type: "LowCardinality(String)", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "'default'"},
-	{Name: "release", Type: "LowCardinality(String)", CheckDefault: true, DefaultKind: "DEFAULT", DefaultExpression: "''"},
-}
-
-// SpansGateColumns is the spans contract the gate checks, locally and on
-// every replica: SpansBaseColumns then SpansPointerColumns.
-func SpansGateColumns() []ColumnContract {
-	out := make([]ColumnContract, 0, len(SpansBaseColumns)+len(SpansPointerColumns))
-	out = append(out, SpansBaseColumns...)
-	return append(out, SpansPointerColumns...)
 }
 
 // ItemsColumns are the columns of trajectory_items, as 040 defines them.

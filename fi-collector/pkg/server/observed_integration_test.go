@@ -156,7 +156,7 @@ func observedDatabases(t *testing.T, origin, sourceDB string, catalogDBs ...stri
 		t.Fatal("canonical source DDL boundary changed")
 	}
 	observedLocalSQL(t, origin, sourceDB, sourceDDL+"\nSETTINGS deduplicate_merge_projection_mode = 'rebuild'")
-	// 028's environment and release, which the converter writes on every row.
+	// 028's environment and release, so a span row that carries them is accepted.
 	for _, statement := range strings.Split(observedDDL(t, "schema", "028_environment_release.sql"), ";") {
 		if strings.TrimSpace(statement) != "" {
 			observedLocalSQL(t, origin, sourceDB, statement)
