@@ -121,12 +121,14 @@ func genaiUpstreamStreamError(raw []byte) *models.APIError {
 // credentials removed (redactEventOutsideOutput). Any other event (an error
 // object, data that is not one line of JSON, no data at all) is upstream or
 // proxy text, not the model's output, and is redacted whole as an error chunk
-// is. An event with no credential comes back unchanged.
-func redactGenAIRelayedEvent(ev streaming.Event) streaming.Event {
+// is. An event with no credential comes back unchanged. An event redacted as
+// an error chunk also loses secrets, the request's own provider credentials,
+// and every registered value (streaming.RedactErrorEvent).
+func redactGenAIRelayedEvent(ev streaming.Event, secrets ...string) streaming.Event {
 	data := bytes.TrimSpace(ev.Data())
 	if len(data) == 0 {
 		if genaiCarriesError(bytes.TrimSpace(ev.Raw)) {
-			return streaming.RedactErrorEvent(ev)
+			return streaming.RedactErrorEvent(ev, secrets...)
 		}
 		return streaming.RedactEvent(ev)
 	}
@@ -134,7 +136,7 @@ func redactGenAIRelayedEvent(ev streaming.Event) streaming.Event {
 		return streaming.RedactEvent(ev)
 	}
 	if genaiCarriesError(data) {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEvent(ev, secrets...)
 	}
 	return redactEventOutsideOutput(ev, genaiChunkOutput)
 }

@@ -31,8 +31,13 @@ var answerErrorKeys = map[string]bool{"error": true, "last_error": true}
 //
 // This runs when the answer is served, so a response stored before it was
 // redacted is redacted when it is read.
-func redactAnswerErrors(body []byte) []byte {
-	return redactAnswerErrorKeys(body, isAnswerErrorKey)
+//
+// The error values are redacted as an upstream's error event is
+// (streaming.RedactErrorEvent): secrets, the request's own provider
+// credentials, and every registered value are removed from them exactly, as
+// well as the credential patterns.
+func redactAnswerErrors(body []byte, secrets ...string) []byte {
+	return redactAnswerErrorKeys(body, isAnswerErrorKey, secrets...)
 }
 
 // isAnswerErrorKey reports whether key is one of answerErrorKeys.
@@ -50,8 +55,9 @@ func isAnswerErrorKeyFold(key string) bool {
 }
 
 // redactAnswerErrorKeys is redactAnswerErrors with the values of the keys
-// isErrorKey accepts taken as the answer's failure text.
-func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
+// isErrorKey accepts taken as the answer's failure text, and secrets, the
+// request's own provider credentials, removed from that text exactly.
+func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool, secrets ...string) []byte {
 	hasURL := mayHoldURLCredential(body)
 	hasError := containsASCIIFold(body, "error")
 	if !hasURL && !hasError {
@@ -60,7 +66,7 @@ func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
 	spans, ok := answerErrorSpans(body, isErrorKey)
 	if !ok {
 		if hasError {
-			return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+			return streaming.RedactErrorEvent(streaming.Event{Raw: body}, secrets...).Raw
 		}
 		return streaming.RedactEvent(streaming.Event{Raw: body}).Raw
 	}
@@ -71,7 +77,7 @@ func redactAnswerErrorKeys(body []byte, isErrorKey func(string) bool) []byte {
 		if bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			continue
 		}
-		redacted := streaming.RedactErrorEvent(streaming.Event{Raw: value}).Raw
+		redacted := streaming.RedactErrorEvent(streaming.Event{Raw: value}, secrets...).Raw
 		if bytes.Equal(redacted, value) {
 			continue
 		}

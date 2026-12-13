@@ -118,14 +118,16 @@ var anthropicStreamEventNames = map[string]bool{
 // not have, a data-only frame of another type, data that is not one line of
 // JSON, a frame with no data) is upstream or proxy text, not the model's
 // output, and is redacted whole as an error event is. An event with no
-// credential comes back unchanged.
-func redactAnthropicRelayedEvent(ev streaming.Event) streaming.Event {
+// credential comes back unchanged. An error event also loses secrets, the
+// request's own provider credentials, and every registered value
+// (streaming.RedactErrorEvent).
+func redactAnthropicRelayedEvent(ev streaming.Event, secrets ...string) streaming.Event {
 	name := ev.Name
 	if name == "" {
 		name = jsonTopLevelType(bytes.TrimSpace(ev.Data()))
 	}
 	if name == "error" {
-		return streaming.RedactErrorEvent(ev)
+		return streaming.RedactErrorEvent(ev, secrets...)
 	}
 	if !anthropicStreamEventNames[name] {
 		return streaming.RedactEvent(ev)
