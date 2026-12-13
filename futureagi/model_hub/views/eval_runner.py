@@ -120,6 +120,8 @@ def _failed_row_reason(error):
     # evals.py imports this module, so the helper is imported when it is used.
     from model_hub.views.utils.evals import failed_evaluation_reason
 
+    if isinstance(error, UsageLimitDeclined):
+        return str(error)
     refusal = input_too_large_refusal(error)
     if refusal is not None:
         return str(refusal)
