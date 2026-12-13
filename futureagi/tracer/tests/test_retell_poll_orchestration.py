@@ -4281,7 +4281,9 @@ def test_stale_watermark_reported_when_http_fails(overdue_row, monkeypatch, stat
     monkeypatch.setattr(requests, "post", post)
     monkeypatch.setattr(providers, "_sleep", lambda delay: None)
     monkeypatch.setattr(
-        op.ObservabilityService, "_resolve_retell_key", lambda row: ("fixture", "agent")
+        op.ObservabilityService,
+        "_resolve_retell_key",
+        lambda row: ("fixture", "agent", "fixture-listing"),
     )
     auth = status in (401, 403)
     event = "retell_auth_failed" if auth else "provider_log_fetch_failed"
