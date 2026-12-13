@@ -182,8 +182,8 @@ export function maxConcurrentCalls(scaling) {
 }
 
 export function capacityRateSummary(scaling) {
-  const s = normalizeScaling(scaling);
-  return `${s.minReplicas}–${s.maxReplicas} replicas · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M`;
+  const calls = maxConcurrentCalls(scaling);
+  return `Up to ${calls.toLocaleString("en-US")} concurrent calls · $0.048/vCPU-h + $0.015/GiB-h active ($0 idle) · 1M edge reqs/mo free, then $0.40/1M`;
 }
 
 export function warmReplicaEstimateCopy(minReplicas) {

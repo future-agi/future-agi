@@ -3,7 +3,6 @@
 // of that dataset (`T26`, `Row 12`, or free text through the existing table
 // query). Hooks return commands (commandRegistry.js); runs also expose read state.
 import { useMemo } from "react";
-import { useDebounce } from "src/hooks/use-debounce";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
@@ -59,7 +58,7 @@ export function useGlobalCommands(ctx) {
               group: "Settings",
               label: "Show tips on this page",
               keywords: ["tip", "hint", "help", "learn", "guide"],
-              icon: "solar:lightbulb-bolt-linear",
+              icon: "mdi:lightbulb-on-outline",
               hint: "Brings back the tips you hid here",
               run: () => ctx.showTips(),
             },
@@ -70,7 +69,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: "Keyboard shortcuts",
         keywords: ["keys", "hotkeys", "help", "?"],
-        icon: "solar:keyboard-linear",
+        icon: "mdi:keyboard-outline",
         shortcut: "help",
         run: () => ctx.openSheet({ tab: "shortcuts" }),
       },
@@ -79,7 +78,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: "Glossary: what the words mean",
         keywords: ["terms", "jargon", "define", "meaning", "what does"],
-        icon: "solar:book-2-linear",
+        icon: "mdi:book-open-variant",
         run: () => ctx.openSheet({ tab: "glossary" }),
       },
       {
@@ -87,7 +86,7 @@ export function useGlobalCommands(ctx) {
         group: "Actions",
         label: "Copy link to this view",
         keywords: ["share", "url", "permalink"],
-        icon: "solar:link-linear",
+        icon: "mdi:link-variant",
         run: () => ctx.copy(viewLink(), "Link copied"),
       },
       {
@@ -95,7 +94,7 @@ export function useGlobalCommands(ctx) {
         group: "Settings",
         label: isDark ? "Switch to light mode" : "Switch to dark mode",
         keywords: ["dark", "light", "theme", "toggle dark mode"],
-        icon: isDark ? "solar:sun-linear" : "solar:moon-linear",
+        icon: isDark ? "mdi:white-balance-sunny" : "mdi:weather-night",
         run: () => ctx.toggleDark(),
       },
       {
@@ -103,27 +102,27 @@ export function useGlobalCommands(ctx) {
         group: "Actions",
         label: "Ask Falcon…",
         keywords: ["ai", "assistant", "chat", "help"],
-        icon: "solar:stars-minimalistic-linear",
+        icon: "mdi:creation-outline",
         run: () => ctx.askFalcon(""),
       },
       ...[
-        ["Datasets", paths.dashboard.develop, "solar:database-linear"],
-        ["Prompts", paths.dashboard.workbench, "solar:chat-round-line-linear"],
-        ["Evals", paths.dashboard.evals, "solar:check-circle-linear"],
-        ["Tracing", paths.dashboard.observe, "solar:graph-up-linear"],
+        ["Datasets", paths.dashboard.develop, "mdi:database-outline"],
+        ["Prompts", paths.dashboard.workbench, "mdi:message-text-outline"],
+        ["Evals", paths.dashboard.evals, "mdi:check-decagram-outline"],
+        ["Tracing", paths.dashboard.observe, "mdi:chart-timeline-variant"],
         [
           "Annotation queues",
           paths.dashboard.annotations.queues,
-          "solar:user-check-linear",
+          "mdi:account-check-outline",
         ],
         // The nav's Leaderboards: the page, its route and the workspace-scoped
         // leaderboards API all exist, so every build offers it.
         [
           "Leaderboards",
           `${paths.dashboard.develop}/leaderboards`,
-          "solar:cup-star-linear",
+          "mdi:podium",
         ],
-        ["Settings", "/dashboard/settings/profile-settings", "solar:settings-linear"],
+        ["Settings", "/dashboard/settings/profile-settings", "mdi:cog-outline"],
       ]
         .filter(([, href]) => Boolean(href))
         .map(([label, href, icon]) => ({
@@ -152,8 +151,7 @@ export function useGlobalCommands(ctx) {
 
 /** Datasets from the existing list hook (searched server-side). */
 export function useDatasetCommands(query, { enabled = true } = {}) {
-  const debouncedQuery = useDebounce(query ?? "", 250);
-  const q = debouncedQuery.trim();
+  const q = (query ?? "").trim();
   const { data } = useDevelopDatasetList(q.length >= 2 ? q : undefined, [], {
     enabled,
   });
@@ -164,7 +162,7 @@ export function useDatasetCommands(query, { enabled = true } = {}) {
         group: "Datasets",
         label: d.name,
         keywords: ["dataset", d.kind === "task_suite" ? "task suite" : ""],
-        icon: "solar:database-linear",
+        icon: "mdi:database-outline",
         href: `${paths.dashboard.develop}/${d.datasetId ?? d.id}`,
       })),
     [data],
@@ -214,7 +212,7 @@ export function useRunCommands(datasetId, { enabled = true } = {}) {
           "run",
         ].filter(Boolean),
         hint: r.experiment_name ?? undefined,
-        icon: "solar:play-circle-linear",
+        icon: "mdi:play-circle-outline",
         href: r.experiment_id
           ? `${paths.dashboard.develop}/experiment/${r.experiment_id}/data`
           : `${paths.dashboard.develop}/${datasetId}?tab=experiments&run=${r.run_id}`,
@@ -304,7 +302,7 @@ export function rowCommandsOf({ rows, cols, n, q, kind, datasetId }) {
       group: "Rows",
       label: head ? `${head}${text ? ` · ${text}` : ""}` : text || id,
       keywords: [q, head ?? "", "row", "task"].filter(Boolean),
-      icon: "solar:table-linear",
+      icon: "mdi:table-row",
       href: `${paths.dashboard.develop}/${datasetId}?tab=data&row=${id}`,
     };
     // L6: side by side is a hidden page in a launch build.
@@ -316,7 +314,7 @@ export function rowCommandsOf({ rows, cols, n, q, kind, datasetId }) {
         group: "Rows",
         label: `${head} · Compare runs side by side`,
         keywords: [q, head, "side by side", "compare", "task"],
-        icon: "solar:transfer-horizontal-linear",
+        icon: "mdi:compare-horizontal",
         href: taskCompareHref({ datasetId, rowId: id }),
       },
       open,

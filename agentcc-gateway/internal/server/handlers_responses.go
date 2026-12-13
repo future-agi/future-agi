@@ -511,9 +511,8 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 
 	// A failed response's error is the upstream's text, and a 200 body that
 	// is not a response is the upstream's error: it is stored and served
-	// with its credentials removed, the request's own provider credentials
-	// and every registered value included.
-	respBody = redactResponsesBody(respBody, rc.ProviderSecrets()...)
+	// with its URL credentials removed.
+	respBody = redactResponsesBody(respBody)
 	if err := h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false); err != nil {
 		w.Header().Set("X-AgentCC-Response-Stored", "false")
 		respBody = markResponseNotStored(respBody)
@@ -727,9 +726,8 @@ relay:
 		if len(ev.Raw) > 0 {
 			isTerminal, isFailure := responsesStreamEvent(ev)
 			// Relayed, held and read as the upstream sent it, with the
-			// credentials in its failure text removed, the request's own
-			// provider credentials and every registered value included.
-			ev = redactResponsesStreamEvent(ev, isFailure, rc.ProviderSecrets()...)
+			// URL credentials in its failure text removed.
+			ev = redactResponsesStreamEvent(ev, isFailure)
 			answer.Write(ev.Raw)
 			usage.Write(ev.Raw)
 			ttft.Write(ev.Raw)
@@ -873,11 +871,7 @@ relay:
 // object is what makes the OpenAI SDKs raise; without it they hand the event
 // to code that may read only text deltas, and the failure goes unseen.
 func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
-	// The message, type and code can be the provider's text, and lose every
-	// registered value and URL credential, as models.WriteError's do; so do
-	// the metadata's strings (models.RedactErrorMetadata), as WriteError's do.
 	msg := models.RedactForCaller(apiErr.Message)
-	errType, code := models.RedactForCaller(apiErr.Type), models.RedactForCaller(apiErr.Code)
 	data, _ := json.Marshal(struct {
 		Type    string             `json:"type"`
 		Code    string             `json:"code"`
@@ -886,15 +880,15 @@ func responsesStreamErrorEvent(apiErr *models.APIError) []byte {
 		Error   models.ErrorDetail `json:"error"`
 	}{
 		Type:    "error",
-		Code:    code,
+		Code:    apiErr.Code,
 		Message: msg,
 		Param:   apiErr.Param,
 		Error: models.ErrorDetail{
 			Message:  msg,
-			Type:     errType,
+			Type:     apiErr.Type,
 			Param:    apiErr.Param,
-			Code:     code,
-			Metadata: models.RedactErrorMetadata(apiErr.Metadata),
+			Code:     apiErr.Code,
+			Metadata: apiErr.Metadata,
 		},
 	})
 	return []byte("event: error\ndata: " + string(data) + "\n\n")

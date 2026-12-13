@@ -104,11 +104,10 @@ func (h *Handlers) proxyVectorStoresChecked(w http.ResponseWriter, r *http.Reque
 	forwardAssistantsHeaders(w, rc, respHeaders)
 
 	// A failed run, run step or vector store file carries the upstream's
-	// last_error: served with its credentials removed, the request's own
-	// provider credentials and every registered value included.
+	// last_error: served with its URL credentials removed.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(statusCode)
-	w.Write(redactAnswerErrors(respBody, rc.ProviderSecrets()...))
+	w.Write(redactAnswerErrors(respBody))
 }
 
 // ===========================================================================

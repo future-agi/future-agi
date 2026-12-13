@@ -299,7 +299,7 @@ func mapCohereFinishReason(reason string) string {
 	}
 }
 
-func parseCohereError(status int, body []byte, secrets ...string) *models.APIError {
+func parseCohereError(status int, body []byte) *models.APIError {
 	var errResp struct {
 		Message string `json:"message"`
 	}
@@ -308,16 +308,17 @@ func parseCohereError(status int, body []byte, secrets ...string) *models.APIErr
 			Status:         mapCohereStatus(status),
 			Type:           mapCohereErrorType(status),
 			Code:           fmt.Sprintf("provider_%d", status),
-			Message:        privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Message, secrets...), common.ProviderRedacted),
+			Message:        privacy.RedactCredentials(errResp.Message, common.ProviderRedacted),
 			ProviderStatus: status,
 		}
 	}
 
 	// Redact before the cut: a cut inside a URL or token can leave part of a
-	// credential that no longer reads as one. The provider's own key goes
-	// first, by exact match, before the shape patterns can split it.
-	msg := privacy.RedactCredentials(models.RemoveNamedSecrets(string(body), secrets...), common.ProviderRedacted)
-	msg = common.ErrorExcerpt([]byte(msg), common.DefaultErrorExcerptLength, secrets...)
+	// credential that no longer reads as one.
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
+	if len(msg) > 500 {
+		msg = msg[:500] + "..."
+	}
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("cohere error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	return e

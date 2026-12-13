@@ -21,14 +21,14 @@ export default function ExperimentNotFound({ experimentId, referrer }) {
           {
             label: "Back to the dataset's experiments",
             href: `${paths.dashboard.develop}/${datasetId}?tab=experiments`,
-            icon: "solar:arrow-left-linear",
+            icon: "mdi:arrow-left",
           },
         ]
       : []),
     {
       label: "All datasets",
       href: paths.dashboard.develop,
-      icon: datasetId ? "solar:database-linear" : "solar:arrow-left-linear",
+      icon: datasetId ? "mdi:database-outline" : "mdi:arrow-left",
     },
   ];
   return (
@@ -48,7 +48,7 @@ export default function ExperimentNotFound({ experimentId, referrer }) {
         <title>Experiment not found · Future AGI</title>
       </Helmet>
       <EmptyState
-        icon="solar:test-tube-linear"
+        icon="mdi:flask-off-outline"
         title="Experiment not found"
         body={`No experiment has the id ${experimentId}. It may have been deleted, or the link is wrong.`}
         actions={actions}

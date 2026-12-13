@@ -990,7 +990,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           disabled={realNoNew}
           sx={{ typography: "s2", gap: 1 }}
         >
-          <Iconify icon="solar:add-linear" width={16} />
+          <Iconify icon="mdi:plus" width={16} />
           {realNoNew ? "New dataset (not available here yet)" : "New dataset"}
         </MenuItem>
         {datasets.map((d) => (
@@ -1120,7 +1120,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
                 size="small"
                 disabled={!target}
                 startIcon={
-                  <Iconify icon="solar:cloud-upload-linear" width={16} />
+                  <Iconify icon="mdi:file-upload-outline" width={16} />
                 }
                 onClick={() => setFileOpen(true)}
               >
@@ -1289,7 +1289,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+          startIcon={<Iconify icon="mdi:arrow-left" width={16} />}
           onClick={() => setReviewDrafts(false)}
           sx={{ typography: "s2", px: 0.5 }}
         >
@@ -1378,7 +1378,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
       sx={{ py: 4, alignItems: "center", textAlign: "center" }}
     >
       <Iconify
-        icon="solar:eye-closed-linear"
+        icon="mdi:eye-off-outline"
         width={28}
         sx={{ color: "text.disabled" }}
       />
@@ -1413,7 +1413,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
           onClick={() => onClose(true)}
           size="small"
         >
-          <Iconify icon="solar:close-linear" color="text.primary" />
+          <Iconify icon="mingcute:close-line" color="text.primary" />
         </IconButton>
       </Stack>
       <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>

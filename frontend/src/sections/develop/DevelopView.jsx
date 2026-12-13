@@ -12,7 +12,6 @@ import { useDebounce } from "src/hooks/use-debounce";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
-import ErrorState from "src/components/error-state";
 import { ShowComponent } from "src/components/show";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -145,7 +144,7 @@ const DevelopView = () => {
   const sortBy = sorting[0] ? SORT_FIELD_MAP[sorting[0].id] || null : null;
   const sortOrder = sorting[0]?.desc ? "desc" : "asc";
 
-  const { data, isLoading, isError, isFetching, refetch } = useDatasetsList({
+  const { data, isLoading } = useDatasetsList({
     page,
     pageSize,
     search: debouncedSearch || null,
@@ -269,10 +268,8 @@ const DevelopView = () => {
     [],
   );
 
-  // ── Error & empty states ──
-  const showErrorState = !isLoading && isError && !data;
-  const showEmptyState =
-    !isLoading && !isError && total === 0 && !debouncedSearch;
+  // ── Empty state ──
+  const showEmptyState = !isLoading && total === 0 && !debouncedSearch;
 
   // One drawer for both layouts, always the second child of the fragment, so
   // React keeps the same instance when the list resolves to empty after the
@@ -285,24 +282,6 @@ const DevelopView = () => {
       refreshGrid={refreshGrid}
     />
   );
-
-  if (showErrorState) {
-    return (
-      <>
-        <Box sx={{ height: "100%", display: "flex", flexDirection: "column" }}>
-          <ErrorState
-            role="alert"
-            title="Couldn't load datasets"
-            detail="The datasets request failed. Try again in a moment."
-            onRetry={() => refetch()}
-            retrying={isFetching}
-            sx={{ flex: 1 }}
-          />
-        </Box>
-        {addDatasetDrawer}
-      </>
-    );
-  }
 
   if (showEmptyState) {
     return (

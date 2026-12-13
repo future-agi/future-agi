@@ -4534,8 +4534,6 @@ export const CapabilityFeatureApiReasonCode = {
   FEATURE_NOT_IN_GRACE: "FEATURE_NOT_IN_GRACE",
   EE_CODE_UNAVAILABLE: "EE_CODE_UNAVAILABLE",
   RESOLVER_UNAVAILABLE: "RESOLVER_UNAVAILABLE",
-  PRODUCT_NOT_ADMITTED: "PRODUCT_NOT_ADMITTED",
-  PRODUCT_PAUSED: "PRODUCT_PAUSED",
   QUOTA_EXCEEDED: "QUOTA_EXCEEDED",
   SERVICE_UNAVAILABLE: "SERVICE_UNAVAILABLE",
   NETWORK_REQUIRED: "NETWORK_REQUIRED",
@@ -34942,7 +34940,7 @@ export const HarnessVersionApiSourceKind = {
 } as const;
 
 /**
- * checks_pending until every release check has passed.
+ * checks_pending until every release check has passed (a not-applicable reset counts).
  */
 export type HarnessReleaseChecksApiStatus =
   (typeof HarnessReleaseChecksApiStatus)[keyof typeof HarnessReleaseChecksApiStatus];
@@ -34962,6 +34960,9 @@ export const HarnessReleaseCheckResultsApiStarts = {
   pending: "pending",
 } as const;
 
+/**
+ * not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.
+ */
 export type HarnessReleaseCheckResultsApiResets =
   (typeof HarnessReleaseCheckResultsApiResets)[keyof typeof HarnessReleaseCheckResultsApiResets];
 
@@ -34969,6 +34970,7 @@ export const HarnessReleaseCheckResultsApiResets = {
   passed: "passed",
   failed: "failed",
   pending: "pending",
+  not_applicable: "not_applicable",
 } as const;
 
 export type HarnessReleaseCheckResultsApiReferencePasses =
@@ -35000,6 +35002,7 @@ export const HarnessReleaseCheckResultsApiHiddenChecksKept = {
 
 export interface HarnessReleaseCheckResultsApi {
   starts: HarnessReleaseCheckResultsApiStarts;
+  /** not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status. */
   resets: HarnessReleaseCheckResultsApiResets;
   reference_passes: HarnessReleaseCheckResultsApiReferencePasses;
   wrong_answer_fails: HarnessReleaseCheckResultsApiWrongAnswerFails;
@@ -35007,10 +35010,10 @@ export interface HarnessReleaseCheckResultsApi {
 }
 
 /**
- * An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.
+ * An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.
  */
 export interface HarnessReleaseChecksApi {
-  /** checks_pending until every release check has passed. */
+  /** checks_pending until every release check has passed (a not-applicable reset counts). */
   status: HarnessReleaseChecksApiStatus;
   checks: HarnessReleaseCheckResultsApi;
 }

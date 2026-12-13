@@ -97,31 +97,3 @@ func TestCheckRestDemoOriginsAllowsSelfHostedWithHostSelectorAndProductionSaaS(t
 		t.Fatalf("expected production SaaS origin to pass, got: %v", errs)
 	}
 }
-
-func TestCheckL1RejectsDeclaredSelfHostedProviderWithoutSelector(t *testing.T) {
-	p := &Provider{
-		App:       "custom-internal-ci",
-		ID:        "futureagi-rest",
-		Kind:      KindREST,
-		HostKind:  "self_hosted",
-		Lifecycle: ProviderLifecycle{Status: "active"},
-		Auth: Auth{
-			Kind: AuthAPIKey,
-			CredentialParts: []CredentialPart{
-				{In: "header", Name: "Authorization", Secret: true, Prefix: "Bearer "},
-			},
-		},
-	}
-	errs := checkRestDemoOrigins(p, nil)
-	if len(errs) == 0 {
-		t.Fatalf("expected CheckL1 error for hostKind=self_hosted provider without host_selector")
-	}
-
-	p.Auth.CredentialParts = append(p.Auth.CredentialParts, CredentialPart{
-		In: "header", Name: "X-Instance-URL", Source: "customer", Kind: "host_selector",
-		Hosts: []string{"custom-ci.org"}, HostMatch: "self_hosted",
-	})
-	if errs := checkRestDemoOrigins(p, nil); len(errs) != 0 {
-		t.Fatalf("expected hostKind=self_hosted provider with host_selector to pass, got %v", errs)
-	}
-}

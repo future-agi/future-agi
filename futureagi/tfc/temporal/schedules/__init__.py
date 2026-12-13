@@ -33,7 +33,6 @@ from tfc.temporal.schedules.saml import SAML_SCHEDULES
 from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
-from tfc.temporal.schedules.webhooks import WEBHOOKS_SCHEDULES
 
 # All schedules to be registered
 ALL_SCHEDULES = [
@@ -52,9 +51,6 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
-    # Workflow schedules on the ``webhooks`` queue, which the embedded and
-    # all-queues workers poll; on hosted, only its own deployment does.
-    *WEBHOOKS_SCHEDULES,
     *(
         HUB_SCHEDULES
         if importlib.util.find_spec("omega_rollout.hub_gate") is not None

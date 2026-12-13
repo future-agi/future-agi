@@ -32,7 +32,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pcae"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp"
-	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
@@ -982,11 +981,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		}
 
 		a2aRegistry := a2a.NewRegistry(agentConfigs)
-		if a2aEgress, egressErr := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow}); egressErr == nil {
-			a2aRegistry.SetEgress(a2aEgress)
-		} else {
-			slog.Warn("a2a: failed to build egress dialer", "error", egressErr)
-		}
 		// A task's chat request passes the RequestID middleware, as every
 		// request the HTTP server receives does: its run gets a request id of
 		// its own, and carries the trace id of the A2A request that started

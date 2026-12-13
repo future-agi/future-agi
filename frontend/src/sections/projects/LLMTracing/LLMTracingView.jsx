@@ -1,5 +1,3 @@
-import DeleteTracesDialog from "src/components/traceDetail/DeleteTracesDialog";
-import { deleteTracesAction, useCanDeleteTraces } from "src/components/traceDetail/traceDelete";
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
 import {
   Checkbox,
@@ -831,9 +829,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
     totalMatchingIsLowerBound: false,
   });
   const [openAnnotateDrawer, setOpenAnnotateDrawer] = useState(false);
-  const canDeleteTraces = useCanDeleteTraces();
-  const [deleteTraceIds, setDeleteTraceIds] = useState([]);
-  const [deleteTracesDialogOpen, setDeleteTracesDialogOpen] = useState(false);
   const [openCustomColumn, setOpenCustomColumn] = useState(false);
   // A link's chip scope seeds extraFilters synchronously, so the trace list's
   // first request already carries it. Seeding it from an effect left a first
@@ -4797,15 +4792,7 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 // made from whole conversations: first on the trace tab, and
                 // off on the spans tab, with the reason.
                 return selectedTab === "trace"
-                  ? [
-                      evidenceAction,
-                      ...all.filter((a) => a.id !== "annotate"),
-                      deleteTracesAction({
-                        count: traceSelectionCount.count,
-                        canDelete: canDeleteTraces,
-                        allSelected: filterSelectionMode,
-                      }),
-                    ]
+                  ? [evidenceAction, ...all.filter((a) => a.id !== "annotate")]
                   : [
                       {
                         ...evidenceAction,
@@ -5027,18 +5014,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   case "annotate":
                     setOpenAnnotateDrawer(true);
                     break;
-                  case "delete": {
-                    const grid = getLiveGridRefApi(primaryTraceGridRef);
-                    const nodes = grid?.getSelectedNodes?.() || [];
-                    const ids = nodes
-                      .map((n) => n.data?.trace_id)
-                      .filter(Boolean);
-                    if (ids.length > 0) {
-                      setDeleteTraceIds(ids);
-                      setDeleteTracesDialogOpen(true);
-                    }
-                    break;
-                  }
                   default:
                     break;
                 }
@@ -5560,18 +5535,6 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                 }}
               />
             </Suspense>
-            <DeleteTracesDialog
-              open={deleteTracesDialogOpen}
-              onClose={() => setDeleteTracesDialogOpen(false)}
-              projectId={observeId}
-              traceIds={deleteTraceIds}
-              onDeleted={() => {
-                setDeleteTracesDialogOpen(false);
-                setDeleteTraceIds([]);
-                refreshGridRef(primaryTraceGridRef, { purge: true });
-                deselectGridRef(primaryTraceGridRef);
-              }}
-            />
             <Suspense fallback={null}>
               <AnnotateDrawer
                 open={openAnnotateDrawer}

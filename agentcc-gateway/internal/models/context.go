@@ -1038,18 +1038,6 @@ func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
 }
 
-// ProviderSecrets returns a copy of the provider credentials recorded for this
-// request with AddLogSecrets, such as an org's own provider key, or nil. A
-// handler passes them to the redaction of text it relays to the caller, such
-// as an upstream's error event, so that each is removed exactly, whatever its
-// shape. A nil RequestContext has none.
-func (rc *RequestContext) ProviderSecrets() []string {
-	if rc == nil {
-		return nil
-	}
-	return rc.secretsForLog()
-}
-
 func (rc *RequestContext) secretsForLog() []string {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()

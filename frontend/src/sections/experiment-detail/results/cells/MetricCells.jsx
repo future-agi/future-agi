@@ -129,7 +129,7 @@ export const ScoreCellRenderer = ({ data, context, runId, metricKey }) => {
   if (result.status === "queued" || result.status === "running")
     return (
       <Box sx={cellBoxSx}>
-        <MutedText icon="solar:clock-circle-linear">
+        <MutedText icon="mdi:clock-outline">
           {result.status === "queued"
             ? queuedLabel(ctx.runsById?.[runId])
             : "Scoring…"}
@@ -145,7 +145,7 @@ export const ScoreCellRenderer = ({ data, context, runId, metricKey }) => {
   if (score?.typed?.pending)
     return (
       <Box sx={cellBoxSx} data-testid="score-remote-pending">
-        <MutedText icon="solar:clock-circle-linear">
+        <MutedText icon="mdi:clock-outline">
           {`Scoring at ${score.typed.host}`}
         </MutedText>
       </Box>
@@ -459,7 +459,7 @@ export const PreferenceCell = ({ data, context, source }) => {
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
             icon={
-              source === "judge" ? "solar:bot-linear" : "solar:user-linear"
+              source === "judge" ? "mdi:robot-outline" : "mdi:account-outline"
             }
             width={14}
             sx={{ color: "text.secondary", flexShrink: 0 }}

@@ -27,7 +27,6 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
-  useGatewayConfig: () => ({ data: null }),
   useProviderHealth: () => ({
     data: {
       providers: [

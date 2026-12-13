@@ -116,11 +116,6 @@ spec:
               mountPath: /etc/omega-gateway/ca
               readOnly: true
             {{- end }}
-            {{- if .Values.omega.hostEvents.existingSecret }}
-            - name: omega-host-events
-              mountPath: /var/run/secrets/futureagi/omega-host-events
-              readOnly: true
-            {{- end }}
             {{- if and $g.otlp.tracesUrl $g.otlp.credentials.existingSecret }}
             - name: otlp-credentials
               mountPath: /var/run/secrets/futureagi/omega-otlp
@@ -159,15 +154,6 @@ spec:
             items:
               - key: {{ $ca.key }}
                 path: ca.crt
-        {{- end }}
-        {{- if .Values.omega.hostEvents.existingSecret }}
-        - name: omega-host-events
-          secret:
-            secretName: {{ .Values.omega.hostEvents.existingSecret }}
-            defaultMode: 0440
-            items:
-              - key: {{ .Values.omega.hostEvents.key | default "secret" }}
-                path: secret
         {{- end }}
         {{- if and $g.otlp.tracesUrl $g.otlp.credentials.existingSecret }}
         - name: otlp-credentials

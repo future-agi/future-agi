@@ -158,7 +158,7 @@ function Check({ done, children }) {
   return (
     <Stack direction="row" alignItems="center" gap={0.75}>
       <Iconify
-        icon={done ? "solar:check-circle-linear" : "solar:circle-linear"}
+        icon={done ? "mdi:check-circle" : "mdi:circle-outline"}
         width={16}
         sx={{ color: done ? "success.main" : "text.disabled", flexShrink: 0 }}
       />
@@ -321,7 +321,7 @@ export default function TodayStatus({
       >
         {first ? (
           <Iconify
-            icon={passed ? "solar:check-circle-linear" : "solar:close-circle-linear"}
+            icon={passed ? "mdi:check-circle" : "mdi:close-circle"}
             width={16}
             sx={{ color: passed ? "success.main" : "error.main" }}
           />
@@ -375,12 +375,12 @@ export default function TodayStatus({
             <Iconify
               icon={
                 finished
-                  ? "solar:check-circle-linear"
+                  ? "mdi:check-circle"
                   : streaming || (act && act.done > 0)
-                    ? "solar:hourglass-linear"
+                    ? "mdi:progress-clock"
                     : passed
-                      ? "solar:check-circle-linear"
-                      : "solar:close-circle-linear"
+                      ? "mdi:check-circle"
+                      : "mdi:close-circle"
               }
               width={18}
               sx={{
@@ -467,7 +467,7 @@ export default function TodayStatus({
                 color="primary"
                 onClick={onOpenResults}
                 data-testid="open-results"
-                endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+                endIcon={<Iconify icon="mdi:arrow-right" width={16} />}
               >
                 {openResultsLabel}
               </Button>
@@ -536,7 +536,7 @@ export default function TodayStatus({
           data-testid="nothing-yet"
         >
           <Iconify
-            icon="solar:question-circle-linear"
+            icon="mdi:help-circle-outline"
             width={16}
             sx={{ color: "text.secondary", mt: "2px" }}
           />

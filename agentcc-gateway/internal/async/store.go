@@ -176,9 +176,8 @@ func (j *Job) ToResponse() *JobResponse {
 }
 
 // redactedResponseError is apiErr as a client may see it, redacted as
-// models.WriteError redacts an error body: credentials and values registered
-// with models.AddConfigSecrets are removed from its message, type and code and
-// from its metadata's string values. A provider's
+// models.WriteError redacts an error body: credentials are removed from its
+// message, type and code and from its metadata's string values. A provider's
 // parsed error copies the upstream's type, code and metadata as it gave them,
 // and the job's error is encoded as it is, not through models.WriteError.
 // Every other field is unchanged, and an error with no credential in it is
@@ -189,8 +188,8 @@ func redactedResponseError(apiErr *models.APIError) *models.APIError {
 	}
 	redacted := *apiErr
 	redacted.Message = models.RedactForCaller(apiErr.Message)
-	redacted.Type = models.RedactForCaller(apiErr.Type)
-	redacted.Code = models.RedactForCaller(apiErr.Code)
+	redacted.Type = models.RedactCredentials(apiErr.Type)
+	redacted.Code = models.RedactCredentials(apiErr.Code)
 	redacted.Metadata = models.RedactErrorMetadata(apiErr.Metadata)
 	redacted.Param = models.RedactParam(apiErr.Param)
 	return &redacted

@@ -2,12 +2,7 @@ package config
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -228,38 +223,5 @@ func TestSelfHostedIgnoresQualification(t *testing.T) {
 	c.Tools.Enabled = true
 	if err := c.validateHosted(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestHostedQualificationSealedRecordsMatchAllowlist(t *testing.T) {
-	qualDir := filepath.Join("..", "..", "..", "release", "security", "qualifications")
-	for _, entry := range qualificationAllowlist {
-		t.Run(entry.record, func(t *testing.T) {
-			recordPath := filepath.Join(qualDir, entry.record+".json")
-			raw, err := os.ReadFile(recordPath)
-			if err != nil {
-				t.Fatalf("missing sealed qualification record %s: %v", recordPath, err)
-			}
-			sum := sha256.Sum256(raw)
-			gotDigest := hex.EncodeToString(sum[:])
-			if gotDigest != entry.digest {
-				t.Fatalf("sealed record %s sha256 = %s, want allowlist digest %s", recordPath, gotDigest, entry.digest)
-			}
-			var doc struct {
-				Record       string   `json:"record"`
-				Surface      string   `json:"surface"`
-				Environments []string `json:"environments"`
-				FailClosed   bool     `json:"fail_closed"`
-			}
-			if err := json.Unmarshal(raw, &doc); err != nil {
-				t.Fatalf("invalid JSON in %s: %v", recordPath, err)
-			}
-			if doc.Record != entry.record || doc.Surface != entry.surface || !doc.FailClosed {
-				t.Fatalf("sealed record metadata mismatch: got %+v, want record=%s surface=%s fail_closed=true", doc, entry.record, entry.surface)
-			}
-			if len(doc.Environments) == 0 {
-				t.Fatalf("sealed record %s must declare environments", recordPath)
-			}
-		})
 	}
 }

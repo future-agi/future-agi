@@ -16,7 +16,6 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
-	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 )
@@ -196,7 +195,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseError(resp.StatusCode, respBody, p.apiKey)
+		return nil, parseError(resp.StatusCode, respBody)
 	}
 
 	var listen listenResponse
@@ -286,7 +285,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if readErr != nil {
 			return nil, "", common.ReadError(readErr, resp.StatusCode, "deepgram: reading speech response")
 		}
-		return nil, "", parseError(resp.StatusCode, errBody, p.apiKey)
+		return nil, "", parseError(resp.StatusCode, errBody)
 	}
 
 	contentType := resp.Header.Get("Content-Type")
@@ -336,18 +335,21 @@ type errorResponse struct {
 	RequestID string `json:"request_id"`
 }
 
-func parseError(status int, body []byte, secrets ...string) *models.APIError {
+func parseError(status int, body []byte) *models.APIError {
 	var errResp errorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.ErrMsg != "" {
 		return &models.APIError{
 			Status:  mapStatus(status),
 			Type:    mapErrorType(status),
 			Code:    fmt.Sprintf("provider_%d", status),
-			Message: privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.ErrMsg, secrets...), common.ProviderRedacted),
+			Message: models.RedactCredentials(errResp.ErrMsg),
 		}
 	}
 
-	message := common.ErrorExcerpt(body, maxErrorBodyLength, secrets...)
+	message := string(body)
+	if len(message) > maxErrorBodyLength {
+		message = message[:maxErrorBodyLength] + "..."
+	}
 	return models.ErrUpstreamProvider(status, fmt.Sprintf("deepgram error (HTTP %d): %s", status, message))
 }
 

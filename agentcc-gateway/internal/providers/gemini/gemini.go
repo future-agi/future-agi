@@ -463,7 +463,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		apiErr := parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		apiErr := parseGeminiError(resp.StatusCode, respBody)
 		if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 			if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 				apiErr.RetryAfter = ra
@@ -557,7 +557,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("gemini: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			apiErr := parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+			apiErr := parseGeminiError(resp.StatusCode, respBody)
 			if apiErr != nil && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable) {
 				if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
 					apiErr.RetryAfter = ra
@@ -571,7 +571,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
-		state := newStreamState(model, p.apiKey)
+		state := newStreamState(model)
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -682,7 +682,7 @@ func (p *Provider) StreamGenerateContent(ctx context.Context, model string, reqB
 		defer resp.Body.Close()
 		p.releaseSemaphore()
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody, p.apiKey)
+		return nil, resp.StatusCode, common.NativeHTTPError(resp.StatusCode, respBody)
 	}
 
 	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, nil
@@ -718,24 +718,10 @@ func (p *Provider) doGenAIRequest(ctx context.Context, model string, action stri
 		return nil, resp.StatusCode, common.RelayReadError(err, resp.StatusCode, "gemini native response")
 	}
 	if resp.StatusCode >= 400 {
-		respBody = p.redactNativeErrorBody(respBody)
+		respBody = streaming.RedactErrorEvent(streaming.Event{Raw: respBody}).Raw
 	}
 
 	return respBody, resp.StatusCode, nil
-}
-
-// redactNativeErrorBody is a native pass-through error body with the
-// provider's own key removed verbatim first (as written and JSON-escaped),
-// then the shared credential patterns, keeping the body's JSON shape. A key
-// of a shape no pattern knows is only caught by the exact match. A value
-// registered with models.AddConfigSecrets is left for the server, which
-// answers an error body that quotes one with its own fixed message
-// (streaming.RedactProviderErrorEvent).
-func (p *Provider) redactNativeErrorBody(body []byte) []byte {
-	if p.apiKey != "" {
-		body = []byte(models.RemoveNamedSecrets(string(body), p.apiKey))
-	}
-	return streaming.RedactProviderErrorEvent(streaming.Event{Raw: body}).Raw
 }
 
 // buildNativeURL constructs the upstream URL for native GenAI requests. The

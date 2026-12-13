@@ -43,14 +43,15 @@ func hasTrustedAccountPoolAdminContext(ctx context.Context) bool {
 
 // initAccountPools initializes the encrypted multi-account provider pool engine.
 func (s *Server) initAccountPools(redisClient *redisstate.Client) {
-	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
-	requireDurable := s.hosted || config.IsCloudDeployment()
 	storePath := strings.TrimSpace(os.Getenv("GATEWAY_POOL_STORE_PATH"))
-	if storePath == "" && s.configPath != "" && !requireDurable {
+	if storePath == "" && s.configPath != "" {
 		if wd, err := os.Getwd(); err == nil && wd != "" {
 			storePath = filepath.Join(wd, "account-pools.json")
 		}
 	}
+
+	// Never derive the vault master key from the admin token; fail closed in hosted/cloud production (P1-5).
+	requireDurable := s.hosted || config.IsCloudDeployment()
 	vault, err := accountpool.NewVaultFromEnvRequired(requireDurable)
 	if err != nil {
 		s.accountPoolInitErr = err
@@ -274,17 +275,10 @@ func (s *Server) resolveAccountPoolCaller(r *http.Request) (accountpool.Caller, 
 			if userID == "" {
 				userID = strings.TrimSpace(r.Header.Get("X-Workspace-User-Id"))
 			}
-			if userID == "" {
-				userID = strings.TrimSpace(r.Header.Get("X-User-ID"))
-			}
 			if workspaceID == "" || userID == "" {
 				return accountpool.Caller{}, accountpool.ErrUnauthenticated
 			}
-			roleHeader := strings.TrimSpace(r.Header.Get("X-Account-Pool-Role"))
-			if roleHeader == "" {
-				roleHeader = strings.TrimSpace(r.Header.Get("X-User-Role"))
-			}
-			isAdmin := isAccountPoolAdminRole(roleHeader)
+			isAdmin := isAccountPoolAdminRole(r.Header.Get("X-Account-Pool-Role"))
 			return accountpool.Caller{
 				WorkspaceID: workspaceID,
 				UserID:      userID,
@@ -728,18 +722,12 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		}
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
-			if status == http.StatusUnauthorized {
-				h.accountPoolMgr.MarkReauthRequired(accountID, true)
-			}
 		}
 		return
 	}
 
 	if explicitStatus >= 400 {
 		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
-		if explicitStatus == http.StatusUnauthorized {
-			h.accountPoolMgr.MarkReauthRequired(accountID, true)
-		}
 		return
 	}
 

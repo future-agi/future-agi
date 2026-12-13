@@ -100,7 +100,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if resp.StatusCode == http.StatusUnauthorized && p.tokenProvider != nil {
 			p.tokenProvider.Invalidate(sentToken(httpReq))
 		}
-		return nil, "", parseGeminiError(resp.StatusCode, respBody, p.apiKey)
+		return nil, "", parseGeminiError(resp.StatusCode, respBody)
 	}
 
 	var gemResp geminiResponse

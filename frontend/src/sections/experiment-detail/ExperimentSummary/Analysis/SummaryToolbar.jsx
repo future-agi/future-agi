@@ -203,8 +203,8 @@ const SummaryToolbar = ({
       id: "start",
       label: startHere.label,
       icon: startHere.busy
-        ? "solar:refresh-linear"
-        : "solar:round-arrow-down-linear",
+        ? "mdi:loading"
+        : "mdi:arrow-down-bold-circle-outline",
       secondary: startHere.secondary,
       disabled: Boolean(startHere.disabledReason) || Boolean(startHere.busy),
       reason: startHere.disabledReason ?? undefined,
@@ -214,7 +214,7 @@ const SummaryToolbar = ({
     {
       id: "pairwise",
       label: "Pairwise…",
-      icon: "solar:transfer-horizontal-linear",
+      icon: "mdi:compare-horizontal",
       secondary:
         reviewA && reviewB
           ? "Which of two runs is better, row by row"
@@ -226,7 +226,7 @@ const SummaryToolbar = ({
     {
       id: "rubric",
       label: "Rubric…",
-      icon: "solar:star-linear",
+      icon: "mdi:star-outline",
       secondary: "Rate one run's outputs with labels",
       disabled: !reviewA,
       reason: "No run to review yet",
@@ -235,7 +235,7 @@ const SummaryToolbar = ({
     continueQueue && {
       id: "continue",
       label: "Continue my review",
-      icon: "solar:play-circle-linear",
+      icon: "mdi:play-circle-outline",
       secondary: `${continueQueue.name} · ${Math.max(0, (continueQueue.item_count ?? 0) - (continueQueue.completed_count ?? 0))} left`,
       run: () =>
         navigate(reviewPageUrl(datasetId, continueQueue.id, { from: here })),
@@ -329,14 +329,14 @@ const SummaryToolbar = ({
     {
       id: "summary",
       label: "Summary table",
-      icon: "solar:table-linear",
+      icon: "mdi:table-large",
       secondary: `${fmtCount(runs.length, "run")} · every metric with its delta`,
       run: () => download("summary"),
     },
     {
       id: "rows",
       label: "All rows with eval results",
-      icon: "solar:table-linear",
+      icon: "mdi:table-arrow-down",
       secondary: `${fmtCount(analysis?.examples_total ?? 0, "row")} · inputs, outputs and eval results`,
       disabled: mode !== "experiment" || !datasetId || !runIds.length,
       reason: "Open one experiment to download its rows",
@@ -345,7 +345,7 @@ const SummaryToolbar = ({
     {
       id: "worse",
       label: "Tasks that got worse",
-      icon: "solar:download-minimalistic-linear",
+      icon: "mdi:arrow-down-bold-box-outline",
       secondary: `${fmtCount(worseTotal, "line")} · run, baseline, row id and input`,
       disabled: !worseTotal,
       reason: "No task got worse than on the baseline",
@@ -405,14 +405,14 @@ const SummaryToolbar = ({
         id: "summary.falcon",
         label: "Ask Falcon about this verdict",
         keywords: ["why", "explain", "falcon"],
-        icon: "solar:stars-minimalistic-linear",
+        icon: "mdi:creation-outline",
         run: () => ask(questions[0] ?? "Summarize this comparison"),
       },
       {
         id: "summary.workbench",
         label: "Explore: pivot and chart",
         keywords: ["pivot", "workbench", "analyze", "explore", "chart"],
-        icon: "solar:table-linear",
+        icon: "mdi:table-pivot",
         run: () => {
           const sp = new URLSearchParams(location.search);
           sp.set("view", "workbench");
@@ -431,7 +431,7 @@ const SummaryToolbar = ({
     {
       id: "explore",
       label: "Explore",
-      icon: "solar:table-linear",
+      icon: "mdi:table-pivot",
       priority: 1,
       variant: "outlined",
       keywords: ["pivot", "chart", "workbench", "slice", "explore"],
@@ -442,7 +442,7 @@ const SummaryToolbar = ({
     {
       id: "more",
       label: "More",
-      icon: "solar:menu-dots-linear",
+      icon: "mdi:dots-horizontal",
       priority: 1,
       variant: "outlined",
       keywords: ["review", "falcon", "csv", "download", "export", "winner"],
@@ -452,7 +452,7 @@ const SummaryToolbar = ({
               {
                 id: "winner",
                 label: "Choose winner…",
-                icon: "solar:crown-linear",
+                icon: "mdi:crown-outline",
                 secondary: "Rank the runs and pick one to promote",
                 disabled: Boolean(winnerBlocked),
                 reason: winnerBlocked ?? undefined,
@@ -468,7 +468,7 @@ const SummaryToolbar = ({
         {
           id: "falcon",
           label: "Ask Falcon about this verdict…",
-          icon: "solar:stars-minimalistic-linear",
+          icon: "mdi:creation-outline",
           secondary: `Reads ${attached} · key F`,
           run: openFalcon,
         },
@@ -495,7 +495,7 @@ const SummaryToolbar = ({
         {
           id: "print",
           label: "Print or save as PDF",
-          icon: "solar:printer-linear",
+          icon: "mdi:printer-outline",
           secondary:
             "Verdicts, metrics with intervals, config differences, worst rows · A4 landscape",
           disabled: !analysis,
@@ -513,7 +513,7 @@ const SummaryToolbar = ({
               {
                 id: "copy-summary",
                 label: "Copy summary",
-                icon: "solar:copy-linear",
+                icon: "mdi:content-copy",
                 secondary: "Markdown with the numbers",
                 run: async () => {
                   const ok = await copyText(copySummary());
@@ -538,7 +538,7 @@ const SummaryToolbar = ({
     mode !== "compare" && {
       id: "copyLink",
       label: "Copy link",
-      icon: "solar:link-linear",
+      icon: "mdi:link-variant",
       priority: 2,
       variant: "icon",
       shortcut: "copyLink",
@@ -570,7 +570,7 @@ const SummaryToolbar = ({
               <Chip
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:book-bookmark-linear" width={16} />}
+                icon={<Iconify icon="mdi:pin-outline" width={16} />}
                 label={`Compare with dataset baseline ${datasetBaseline.label}`}
                 clickable
                 onClick={() =>
@@ -651,7 +651,7 @@ const SummaryToolbar = ({
         {questions.map((q) => (
           <MenuItem key={q} onClick={() => ask(q)}>
             <ListItemIcon>
-              <Iconify icon="solar:chat-round-dots-linear" width={18} />
+              <Iconify icon="mdi:message-question-outline" width={18} />
             </ListItemIcon>
             <ListItemText
               primary={q}
@@ -665,7 +665,7 @@ const SummaryToolbar = ({
         <Divider />
         <MenuItem onClick={() => ask("")}>
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={18} />
+            <Iconify icon="mdi:pencil-outline" width={18} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Ask your own question

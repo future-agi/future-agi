@@ -21,7 +21,6 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
-import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
@@ -651,7 +650,7 @@ const DashboardRoutes = () => {
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false , omega} = {},
+  { isCloud = false } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -712,14 +711,6 @@ export const dashboardRoutes = (
           <ApiKeys />
         </RoleProtection>
       ),
-    },
-    {
-      path: "keys",
-      element: <Navigate to="/dashboard/keys" replace />,
-    },
-    {
-      path: "sandboxes",
-      element: <Navigate to="/dashboard/settings/profile-settings" replace />,
     },
     {
       path: "usage-summary",
@@ -1143,14 +1134,6 @@ export const dashboardRoutes = (
     //   element: <Evals />,
     // },
     {
-      path: "evaluate",
-      element: <Navigate to="/dashboard/evaluations" replace />,
-    },
-    {
-      path: "evaluate/*",
-      element: <Navigate to="/dashboard/evaluations" replace />,
-    },
-    {
       path: "evaluations",
       children: [
         {
@@ -1424,14 +1407,6 @@ export const dashboardRoutes = (
           ],
         },
       ],
-    },
-    {
-      path: "knowledge-base",
-      element: <Navigate to="/dashboard/knowledge" replace />,
-    },
-    {
-      path: "knowledge-base/*",
-      element: <Navigate to="/dashboard/knowledge" replace />,
     },
     {
       path: "knowledge",
@@ -1908,9 +1883,8 @@ export const dashboardRoutes = (
     {
       path: "settings",
       element: <SettingsLayout />,
-      children: [...settingsRoute, ...omegaSettingsRoutes(omega)],
+      children: settingsRoute,
     },
-    ...omegaDashboardRoutes(omega),
     {
       path: "gateway",
       element: <GatewayProvider />,
@@ -1927,15 +1901,6 @@ export const dashboardRoutes = (
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
             { path: "accounts", element: <GatewayConnectedAccounts /> },
-            {
-              path: "connectors",
-              element: (
-                <Navigate
-                  to={paths.dashboard.settings.falconAIConnectors}
-                  replace
-                />
-              ),
-            },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },

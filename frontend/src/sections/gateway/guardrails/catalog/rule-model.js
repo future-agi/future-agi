@@ -123,20 +123,19 @@ export function normalizeGuardrails(raw) {
   if (isPlainObject(raw.checks) && Object.keys(raw.checks).length > 0) {
     return raw;
   }
-  const checks =
-    Array.isArray(raw.checks) && raw.checks.length > 0
-      ? checksArrayToObject(raw.checks)
-      : { ...(isPlainObject(raw.checks) ? raw.checks : {}) };
-  const rules = raw.rules;
-  if (Array.isArray(rules) && rules.length > 0) {
-    rules.forEach((rule) => {
-      if (!rule?.name) return;
-      const catalogName = RULE_TO_CATALOG[rule.name] || rule.name;
-      if (!checks[catalogName]) {
-        checks[catalogName] = ruleAsCheck(rule);
-      }
-    });
+  if (Array.isArray(raw.checks) && raw.checks.length > 0) {
+    return { ...raw, checks: checksArrayToObject(raw.checks) };
   }
+  const rules = raw.rules;
+  if (!Array.isArray(rules) || rules.length === 0) {
+    return { ...raw, checks: isPlainObject(raw.checks) ? raw.checks : {} };
+  }
+  const checks = { ...(isPlainObject(raw.checks) ? raw.checks : {}) };
+  rules.forEach((rule) => {
+    if (!rule?.name) return;
+    const catalogName = RULE_TO_CATALOG[rule.name] || rule.name;
+    checks[catalogName] = ruleAsCheck(rule);
+  });
   return { ...raw, checks };
 }
 

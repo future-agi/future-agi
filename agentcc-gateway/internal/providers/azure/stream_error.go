@@ -16,9 +16,8 @@ import (
 // the stream ended as a success. A real accompanying usage report is kept,
 // on the returned evidence chunk and on the error; none is synthesized. An
 // "error" that is not an object (a bare string, say) still ends the stream
-// (streamErrorValue). secrets (the provider's own key) are redacted from the
-// message too.
-func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, models.StreamChunk) {
+// (streamErrorValue).
+func streamErrorEnvelope(data []byte) (*models.APIError, models.StreamChunk) {
 	var envelope struct {
 		Error *struct {
 			Message string          `json:"message"`
@@ -29,7 +28,7 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 		ID    string        `json:"id"`
 	}
 	if json.Unmarshal(data, &envelope) != nil {
-		return streamErrorValue(data, secrets...), models.StreamChunk{}
+		return streamErrorValue(data), models.StreamChunk{}
 	}
 	if envelope.Error == nil {
 		return nil, models.StreamChunk{}
@@ -39,7 +38,7 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 	if json.Unmarshal(envelope.Error.Code, &code) == nil && code >= 400 && code <= 599 {
 		status = code
 	}
-	message := privacy.RedactCredentials(models.RemoveNamedSecrets(envelope.Error.Message, secrets...), common.ProviderRedacted)
+	message := privacy.RedactCredentials(envelope.Error.Message, common.ProviderRedacted)
 	if message == "" {
 		message = "upstream stream failed"
 	}
@@ -53,7 +52,7 @@ func streamErrorEnvelope(data []byte, secrets ...string) (*models.APIError, mode
 // streamErrorValue is the stream error for data whose top-level "error" is
 // set but is not an error object (a bare string, say), so it did not decode
 // as one; nil when data has no such "error". A string is kept as the message.
-func streamErrorValue(data []byte, secrets ...string) *models.APIError {
+func streamErrorValue(data []byte) *models.APIError {
 	var envelope struct {
 		Error json.RawMessage `json:"error"`
 	}
@@ -64,7 +63,7 @@ func streamErrorValue(data []byte, secrets ...string) *models.APIError {
 	if json.Unmarshal(envelope.Error, &message) != nil || message == "" {
 		message = "upstream stream failed"
 	} else {
-		message = privacy.RedactCredentials(models.RemoveNamedSecrets(message, secrets...), common.ProviderRedacted)
+		message = privacy.RedactCredentials(message, common.ProviderRedacted)
 	}
 	err := models.ErrUpstreamProvider(http.StatusBadGateway, message)
 	err.ProviderRejected = true

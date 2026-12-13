@@ -21,81 +21,13 @@ const SILENT_POOL_REQUEST_CONFIG = { ...POOL_REQUEST_CONFIG, _retry: true };
 const poolConfig = (silent) =>
   silent ? SILENT_POOL_REQUEST_CONFIG : POOL_REQUEST_CONFIG;
 
-function isPrivateOrBlockedHost(hostname) {
-  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (!host) return true;
-  if (host === "metadata.google.internal" || host === "0.0.0.0" || host === "::") {
-    return true;
-  }
-  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
-    return true;
-  }
-  const m172 = /^172\.(\d+)\./.exec(host);
-  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
-    return true;
-  }
-  return false;
-}
-
-export function isLoopbackHostname(hostname) {
-  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "127.0.0.1" ||
-    host === "::1"
-  );
-}
-
-/**
- * Validates whether a browser OAuth redirect_uri can be used for subscription sign-in.
- * Mirrors gateway isSafeOAuthRedirectURI: allows https on public hosts and http/https
- * on loopback (localhost / 127.0.0.1 / ::1) per RFC 8252 §7.3; rejects plain http on
- * private/LAN/public hosts and non-HTTP schemes.
- */
-export function isBrowserOAuthCallbackSupported(uri) {
-  const raw = String(uri || "").trim();
-  if (!raw) return false;
-  try {
-    const parsed = new URL(raw);
-    const protocol = parsed.protocol.toLowerCase();
-    if (protocol !== "https:" && protocol !== "http:") return false;
-    if (!parsed.hostname) return false;
-    if (isLoopbackHostname(parsed.hostname)) return true;
-    if (protocol !== "https:") return false;
-    return !isPrivateOrBlockedHost(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
-
 export function extractPoolError(err, fallback = "Account pool request failed") {
-  const code = String(
-    err?.error?.code || err?.response?.data?.error?.code || "",
-  ).toLowerCase();
-  const raw = String(
+  return (
     err?.error?.message ||
-      err?.response?.data?.error?.message ||
-      err?.message ||
-      "",
-  ).trim();
-  const lowered = raw.toLowerCase();
-
-  if (code === "oauth_client_not_configured") {
-    return "Workspace OAuth client is not configured yet. Add a Custom OAuth Client below before signing in.";
-  }
-  if (
-    lowered.includes("redirect_uri") &&
-    (lowered.includes("https") || lowered.includes("public host"))
-  ) {
-    return "Browser OAuth sign-in requires a public HTTPS HOST_API (or localhost). Configure HTTPS for HOST_API, use OpenAI Codex manual sign-in, or connect via Terminal / CLI.";
-  }
-  if (lowered.startsWith("invalid input:")) {
-    const cleaned = raw.slice("invalid input:".length).trim();
-    if (!cleaned) return fallback;
-    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
-  }
-  return raw || fallback;
+    err?.response?.data?.error?.message ||
+    err?.message ||
+    fallback
+  );
 }
 
 // `queryClient` lets callers outside a QueryClientProvider pass an inert

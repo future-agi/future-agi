@@ -543,7 +543,6 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
         ):
             mock_create.return_value = SimpleNamespace(
                 id="file-1",
-                organization_id="org-1",
                 name="report.txt",
                 size=11,
                 content_type="text/plain",
@@ -719,40 +718,3 @@ def test_licensing_uses_domain_separated_hmac_and_activation_proof(monkeypatch):
     proof = act_captured["headers"]["X-FutureAGI-Activation-Proof"]
     expected_proof = derive_activation_proof(raw_key, "inst-1", ts)
     assert verify_hmac_constant_time(proof, expected_proof) is True
-
-
-@pytest.mark.django_db
-@pytest.mark.parametrize(
-    "bad_url",
-    [
-        "wss://169.254.169.254/livekit",
-        "wss://127.0.0.1:7880",
-        "wss://10.0.0.5:7880",
-    ],
-)
-def test_create_agent_version_rejects_private_livekit_urls(
-    auth_client, organization, workspace, bad_url
-):
-    from simulate.models.agent_definition import AgentDefinition
-
-    agent = AgentDefinition.objects.create(
-        organization=organization,
-        workspace=workspace,
-        agent_name="Classic LiveKit Agent",
-        agent_type="voice",
-        provider="livekit",
-        inbound=False,
-    )
-    resp = auth_client.post(
-        f"/simulate/agent-definitions/{agent.id}/versions/create/",
-        {
-            "provider": "livekit",
-            "livekit_url": bad_url,
-            "livekit_api_key": "lk-key",
-            "livekit_api_secret": "lk-secret",
-        },
-        format="json",
-        HTTP_X_WORKSPACE_ID=str(workspace.id),
-    )
-    assert resp.status_code == 400
-    assert "public" in resp.content.decode().lower()

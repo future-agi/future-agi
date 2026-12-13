@@ -85,46 +85,6 @@
       "shutdown_date": "2026-06-25",
       "replacement": "gemini-3.1-flash-image",
       "source": "https://ai.google.dev/gemini-api/docs/deprecations"
-    },
-    "gpt-5": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-5.4",
-      "source": "https://openrouter.ai/models"
-    },
-    "gpt-5-mini": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-5.4-mini",
-      "source": "https://openrouter.ai/models"
-    },
-    "gpt-5-nano": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-5.4-nano",
-      "source": "https://openrouter.ai/models"
-    },
-    "gpt-5-pro": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-5.4-pro",
-      "source": "https://openrouter.ai/models"
-    },
-    "o3": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-5.4",
-      "source": "https://openrouter.ai/models"
-    },
-    "o3-pro": {
-      "shutdown_date": "2026-12-11",
-      "replacement": "gpt-5.4-pro",
-      "source": "https://openrouter.ai/models"
-    },
-    "codestral-2508": {
-      "shutdown_date": "2026-12-31",
-      "replacement": "codestral",
-      "source": "https://openrouter.ai/models"
-    },
-    "glm-4.5": {
-      "shutdown_date": "2026-12-31",
-      "replacement": "glm-5",
-      "source": "https://openrouter.ai/models"
     }
   }
 }

@@ -17,9 +17,6 @@ import NavVertical from "./nav-vertical";
 import NavHorizontal from "./nav-horizontal";
 import NavGatewayPanel from "./NavGatewayPanel";
 import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
-import CommandPalette from "src/sections/common/CommandPalette/CommandPalette";
-import PaletteBoundary from "src/sections/common/CommandPalette/PaletteBoundary";
-import GlobalKeyboard from "src/sections/common/ux/GlobalKeyboard";
 import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 import CreateWorkspaceModal from "./WorkspaceSwitcher/CreateWorkspaceModal";
 import TwoFactorBanner from "src/components/two-factor-enforcement/TwoFactorBanner";
@@ -35,9 +32,6 @@ import { useFeatureAllowed } from "src/hooks/useCapabilities";
 // the page instead of before the first paint.
 const FalconAISidebar = lazy(
   () => import("src/sections/falcon-ai/FalconAISidebar"),
-);
-const AppPageCommands = lazy(
-  () => import("src/sections/common/CommandPalette/AppPageCommands"),
 );
 // Bundled locally so the phone navigation control never depends on the icon CDN.
 addIcon("solar:hamburger-menu-linear", {
@@ -164,15 +158,6 @@ export default function DashboardLayout({ children }) {
         )}
       </Box>
       <FalconAIFab />
-      <GlobalKeyboard />
-      <PaletteBoundary>
-        <Suspense fallback={null}>
-          <AppPageCommands />
-        </Suspense>
-      </PaletteBoundary>
-      <PaletteBoundary>
-        <CommandPalette host="app" />
-      </PaletteBoundary>
     </>
   );
 }

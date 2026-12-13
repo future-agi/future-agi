@@ -28,10 +28,12 @@ import subprocess
 import sys
 import tempfile
 import textwrap
-import urllib.error
-import urllib.request
+import time
+from typing import Any
 
 import structlog
+import urllib.error
+import urllib.request
 from django.conf import settings
 
 from tfc.ee_loader import is_cloud_env
@@ -242,25 +244,6 @@ for _attr in ["sep", "linesep", "devnull", "curdir", "pardir", "extsep", "altsep
         setattr(_safe_os, _attr, getattr(os, _attr))
 _safe_os.path = os.path
 
-# Build a safe urllib module — only urllib.parse (no urllib.request / network)
-_safe_urllib = types.ModuleType("urllib")
-_safe_urllib.parse = urllib.parse
-
-# Block ALL outbound network / socket operations at the CPython audit level
-def _block_network_audit(event, args):
-    if event in (
-        "socket.connect",
-        "socket.bind",
-        "socket.sendto",
-        "socket.sendmsg",
-        "socket.getaddrinfo",
-        "http.client.connect",
-        "urllib.Request",
-    ):
-        raise PermissionError("Outbound network access is disabled in code evaluation")
-
-sys.addaudithook(_block_network_audit)
-
 def main():
     try:
         from RestrictedPython import compile_restricted_exec
@@ -282,11 +265,9 @@ def main():
         except ImportError:
             pass
 
-    # Replace os and urllib with safe versions (no system/exec/fork/environ/network)
+    # Replace os with safe version (no system/exec/fork/environ)
     SAFE_MODULE_MAP["os"] = _safe_os
     SAFE_MODULE_MAP["os.path"] = os.path
-    SAFE_MODULE_MAP["urllib"] = _safe_urllib
-    SAFE_MODULE_MAP["urllib.parse"] = _safe_urllib
 
     def safe_import(name, globals_=None, locals_=None, fromlist=(), level=0):
         # Handle dotted imports: "os.path" → return safe os (which has .path)
@@ -541,7 +522,7 @@ def _set_resource_limits():
         resource.setrlimit(
             resource.RLIMIT_CPU, (DEFAULT_TIMEOUT_SECONDS, DEFAULT_TIMEOUT_SECONDS + 5)
         )
-    except (OSError, ValueError):
+    except (ValueError, resource.error):
         pass
 
     # No file creation/writes
@@ -549,19 +530,19 @@ def _set_resource_limits():
         resource.setrlimit(
             resource.RLIMIT_FSIZE, (MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_BYTES)
         )
-    except (OSError, ValueError):
+    except (ValueError, resource.error):
         pass
 
     # No forking
     try:
         resource.setrlimit(resource.RLIMIT_NPROC, (MAX_PROCESSES, MAX_PROCESSES))
-    except (OSError, ValueError):
+    except (ValueError, resource.error):
         pass
 
     # No core dumps
     try:
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    except (OSError, ValueError):
+    except (ValueError, resource.error):
         pass
 
     # Close all file descriptors beyond stdin/stdout/stderr

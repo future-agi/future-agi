@@ -767,7 +767,7 @@ func mapStopReason(reason string) string {
 	}
 }
 
-func parseBedrockError(status int, body []byte, secrets ...string) *models.APIError {
+func parseBedrockError(status int, body []byte) *models.APIError {
 	// Try Bedrock error format.
 	var errResp struct {
 		Message string `json:"message"`
@@ -778,15 +778,17 @@ func parseBedrockError(status int, body []byte, secrets ...string) *models.APIEr
 			Status:         mapBedrockStatus(status),
 			Type:           mapBedrockErrorType(status),
 			Code:           fmt.Sprintf("provider_%d", status),
-			Message:        privacy.RedactCredentials(models.RemoveNamedSecrets(errResp.Message, secrets...), common.ProviderRedacted),
+			Message:        privacy.RedactCredentials(errResp.Message, common.ProviderRedacted),
 			ProviderStatus: status,
 		}
 	}
 
 	// Redact before the cut: a cut inside a URL or token can leave part of a
-	// credential that no longer reads as one. The exact keys go first, before
-	// a pattern can rewrite part of one.
-	msg := common.ErrorExcerpt([]byte(privacy.RedactCredentials(models.RemoveNamedSecrets(string(body), secrets...), common.ProviderRedacted)), common.DefaultErrorExcerptLength, secrets...)
+	// credential that no longer reads as one.
+	msg := privacy.RedactCredentials(string(body), common.ProviderRedacted)
+	if len(msg) > 500 {
+		msg = msg[:500] + "..."
+	}
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("bedrock error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	return e
