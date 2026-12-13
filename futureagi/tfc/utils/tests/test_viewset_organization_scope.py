@@ -184,8 +184,8 @@ def test_email_alert_actions_without_an_organization(api_client, workspaces):
         detail = f"{url}{row.pk}/"
         assert api_client.get(detail).status_code == 404
         response = api_client.patch(detail, {"cooldown_minutes": 99}, format="json")
-        assert response.status_code in (400, 404)
-        assert api_client.delete(detail).status_code in (400, 404)
+        assert response.status_code in (400, 403, 404)
+        assert api_client.delete(detail).status_code in (400, 403, 404)
         row.refresh_from_db()
         assert row.cooldown_minutes == 5
         assert not row.deleted

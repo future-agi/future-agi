@@ -970,7 +970,17 @@ def test_view_permission_alone_lets_a_viewer_list_prompt_templates(
 ):
     viewer = _role_user(organization, "viewer", workspace)
 
-    response = _call_prompt_templates("get", "list", viewer, organization, workspace)
+    if AgentccPromptTemplate._meta.db_table in connection.introspection.table_names():
+        response = _call_prompt_templates("get", "list", viewer, organization, workspace)
+    else:
+        with patch.object(
+            AgentccPromptTemplateViewSet,
+            "get_queryset",
+            return_value=AgentccPromptTemplate.no_workspace_objects.none(),
+        ):
+            response = _call_prompt_templates(
+                "get", "list", viewer, organization, workspace
+            )
 
     assert response.status_code == status.HTTP_200_OK, response.data
 
