@@ -63,6 +63,11 @@ describe("AG Grid license resolution", () => {
 
     expect(setLicenseKeyMock).toHaveBeenCalledTimes(1);
     expect(setLicenseKeyMock).toHaveBeenCalledWith("test-ag-grid-key");
+    const registered = registerModulesMock.mock.calls[0][0].map(
+      (m) => m.moduleName,
+    );
+    expect(registered).toContain("AllCommunityModule");
+    expect(registered).toContain("ServerSideRowModelModule");
   });
 
   it("does not call LicenseManager.setLicenseKey when key is empty", async () => {
@@ -73,5 +78,9 @@ describe("AG Grid license resolution", () => {
     await import("../ag-grid-setup");
 
     expect(setLicenseKeyMock).not.toHaveBeenCalled();
+    const registered = registerModulesMock.mock.calls[0][0].map(
+      (m) => m.moduleName,
+    );
+    expect(registered).toEqual(["AllCommunityModule"]);
   });
 });

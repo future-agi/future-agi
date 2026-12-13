@@ -495,6 +495,7 @@ class APIKeyAuthentication(BaseAuthentication):
 
                 # Set workspace context after JWT authentication
                 self._set_workspace_context(request, user)
+                self._enforce_org_2fa(request, user)
                 return user, token
             except SamlCredentialInvalid as exc:
                 security_logger.warning(
@@ -556,6 +557,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
             self._set_api_key_context(request, user, org_api_key)
+            self._enforce_org_2fa(request, user)
             record_client_seen(
                 getattr(request, "workspace", None),
                 request.headers.get("User-Agent"),
@@ -569,6 +571,18 @@ class APIKeyAuthentication(BaseAuthentication):
         request.org_api_key = org_api_key
         self._bind_user_context(user)
         self._set_workspace_context(request, user)
+
+    def _enforce_org_2fa(self, request, user):
+        """Enforce organization Require-2FA policy for DRF-authenticated requests."""
+        from accounts.middleware.require_2fa import evaluate_org_2fa
+
+        org = getattr(request, "organization", None)
+        decision, grace_end = evaluate_org_2fa(request, user, org)
+        if decision == "block":
+            raise PermissionDenied("2FA required", code="2fa_required")
+        if decision == "grace" and grace_end is not None:
+            django_request = getattr(request, "_request", request)
+            django_request._two_factor_grace_ends = grace_end
 
     @staticmethod
     def _bind_request_scope(
