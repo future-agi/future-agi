@@ -716,11 +716,20 @@ class IDPUploadViews(viewsets.ModelViewSet):
 
     @staticmethod
     def _revoke_idp_tokens(idp):
-        """Revoke every live SAML credential issued through this IdP."""
+        """Revoke every live SAML credential issued through this IdP.
 
-        AuthToken.no_workspace_objects.filter(origin_idp=idp, is_active=True).update(
-            is_active=False
-        )
+        Once this commits, the open sockets of each user who held one recheck
+        their sign-in, so a socket on a revoked credential closes at once.
+        """
+
+        from sockets.membership import revalidate_user_sockets
+
+        tokens = AuthToken.no_workspace_objects.filter(origin_idp=idp, is_active=True)
+        # Read before the update: the queryset matches active rows only.
+        user_ids = set(tokens.values_list("user_id", flat=True))
+        tokens.update(is_active=False)
+        for user_id in user_ids:
+            revalidate_user_sockets(user_id)
 
     def _log_config_denied(self, request, target_id, reason):
         security_logger.warning(

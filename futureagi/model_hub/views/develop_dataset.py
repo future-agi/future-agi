@@ -4384,7 +4384,6 @@ class GetColumnDetailView(APIView):
                     experiment = _scoped_experiment_for_dataset(request, exp_dataset)
                 except ExperimentDatasetIntegrityError:
                     return self._gm.bad_request("Dataset Not Found")
-
                 columns_in_experiment = list(exp_dataset.columns.filter(deleted=False))
                 user_eval_metric = list(
                     experiment.user_eval_template_ids.filter(
@@ -4404,7 +4403,7 @@ class GetColumnDetailView(APIView):
                     )
                     total_columns.extend(cols_used)
 
-                if experiment.column:
+                if experiment.column is not None:
                     total_columns.append(experiment.column.id)
                     if (
                         experiment.column.source == SourceChoices.RUN_PROMPT.value
@@ -4415,7 +4414,7 @@ class GetColumnDetailView(APIView):
                             dataset=experiment.dataset,
                             deleted=False,
                         ).first()
-                        if run_prompt:
+                        if run_prompt is not None:
                             # Extract all column UUIDs from messages
                             message_column_ids = []
                             for message in run_prompt.messages:
