@@ -159,6 +159,16 @@ class MCPConnectorProxy:
             )
         )
 
+    @staticmethod
+    def _refresh_due(connector) -> bool:
+        """Whether building headers for ``connector`` first refreshes its
+        OAuth token, a request to the provider's token endpoint."""
+        if connector.auth_type != "oauth":
+            return False
+        from ee.falcon_ai.oauth_client import token_refresh_due
+
+        return token_refresh_due(connector)
+
     def _check_background(self):
         guard = getattr(self, "background_analysis", None)
         if guard is not None:
@@ -740,11 +750,17 @@ class MCPConnectorProxy:
 
         Returns a ToolResult-like dict with content and is_error.
         Tries streamable HTTP first, falls back to SSE endpoint.
+        ``before_send`` is awaited before the token refresh as before every
+        other outbound request; ``AttemptRefused`` ends the call unsent.
         """
         try:
+            refresh_due = self._refresh_due(connector)
+            if before_send and refresh_due:
+                # Refreshing the token is an outbound request too.
+                await before_send()
             # OAuth refresh is synchronous: off the loop, under a total deadline
             # that a background job's own deadline can shorten.
-            headers = await self._build_headers_async(connector)
+            headers = await self._build_headers_async(connector, refresh_due)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -835,7 +851,11 @@ class MCPConnectorProxy:
     def execute_tool_sync(self, connector, tool_name, params, before_send=None):
         """Synchronous version of execute_tool for use in threaded contexts."""
         try:
-            headers = self._build_headers(connector)
+            refresh_due = self._refresh_due(connector)
+            if before_send and refresh_due:
+                # Refreshing the token is an outbound request too.
+                before_send()
+            headers = self._build_headers(connector, refresh_due)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -929,7 +949,7 @@ class MCPConnectorProxy:
         except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
             return {"success": False, "error": _mcp_request_error_message(error)}
 
-    async def _build_headers_async(self, connector):
+    async def _build_headers_async(self, connector, refresh_due=None):
         """``_build_headers`` off the event loop, under one total deadline.
 
         The work runs in its own thread, so a hanging token endpoint stalls
@@ -943,15 +963,19 @@ class MCPConnectorProxy:
         try:
             return await asyncio.wait_for(
                 database_sync_to_async(self._build_headers, thread_sensitive=False)(
-                    connector
+                    connector, refresh_due
                 ),
                 timeout=self._background_timeout(self.TOKEN_REFRESH_DEADLINE),
             )
         except TimeoutError as e:
             raise TokenRefreshTimeout(TOKEN_REFRESH_TIMEOUT) from e
 
-    def _build_headers(self, connector):
-        """Build auth headers for the MCP server."""
+    def _build_headers(self, connector, refresh_due=None):
+        """Build auth headers for the MCP server.
+
+        ``refresh_due`` is the caller's ``_refresh_due`` answer when it rechecked
+        the connector before a token refresh; the refresh follows that answer.
+        """
         self._check_background()
         headers = {
             "Content-Type": "application/json",
@@ -979,7 +1003,7 @@ class MCPConnectorProxy:
             from ee.falcon_ai.oauth_client import get_valid_access_token
 
             # Never downgrade a credential failure into an anonymous request.
-            access_token = get_valid_access_token(connector)
+            access_token = get_valid_access_token(connector, refresh_due=refresh_due)
             headers["Authorization"] = f"Bearer {access_token}"
         return headers
 
