@@ -1358,6 +1358,7 @@ def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
     the Standalone sandbox: a run may reach only the listed ports."""
     with _listening() as allowed, _listening() as internal:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
+        monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", "true")
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)

@@ -165,6 +165,7 @@ def test_create_synthetic_dataset_keeps_workspace_kb(
 ):
     kb = KnowledgeBaseFile.no_workspace_objects.create(
         name="Workspace KB",
+        status="Completed",
         organization=organization,
         workspace=workspace,
         created_by="Test User",

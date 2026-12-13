@@ -52,7 +52,10 @@ def _fake_user(email: str = "owner@example.com") -> SimpleNamespace:
 
 def test_get_current_actor_falls_back_to_workspace_context_user_after_drf_auth():
     """DRF JWT/API-key auth binds workspace_context after AuditMiddleware ran with AnonymousUser."""
+    from tfc.constants.levels import Level
+
     owner = _fake_user()
+    owner.get_membership_level = lambda _org: Level.OWNER
     clear_workspace_context()
     captured = {}
 
