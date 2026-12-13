@@ -8074,13 +8074,7 @@ class HostedHarnessGateway:
             while time.monotonic() < deadline:
                 if not command_id:
                     try:
-                        command_id = (
-                            sandbox.fs.download_file(
-                                _ENTRYPOINT_COMMAND_ID_FILE, poll_timeout()
-                            )
-                            .decode()
-                            .strip()
-                        )
+                        command_id = entrypoint_command_id(sandbox, poll_timeout())
                     except SandboxNotFoundError:
                         raise
                     except Exception:  # noqa: BLE001 - not known yet: asked again on the next poll
