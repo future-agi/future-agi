@@ -818,15 +818,22 @@ def operation_risks(operation, app, state, registry, fresh=None):
     return risks
 
 
-def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="oss", deferred=None):
+def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="oss", deferred=None,
+                    replay_cache=None):
     """`deferred` collects EE-only paths the OSS loader cannot see, for the EE pass.
 
     Without a list they fail here rather than go unlinted.
+
+    `replay_cache` is an optional dict shared across calls on the same loader
+    (the loader child lints one path per call) so ProjectState replay stays
+    bounded across the whole run; states are cloned on read and on store.
     """
     result = []
     by_path = {Path(inspect.getfile(type(m))).resolve(): (key, m) for key, m in loader.disk_migrations.items()}
-    state_cache = {}
-    post_states = {}
+    if replay_cache is None:
+        replay_cache = {}
+    state_cache = replay_cache.setdefault("state_cache", {})
+    post_states = replay_cache.setdefault("post_states", {})
     for relative in paths:
         path = (root / relative).resolve()
         if path not in by_path and mapping:
@@ -855,9 +862,10 @@ def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="o
         for operation in migration.operations:
             risks += operation_risks(operation, app, state, registry, fresh)
             operation.state_forwards(app, state)
-        post_states[(app, name)] = state.clone()
         value = declaration(path.read_text(), relative)
         validate_declaration(value, risks, registry, relative)
+        # Only after the path passed: a GateError above leaves no post-state behind.
+        post_states[(app, name)] = state.clone()
         if value:
             result.append({"path": relative, "tables": value["tables"], "risk_classes": value["risk_classes"], "large_volume_rehearsal": True})
     return result
@@ -1253,11 +1261,12 @@ try:
             # Today's registry matches today's models only, never a historical tag's.
             gate.check_registry_models(apps, data["registry"], data["mapping"], inventory=inventory)
         findings, requirements, deferred = [], [], []
+        replay_cache = {}  # One replay memo for every path, not one per lint_migrations call.
         for path in data["paths"]:
             skipped = []
             try:
                 required = gate.lint_migrations(loader, [path], source_root, data["registry"], data["mapping"],
-                                                inventory=inventory, deferred=skipped)
+                                                inventory=inventory, deferred=skipped, replay_cache=replay_cache)
             except gate.GateError as exc:
                 if mode == "strict":
                     raise

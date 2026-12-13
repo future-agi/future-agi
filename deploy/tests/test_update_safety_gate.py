@@ -1445,9 +1445,15 @@ class LoaderChildTests(unittest.TestCase):
         self.assertIs(result["timed_out"], True)
         self.assertIn("timed out after 7 s", result["loader_error"])
 
-    def test_lint_migrations_bounds_project_state_replay_across_chained_migrations(self):
-        import tempfile
+    def run_chain(self, drive, fail_on=None):
+        """Lint a fake 0002 -> 0003 -> 0004 chain with `drive(loader, files, root)`.
+
+        Returns (project_state replay calls, states seen by operation_risks).
+        `fail_on` makes operation_risks raise GateError for that migration.
+        """
+        import inspect
         from types import SimpleNamespace
+        from unittest.mock import patch
 
         class FakeState:
             def __init__(self, applied=None):
@@ -1494,29 +1500,66 @@ class LoaderChildTests(unittest.TestCase):
 
                 def project_state(self, parents):
                     replay_calls.append(tuple(parents))
-                    return FakeState([("demo", "0001_initial")])
-
-            import inspect
-            from unittest.mock import patch
+                    chain = [n.key for n in (n1, n2, n3)]
+                    return FakeState(chain[:chain.index(parents[-1]) + 1])
 
             file_map = {type(v[0]): str(v[1]) for v in migrations_by_key.values()}
             seen_states = []
 
             def fake_risks(op, app, state, registry, fresh):
                 seen_states.append((op.label, list(state.applied)))
+                if op.label == fail_on:
+                    raise gate.GateError(f"{op.label}: fixture failure")
                 return []
 
             with patch.object(inspect, "getfile", side_effect=lambda cls: file_map[cls]), \
                     patch.object(gate, "operation_risks", side_effect=fake_risks):
-                gate.lint_migrations(FakeLoader(), files, root, {"databases": {}})
+                drive(FakeLoader(), files, root)
+        return replay_calls, seen_states
 
-            # Only the first migration in the chain replays from 0001_initial; 0003 and 0004 reuse advanced states.
-            self.assertEqual(replay_calls, [(("demo", "0001_initial"),)])
-            self.assertEqual(seen_states, [
-                ("0002_first", [("demo", "0001_initial")]),
-                ("0003_second", [("demo", "0001_initial"), ("demo", "0002_first")]),
-                ("0004_third", [("demo", "0001_initial"), ("demo", "0002_first"), ("demo", "0003_second")]),
-            ])
+    CHAIN_STATES = [
+        ("0002_first", [("demo", "0001_initial")]),
+        ("0003_second", [("demo", "0001_initial"), ("demo", "0002_first")]),
+        ("0004_third", [("demo", "0001_initial"), ("demo", "0002_first"), ("demo", "0003_second")]),
+    ]
+
+    def test_lint_migrations_bounds_project_state_replay_across_chained_migrations(self):
+        replay_calls, seen_states = self.run_chain(
+            lambda loader, files, root: gate.lint_migrations(loader, files, root, {"databases": {}}))
+        # Only the first migration in the chain replays from 0001_initial; 0003 and 0004 reuse advanced states.
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_lint_migrations_shared_replay_cache_bounds_per_path_calls(self):
+        # The loader child lints one path per call; a shared cache must still replay once.
+        def per_path(loader, files, root):
+            replay_cache = {}
+            for path in files:
+                gate.lint_migrations(loader, [path], root, {"databases": {}}, replay_cache=replay_cache)
+
+        replay_calls, seen_states = self.run_chain(per_path)
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_lint_migrations_does_not_store_post_state_of_failed_path(self):
+        def per_path(loader, files, root):
+            replay_cache = {}
+            for path in files:
+                try:
+                    gate.lint_migrations(loader, [path], root, {"databases": {}}, replay_cache=replay_cache)
+                except gate.GateError:
+                    pass
+            self.assertNotIn(("demo", "0003_second"), replay_cache["post_states"])
+
+        replay_calls, seen_states = self.run_chain(per_path, fail_on="0003_second")
+        # 0004 cannot reuse the failed 0003 post-state, so it replays from its parent.
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),), (("demo", "0003_second"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_loader_child_shares_one_replay_cache_across_paths(self):
+        loop = gate.LOADER_CHILD[gate.LOADER_CHILD.index("replay_cache = {}"):gate.LOADER_CHILD.index("deferred += skipped")]
+        self.assertIn('for path in data["paths"]:', loop)
+        self.assertIn("replay_cache=replay_cache", loop)
 
 
 if __name__ == "__main__":
