@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,8 +15,8 @@ def _captured_attributes(span: MagicMock) -> dict[str, object]:
     return {call.args[0]: call.args[1] for call in span.set_attribute.call_args_list}
 
 
-AGENT_ID = str(uuid.uuid4())
-VERSION_ID = str(uuid.uuid4())
+AGENT_ID = "11111111-1111-4111-8111-111111111111"
+VERSION_ID = "22222222-2222-4222-8222-222222222222"
 SENTINEL_USER = "sentinel_user_9f2a"
 SENTINEL_PASS = "sentinel_pass_8c4e"
 SENTINEL_TOKEN = "sentinel_pat_7b1d"
