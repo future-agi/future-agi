@@ -688,6 +688,145 @@ class TestFileUploadView:
                 raw, max_worksheet_elements=2, **limits
             )
 
+    @pytest.mark.parametrize("match_by", ["content_type", "workbook_rel"])
+    def test_shared_strings_uses_worksheet_budget_and_enforces_cap(self, match_by):
+        from openpyxl import load_workbook
+
+        ct_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+        rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+        ss_rel = (
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+            "sharedStrings"
+        )
+        ws_rel = (
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+            "worksheet"
+        )
+        wb_rel = (
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+            "officeDocument"
+        )
+        main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+        # 6 unique strings -> 1 <sst> + 6 <si> + 6 <t> = 13 XML elements in sharedStrings.xml.
+        # Exceeds max_xml_elements=10 while fitting within max_worksheet_elements=25.
+        shared_strings = (
+            f'<sst xmlns="{main_ns}" count="6" uniqueCount="6">'
+            + "".join(f"<si><t>item-{i}</t></si>" for i in range(6))
+            + "</sst>"
+        ).encode()
+        sheet = (
+            f'<worksheet xmlns="{main_ns}"><sheetData>'
+            '<row r="1"><c r="A1" t="s"><v>0</v></c></row>'
+            "</sheetData></worksheet>"
+        ).encode()  # 5 elements
+        workbook = (
+            f'<workbook xmlns="{main_ns}" xmlns:r="{r_ns}">'
+            '<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets>'
+            "</workbook>"
+        ).encode()  # 3 elements
+        root_rels = (
+            f'<Relationships xmlns="{rel_ns}">'
+            f'<Relationship Id="rId1" Type="{wb_rel}" Target="xl/workbook.xml"/>'
+            "</Relationships>"
+        ).encode()  # 2 elements
+        wb_rels = (
+            f'<Relationships xmlns="{rel_ns}">'
+            f'<Relationship Id="rId1" Type="{ws_rel}" Target="worksheets/sheet1.xml"/>'
+            f'<Relationship Id="rId2" Type="{ss_rel}" Target="sharedStrings.xml"/>'
+            "</Relationships>"
+        ).encode()  # 3 elements
+
+        if match_by == "content_type":
+            ss_override = (
+                '<Override PartName="/xl/sharedStrings.xml" '
+                'ContentType="application/vnd.openxmlformats-officedocument.'
+                'spreadsheetml.sharedStrings+xml"/>'
+            )
+            wb_rels_payload = (
+                f'<Relationships xmlns="{rel_ns}">'
+                f'<Relationship Id="rId1" Type="{ws_rel}" Target="worksheets/sheet1.xml"/>'
+                "</Relationships>"
+            ).encode()
+        else:
+            ss_override = ""
+            wb_rels_payload = wb_rels
+
+        manifest = (
+            f'<Types xmlns="{ct_ns}">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+            '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            f"{ss_override}"
+            "</Types>"
+        ).encode()
+
+        raw = self._minimal_zip_bytes(
+            {
+                "[Content_Types].xml": manifest,
+                "_rels/.rels": root_rels,
+                "xl/workbook.xml": workbook,
+                "xl/_rels/workbook.xml.rels": wb_rels_payload,
+                "xl/worksheets/sheet1.xml": sheet,
+                "xl/sharedStrings.xml": shared_strings,
+            }
+        )
+        # Metadata parts (manifest + 2 rels + workbook) take <= 14 elements;
+        # sharedStrings (13) + sheet1 (5) = 18 elements.
+        # Set max_xml_elements=16 so metadata fits, while sharedStrings would fail
+        # if charged to max_xml_elements (14 + 13 = 27 > 16).
+        limits = {
+            "max_expanded_bytes": 64 * 1024,
+            "max_parts": 10,
+            "max_xml_depth": 16,
+            "max_xml_elements": 16,
+        }
+        with falcon_views._prepare_office_archive(
+            raw, max_worksheet_elements=20, **limits
+        ) as verified:
+            if match_by == "content_type":
+                wb = load_workbook(verified, read_only=True, data_only=True)
+                try:
+                    assert list(wb["Data"].iter_rows(values_only=True)) == [("item-0",)]
+                finally:
+                    wb.close()
+            else:
+                with ZipFile(verified) as archive:
+                    assert "xl/sharedStrings.xml" in archive.namelist()
+
+        # Metadata parts (e.g. xl/styles.xml) must remain under max_xml_elements.
+        with_bloated_meta = self._minimal_zip_bytes(
+            {
+                "[Content_Types].xml": manifest,
+                "_rels/.rels": root_rels,
+                "xl/workbook.xml": workbook,
+                "xl/_rels/workbook.xml.rels": wb_rels_payload,
+                "xl/worksheets/sheet1.xml": sheet,
+                "xl/sharedStrings.xml": shared_strings,
+                "xl/styles.xml": (
+                    "<styleSheet>" + "<xf/>" * 8 + "</styleSheet>"
+                ).encode(),
+            }
+        )
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                with_bloated_meta, max_worksheet_elements=20, **limits
+            )
+
+        # Exceeding the shared worksheet budget (18 > 17) must still be rejected.
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw, max_worksheet_elements=17, **limits
+            )
+
+        # Non-XLSX uploads (max_worksheet_elements=0) must keep sharedStrings under max_xml_elements.
+        with pytest.raises(falcon_views._OfficeArchiveError, match="element limit"):
+            falcon_views._prepare_office_archive(
+                raw, max_worksheet_elements=0, **limits
+            )
+
     def test_archive_directory_limits(self):
         first = ZipInfo("word/document.xml")
         second = ZipInfo("word/styles.xml")

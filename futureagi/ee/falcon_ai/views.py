@@ -372,6 +372,9 @@ _CONTENT_TYPES = "[Content_Types].xml"
 _WORKSHEET_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"
 )
+_SHARED_STRINGS_TYPE = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedstrings+xml"
+)
 _VML_TYPE = "application/vnd.openxmlformats-officedocument.vmldrawing"
 _BINARY_HEADERS = (
     b"\x89PNG\r\n\x1a\n",
@@ -405,6 +408,7 @@ def _validate_office_parts(
 
 
 _VML_REL_SUFFIX = "/vmldrawing"
+_SHARED_STRINGS_REL_SUFFIX = "/sharedstrings"
 _MEDIA_REL_SUFFIXES = (
     "/image",
     "/audio",
@@ -640,8 +644,20 @@ def _prepare_office_archive(
                             rel_types=rel_targets.get(norm_name),
                         ):
                             continue
-                        worksheet = (
-                            max_worksheet_elements > 0 and kind == _WORKSHEET_TYPE
+                        part_rel_types = rel_targets.get(norm_name) or set()
+                        is_shared_strings = (
+                            not is_manifest
+                            and not is_rels
+                            and (
+                                kind == _SHARED_STRINGS_TYPE
+                                or any(
+                                    rel_type.endswith(_SHARED_STRINGS_REL_SUFFIX)
+                                    for rel_type in part_rel_types
+                                )
+                            )
+                        )
+                        worksheet = max_worksheet_elements > 0 and (
+                            kind == _WORKSHEET_TYPE or is_shared_strings
                         )
                         remaining = worksheet_left if worksheet else xml_left
                         left = _validate_office_xml_part(
