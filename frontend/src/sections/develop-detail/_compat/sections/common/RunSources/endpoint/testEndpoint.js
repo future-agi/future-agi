@@ -1,3 +1,4 @@
+import { apiPath } from "src/api/contracts/api-surface";
 // Test and row execution use the same request builder and response transform.
 // Public endpoints are called by the core API; only localhost uses browser
 // fetch. Header secrets stay references until the core resolves them in the
@@ -16,7 +17,7 @@ import {
 } from "src/sections/common/RunSources/endpoint/requestModel";
 import { applyTransform, transformOf } from "src/sections/common/RunSources/endpoint/transformModel";
 
-const ENDPOINT_TEST = "/model-hub/r4/endpoints/test/";
+const ENDPOINT_TEST = apiPath("/model-hub/r4/endpoints/test/");
 
 const hexOf = (n) => {
   const bytes = new Uint8Array(n);

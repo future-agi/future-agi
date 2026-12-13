@@ -1,11 +1,12 @@
+import { apiPath } from "src/api/contracts/api-surface";
 import axiosInstance from "src/utils/axios";
 
 function externalExperimentRunsCreate(body, config) {
-  return axiosInstance.post("/model-hub/experiment-runs/", body, config);
+  return axiosInstance.post(apiPath("/model-hub/experiment-runs/"), body, config);
 }
 
 function externalExperimentRunResultsIngest(runId, body, config) {
-  return axiosInstance.post(`/model-hub/experiment-runs/${runId}/results/`, body, config);
+  return axiosInstance.post(apiPath("/model-hub/experiment-runs/{run_id}/results/", { run_id: runId }), body, config);
 }
 import {
   buildExternalRunCreateBody,

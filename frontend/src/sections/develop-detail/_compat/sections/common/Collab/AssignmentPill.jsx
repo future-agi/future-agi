@@ -74,7 +74,6 @@ function DueDialog({ open, onClose, assignment, onSave }) {
                 label={p.label}
                 variant={due === dateInputValue(p.iso) ? "filled" : "outlined"}
                 onClick={() => setDue(dateInputValue(p.iso))}
-                size="small"
               />
             ))}
           </Stack>

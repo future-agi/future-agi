@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
-import { apiPath, apiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import JurySeatEditor from "./JurySeatEditor";
 import JuryDatasetReport from "./JuryDatasetReport";
 

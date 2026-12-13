@@ -1,3 +1,4 @@
+import { apiPath } from "src/api/contracts/api-surface";
 // MCP server tool run (options-truth L1 G5 C3): connect a server (stdio
 // command or Streamable HTTP URL, plus an env secret), list its tools, pick
 // one, map each argument of its JSON schema from a column, a constant or
@@ -28,8 +29,8 @@ import { McpEnvField } from "src/sections/develop-detail/_compat/sections/common
 import StandInTag from "src/sections/develop-detail/_compat/sections/common/RunSources/endpoint/StandInTag";
 import { mcpEnvSecrets } from "src/sections/common/RunSources/endpoint/requestModel";
 
-const LIST_TOOLS = "/model-hub/r4/mcp/list-tools/";
-const CALL = "/model-hub/r4/mcp/call/";
+const LIST_TOOLS = apiPath("/model-hub/r4/mcp/list-tools/");
+const CALL = apiPath("/model-hub/r4/mcp/call/");
 
 const resultOf = (res) => res?.data?.result ?? null;
 // The app's axios rejects with the response body spread (`e.result`).
