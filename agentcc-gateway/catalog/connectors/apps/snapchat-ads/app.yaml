@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "snapchat-ads"
+version: "1.0.0"
+name: "Snapchat Marketing"
+description: "Snapchat Marketing API managing ad campaigns, ad squads, AR creatives, and Conversions API."
+vendor:
+  name: "Snap Inc."
+  domains:
+    - "forbusiness.snapchat.com"
+    - "snapchat.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "paid-social"
+  - "mobile-advertising"
+  - "marketing"
+tags:
+  - "snapchat"
+  - "ad-squads"
+  - "capi"
+  - "audiences"
+docsUrl: "https://marketingapi.snapchat.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://marketingapi.snapchat.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

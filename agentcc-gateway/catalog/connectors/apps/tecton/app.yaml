@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tecton"
+version: "1.0.0"
+name: "Tecton"
+description: "Enterprise real-time feature platform serving low-latency ML feature vectors."
+vendor:
+  name: "Tecton"
+  domains:
+    - "tecton.ai"
+eeCategory: "data"
+group: "other"
+categories:
+  - "feature-store"
+  - "ml-data"
+  - "real-time"
+tags:
+  - "tecton"
+  - "features"
+  - "mlops"
+  - "online-store"
+docsUrl: "https://docs.tecton.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tecton.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

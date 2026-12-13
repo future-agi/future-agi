@@ -1,0 +1,147 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.rippling.com/documentation/rest-api/introduction",
+    "sha256": "de52f156cd6d2548d6bed3a417197d1dce5f541eda3416da5217a9a9194f3db6"
+  },
+  "tools": [
+    {
+      "name": "list_workers",
+      "title": "List Rippling workers",
+      "description": "List employees and contractors in Rippling HRIS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "expand": {
+            "type": "string",
+            "description": "Optional fields to expand (user,department)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ripplingapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_worker",
+      "title": "Get Rippling worker",
+      "description": "Fetch profile, manager, and employment status for a Rippling worker ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/workers/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Worker ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-origin": "https://rest.ripplingapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_departments",
+      "title": "List Rippling departments",
+      "description": "List organizational departments in Rippling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/departments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://rest.ripplingapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_teams",
+      "title": "List Rippling teams",
+      "description": "List working teams in Rippling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://rest.ripplingapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_leave_requests",
+      "title": "List Rippling leave requests",
+      "description": "List employee PTO and leave requests in Rippling.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/leave-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://rest.ripplingapis.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

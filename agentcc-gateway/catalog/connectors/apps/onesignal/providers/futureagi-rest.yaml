@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "onesignal"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/onesignal/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Key "
+      secret: true
+      label: "OneSignal API key"
+      help: "API credential from your OneSignal developer settings."
+      helpUrl: "https://documentation.onesignal.com/reference/rest-api-overview"
+  verify:
+    tool: "list_os_notifications"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://documentation.onesignal.com/reference/rest-api-overview"
+    format: "openapi-3"
+    sha256: "d5df52f5a7d41a48b8d1d3ca5621662abad0a9c9e875639dee3d545349c20c19"
+    licence: "Vendor API specification at onesignal.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://documentation.onesignal.com/reference/rest-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "harvest"
+version: "1.0.0"
+name: "Harvest"
+description: "Team time tracking, billable project budgets, expenses, and client invoicing."
+vendor:
+  name: "Harvest"
+  domains:
+    - "getharvest.com"
+    - "harvestapp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "time-tracking"
+  - "timesheets"
+  - "project-budgets"
+tags:
+  - "harvest"
+  - "timesheets"
+  - "expenses"
+  - "budgets"
+docsUrl: "https://help.getharvest.com/api-v2"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.getharvest.com/api-v2"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

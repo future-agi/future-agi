@@ -80,6 +80,7 @@ from simulate.services.agent_fix_verify import (
     start_recheck_fix_run,
 )
 from simulate.services.hosted_harness import HostedHarnessError, run_idempotency_key
+from simulate.services.hosted_harness_gateway import load_source_archive
 from simulate.temporal.constants import QUEUE_RUNNER
 from simulate.temporal.types.agent_fix import (
     AgentFixCloseInput,
@@ -96,6 +97,8 @@ from simulate.tests.test_agent_fix_services import (
     _fix_run,
     _receipts,
     _run,
+    _runtime,
+    _tree,
 )
 from simulate.tests.test_agent_fix_services import (
     any_suite_may_launch as any_suite_may_launch,
@@ -1330,6 +1333,56 @@ class TestStaleRecheckAndDisposition:
         assert recheck_conflict.state == AgentFixRun.State.FAILED
         assert recheck_conflict.failure["code"] == "fix_patch_conflict"
         assert "agent.py" in recheck_conflict.failure["conflicting_files"]
+
+    def test_recheck_keeps_links_from_the_current_version(
+        self, environment, source_run, user, storage
+    ):
+        orig = _fix_run(source_run, state=AgentFixRun.State.READY, created_by=user)
+        _attach_winner(orig, environment)
+        current = _add_candidate_version(
+            environment,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={"repository": "acme/bot", "ref": "main", "commit_sha": "b" * 40},
+        )
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=current
+        )
+        orig.refresh_from_db()
+        with (
+            patch("simulate.services.agent_fix_verify.start_agent_fix_verify_workflow"),
+            patch("simulate.services.agent_fix_verify.require_harness_call_usage"),
+        ):
+            recheck = start_recheck_fix_run(orig, user=user)
+
+        tree = _tree(
+            {"agent.py": b"line1\nline2\nline3\n"}, links={"alias.py": "agent.py"}
+        )
+        with (
+            patch(
+                "simulate.services.hosted_harness_gateway.stored_commit_archive",
+                return_value=tree,
+            ) as stored,
+            patch(
+                "simulate.services.agent_fix_agents.VersionedSourceAgent.check",
+                return_value="passed",
+            ),
+        ):
+            assert prepare_recheck_candidate(str(recheck.id)) is False
+
+        stored.assert_called_once_with(
+            organization_id=recheck.organization_id,
+            workspace_id=recheck.workspace_id,
+            repository="acme/bot",
+            commit_sha="b" * 40,
+        )
+        runtime = _runtime(recheck.candidates.get(attempt=1).agent_version_id)
+        body = load_source_archive(
+            recheck.organization_id, runtime.source["archive_artifact_id"]
+        )
+        with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
+            alias = archive.getmember("source/alias.py")
+            assert alias.issym()
+            assert alias.linkname == "agent.py"
 
     def test_recheck_baseline_reuse_two_step_and_github_pr(
         self, environment, source_run, user, storage

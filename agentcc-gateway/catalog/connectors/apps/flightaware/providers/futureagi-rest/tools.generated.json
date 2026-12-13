@@ -1,0 +1,578 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.flightaware.com/commercial/aeroapi/documentation.rvt",
+    "sha256": "97fe37205547dd0d3f9cb3f3ded1ffdf3dd7d85ce558ccc65554729bf92dbc14"
+  },
+  "tools": [
+    {
+      "name": "list_live_flights",
+      "title": "List FlightAware AeroAPI live flights",
+      "description": "Retrieve a paginated list of live flights from FlightAware AeroAPI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/flights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum live flights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_live_flight",
+      "title": "Get FlightAware AeroAPI live flight",
+      "description": "Fetch full details for one FlightAware AeroAPI live flight by fa_flight_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/flights/{fa_flight_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_flight_id": {
+            "type": "string",
+            "description": "FlightAware AeroAPI live flight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "fa_flight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_live_flights",
+      "title": "Search FlightAware AeroAPI live flights",
+      "description": "Search and filter FlightAware AeroAPI live flights by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/flights/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for live flights"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flight_alerts",
+      "title": "List FlightAware AeroAPI flight alerts",
+      "description": "Retrieve a paginated list of flight alerts from FlightAware AeroAPI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flight alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flight_alert",
+      "title": "Get FlightAware AeroAPI flight alert",
+      "description": "Fetch full details for one FlightAware AeroAPI flight alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "FlightAware AeroAPI flight alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flight_alert",
+      "title": "Create FlightAware AeroAPI flight alert",
+      "description": "Create a new flight alert record in FlightAware AeroAPI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/aeroapi/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ident": {
+            "type": "string",
+            "description": "Monitored flight or tail ident"
+          },
+          "events": {
+            "type": "object",
+            "description": "Departure, arrival, and diversion flags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "ident",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flight_alert",
+      "title": "Update FlightAware AeroAPI flight alert",
+      "description": "Update fields on an existing FlightAware AeroAPI flight alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/aeroapi/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "FlightAware AeroAPI flight alert identifier"
+          },
+          "ident": {
+            "type": "string",
+            "description": "Monitored flight or tail ident"
+          },
+          "events": {
+            "type": "object",
+            "description": "Departure, arrival, and diversion flags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flight_alert",
+      "title": "Delete FlightAware AeroAPI flight alert",
+      "description": "Permanently delete a flight alert from FlightAware AeroAPI.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/aeroapi/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "FlightAware AeroAPI flight alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_airport_delays",
+      "title": "List FlightAware AeroAPI airport delays",
+      "description": "Retrieve a paginated list of airport delays from FlightAware AeroAPI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/airports/delays"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum airport delays per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_airport_delay",
+      "title": "Get FlightAware AeroAPI airport delay",
+      "description": "Fetch full details for one FlightAware AeroAPI airport delay by airport_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/airports/delays/{airport_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "airport_code": {
+            "type": "string",
+            "description": "FlightAware AeroAPI airport delay identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "airport_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_airport_delays",
+      "title": "Search FlightAware AeroAPI airport delays",
+      "description": "Search and filter FlightAware AeroAPI airport delays by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/airports/delays/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for airport delays"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flight_schedules",
+      "title": "List FlightAware AeroAPI flight schedules",
+      "description": "Retrieve a paginated list of flight schedules from FlightAware AeroAPI.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/schedules/{date_start}/{date_end}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_start": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "date_end": {
+            "type": "string",
+            "description": "ISO end date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flight schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "date_start",
+          "date_end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flight_schedule",
+      "title": "Get FlightAware AeroAPI flight schedule",
+      "description": "Fetch full details for one FlightAware AeroAPI flight schedule by schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/schedules/{date_start}/{date_end}/{schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_start": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "date_end": {
+            "type": "string",
+            "description": "ISO end date"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "FlightAware AeroAPI flight schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "date_start",
+          "date_end",
+          "schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_flight_schedules",
+      "title": "Search FlightAware AeroAPI flight schedules",
+      "description": "Search and filter FlightAware AeroAPI flight schedules by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/schedules/{date_start}/{date_end}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date_start": {
+            "type": "string",
+            "description": "ISO start date"
+          },
+          "date_end": {
+            "type": "string",
+            "description": "ISO end date"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for flight schedules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "date_start",
+          "date_end",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_flight_track",
+      "title": "Fetch FlightAware ADS-B track",
+      "description": "Retrieve timestamped altitude, groundspeed, and lat/lng waypoints for a flight.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/flights/{fa_flight_id}/track"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_flight_id": {
+            "type": "string",
+            "description": "FlightAware unique flight ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "fa_flight_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_airport_departures",
+      "title": "List FlightAware airport departures",
+      "description": "Pull live scheduled and recent departures for an airport ICAO code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/aeroapi/airports/{airport_code}/flights/departures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "airport_code": {
+            "type": "string",
+            "description": "Airport ICAO e.g. KJFK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://aeroapi.flightaware.com",
+        "required": [
+          "airport_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

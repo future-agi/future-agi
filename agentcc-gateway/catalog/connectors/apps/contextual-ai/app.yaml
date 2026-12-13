@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "contextual-ai"
+version: "1.0.0"
+name: "Contextual AI"
+description: "Enterprise RAG 2.0 agents, managed datastores, and grounded language models."
+vendor:
+  name: "Contextual AI"
+  domains:
+    - "contextual.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "enterprise-rag"
+  - "ai-agents"
+  - "search"
+tags:
+  - "contextual-ai"
+  - "rag"
+  - "datastores"
+  - "grounded"
+docsUrl: "https://docs.contextual.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.contextual.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

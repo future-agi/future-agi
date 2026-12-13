@@ -1,0 +1,620 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://hotels.cloudbeds.com/api/docs/",
+    "sha256": "2579f41a336ba59917c66359d4681b35da0d9141d3bbaa4454412b8200a93821"
+  },
+  "tools": [
+    {
+      "name": "list_pms_reservations",
+      "title": "List Cloudbeds pms reservations",
+      "description": "Retrieve a paginated list of pms reservations from Cloudbeds.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getReservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pms reservations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pms_reservation",
+      "title": "Get Cloudbeds pms reservation",
+      "description": "Fetch full details for one Cloudbeds pms reservation by reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getReservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Cloudbeds pms reservation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pms_reservation",
+      "title": "Create Cloudbeds pms reservation",
+      "description": "Create a new pms reservation record in Cloudbeds.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1.2/getReservations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "property_id": {
+            "type": "string",
+            "description": "Cloudbeds hotel ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-in"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-out"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "property_id",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pms_reservation",
+      "title": "Update Cloudbeds pms reservation",
+      "description": "Update fields on an existing Cloudbeds pms reservation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1.2/getReservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Cloudbeds pms reservation identifier"
+          },
+          "property_id": {
+            "type": "string",
+            "description": "Cloudbeds hotel ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-in"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD check-out"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pms_reservation",
+      "title": "Delete Cloudbeds pms reservation",
+      "description": "Permanently delete a pms reservation from Cloudbeds.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1.2/getReservations/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Cloudbeds pms reservation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hotel_guests",
+      "title": "List Cloudbeds hotel guests",
+      "description": "Retrieve a paginated list of hotel guests from Cloudbeds.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getGuests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotel guests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotel_guest",
+      "title": "Get Cloudbeds hotel guest",
+      "description": "Fetch full details for one Cloudbeds hotel guest by guest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getGuests/{guest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guest_id": {
+            "type": "string",
+            "description": "Cloudbeds hotel guest identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "guest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hotel_guest",
+      "title": "Create Cloudbeds hotel guest",
+      "description": "Create a new hotel guest record in Cloudbeds.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1.2/getGuests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guest_first_name": {
+            "type": "string",
+            "description": "Guest first name"
+          },
+          "guest_last_name": {
+            "type": "string",
+            "description": "Guest surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "guest_first_name",
+          "guest_last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hotel_guest",
+      "title": "Update Cloudbeds hotel guest",
+      "description": "Update fields on an existing Cloudbeds hotel guest.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1.2/getGuests/{guest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guest_id": {
+            "type": "string",
+            "description": "Cloudbeds hotel guest identifier"
+          },
+          "guest_first_name": {
+            "type": "string",
+            "description": "Guest first name"
+          },
+          "guest_last_name": {
+            "type": "string",
+            "description": "Guest surname"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "guest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_room_types",
+      "title": "List Cloudbeds room types",
+      "description": "Retrieve a paginated list of room types from Cloudbeds.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getRoomTypes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum room types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_room_type",
+      "title": "Get Cloudbeds room type",
+      "description": "Fetch full details for one Cloudbeds room type by room_type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getRoomTypes/{room_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_type_id": {
+            "type": "string",
+            "description": "Cloudbeds room type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "room_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_room_types",
+      "title": "Search Cloudbeds room types",
+      "description": "Search and filter Cloudbeds room types by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getRoomTypes/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for room types"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_housekeeping_items",
+      "title": "List Cloudbeds housekeeping items",
+      "description": "Retrieve a paginated list of housekeeping items from Cloudbeds.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getHousekeepingStatus"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum housekeeping items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_housekeeping_item",
+      "title": "Get Cloudbeds housekeeping item",
+      "description": "Fetch full details for one Cloudbeds housekeeping item by room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1.2/getHousekeepingStatus/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Cloudbeds housekeeping item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_housekeeping_item",
+      "title": "Update Cloudbeds housekeeping item",
+      "description": "Update fields on an existing Cloudbeds housekeeping item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1.2/getHousekeepingStatus/{room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "room_id": {
+            "type": "string",
+            "description": "Cloudbeds housekeeping item identifier"
+          },
+          "room_condition": {
+            "type": "string",
+            "description": "clean, dirty, or inspected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_folio_charge",
+      "title": "Post charge to Cloudbeds folio",
+      "description": "Add minibar, spa, or dining charges directly onto an in-house guest folio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1.2/postCustomItem"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Reservation ID"
+          },
+          "item_name": {
+            "type": "string",
+            "description": "Charge description"
+          },
+          "item_price": {
+            "type": "number",
+            "description": "Charge amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "reservation_id",
+          "item_name",
+          "item_price"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_in_hotel_guest",
+      "title": "Check in Cloudbeds reservation",
+      "description": "Assign physical room number and transition guest reservation to checked_in.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1.2/putReservation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Reservation ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "checked_in"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudbeds.com",
+        "required": [
+          "reservation_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

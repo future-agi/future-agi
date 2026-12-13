@@ -1,0 +1,618 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.anomalo.com",
+    "sha256": "1a5ab06348236bc19f5d613c5c2eb82405cf76844a41b324509b03ac9d54f98d"
+  },
+  "tools": [
+    {
+      "name": "list_monitored_tables",
+      "title": "List Anomalo monitored tables",
+      "description": "Retrieve a paginated list of monitored tables from Anomalo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum monitored tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_monitored_table",
+      "title": "Get Anomalo monitored table",
+      "description": "Fetch full details for one Anomalo monitored table by monitored_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/tables/{monitored_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitored_table_id": {
+            "type": "string",
+            "description": "Anomalo monitored table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "monitored_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_monitored_table",
+      "title": "Create Anomalo monitored table",
+      "description": "Create a new monitored table record in Anomalo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Warehouse ID"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Schema-qualified table name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "warehouse_id",
+          "full_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_monitored_table",
+      "title": "Update Anomalo monitored table",
+      "description": "Update fields on an existing Anomalo monitored table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/tables/{monitored_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitored_table_id": {
+            "type": "string",
+            "description": "Anomalo monitored table identifier"
+          },
+          "warehouse_id": {
+            "type": "integer",
+            "description": "Warehouse ID"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Schema-qualified table name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "monitored_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_monitored_table",
+      "title": "Delete Anomalo monitored table",
+      "description": "Permanently delete a monitored table from Anomalo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/public/v1/tables/{monitored_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "monitored_table_id": {
+            "type": "string",
+            "description": "Anomalo monitored table identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "monitored_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_anomalo_checks",
+      "title": "List Anomalo anomalo checks",
+      "description": "Retrieve a paginated list of anomalo checks from Anomalo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum anomalo checks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_anomalo_check",
+      "title": "Get Anomalo anomalo check",
+      "description": "Fetch full details for one Anomalo anomalo check by anomalo_check_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/checks/{anomalo_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "anomalo_check_id": {
+            "type": "string",
+            "description": "Anomalo anomalo check identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "anomalo_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_anomalo_check",
+      "title": "Create Anomalo anomalo check",
+      "description": "Create a new anomalo check record in Anomalo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "check_type": {
+            "type": "string",
+            "description": "metric, validation_rule, or ml_anomaly"
+          },
+          "params": {
+            "type": "object",
+            "description": "Check parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "table_id",
+          "check_type",
+          "params"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_anomalo_check",
+      "title": "Update Anomalo anomalo check",
+      "description": "Update fields on an existing Anomalo anomalo check.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/public/v1/checks/{anomalo_check_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "anomalo_check_id": {
+            "type": "string",
+            "description": "Anomalo anomalo check identifier"
+          },
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "check_type": {
+            "type": "string",
+            "description": "metric, validation_rule, or ml_anomaly"
+          },
+          "params": {
+            "type": "object",
+            "description": "Check parameters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "anomalo_check_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_check_runs",
+      "title": "List Anomalo check runs",
+      "description": "Retrieve a paginated list of check runs from Anomalo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum check runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_check_run",
+      "title": "Get Anomalo check run",
+      "description": "Fetch full details for one Anomalo check run by check_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/runs/{check_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "check_run_id": {
+            "type": "string",
+            "description": "Anomalo check run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "check_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_check_runs",
+      "title": "Search Anomalo check runs",
+      "description": "Search and filter Anomalo check runs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/runs/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for check runs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_notification_channels",
+      "title": "List Anomalo notification channels",
+      "description": "Retrieve a paginated list of notification channels from Anomalo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/notification-channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum notification channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_notification_channel",
+      "title": "Get Anomalo notification channel",
+      "description": "Fetch full details for one Anomalo notification channel by notification_channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/notification-channels/{notification_channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notification_channel_id": {
+            "type": "string",
+            "description": "Anomalo notification channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "notification_channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_notification_channel",
+      "title": "Create Anomalo notification channel",
+      "description": "Create a new notification channel record in Anomalo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/notification-channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Channel label"
+          },
+          "channel_type": {
+            "type": "string",
+            "description": "slack, email, or pagerduty"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "name",
+          "channel_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_anomalo_table_checks",
+      "title": "Run Anomalo table checks",
+      "description": "Kick off all configured ML and rule checks on a warehouse table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/public/v1/tables/{table_id}/run-checks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "integer",
+            "description": "Table ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_root_cause_segments",
+      "title": "Get Anomalo root cause",
+      "description": "Fetch top anomalous data slices explaining a failed ML check.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/public/v1/runs/{run_id}/root-cause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Check run ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.anomalo.com",
+        "required": [
+          "run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

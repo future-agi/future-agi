@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "epic-fhir"
+version: "1.0.0"
+name: "Epic FHIR"
+description: "Query and chart clinical encounters, observations, and orders via Epic FHIR R4 APIs."
+vendor:
+  name: "Epic Systems"
+  domains:
+    - "epic.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "healthcare"
+  - "ehr"
+  - "fhir"
+tags:
+  - "epic"
+  - "hl7"
+  - "clinical"
+  - "interoperability"
+docsUrl: "https://fhir.epic.com/Documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fhir.epic.com/Documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

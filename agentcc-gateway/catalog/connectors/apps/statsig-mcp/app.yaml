@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "statsig-mcp"
+version: "1.0.0"
+name: "Statsig Flags MCP"
+description: "Remote MCP server for Statsig feature gates, dynamic configs, pulse metrics, and rollouts."
+vendor:
+  name: "Statsig"
+  domains:
+    - "statsig.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "experimentation"
+  - "mcp"
+tags:
+  - "statsig"
+  - "gates"
+  - "experiments"
+  - "mcp"
+docsUrl: "https://docs.statsig.com/console-api/introduction"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.statsig.com/console-api/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

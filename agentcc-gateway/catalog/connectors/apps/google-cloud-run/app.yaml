@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "google-cloud-run"
+version: "1.0.0"
+name: "Google Cloud Run"
+description: "Deploy and manage Google Cloud Run serverless container services, revisions, jobs, and executions."
+vendor:
+  name: "Google Cloud"
+  domains:
+    - "cloud.google.com"
+    - "googleapis.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "serverless"
+  - "containers"
+  - "gcp"
+tags:
+  - "gcp"
+  - "cloud-run"
+  - "containers"
+  - "jobs"
+docsUrl: "https://cloud.google.com/run/docs/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://cloud.google.com/run/docs/reference/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

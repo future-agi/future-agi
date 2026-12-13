@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "salt-security"
+version: "1.0.0"
+name: "Salt Security"
+description: "AI-powered API security platform for shadow API discovery, posture governance, and attack blocking."
+vendor:
+  name: "Salt Security"
+  domains:
+    - "salt.security"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "api-security"
+  - "appsec"
+  - "security"
+tags:
+  - "salt-security"
+  - "api-discovery"
+  - "waap"
+  - "owasp-api"
+docsUrl: "https://docs.salt.security/docs/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.salt.security/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

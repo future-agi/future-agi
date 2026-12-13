@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "booking-demand"
+version: "1.0.0"
+name: "Booking.com Demand"
+description: "Search global Booking.com stays, compare room blocks, and manage travel orders via Demand API."
+vendor:
+  name: "Booking Holdings"
+  domains:
+    - "booking.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "travel"
+  - "hospitality"
+  - "accommodations"
+tags:
+  - "booking"
+  - "hotels"
+  - "cars"
+  - "attractions"
+docsUrl: "https://developers.booking.com/demand/docs/open-api/demand-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.booking.com/demand/docs/open-api/demand-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

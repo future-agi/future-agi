@@ -874,7 +874,6 @@ describe("OpenAPI runtime contract", () => {
           result: {
             error: "Invalid credentials",
             error_code: "LOGIN_INVALID_CREDENTIALS",
-            remaining_attempts: 4,
           },
         },
       }),

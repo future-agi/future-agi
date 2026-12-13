@@ -6,16 +6,34 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+type lockedLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // captureDebugLog routes slog's default logger into a buffer at debug level
 // for the duration of the test.
-func captureDebugLog(t *testing.T) *bytes.Buffer {
+func captureDebugLog(t *testing.T) *lockedLogBuffer {
 	t.Helper()
-	var buf bytes.Buffer
+	var buf lockedLogBuffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
 		Level: slog.LevelDebug,
@@ -24,20 +42,22 @@ func captureDebugLog(t *testing.T) *bytes.Buffer {
 	return &buf
 }
 
-func runFailingJob(t *testing.T, id string, jobErr error) {
+func runFailingLogJob(t *testing.T, id string, jobErr error) *Job {
 	t.Helper()
 	s := NewStore()
-	s.Put(&Job{
-		ID: id, Status: StatusQueued,
-		Request: &models.ChatCompletionRequest{Model: "test"},
-	})
-	w := NewWorker(s, func(context.Context, *models.ChatCompletionRequest, map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
-		return nil, nil, jobErr
-	}, 1)
-	w.processJob(id)
-	if got := s.Get(id); got == nil || got.Status != StatusFailed {
+	w := NewWorker(s, WorkerConfig{MaxWorkers: 1})
+	w.Start()
+	t.Cleanup(w.Stop)
+	if apiErr := w.Submit(newTestJob(id, "org-a", func(context.Context) (*Execution, error) {
+		return &Execution{Provider: "fixture"}, jobErr
+	})); apiErr != nil {
+		t.Fatalf("submit %s: %v", id, apiErr)
+	}
+	got := waitDone(t, s, id)
+	if got == nil || got.Status != StatusFailed {
 		t.Fatalf("job %s did not fail: %+v", id, got)
 	}
+	return got
 }
 
 func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
@@ -47,7 +67,7 @@ func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
 
 	t.Run("api error", func(t *testing.T) {
 		buf := captureDebugLog(t)
-		runFailingJob(t, "api-error-job", &models.APIError{
+		runFailingLogJob(t, "api-error-job", &models.APIError{
 			Status:  401,
 			Type:    "authentication_error",
 			Code:    "invalid_api_key",
@@ -69,7 +89,7 @@ func TestWorkerFailureLogOmitsProviderKey(t *testing.T) {
 
 	t.Run("plain error", func(t *testing.T) {
 		buf := captureDebugLog(t)
-		runFailingJob(t, "plain-error-job",
+		runFailingLogJob(t, "plain-error-job",
 			errors.New("upstream rejected key "+shaped))
 		out := buf.String()
 		if !strings.Contains(out, "async job failed") {
@@ -89,19 +109,12 @@ func TestJobResponseErrorOmitsProviderCredential(t *testing.T) {
 	shaped := "sk-" + strings.Repeat("c3D4", 8)
 	models.AddConfigSecrets(configKey)
 
-	s := NewStore()
-	s.Put(&Job{ID: "served-error-job", Status: StatusQueued, Request: &models.ChatCompletionRequest{Model: "test"}})
-	w := NewWorker(s, func(context.Context, *models.ChatCompletionRequest, map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
-		return nil, nil, &models.APIError{
-			Status:  401,
-			Type:    "authentication_error",
-			Code:    "invalid_api_key",
-			Message: "invalid key " + configKey + " or " + shaped + " at https://provider.invalid/v1?key=" + shaped,
-		}
-	}, 1)
-	w.processJob("served-error-job")
-
-	job := s.Get("served-error-job")
+	job := runFailingLogJob(t, "served-error-job", &models.APIError{
+		Status:  401,
+		Type:    "authentication_error",
+		Code:    "invalid_api_key",
+		Message: "invalid key " + configKey + " or " + shaped + " at https://provider.invalid/v1?key=" + shaped,
+	})
 	if job == nil || job.Error == nil {
 		t.Fatal("the job recorded no error")
 	}

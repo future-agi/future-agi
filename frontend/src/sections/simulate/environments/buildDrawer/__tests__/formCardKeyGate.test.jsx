@@ -232,3 +232,74 @@ describe("FormCard key gate", () => {
     expect(screen.queryByTestId("keys-not-checked")).toBeNull();
   });
 });
+
+describe("FormCard values to fix", () => {
+  const REFUSED = [
+    { name: "OPENAI_API_KEY", reason: "rejected", kind: "value" },
+  ];
+
+  const refusedBuild = (overrides = {}) => ({
+    ...buildOf(report({ ready: true })),
+    canCommit: false,
+    readyToSubmit: false,
+    valuesRefusedAtBuild: true,
+    valuesToFix: REFUSED,
+    updateValues: vi.fn(),
+    agentKeysSaved: vi.fn(),
+    keysAgentId: null,
+    ...overrides,
+  });
+
+  const renderWith = (build, props = {}) =>
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <FormCard
+          build={build}
+          scenarioCount="5"
+          onScenarioCount={vi.fn()}
+          canRun
+          onRun={vi.fn()}
+          {...props}
+        >
+          <div />
+        </FormCard>
+      </QueryClientProvider>,
+    );
+
+  const footer = () => within(screen.getByTestId("form-footer"));
+
+  it("points at the highlighted fields and opens no second form when values are inline", () => {
+    renderWith(refusedBuild(), { valuesInline: true });
+
+    expect(
+      footer().getByText(
+        "Update the highlighted values above, then run preflight again",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("values-to-update")).toBeNull();
+    expect(buildButton()).toBeDisabled();
+  });
+
+  it("keeps its own form and the old hint when values are not inline", () => {
+    renderWith(refusedBuild());
+
+    expect(
+      footer().getByText("Update the values above to continue"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("values-to-update")).toBeInTheDocument();
+  });
+
+  it("keeps the old hint while the agent's own values need fixing", () => {
+    renderWith(refusedBuild({ agentValuesToFix: REFUSED }), {
+      valuesInline: true,
+    });
+
+    expect(
+      footer().getByText("Update the values above to continue"),
+    ).toBeInTheDocument();
+  });
+});

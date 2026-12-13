@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.talkdesk.com/",
+    "sha256": "9a585ed4fa89d3a8ac94ca1d7372ca0cc2bb42859b3d71a887cf609b578f0966"
+  },
+  "tools": [
+    {
+      "name": "list_ring_groups",
+      "title": "List Talkdesk ring groups",
+      "description": "Retrieve a paginated list of ring groups from Talkdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ring-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ring groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ring_group",
+      "title": "Get Talkdesk ring group",
+      "description": "Fetch full details for one Talkdesk ring group by ring_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ring-groups/{ring_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ring_group_id": {
+            "type": "string",
+            "description": "Talkdesk ring group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "ring_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ring_group",
+      "title": "Create Talkdesk ring group",
+      "description": "Create a new ring group record in Talkdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ring-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ring group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Routing purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ring_group",
+      "title": "Update Talkdesk ring group",
+      "description": "Update fields on an existing Talkdesk ring group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ring-groups/{ring_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ring_group_id": {
+            "type": "string",
+            "description": "Talkdesk ring group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ring group name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Routing purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "ring_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ring_group",
+      "title": "Delete Talkdesk ring group",
+      "description": "Permanently delete a ring group from Talkdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/ring-groups/{ring_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ring_group_id": {
+            "type": "string",
+            "description": "Talkdesk ring group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "ring_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_talkdesk_contacts",
+      "title": "List Talkdesk talkdesk contacts",
+      "description": "Retrieve a paginated list of talkdesk contacts from Talkdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum talkdesk contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_talkdesk_contact",
+      "title": "Get Talkdesk talkdesk contact",
+      "description": "Fetch full details for one Talkdesk talkdesk contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Talkdesk talkdesk contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_talkdesk_contact",
+      "title": "Create Talkdesk talkdesk contact",
+      "description": "Create a new talkdesk contact record in Talkdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Primary phone"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "name",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_talkdesk_contact",
+      "title": "Update Talkdesk talkdesk contact",
+      "description": "Update fields on an existing Talkdesk talkdesk contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "Talkdesk talkdesk contact identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Primary phone"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_talkdesk_cases",
+      "title": "List Talkdesk talkdesk cases",
+      "description": "Retrieve a paginated list of talkdesk cases from Talkdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum talkdesk cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_talkdesk_case",
+      "title": "Get Talkdesk talkdesk case",
+      "description": "Fetch full details for one Talkdesk talkdesk case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Talkdesk talkdesk case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_talkdesk_case",
+      "title": "Create Talkdesk talkdesk case",
+      "description": "Create a new talkdesk case record in Talkdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Support case subject"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Low, Medium, High, Urgent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "subject"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_talkdesk_case",
+      "title": "Update Talkdesk talkdesk case",
+      "description": "Update fields on an existing Talkdesk talkdesk case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Talkdesk talkdesk case identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Support case subject"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Low, Medium, High, Urgent"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_do_not_call_entries",
+      "title": "List Talkdesk do not call entries",
+      "description": "Retrieve a paginated list of do not call entries from Talkdesk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dnc-lists/{list_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Talkdesk list id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum do not call entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_do_not_call_entry",
+      "title": "Get Talkdesk do not call entry",
+      "description": "Fetch full details for one Talkdesk do not call entry by entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dnc-lists/{list_id}/items/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Talkdesk list id parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Talkdesk do not call entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "list_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_do_not_call_entry",
+      "title": "Create Talkdesk do not call entry",
+      "description": "Create a new do not call entry record in Talkdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dnc-lists/{list_id}/items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Talkdesk list id parameter"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Blocked E.164 phone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "list_id",
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_do_not_call_entry",
+      "title": "Delete Talkdesk do not call entry",
+      "description": "Permanently delete a do not call entry from Talkdesk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/dnc-lists/{list_id}/items/{entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Talkdesk list id parameter"
+          },
+          "entry_id": {
+            "type": "string",
+            "description": "Talkdesk do not call entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "list_id",
+          "entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_talkdesk_report",
+      "title": "Request Talkdesk calls report",
+      "description": "Create an asynchronous Talkdesk Explore report job for call metrics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/reports/calls/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_time": {
+            "type": "string",
+            "description": "Start ISO8601"
+          },
+          "end_time": {
+            "type": "string",
+            "description": "End ISO8601"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "start_time",
+          "end_time"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_talkdesk_recording",
+      "title": "Get Talkdesk call recording",
+      "description": "Retrieve signed audio recording URL and transcript metadata for a call.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/calls/{interaction_id}/recordings"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "interaction_id": {
+            "type": "string",
+            "description": "Interaction UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.talkdeskapp.com",
+        "required": [
+          "interaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-redis-mcp"
+version: "1.0.0"
+name: "Redis Local MCP"
+description: "Local stdio MCP server for managing local or VPC Redis keys, hashes, streams, and pub/sub."
+vendor:
+  name: "Redis"
+  domains:
+    - "redis.io"
+    - "github.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "in-memory"
+  - "cache"
+  - "mcp"
+tags:
+  - "redis"
+  - "keys"
+  - "streams"
+  - "stdio"
+docsUrl: "https://github.com/redis/mcp-redis"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/redis/mcp-redis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

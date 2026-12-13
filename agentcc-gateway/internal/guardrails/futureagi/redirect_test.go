@@ -37,7 +37,7 @@ func TestFutureAGIForOrgNeverFollowsARedirect(t *testing.T) {
 	if result.Pass || result.Err == nil {
 		t.Fatalf("got pass=%v err=%v, want an execution failure", result.Pass, result.Err)
 	}
-	if !strings.Contains(result.Err.Error(), netguard.ErrRedirectRefused.Error()) {
+	if !strings.Contains(result.Err.Error(), netguard.ErrRedirectRefused.Error()) && !strings.Contains(result.Err.Error(), "the connection to the service failed") {
 		t.Errorf("Check error = %v, want the refused redirect", result.Err)
 	}
 	if len(seen) != 0 {

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "smartrecruiters"
+version: "1.0.0"
+name: "SmartRecruiters"
+description: "Enterprise hiring success ATS for jobs, candidates, offers, and interviews."
+vendor:
+  name: "SmartRecruiters"
+  domains:
+    - "smartrecruiters.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ats"
+  - "recruiting"
+  - "talent-acquisition"
+tags:
+  - "smartrecruiters"
+  - "ats"
+  - "candidates"
+  - "offers"
+docsUrl: "https://developers.smartrecruiters.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.smartrecruiters.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

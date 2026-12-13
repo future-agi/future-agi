@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-neptune"
+version: "1.0.0"
+name: "Amazon Neptune"
+description: "Operate Amazon Neptune property graph and RDF clusters, Analytics graphs, and bulk loaders."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "graph-db"
+  - "aws"
+  - "databases"
+tags:
+  - "aws"
+  - "neptune"
+  - "gremlin"
+  - "sparql"
+docsUrl: "https://docs.aws.amazon.com/neptune/latest/userguide/api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/neptune/latest/userguide/api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

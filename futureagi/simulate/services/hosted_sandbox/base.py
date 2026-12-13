@@ -23,10 +23,12 @@ class SandboxLaunchSpec:
 @dataclass(frozen=True)
 class SandboxCommandStep:
     """One step of a session command. A harness step is an agent-learning-kit entrypoint that
-    runs each customer process as its own OS user; only a harness step may hold the means."""
+    runs each customer process as its own OS user; only a harness step may hold the means.
+    ``env`` sets step-scoped environment variables without granting ambient capabilities."""
 
     command: str
     harness: bool = False
+    env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

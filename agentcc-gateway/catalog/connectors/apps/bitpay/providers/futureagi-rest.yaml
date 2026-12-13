@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bitpay"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bitpay/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "BitPay API key"
+      help: "API credential from your BitPay developer settings."
+      helpUrl: "https://developer.bitpay.com/reference/concepts"
+  verify:
+    tool: "list_bitpay_invoices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.bitpay.com/reference/concepts"
+    format: "openapi-3"
+    sha256: "95340c0de7f874c4fa7dc9a47f13754dedf770897d51439a0f875aef39dfc4c7"
+    licence: "Vendor API specification at bitpay.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.bitpay.com/reference/concepts"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

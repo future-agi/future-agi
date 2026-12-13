@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "freeagent"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/freeagent/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "FreeAgent API key"
+      help: "API credential from your FreeAgent developer settings."
+      helpUrl: "https://dev.freeagent.com/docs"
+  verify:
+    tool: "list_fa_invoices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dev.freeagent.com/docs"
+    format: "openapi-3"
+    sha256: "1a195ffb8a31ccac3f0888b77064bc7f43abfa8f3a28c51a056e61b090eaac35"
+    licence: "Vendor API specification at freeagent.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dev.freeagent.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

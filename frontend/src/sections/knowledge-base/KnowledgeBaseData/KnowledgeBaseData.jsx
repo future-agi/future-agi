@@ -90,11 +90,7 @@ const KnowledgeBaseData = React.forwardRef(
     }, [isEntitlementBlocked, setHasData]);
 
     const selectedItems = useMemo(
-      () =>
-        Object.keys(rowSelection)
-          .filter((k) => rowSelection[k])
-          .map((k) => items[parseInt(k, 10)])
-          .filter(Boolean),
+      () => items.filter((item) => Boolean(rowSelection[item.id])),
       [rowSelection, items],
     );
 
@@ -116,10 +112,9 @@ const KnowledgeBaseData = React.forwardRef(
     const handleRowSelectionChange = useCallback(
       (newSelection) => {
         setRowSelection(newSelection);
-        const newSelected = Object.keys(newSelection)
-          .filter((k) => newSelection[k])
-          .map((k) => items[parseInt(k, 10)])
-          .filter(Boolean);
+        const newSelected = items.filter((item) =>
+          Boolean(newSelection[item.id]),
+        );
         setSelected(newSelected);
       },
       [items],

@@ -13,7 +13,7 @@ const LABELS = '/model-hub/annotations-labels/', QUEUES = '/model-hub/annotation
 const BULK = '/model-hub/scores/bulk/', LIST = '/tracer/trace/list_traces_of_session/';
 const DASHBOARDS = '/tracer/dashboard/', METRICS = `${DASHBOARDS}metrics/`;
 const VALUES = `${DASHBOARDS}filter_values/`, QUERY = `${DASHBOARDS}query/`;
-const UI_READY = 60_000, DAY = 86_400_000;
+const UI_READY = 60_000, DAY = 86_400_000, API_CONCURRENCY = 4;
 // Assertion-only anchors: not used by producers, readiness, config or matchers.
 const EXPECTED_CATALOG_FIFTH_STAR_VALUE = '5'; // Check1 -> '6', assertion only.
 const EXPECTED_STORED_PRIMARY_RATING = 2; // Check2 -> 3, assertion only.
@@ -53,6 +53,19 @@ type Queue = { id: string; name: string };
 type Widget = { id: string; name: string; query_config: Config; chart_config: { chart_type: string; [key: string]: unknown } };
 type Oracle = { value: number | null; traces: number | null; scoreDay: number; grouped: boolean };
 const sorted = <T>(rows: T[]) => [...rows].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+async function runPool<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let cursor = 0;
+  let failed = false;
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failed) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      try { await worker(items[index]); } catch (err) { failed = true; throw err; }
+    }
+  }));
+  const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (rejected) throw rejected.reason;
+}
 
 test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
   tag: ['@flow'],
@@ -405,27 +418,29 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
     };
     const verifySaved = async () => {
       const widget = savedWidget!;
-      const rows = await probe.pg('SELECT id,name,dashboard_id,created_by_id,query_config,chart_config,deleted FROM tracer_dashboardwidget WHERE dashboard_id=$1 ORDER BY id', [dashboardId]);
+      // Dashboard has no organization column: models/dashboard.py + migrations/0058.
+      const [rows, dashboards, detail] = await Promise.all([
+        probe.pg('SELECT id,name,dashboard_id,created_by_id,query_config,chart_config,deleted FROM tracer_dashboardwidget WHERE dashboard_id=$1 ORDER BY id', [dashboardId]),
+        probe.pg(`SELECT d.id,d.name,d.workspace_id,d.created_by_id,d.deleted,
+          w.organization_id,w.deleted AS workspace_deleted FROM tracer_dashboard d
+          JOIN accounts_workspace w ON w.id=d.workspace_id WHERE d.id=$1`, [dashboardId]),
+        actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`),
+      ]);
       await attach('saved-widget-PG', rows);
       expect(rows).toEqual([{ id: widget.id, name: widgetName, dashboard_id: dashboardId, created_by_id: actor.userId, query_config: canonical, chart_config: originalChart, deleted: false }]);
-      // Dashboard has no organization column: models/dashboard.py + migrations/0058.
-      const dashboards = await probe.pg(`SELECT d.id,d.name,d.workspace_id,d.created_by_id,d.deleted,
-        w.organization_id,w.deleted AS workspace_deleted FROM tracer_dashboard d
-        JOIN accounts_workspace w ON w.id=d.workspace_id WHERE d.id=$1`, [dashboardId]);
       await attach('saved-dashboard-PG', dashboards);
       expect(dashboards).toEqual([{ id: dashboardId, name: dashboardName, workspace_id: actor.workspaceId,
         created_by_id: actor.userId, deleted: false, organization_id: actor.organizationId, workspace_deleted: false }]);
-      const detail = await actor.api.get<{ result: { id: string; name: string; workspace: string; widgets: Widget[] } }>(`${DASHBOARDS}${dashboardId}/`);
       await attach('saved-dashboard-GET', detail);
       expect(detail.result).toMatchObject({ id: dashboardId, name: dashboardName, workspace: actor.workspaceId });
       expect(detail.result.widgets.map(({ id, name, query_config, chart_config }) => ({ id, name, query_config, chart_config })))
         .toEqual([{ id: widget.id, name: widgetName, query_config: canonical, chart_config: originalChart }]);
-      for (const owner of [actor, foreignActor, emptyActor]) {
+      await Promise.all([actor, foreignActor, emptyActor].map(async owner => {
         const path = `${DASHBOARDS}${dashboardId}/widgets/${widget.id}/`, response = await scopeActors.send<Widget>(owner, 'GET', path);
         scopeReceipts.push({ path, scope: scopeOf(owner), ...response }); expect(response.status).toBe(owner === actor ? 200 : 404);
         if (owner === actor) { expect(response.body).toMatchObject({ id: widget.id, name: widgetName });
           expect(response.body.query_config).toEqual(canonical); expect(response.body.chart_config).toEqual(originalChart); }
-      }
+      }));
       await attach('saved-PG-GET', { rows, dashboards, detail, widget });
     };
     const conserveSource = async (name: string) => {
@@ -436,9 +451,10 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
     };
     try {
       await test.step('1 submit three native star trace Scores', async () => {
-        // One seed is a page load plus an annotation drawer, ~25 s on the CI runner; three
-        // under one UI_READY were cut at 60.0 s (run 34917707974). One UI_READY step per seed.
-        for (const seed of [seeds[0], seeds[2], seeds[3]]) await test.step(`seed ${seed.key}`, async () => {
+        // One seed is a page load plus an annotation drawer, ~25 s on the CI runner.
+        // Run actor's two projects (seeds[0], seeds[2]) on `page` concurrently with
+        // foreignActor's independent org/context (seeds[3]) on `foreignPage` (2 pages max).
+        const submitSeed = async (seed: typeof seeds[number], slotIndex: number) => test.step(`seed ${seed.key}`, async () => {
           const owner = actors[seed.project], surface = seed.project === 2 ? foreignPage : page, queue = queues[seed.project];
           const labelId = labelIds[seed.project === 2 ? 1 : 0], projectId = projectIds[seed.project];
           const expected = seeds.filter(row => row.project === seed.project), since = Date.now();
@@ -539,8 +555,19 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
             label_type: 'star', label_settings: { no_of_stars: 5 }, label_allow_notes: false,
             value: { rating: seed.value }, value_history: [], score_source: 'human', notes: '', annotator: owner.userId, queue_id: queue.id });
           expect(score.value).toEqual({ rating: seed.value }); expect(score.label_settings).toEqual({ no_of_stars: 5 });
-          submissions.push({ seed, receipt }); await attach('native-submissions', submissions);
+          submissions[slotIndex] = { seed, receipt };
         }, { timeout: UI_READY });
+        submissions.length = 3;
+        const settled = await Promise.allSettled([
+          (async () => {
+            await submitSeed(seeds[0], 0);
+            await submitSeed(seeds[2], 1);
+          })(),
+          submitSeed(seeds[3], 2),
+        ]);
+        await attach('native-submissions', submissions.filter(Boolean));
+        const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (rejected) throw rejected.reason;
       });
 
       await test.step('combined PG definitions and latest PG-to-CH Score barrier', async () => {
@@ -613,7 +640,7 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
           await page.locator(`p[title="${property.display_name}"]`).locator('../..').locator('.MuiChip-clickable').click();
           await page.getByText(index ? 'Distinct Count' : 'Average', { exact: true }).last().click();
         }
-        for (const owner of [actor, foreignActor, emptyActor]) {
+        await Promise.all([actor, foreignActor, emptyActor].map(async owner => {
           const input = { cursor_mode: true, category: 'annotation_metric', search: labelName, role: 'metric', page_size: 25 };
           const response = await scopeActors.send<CatalogBody>(owner, 'POST', METRICS, input);
           scopeReceipts.push({ path: METRICS, input, scope: scopeOf(owner), ...response });
@@ -624,23 +651,23 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
             const row = response.body.result.metrics[index]; expect(row).toMatchObject(property);
             expect(row.choices).toEqual(['1 star', '2 stars', '3 stars', '4 stars', '5 stars']); expect(row.choice_options).toEqual(starChoices);
           }
-        }
+        }));
       }, { timeout: UI_READY });
 
       await test.step('4 select primary Project and prove positive and empty scopes', async () => {
         await queryAfter('primary-unfiltered', configFor(), { ...positive, traces: 2, grouped: false }, selectProject);
-        for (const control of [
+        await Promise.all([
           { owner: actor, project: projectIds[1], label: labelIds[0], value: 5, traces: 1, day: scoreDay(seeds[2].traceId), name: 'sibling' },
           { owner: foreignActor, project: projectIds[2], label: labelIds[1], value: 3, traces: 1, day: scoreDay(seeds[3].traceId), name: 'foreign' },
           { owner: emptyActor, project: null, label: labelIds[0], value: null, traces: null, day: positive.scoreDay, name: 'empty' },
-        ]) {
+        ].map(async control => {
           const input = configFor(undefined, false, control.project, control.label), startedAt = Date.now();
           const response = await scopeActors.send<QueryBody>(control.owner, 'POST', QUERY, input);
           const receipt: Receipt<QueryBody> = { ...response, path: QUERY, method: 'POST', input, scope: scopeOf(control.owner), authorized: true,
             startedAt, endedAt: Date.now(), settled: true };
           scopeReceipts.push(receipt); await attach(`scope-${control.name}-query`, receipt);
           assertResult(receipt, input, { value: control.value, traces: control.traces, scoreDay: control.day, grouped: false });
-        }
+        }));
       }, { timeout: UI_READY });
 
       await test.step('5 choose inline Equals and breakdown, prove disjoint4 and restore2', async () => {
@@ -652,18 +679,18 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
         await queryAfter('disjoint4', configFor(4, true), { ...positive, value: null, traces: null }, () => card(labelName).getByRole('spinbutton').fill('4'));
         await queryAfter('restored2', canonical, positive, () => card(labelName).getByRole('spinbutton').fill('2')); await assertControls();
         // Star VALUES is the configured five-choice vocabulary, not observed Scores or a native numeric-filter popup.
-        for (const control of [
+        await runPool([
           { owner: actor, project: '', label: labelIds[0], values: starChoices }, { owner: actor, project: projectIds[0], label: labelIds[0], values: starChoices },
           { owner: actor, project: projectIds[1], label: labelIds[0], values: starChoices }, { owner: foreignActor, project: projectIds[2], label: labelIds[1], values: starChoices },
           { owner: emptyActor, project: '', label: labelIds[0], values: [] }, { owner: actor, project: '', label: labelIds[1], values: [] },
           { owner: foreignActor, project: '', label: labelIds[0], values: [] },
-        ]) {
+        ], API_CONCURRENCY, async control => {
           const input = { property_id: `annotation:${control.label}`, metric_name: control.label, metric_type: 'annotation_metric',
             source: 'both', project_ids: control.project, page_size: 10 };
           const response = await scopeActors.send<ValueBody>(control.owner, 'POST', VALUES, input);
           scopeReceipts.push({ path: VALUES, input, scope: scopeOf(control.owner), ...response }); expect(response.status).toBe(200);
           expect(response.body.result).toEqual({ values: control.values, query_complete: true, query_status: 'complete', has_more: false, next_cursor: null, browse_status: 'exhausted' });
-        }
+        });
       }, { timeout: UI_READY });
 
       await test.step('6 save canonical binding and verify persisted Table and ownership', async () => {
@@ -682,9 +709,16 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
       await test.step('8 reopen exact controls and values and conserve all versions', async () => {
         await queryAfter('reopen', canonical, positive, () => page.locator(`[data-widget-id="${savedWidget!.id}"]`).getByText(widgetName, { exact: true }).click(), false, true);
         await assertControls(); await verifySaved(); await conserveSource('final-source-conservation');
-        const finalScores = await readPG(), finalCHScores = await readCH(), finalLabels = await probe.pg(labelSql, [labelName, labelIds]);
-        const finalQueues = await probe.pg(queueSql, [projectIds, queues.map(row => row.id)]), finalLinks = await probe.pg(linkSql, [queues.map(row => row.id)]);
-        const finalItems = await probe.pg(itemSql, [queues.map(row => row.id)]);
+        const [finalScores, finalCHScores, finalLabels] = await Promise.all([
+          readPG(),
+          readCH(),
+          probe.pg(labelSql, [labelName, labelIds]),
+        ]);
+        const [finalQueues, finalLinks, finalItems] = await Promise.all([
+          probe.pg(queueSql, [projectIds, queues.map(row => row.id)]),
+          probe.pg(linkSql, [queues.map(row => row.id)]),
+          probe.pg(itemSql, [queues.map(row => row.id)]),
+        ]);
         await attach('final-definition-score-version-conservation', { initialScores, finalScores, initialCHScores, finalCHScores,
           initialLabels, finalLabels, initialQueues, finalQueues, initialLinks, finalLinks, initialItems, finalItems });
         expect(finalScores).toEqual(initialScores); expect(finalCHScores).toEqual(initialCHScores); expect(finalCHScores.map(semanticScore)).toEqual(initialScores);
@@ -696,5 +730,5 @@ test('DASH-E2E-011: a saved trace annotation widget retains star ratings', {
       await attach('native-request-states', receipts.map(({ body, ...head }) => head));
       await attach('native-reads-writes-scope', { receipts, scopeReceipts });
     }
-  } finally { await context.close(); await foreignContext.close(); }
+  } finally { await Promise.allSettled([context.close(), foreignContext.close()]); }
 });

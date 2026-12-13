@@ -455,13 +455,13 @@ func TestConfigReportsTheActiveListener(t *testing.T) {
 	off := false
 	for _, httpOn := range []bool{true, false} {
 		g := startTLSGateway(t, "", func(c *config.Config) {
-			c.Admin.Token = "synthetic-admin-token"
+			c.Admin.Token = "synthetic-admin-token-0123456789abcdef"
 			if !httpOn {
 				c.Server.HTTPEnabled = &off
 			}
 		})
 		req, _ := http.NewRequest(http.MethodGet, g.httpsURL+"/-/config", nil)
-		req.Header.Set("Authorization", "Bearer synthetic-admin-token")
+		req.Header.Set("Authorization", "Bearer synthetic-admin-token-0123456789abcdef")
 		resp, err := g.client(false).Do(req)
 		if err != nil {
 			t.Fatal(err)

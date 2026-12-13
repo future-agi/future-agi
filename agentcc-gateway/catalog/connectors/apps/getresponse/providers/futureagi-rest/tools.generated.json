@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apireference.getresponse.com/",
+    "sha256": "728d47911a629810dc60781909ef59ce9e05155e315b8246d3ef0a9b3f621baf"
+  },
+  "tools": [
+    {
+      "name": "list_gr_campaigns",
+      "title": "List GetResponse gr campaigns",
+      "description": "Retrieve a paginated list of gr campaigns from GetResponse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gr campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gr_campaign",
+      "title": "Get GetResponse gr campaign",
+      "description": "Fetch full details for one GetResponse gr campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "GetResponse gr campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gr_campaign",
+      "title": "Create GetResponse gr campaign",
+      "description": "Create a new gr campaign record in GetResponse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Contact list campaign name"
+          },
+          "language_code": {
+            "type": "string",
+            "description": "ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gr_campaign",
+      "title": "Update GetResponse gr campaign",
+      "description": "Update fields on an existing GetResponse gr campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "GetResponse gr campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact list campaign name"
+          },
+          "language_code": {
+            "type": "string",
+            "description": "ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gr_contacts",
+      "title": "List GetResponse gr contacts",
+      "description": "Retrieve a paginated list of gr contacts from GetResponse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gr contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gr_contact",
+      "title": "Get GetResponse gr contact",
+      "description": "Fetch full details for one GetResponse gr contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "GetResponse gr contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gr_contact",
+      "title": "Create GetResponse gr contact",
+      "description": "Create a new gr contact record in GetResponse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "campaign": {
+            "type": "object",
+            "description": "Target list campaign ID object"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "email",
+          "campaign"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gr_contact",
+      "title": "Update GetResponse gr contact",
+      "description": "Update fields on an existing GetResponse gr contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "GetResponse gr contact identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Subscriber email"
+          },
+          "campaign": {
+            "type": "object",
+            "description": "Target list campaign ID object"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscriber name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gr_contact",
+      "title": "Delete GetResponse gr contact",
+      "description": "Permanently delete a gr contact from GetResponse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "GetResponse gr contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gr_newsletters",
+      "title": "List GetResponse gr newsletters",
+      "description": "Retrieve a paginated list of gr newsletters from GetResponse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/newsletters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gr newsletters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gr_newsletter",
+      "title": "Get GetResponse gr newsletter",
+      "description": "Fetch full details for one GetResponse gr newsletter by newsletter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/newsletters/{newsletter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "newsletter_id": {
+            "type": "string",
+            "description": "GetResponse gr newsletter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "newsletter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gr_newsletter",
+      "title": "Create GetResponse gr newsletter",
+      "description": "Create a new gr newsletter record in GetResponse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/newsletters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Newsletter subject"
+          },
+          "campaign": {
+            "type": "object",
+            "description": "Campaign reference"
+          },
+          "content": {
+            "type": "object",
+            "description": "HTML/plain content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "subject",
+          "campaign",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gr_newsletter",
+      "title": "Delete GetResponse gr newsletter",
+      "description": "Permanently delete a gr newsletter from GetResponse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/newsletters/{newsletter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "newsletter_id": {
+            "type": "string",
+            "description": "GetResponse gr newsletter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "newsletter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_autoresponders",
+      "title": "List GetResponse autoresponders",
+      "description": "Retrieve a paginated list of autoresponders from GetResponse.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/autoresponders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum autoresponders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_autoresponder",
+      "title": "Get GetResponse autoresponder",
+      "description": "Fetch full details for one GetResponse autoresponder by autoresponder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/autoresponders/{autoresponder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "autoresponder_id": {
+            "type": "string",
+            "description": "GetResponse autoresponder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "autoresponder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_autoresponder",
+      "title": "Create GetResponse autoresponder",
+      "description": "Create a new autoresponder record in GetResponse.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/autoresponders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Autoresponder title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "day_of_cycle": {
+            "type": "integer",
+            "description": "Cycle trigger day"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "name",
+          "subject",
+          "day_of_cycle"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_autoresponder",
+      "title": "Update GetResponse autoresponder",
+      "description": "Update fields on an existing GetResponse autoresponder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/autoresponders/{autoresponder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "autoresponder_id": {
+            "type": "string",
+            "description": "GetResponse autoresponder identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Autoresponder title"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject"
+          },
+          "day_of_cycle": {
+            "type": "integer",
+            "description": "Cycle trigger day"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "autoresponder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_getresponse_newsletter_stats",
+      "title": "Get GetResponse newsletter stats",
+      "description": "Retrieve delivery, open, click, and goal conversion stats for a newsletter.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/newsletters/{newsletter_id}/statistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "newsletter_id": {
+            "type": "string",
+            "description": "Newsletter ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "newsletter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_getresponse_search_contacts",
+      "title": "Evaluate GetResponse saved search",
+      "description": "Fetch contacts matching a dynamic GetResponse search-contacts segment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/search-contacts/{search_contact_id}/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search_contact_id": {
+            "type": "string",
+            "description": "Saved search ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.getresponse.com",
+        "required": [
+          "search_contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

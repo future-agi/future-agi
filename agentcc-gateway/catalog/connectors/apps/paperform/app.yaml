@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "paperform"
+version: "1.0.0"
+name: "Paperform"
+description: "Document-style custom forms, conditional logic, bookings, and submissions API."
+vendor:
+  name: "Paperform"
+  domains:
+    - "paperform.co"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "forms"
+  - "surveys"
+  - "payments-forms"
+tags:
+  - "paperform"
+  - "forms"
+  - "submissions"
+  - "bookings"
+docsUrl: "https://paperform.co/help"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://paperform.co/help"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

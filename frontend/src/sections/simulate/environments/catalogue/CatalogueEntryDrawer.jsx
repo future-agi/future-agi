@@ -19,6 +19,8 @@ import InterestAction from "./InterestAction";
 import SupportTag from "./SupportTag";
 import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
 
+const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
+
 const HEADER_SX = {
   px: 2.5,
   py: 1.75,
@@ -126,7 +128,7 @@ export default function CatalogueEntryDrawer({
     <SideDrawer
       open={Boolean(entry)}
       onClose={handleClose}
-      width={760}
+      width={ENTRY_DRAWER_WIDTH}
       hideClose
     >
       {entry && (

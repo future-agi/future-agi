@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "magicbell"
+version: "1.0.0"
+name: "MagicBell"
+description: "Embeddable multi-channel notification inbox coordinating in-app, push, email, and Slack alerts."
+vendor:
+  name: "MagicBell"
+  domains:
+    - "magicbell.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "notification-inbox"
+  - "in-app-notifications"
+  - "messaging"
+tags:
+  - "inbox"
+  - "web-push"
+  - "email"
+  - "slack-alerts"
+docsUrl: "https://www.magicbell.com/docs/rest-api/overview"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.magicbell.com/docs/rest-api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,7 +1,7 @@
 # TH-8088 architecture: durable video-generation lifecycle in agentcc-gateway
 
 Stage: ARCHITECTURE (draft for Rick, local artifact, not published). Date: 2026-10-02.
-Inputs: PRD r2 at company-brain commit `5b41783f8e1383cd56148ca8c57213e0e212dbc7` (PRD.md, provider-matrix.md, decisions.md); product repo `future-agi` dev `ce6af27fa72afa793e1e89cfd7a7fea0d753cca0` read-only snapshot at `/Users/nikhilpareek/rick-workspace/tickets/TH-8088/future-agi`.
+Inputs: PRD r2 at company-brain commit `5b41783f8e1383cd56148ca8c57213e0e212dbc7` (PRD.md, provider-matrix.md, decisions.md); product repo `future-agi` dev `ce6af27fa72afa793e1e89cfd7a7fea0d753cca0` read-only snapshot.
 Status of this document: proposed design. Nothing here is implemented, tested, deployed or smoke-verified. Every number not tied to a cited source is marked `proposed`.
 
 ## 0. Bottom line

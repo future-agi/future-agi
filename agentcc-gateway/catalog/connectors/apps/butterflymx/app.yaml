@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "butterflymx"
+version: "1.0.0"
+name: "ButterflyMX"
+description: "Control smart building video intercoms, QR visitor passes, and delivery PINs via ButterflyMX."
+vendor:
+  name: "ButterflyMX"
+  domains:
+    - "butterflymx.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "intercom"
+  - "access-control"
+tags:
+  - "butterflymx"
+  - "visitor-passes"
+  - "video-intercom"
+  - "doors"
+docsUrl: "https://developer.butterflymx.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.butterflymx.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

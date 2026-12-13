@@ -78,7 +78,10 @@ vi.mock("src/components/data-table", () => ({
         Sort by name
       </button>
       {data.length > 0 && (
-        <button type="button" onClick={() => onRowSelectionChange({ 0: true })}>
+        <button
+          type="button"
+          onClick={() => onRowSelectionChange({ [data[0].id]: true })}
+        >
           Select first row
         </button>
       )}

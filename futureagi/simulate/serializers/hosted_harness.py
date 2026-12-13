@@ -46,9 +46,14 @@ class HarnessGitHubInstallationRefSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
 
 
+class HarnessGitHubRequesterSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+
+
 class HarnessGitHubInstallationSerializer(serializers.Serializer):
     action = serializers.CharField(max_length=64)
     installation = HarnessGitHubInstallationRefSerializer()
+    requester = HarnessGitHubRequesterSerializer(required=False, allow_null=True)
 
 
 def _reject_non_finite(value: float) -> None:

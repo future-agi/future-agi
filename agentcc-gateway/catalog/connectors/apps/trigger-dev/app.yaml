@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trigger-dev"
+version: "1.0.0"
+name: "Trigger.dev"
+description: "Open-source durable background jobs, cron schedules, and long-running AI tasks."
+vendor:
+  name: "Trigger.dev"
+  domains:
+    - "trigger.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "background-jobs"
+  - "durable-execution"
+  - "ai-workflows"
+tags:
+  - "trigger-dev"
+  - "tasks"
+  - "schedules"
+  - "runs"
+docsUrl: "https://trigger.dev/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://trigger.dev/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

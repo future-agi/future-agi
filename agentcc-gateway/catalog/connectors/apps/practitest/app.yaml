@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "practitest"
+version: "1.0.0"
+name: "PractiTest"
+description: "Automate PractiTest QA test libraries, test sets, execution runs, and requirement traceability."
+vendor:
+  name: "PractiTest"
+  domains:
+    - "practitest.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "test-management"
+  - "qa-testing"
+  - "devtools"
+tags:
+  - "practitest"
+  - "test-sets"
+  - "instances"
+  - "issues"
+docsUrl: "https://www.practitest.com/api-v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.practitest.com/api-v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

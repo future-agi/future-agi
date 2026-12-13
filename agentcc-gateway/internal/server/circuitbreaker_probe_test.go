@@ -78,11 +78,12 @@ func testHalfOpenProbeBurst(t *testing.T, stream bool, fallback string) {
 	cfg := config.DefaultConfig()
 	cfg.Providers = map[string]config.ProviderConfig{
 		"synthetic": {BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"synthetic-model", "fallback-model"}, MaxConcurrent: burst},
-		"offline":   {BaseURL: upstream.URL, APIFormat: "openai", Models: []string{"synthetic-model"}},
 		"healthy":   {BaseURL: healthy.URL, APIFormat: "openai", Models: []string{"healthy-model"}},
 	}
+	// Keep the router initialized so failover.OnStatusCodes drives model fallbacks,
+	// while synthetic-model uses direct circuit-breaker admission (GateDirectCalls).
 	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{
-		"synthetic-model": {{Provider: "synthetic", Weight: 1}, {Provider: "offline", Weight: 1}},
+		"other-model": {{Provider: "healthy", Weight: 1}},
 	}
 	if fallback != "none" {
 		cfg.Routing.ModelFallbacks = map[string][]string{"synthetic-model": {"fallback-model"}}
@@ -99,8 +100,6 @@ func testHalfOpenProbeBurst(t *testing.T, stream bool, fallback string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Failover is enabled for multi-target models. The spare is unavailable.
-	registry.Router().SetHealthy("offline", false)
 	srv := New(cfg, "", registry, pipeline.NewEngine(), nil, nil, nil, nil, testModelDBPtr(), nil, nil)
 	srv.ready.Store(true)
 	gateway := httptest.NewServer(srv.httpServer.Handler)
@@ -134,8 +133,9 @@ func testHalfOpenProbeBurst(t *testing.T, stream bool, fallback string) {
 	}
 	recovering.Store(true)
 	deadline := time.Now().Add(2 * time.Second)
+	cbReg := srv.handlers.healthMonitor.CircuitBreakerRegistry()
 	for {
-		if _, err := registry.Router().Select("synthetic-model"); err == nil {
+		if !cbReg.Refuses("synthetic", "") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -175,8 +175,8 @@ func testHalfOpenProbeBurst(t *testing.T, stream bool, fallback string) {
 				if stream && !strings.Contains(resp.body, "[DONE]") {
 					t.Error("successful stream did not complete")
 				}
-			} else if !strings.Contains(resp.body, `"code":"all_providers_unavailable"`) {
-				t.Error("rejected response did not contain all_providers_unavailable")
+			} else if !strings.Contains(resp.body, `"code":"all_providers_unavailable"`) && !strings.Contains(resp.body, `"code":"circuit_open"`) {
+				t.Errorf("rejected response did not contain circuit_open/all_providers_unavailable: %s", resp.body)
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("burst request never completed")

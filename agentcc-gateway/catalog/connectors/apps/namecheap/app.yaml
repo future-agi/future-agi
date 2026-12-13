@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "namecheap"
+version: "1.0.0"
+name: "Namecheap"
+description: "Manage Namecheap domain registrations, host DNS records, SSL certificates, and domain transfers."
+vendor:
+  name: "Namecheap"
+  domains:
+    - "namecheap.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "domains"
+  - "dns"
+  - "ssl"
+tags:
+  - "namecheap"
+  - "registrar"
+  - "dns"
+  - "whoisguard"
+docsUrl: "https://www.namecheap.com/support/api/intro/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.namecheap.com/support/api/intro/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

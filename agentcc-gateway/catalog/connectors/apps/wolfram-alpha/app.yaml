@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wolfram-alpha"
+version: "1.0.0"
+name: "Wolfram Alpha"
+description: "Computational knowledge engine solving symbolic math, physics, and structured queries."
+vendor:
+  name: "Wolfram Research"
+  domains:
+    - "wolframalpha.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "computational-knowledge"
+  - "math-ai"
+  - "search"
+tags:
+  - "wolfram"
+  - "symbolic-math"
+  - "knowledge"
+  - "computation"
+docsUrl: "https://products.wolframalpha.com/api/documentation"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://products.wolframalpha.com/api/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

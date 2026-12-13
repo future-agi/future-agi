@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "hostaway"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hostaway/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Hostaway API key"
+      help: "API credential from your Hostaway developer settings."
+      helpUrl: "https://api.hostaway.com/documentation"
+  verify:
+    tool: "list_hw_listings"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.hostaway.com/documentation"
+    format: "openapi-3"
+    sha256: "9e4e39b121c6f259731f59fb4ba38c64c079a1ecc8ee8ea6be33871c86a03c44"
+    licence: "Vendor API specification at hostaway.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.hostaway.com/documentation"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -44,19 +44,19 @@ vi.mock("src/utils/format-time", () => ({
   fToNow: () => "2 days ago",
 }));
 
-vi.mock("../annotation-queue-table", () => ({
+vi.mock("../../annotation-queue-table", () => ({
   getInitials: (name) => (name || "?").slice(0, 2).toUpperCase(),
 }));
 
-vi.mock("../constants", () => ({
+vi.mock("../../constants", () => ({
   isQueueAnnotatorRole: () => false,
 }));
 
-vi.mock("./source-badge", () => ({
+vi.mock("../source-badge", () => ({
   default: () => null,
 }));
 
-vi.mock("./item-status-badge", () => ({
+vi.mock("../item-status-badge", () => ({
   default: () => null,
 }));
 

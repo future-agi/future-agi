@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sp-global-market"
+version: "1.0.0"
+name: "S&P Global Market Intel"
+description: "S&P Capital IQ and Credit Ratings API serving corporate financials, M&A deals, and ratings."
+vendor:
+  name: "S&P Global"
+  domains:
+    - "spglobal.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "capital-markets"
+  - "credit-ratings"
+  - "research"
+tags:
+  - "sp-global"
+  - "capital-iq"
+  - "credit-risk"
+  - "ma"
+docsUrl: "https://developer.marketplace.spglobal.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.marketplace.spglobal.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

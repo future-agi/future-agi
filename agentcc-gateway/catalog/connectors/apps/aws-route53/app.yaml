@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "aws-route53"
+version: "1.0.0"
+name: "Amazon Route 53"
+description: "Automate Amazon Route 53 hosted zones, DNS record sets, health checks, and traffic policies."
+vendor:
+  name: "Amazon Web Services"
+  domains:
+    - "aws.amazon.com"
+    - "amazonaws.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "dns"
+  - "networking"
+  - "aws"
+tags:
+  - "aws"
+  - "route53"
+  - "dns"
+  - "health-checks"
+docsUrl: "https://docs.aws.amazon.com/Route53/latest/APIReference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.aws.amazon.com/Route53/latest/APIReference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

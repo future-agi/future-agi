@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "crunchy-bridge"
+version: "1.0.0"
+name: "Crunchy Bridge"
+description: "Manage Crunchy Bridge managed PostgreSQL clusters, firewalls, HA failovers, and point-in-time forks."
+vendor:
+  name: "Crunchy Data"
+  domains:
+    - "crunchydata.com"
+    - "crunchybridge.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "managed-databases"
+  - "databases"
+tags:
+  - "crunchy"
+  - "postgres"
+  - "postgis"
+  - "ha"
+docsUrl: "https://docs.crunchybridge.com/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.crunchybridge.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

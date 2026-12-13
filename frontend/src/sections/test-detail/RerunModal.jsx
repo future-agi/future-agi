@@ -15,6 +15,7 @@ import {
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
+import { enqueueSnackbar } from "src/components/snackbar";
 import { RerunTestOptions } from "./common";
 import { useRerunTest } from "src/api/tests/testDetails";
 import { AGENT_TYPES } from "../agents/constants";
@@ -37,7 +38,13 @@ const RerunModal = ({
   const { mutate: rerunTest, isPending: isRerunPending } = useRerunTest(
     executionId,
     {
-      onSuccess: () => {
+      onSuccess: (response) => {
+        const dispatchError = response?.data?.dispatch_error;
+        if (dispatchError) {
+          enqueueSnackbar(response?.data?.message || dispatchError, {
+            variant: "error",
+          });
+        }
         onClose();
       },
     },

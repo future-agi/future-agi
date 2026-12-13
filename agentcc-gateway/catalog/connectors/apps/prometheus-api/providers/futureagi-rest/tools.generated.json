@@ -1,0 +1,578 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://prometheus.io/docs/prometheus/latest/querying/api/",
+    "sha256": "b66b7706f091a3d8bb3bd8b20635e318fd8c6c4b0070077b959e9ba8d0d81637"
+  },
+  "tools": [
+    {
+      "name": "list_prom_targets",
+      "title": "List Prometheus prom targets",
+      "description": "Retrieve a paginated list of prom targets from Prometheus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active or dropped"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prom targets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prom_target",
+      "title": "Get Prometheus prom target",
+      "description": "Fetch full details for one Prometheus prom target by target_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/targets/{target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "active or dropped"
+          },
+          "target_id": {
+            "type": "string",
+            "description": "Prometheus prom target identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prom_rules",
+      "title": "List Prometheus prom rules",
+      "description": "Retrieve a paginated list of prom rules from Prometheus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "alert or record"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prom rules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prom_rule",
+      "title": "Get Prometheus prom rule",
+      "description": "Fetch full details for one Prometheus prom rule by rule_group.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/rules/{rule_group}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "alert or record"
+          },
+          "rule_group": {
+            "type": "string",
+            "description": "Prometheus prom rule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "rule_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prom_alerts",
+      "title": "List Prometheus prom alerts",
+      "description": "Retrieve a paginated list of prom alerts from Prometheus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prom alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prom_alert",
+      "title": "Get Prometheus prom alert",
+      "description": "Fetch full details for one Prometheus prom alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Prometheus prom alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prom_silences",
+      "title": "List Prometheus prom silences",
+      "description": "Retrieve a paginated list of prom silences from Prometheus.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/alertmanager/silences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prom silences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prom_silence",
+      "title": "Get Prometheus prom silence",
+      "description": "Fetch full details for one Prometheus prom silence by silence_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/alertmanager/silences/{silence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "silence_id": {
+            "type": "string",
+            "description": "Prometheus prom silence identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "silence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prom_silence",
+      "title": "Create Prometheus prom silence",
+      "description": "Create a new prom silence record in Prometheus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/alertmanager/silences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matchers": {
+            "type": "array",
+            "description": "Label matcher list",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startsAt": {
+            "type": "string",
+            "description": "ISO start time"
+          },
+          "endsAt": {
+            "type": "string",
+            "description": "ISO end time"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Silence reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "matchers",
+          "startsAt",
+          "endsAt",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prom_silence",
+      "title": "Delete Prometheus prom silence",
+      "description": "Permanently delete a prom silence from Prometheus.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/alertmanager/silences/{silence_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "silence_id": {
+            "type": "string",
+            "description": "Prometheus prom silence identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "silence_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_prom_instant",
+      "title": "Run Prometheus instant query",
+      "description": "Evaluate a PromQL expression at a single point in time.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "PromQL expression"
+          },
+          "time": {
+            "type": "string",
+            "description": "Optional RFC3339 timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_prom_range",
+      "title": "Run Prometheus range query",
+      "description": "Evaluate a PromQL expression across a start-to-end time range.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/query_range"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "PromQL expression"
+          },
+          "start": {
+            "type": "string",
+            "description": "Range start"
+          },
+          "end": {
+            "type": "string",
+            "description": "Range end"
+          },
+          "step": {
+            "type": "string",
+            "description": "Query resolution step"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "query",
+          "start",
+          "end",
+          "step"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prom_series",
+      "title": "Find Prometheus time series",
+      "description": "Discover time series label sets matching one or more selectors.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match": {
+            "type": "string",
+            "description": "Series selector (e.g. up{job='api'})"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "match"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "snapshot_prom_tsdb",
+      "title": "Create Prometheus TSDB snapshot",
+      "description": "Take an administrative TSDB snapshot of current Prometheus blocks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/admin/tsdb/snapshot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skip_head": {
+            "type": "boolean",
+            "description": "Exclude WAL head block"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prom_series",
+      "title": "Delete Prometheus TSDB series",
+      "description": "Tombstone matching time series data from Prometheus local TSDB.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/admin/tsdb/delete_series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "match": {
+            "type": "array",
+            "description": "Series selectors to delete",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io",
+        "required": [
+          "match"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_prom_tsdb_status",
+      "title": "Fetch Prometheus TSDB stats",
+      "description": "Retrieve cardinality head stats and top label pairs in Prometheus TSDB.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/status/tsdb"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.prometheus.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

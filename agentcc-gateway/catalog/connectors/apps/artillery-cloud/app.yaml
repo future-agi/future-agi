@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "artillery-cloud"
+version: "1.0.0"
+name: "Artillery Cloud"
+description: "Manage Artillery Cloud serverless load test runs, performance notes, tags, and check thresholds."
+vendor:
+  name: "Artillery"
+  domains:
+    - "artillery.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "load-testing"
+  - "playwright"
+  - "qa-testing"
+tags:
+  - "artillery"
+  - "load-testing"
+  - "fargate"
+  - "lambda"
+docsUrl: "https://www.artillery.io/docs/reference/cloud"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.artillery.io/docs/reference/cloud"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

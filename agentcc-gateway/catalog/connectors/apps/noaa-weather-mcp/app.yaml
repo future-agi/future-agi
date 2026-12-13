@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "noaa-weather-mcp"
+version: "1.0.0"
+name: "NOAA Weather MCP"
+description: "Fetch official US National Weather Service warnings, radar stations, and grid forecasts via MCP."
+vendor:
+  name: "NOAA National Weather Service"
+  domains:
+    - "weather.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "weather"
+  - "alerts"
+  - "public-data"
+tags:
+  - "noaa"
+  - "nws"
+  - "alerts"
+  - "mcp"
+docsUrl: "https://www.weather.gov/documentation/services-web-api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.weather.gov/documentation/services-web-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

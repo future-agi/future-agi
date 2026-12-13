@@ -1,0 +1,606 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.usps.com/",
+    "sha256": "5edb5237e14170131f887f9d2f4b721ae15a6abc711a2051d6e0b1621ca9b9e8"
+  },
+  "tools": [
+    {
+      "name": "list_postal_labels",
+      "title": "List USPS postal labels",
+      "description": "Retrieve a paginated list of postal labels from USPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/labels/v3/label"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum postal labels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_postal_label",
+      "title": "Get USPS postal label",
+      "description": "Fetch full details for one USPS postal label by tracking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/labels/v3/label/{tracking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_id": {
+            "type": "string",
+            "description": "USPS postal label identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "tracking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_postal_label",
+      "title": "Create USPS postal label",
+      "description": "Create a new postal label record in USPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/labels/v3/label"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mail_class": {
+            "type": "string",
+            "description": "PRIORITY_MAIL or USPS_GROUND_ADVANTAGE"
+          },
+          "to_address": {
+            "type": "object",
+            "description": "Destination US address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "mail_class",
+          "to_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_postal_label",
+      "title": "Delete USPS postal label",
+      "description": "Permanently delete a postal label from USPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/labels/v3/label/{tracking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_id": {
+            "type": "string",
+            "description": "USPS postal label identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "tracking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_usps_pickups",
+      "title": "List USPS usps pickups",
+      "description": "Retrieve a paginated list of usps pickups from USPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pickup/v3/carrier-pickup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum usps pickups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_usps_pickup",
+      "title": "Get USPS usps pickup",
+      "description": "Fetch full details for one USPS usps pickup by confirmation_num.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/pickup/v3/carrier-pickup/{confirmation_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirmation_num": {
+            "type": "string",
+            "description": "USPS usps pickup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "confirmation_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_usps_pickup",
+      "title": "Create USPS usps pickup",
+      "description": "Create a new usps pickup record in USPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/pickup/v3/carrier-pickup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD carrier pickup date"
+          },
+          "package_location": {
+            "type": "string",
+            "description": "FRONT_DOOR or MAIL_ROOM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "pickup_date",
+          "package_location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_usps_pickup",
+      "title": "Update USPS usps pickup",
+      "description": "Update fields on an existing USPS usps pickup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/pickup/v3/carrier-pickup/{confirmation_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirmation_num": {
+            "type": "string",
+            "description": "USPS usps pickup identifier"
+          },
+          "pickup_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD carrier pickup date"
+          },
+          "package_location": {
+            "type": "string",
+            "description": "FRONT_DOOR or MAIL_ROOM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "confirmation_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_usps_pickup",
+      "title": "Delete USPS usps pickup",
+      "description": "Permanently delete a usps pickup from USPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/pickup/v3/carrier-pickup/{confirmation_num}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "confirmation_num": {
+            "type": "string",
+            "description": "USPS usps pickup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "confirmation_num"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scan_manifests",
+      "title": "List USPS scan manifests",
+      "description": "Retrieve a paginated list of scan manifests from USPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/scan-forms/v3/scan-form"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scan manifests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scan_manifest",
+      "title": "Get USPS scan manifest",
+      "description": "Fetch full details for one USPS scan manifest by manifest_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/scan-forms/v3/scan-form/{manifest_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "manifest_id": {
+            "type": "string",
+            "description": "USPS scan manifest identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "manifest_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scan_manifest",
+      "title": "Create USPS scan manifest",
+      "description": "Create a new scan manifest record in USPS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/scan-forms/v3/scan-form"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_numbers": {
+            "type": "array",
+            "description": "List of outbound USPS tracking IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "tracking_numbers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mail_trackings",
+      "title": "List USPS mail trackings",
+      "description": "Retrieve a paginated list of mail trackings from USPS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tracking/v3/tracking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mail trackings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mail_tracking",
+      "title": "Get USPS mail tracking",
+      "description": "Fetch full details for one USPS mail tracking by barcode_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tracking/v3/tracking/{barcode_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "barcode_id": {
+            "type": "string",
+            "description": "USPS mail tracking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "barcode_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mail_trackings",
+      "title": "Search USPS mail trackings",
+      "description": "Search and filter USPS mail trackings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/tracking/v3/tracking/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for mail trackings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "standardize_us_address",
+      "title": "Standardize US address via USPS",
+      "description": "Validate delivery point (DPV) and return canonical ZIP+4 formatting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/addresses/v3/address"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "streetAddress": {
+            "type": "string",
+            "description": "Street address line"
+          },
+          "state": {
+            "type": "string",
+            "description": "2-letter US state code"
+          },
+          "ZIPCode": {
+            "type": "string",
+            "description": "5-digit ZIP code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "streetAddress",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_usps_postage",
+      "title": "Quote USPS domestic postage",
+      "description": "Compute commercial base pricing across Priority Mail and Ground Advantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/prices/v3/base-rates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "originZIPCode": {
+            "type": "string",
+            "description": "Origin 5-digit ZIP"
+          },
+          "destinationZIPCode": {
+            "type": "string",
+            "description": "Destination ZIP"
+          },
+          "weight": {
+            "type": "number",
+            "description": "Weight in pounds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://apis.usps.com",
+        "required": [
+          "originZIPCode",
+          "destinationZIPCode",
+          "weight"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
