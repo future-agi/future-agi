@@ -1187,8 +1187,6 @@ these lines in it:
 | Variable                           | Set it to                                                                                                                                                                                                                                    |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OMEGA_REMOTE_BASE_URL`            | Omega EE's loopback URL (default self-host port `http://127.0.0.1:8787`; note `4318` is Future AGI's trace collector, not Omega EE).                                                                                                         |
-| `OMEGA_EE_INTERNAL_URL`            | Omega EE base URL given to the Future AGI Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (falls back to `OMEGA_REMOTE_BASE_URL`).                                        |
-| `OMEGA_EE_INTERNAL_TOKEN`          | Shared internal service token configured on both Future AGI and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) and FA's EE ownership lookup authenticate cleanly.                        |
 | `OMEGA_SESSION_EXCHANGE_URL`       | `http://127.0.0.1:8000/accounts/omega/session-exchange/` as in the template, with your `BACKEND_PORT` if it is not 8000.                                                                                                                     |
 | `OMEGA_ASSERTION_JWKS_FILE`        | Uncomment it and give the absolute path of `~/omega-issuer.jwks.json`. Without it the gateway starts and its probes pass, but every signed-in Omega request is refused `503 verification_unavailable`.                                       |
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE`  | `services/omega-gateway/config/selfhost-route-policy.json` (or your deployment-specific `omega-gateway-route-policy/v1` JSON file). Without it every Console route fails closed (`403 route_not_in_manifest`).                                |
@@ -1199,6 +1197,13 @@ these lines in it:
 | `OMEGA_CONSOLE_FRAME_ANCESTORS`    | Space- or comma-separated Future AGI host origin(s) permitted to iframe the Console in its CSP `frame-ancestors` header (e.g. `http://localhost:3080` locally or `https://app.example.com` in production). Required when `OMEGA_CONSOLE_ORIGIN` is set. |
 | `OMEGA_GATEWAY_TRUSTED_PROXIES`    | Trusted reverse-proxy CIDRs (e.g. `127.0.0.1/32,::1/128`) so `X-Forwarded-For` is parsed right-to-left behind nginx/Caddy.                                                                                                                    |
 | `PORT`                             | The gateway's port: `8088` in the template. Do not leave it unset: the default, `8080`, is the model server's port (`SERVING_PORT`) in Distributed.                                                                                          |
+
+For the **Future AGI Django API** (`futureagi/.env`, Compose `backend` service, or Helm `omega.gateway.ee.url` + `omega.internalToken.existingSecret`), set these variables (not in `~/omega-gateway.env`):
+
+| Variable                  | Set it to                                                                                                                                                                                                    |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OMEGA_EE_INTERNAL_URL`   | Omega EE base URL reachable from the Django API so `POST /tracer/omega/deployments/<id>/observe/` verifies deployment existence and workspace ownership (Helm sets this automatically from `omega.gateway.ee.url`). |
+| `OMEGA_EE_INTERNAL_TOKEN` | Shared internal service token configured on both the Django API and Omega EE so EE's observe-link ensure (`X-Omega-Service-Token` + `X-FI-Expected-Organization-Id`) authenticates cleanly.                  |
 
 Confirm the gateway has both a healthy dependency probe **and** a loaded route
 manifest (`"event":"omega-gateway.route-manifest","status":"loaded"` in gateway

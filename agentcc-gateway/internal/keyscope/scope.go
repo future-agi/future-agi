@@ -26,15 +26,17 @@ const (
 // The scopes a key may carry, as a comma list in MetaScopes.
 const (
 	MCP    = "mcp"    // the MCP endpoint and everything under it
-	Models = "models" // POST /v1/chat/completions, /v1/embeddings, /v1/responses
+	Models = "models" // POST /v1/chat/completions, /v1/embeddings, /v1/responses, /v1/messages, /v1/messages/count_tokens
 )
 
 // modelRoutes are the model endpoints the models scope admits: canonical path
 // to method.
 var modelRoutes = map[string]string{
-	"/v1/chat/completions": "POST",
-	"/v1/embeddings":       "POST",
-	"/v1/responses":        "POST",
+	"/v1/chat/completions":      "POST",
+	"/v1/embeddings":            "POST",
+	"/v1/responses":             "POST",
+	"/v1/messages":              "POST",
+	"/v1/messages/count_tokens": "POST",
 }
 
 // Scope is what a key may call. The zero Scope is unrestricted.
