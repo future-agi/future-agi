@@ -261,19 +261,22 @@ def _ensure_cgroupv2_pids_ready(mount: str) -> bool:
                     os.makedirs(leaf, exist_ok=True)
                     leaf_procs = os.path.join(leaf, "cgroup.procs")
                     for pid in pids:
-                        with open(leaf_procs, "w") as lf:
-                            lf.write(pid)
+                        try:
+                            with open(leaf_procs, "w") as lf:
+                                lf.write(pid)
+                        except ProcessLookupError:
+                            continue
             with open(subtree_control, "w") as sf:
                 sf.write("+pids")
             with open(subtree_control) as f:
                 return "pids" in f.read().split()
     except OSError as exc:
-        print(
-            f"code-executor: cgroup v2 pids delegation unavailable at {mount} ({exc}); relying on non-root RLIMIT_NPROC",
-            file=sys.stderr,
+        sys.stderr.write(
+            f"code-executor: cgroup v2 pids delegation unavailable at {mount} ({exc}); "
+            "relying on non-root RLIMIT_NPROC\n"
         )
         return False
-    return True
+    return False
 
 
 def _cgroupv2_pids_flags() -> list[str]:

@@ -6,6 +6,11 @@ import React, {
   lazy,
   Suspense,
 } from "react";
+import {
+  getColDefCol,
+  getColDefDataType,
+  getColDefOriginType,
+} from "src/utils/ag-grid-coldef";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import {
@@ -1256,8 +1261,8 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   const doubleClickCellEdit = useCallback(
     (event) => {
       if (isViewerRole) return;
-      const dataType = event?.colDef?.dataType;
-      const originType = event?.colDef?.originType;
+      const dataType = getColDefDataType(event?.colDef);
+      const originType = getColDefOriginType(event?.colDef);
       const colId = event?.column?.colId;
 
       if (
@@ -1409,7 +1414,8 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
                           index: params.rowIndex,
                           rowData: params.data,
                           value_infos:
-                            params?.data[params?.colDef?.col?.id]?.value_infos,
+                            params?.data[getColDefCol(params?.colDef)?.id]
+                              ?.value_infos,
                         };
                         useDatapointDrawerStore
                           .getState()
