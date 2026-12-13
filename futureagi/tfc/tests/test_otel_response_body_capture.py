@@ -217,6 +217,74 @@ def test_an_agent_step_detail_response_body_is_not_captured(
 
 
 @pytest.mark.parametrize(
+    "route,captured",
+    [
+        # The routed "graph-execution-detail" path.
+        ("graphs/{graph}/executions/{execution}/", False),
+        # Its "graph-execution-list" sibling, which lists runs without payloads.
+        ("graphs/{graph}/executions/", True),
+        # A graph version beside the runs.
+        ("graphs/{graph}/versions/{version}/", True),
+    ],
+)
+@pytest.mark.parametrize("script_name", ["", "/api"])
+@pytest.mark.parametrize(
+    "capture_all,capture_errors,status",
+    [
+        (True, False, 200),
+        (True, True, 200),
+        (True, False, 404),
+        (True, True, 404),
+        (False, True, 404),
+        (True, False, 500),
+        (True, True, 500),
+        (False, True, 500),
+    ],
+)
+def test_an_agent_run_poll_response_body_is_not_captured(
+    settings, capture_all, capture_errors, status, script_name, route, captured
+):
+    """The routed run detail: it carries the run's input and output payloads and
+    each step's error message, and the builder polls it while the run is in
+    progress. Every case has a capture flag that would otherwise record this
+    response, served at the root and with Django mounted under a script prefix.
+    The run list and a graph version, as controls, still have it recorded."""
+    settings.OTEL_CAPTURE_RESPONSE_BODY = capture_all
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = capture_errors
+    path = "/agent-playground/" + route.format(
+        graph=uuid.uuid4(), execution=uuid.uuid4(), version=uuid.uuid4()
+    )
+    marker = "SYNTHETIC_RUN_PAYLOAD"
+    response = JsonResponse(
+        {
+            "result": {
+                "status": "running",
+                "input_payload": {"message": marker},
+                "output_payload": None,
+                "error_message": None,
+                "nodes": [
+                    {"node_execution": {"status": "failed", "error_message": marker}}
+                ],
+            }
+        },
+        status=status,
+    )
+    request = RequestFactory(SCRIPT_NAME=script_name).get(path)
+    # The full path carries the prefix; the route-relative path does not.
+    assert request.path == script_name + path
+    assert request.path_info == path
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: response)._capture_response(
+        span, request, response, 3.5
+    )
+    attributes = _attributes(span)
+    assert ("http.response.body" in attributes) is captured
+    assert (marker in str(attributes)) is captured
+    assert attributes["http.status_code"] == status
+
+
+@pytest.mark.parametrize(
     "capture_all,capture_errors,status,expected",
     [
         (False, False, 200, False),

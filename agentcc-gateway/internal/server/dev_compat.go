@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -149,6 +150,9 @@ func pendingStreamOutcome(errCh <-chan error) error {
 func (h *Handlers) queuedOrgProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if rc.Metadata["provider_locked"] == "true" {
+		if rc.Model == "" {
+			rc.Model = model
+		}
 		lockTarget := rc.Metadata["provider_lock_target"]
 		p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
 		if err != nil {
@@ -217,7 +221,17 @@ func (h *Handlers) resolveLockedProvider(ctx context.Context, rc *models.Request
 		return nil, err
 	}
 	if h.orgProvidersOnly(ctx, rc) {
-		if p := h.applyOrgProviderOverride(orgID, orgCfg, lockTarget, nil); p != nil {
+		p, err := h.orgProviderOverride(orgID, orgCfg, lockTarget)
+		if err != nil {
+			slog.Warn("failed to create org provider for provider lock",
+				"org_id", orgID,
+				"provider", lockTarget,
+				"model", rc.Model,
+				"error", models.RedactSecrets(err.Error()),
+			)
+			return nil, orgProviderError(rc.Model, lockTarget, err)
+		}
+		if p != nil {
 			return p, nil
 		}
 	}

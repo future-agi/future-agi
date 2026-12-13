@@ -20,6 +20,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.token_service import issue_tokens
+from model_hub.models.run_prompt import PromptTemplate
 from saml2_auth.tests.ws_helpers import WebsocketCommunicator
 from sockets.org_scope import organization_membership_is_active
 from sockets.routing import websocket_urlpatterns
@@ -113,6 +114,25 @@ def create_member(org, workspace):
         clear_workspace_context()
 
 
+def create_template(org, workspace):
+    """Return the id of a prompt template in ``workspace``.
+
+    A targeted subscription names a template the subscriber may open, as the
+    prompt editor does; a UUID that names no template is refused.
+    """
+
+    set_workspace_context(organization=org)
+    try:
+        template = PromptTemplate.no_workspace_objects.create(
+            name=f"Synthetic socket template {uuid4().hex}",
+            organization=org,
+            workspace=workspace,
+        )
+        return str(template.id)
+    finally:
+        clear_workspace_context()
+
+
 def api_client():
     # Test settings omit WorkspaceContextMiddleware, which clears the previous
     # request's workspace context in production; requests here span tenants.
@@ -186,6 +206,16 @@ async def open_socket(user, org, target=None):
     return socket
 
 
+async def assert_subscription_refused(socket, target):
+    """Another organization's template is refused without joining its group."""
+
+    await socket.send_json_to({"type": "subscribe", "uuid": target})
+    assert await socket.receive_json_from(timeout=10) == {
+        "type": "error",
+        "message": "Subscription unavailable",
+    }
+
+
 async def outputs(socket, settle=1.0):
     """Return every ASGI event the socket emits until it is quiet for ``settle``."""
 
@@ -213,13 +243,15 @@ def test_relay_reaches_only_the_sending_organization(targeted):
     org, owner, workspace, key = create_organization()
     other_org, other_owner, _, _ = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4()) if targeted else None
+    target = create_template(org, workspace) if targeted else None
 
     async def run():
         own = await open_socket(owner, org, target)
         peer = await open_socket(member, org, target)
-        other = await open_socket(other_owner, other_org, target)
+        other = await open_socket(other_owner, other_org)
         try:
+            if target:
+                await assert_subscription_refused(other, target)
             message = await sync_to_async(relay)(key, target)
             assert await own.receive_json_from(timeout=10) == message
             assert await peer.receive_json_from(timeout=10) == message
@@ -232,14 +264,15 @@ def test_relay_reaches_only_the_sending_organization(targeted):
 
 def test_open_socket_closes_when_membership_is_removed():
     org, owner, workspace, key = create_organization()
-    other_org, other_owner, _, other_key = create_organization()
+    other_org, other_owner, other_workspace, other_key = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4())
+    target = create_template(org, workspace)
+    other_target = create_template(other_org, other_workspace)
 
     async def run():
         own = await open_socket(owner, org, target)
         removed = await open_socket(member, org, target)
-        other = await open_socket(other_owner, other_org, target)
+        other = await open_socket(other_owner, other_org, other_target)
         try:
             before = await sync_to_async(relay)(key)
             assert await removed.receive_json_from(timeout=10) == before
@@ -255,8 +288,8 @@ def test_open_socket_closes_when_membership_is_removed():
                 assert await own.receive_json_from(timeout=10) == message
             events = await outputs(removed)
             assert (frames(events), closed(events)) == ([], [MEMBERSHIP_CLOSE_CODE])
-            # Another tenant's socket on the same target is unaffected.
-            other_message = await sync_to_async(relay)(other_key, target)
+            # Another tenant's targeted socket is unaffected.
+            other_message = await sync_to_async(relay)(other_key, other_target)
             assert await other.receive_json_from(timeout=10) == other_message
         finally:
             await disconnect(own, removed, other)
@@ -271,7 +304,7 @@ def test_open_socket_closes_when_member_is_deactivated_in_bulk():
     # A membership elsewhere keeps the account active, so only the
     # organization's membership rows change.
     add_membership(member, elsewhere, elsewhere_workspace)
-    target = str(uuid4())
+    target = create_template(org, workspace)
 
     async def run():
         own = await open_socket(owner, org, target)
@@ -298,7 +331,7 @@ def test_socket_for_a_remaining_membership_stays_open():
     elsewhere, _, elsewhere_workspace, elsewhere_key = create_organization()
     member = create_member(org, workspace)
     add_membership(member, elsewhere, elsewhere_workspace)
-    target = str(uuid4())
+    target = create_template(elsewhere, elsewhere_workspace)
 
     async def run():
         remaining = await open_socket(member, elsewhere, target)
@@ -315,11 +348,15 @@ def test_socket_for_a_remaining_membership_stays_open():
 
 
 @pytest.mark.parametrize("targeted", [False, True], ids=["broadcast", "targeted"])
-def test_delivery_revalidates_membership_without_a_notification(settings, targeted):
+def test_delivery_revalidates_membership_without_a_notification(
+    settings, monkeypatch, targeted
+):
     settings.SOCKET_MEMBERSHIP_REVALIDATE_SECONDS = 0
+    # A template subscription reuses a positive check on its own interval.
+    monkeypatch.setattr("sockets.membership.TEMPLATE_REVALIDATE_SECONDS", 0)
     org, owner, workspace, key = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4()) if targeted else None
+    target = create_template(org, workspace) if targeted else None
 
     def deactivate_rows():
         # A queryset update sends no model signal.
@@ -350,7 +387,7 @@ def test_delivery_revalidates_membership_without_a_notification(settings, target
 def test_client_frames_are_not_relayed_to_subscribers():
     org, owner, workspace, _ = create_organization()
     member = create_member(org, workspace)
-    target = str(uuid4())
+    target = create_template(org, workspace)
 
     async def run():
         own = await open_socket(owner, org, target)
@@ -373,6 +410,32 @@ def test_client_frames_are_not_relayed_to_subscribers():
             assert confirmed["type"] == "unsubscription_confirmed"
         finally:
             await disconnect(own, peer)
+
+    asyncio.run(run())
+
+
+def test_unknown_uuid_target_is_denied():
+    org, owner, _, key = create_organization()
+    target = str(uuid4())
+
+    async def run():
+        socket = await open_socket(owner, org)
+        try:
+            await socket.send_json_to({"type": "subscribe", "uuid": target})
+            assert await socket.receive_json_from(timeout=10) == {
+                "type": "subscription_denied",
+                "uuid": target,
+                "reason": "unknown_target",
+                "message": "Subscription unavailable",
+            }
+            # The socket did not join the target's group.
+            await sync_to_async(relay)(key, target)
+            assert await socket.receive_nothing(timeout=0.5)
+            # The socket stays open for organization traffic.
+            message = await sync_to_async(relay)(key)
+            assert await socket.receive_json_from(timeout=10) == message
+        finally:
+            await disconnect(socket)
 
     asyncio.run(run())
 

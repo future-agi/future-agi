@@ -377,7 +377,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
       }}
     >
       <Iconify
-        icon="mdi:source-branch"
+        icon="solar:git-branch-linear"
         width={18}
         sx={{ color: "primary.main" }}
       />
@@ -386,7 +386,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
           <Button
             size="small"
             color="inherit"
-            endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
             onClick={(e) => setSwitchAnchor(e.currentTarget)}
             disabled={switchIds.length < 2}
             sx={{
@@ -440,7 +440,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
                 data-testid="iterate-back"
                 sx={{ color: "primary.main", flexShrink: 0 }}
               >
-                <Iconify icon="mdi:arrow-left" width={16} />
+                <Iconify icon="solar:arrow-left-linear" width={16} />
               </IconButton>
             </CustomTooltip>
           ) : dock.back ? (
@@ -448,7 +448,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
               size="small"
               color="inherit"
               onClick={() => navigate(dock.back)}
-              startIcon={<Iconify icon="mdi:arrow-left" width={16} />}
+              startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
               data-testid="iterate-back"
               sx={{
                 typography: "s2",
@@ -536,7 +536,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
         onClick={toggle}
         endIcon={
           <Iconify
-            icon={expanded ? "mdi:chevron-down" : "mdi:chevron-up"}
+            icon={expanded ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-up-linear"}
             width={16}
           />
         }
@@ -733,7 +733,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
                 variant="outlined"
                 data-testid="iterate-dock-full-run"
                 startIcon={
-                  <Iconify icon="mdi:play-circle-outline" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={16} />
                 }
                 onClick={() => {
                   patchDraft(fullRun.baseId, fullRun.draft);

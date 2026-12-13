@@ -2688,7 +2688,7 @@
     },
     "MCPApprovalConfig": {
       "type": "object",
-      "description": "Gateway-enforced approvals. Defaults: require none, validity once, ttl_seconds 900. validity step binds an approval to the run, step and turn.",
+      "description": "Gateway-enforced approvals. Defaults: require none, validity once, ttl_seconds 900. require write asks for approval on every tool except one a server with trusted annotations marks read-only and not destructive. validity step binds an approval to the run, step and turn.",
       "additionalProperties": false,
       "properties": {
         "require": {
@@ -2696,7 +2696,8 @@
           "enum": [
             "none",
             "destructive",
-            "listed"
+            "listed",
+            "write"
           ]
         },
         "tools": {
@@ -4541,7 +4542,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "metadata_schema": {"$ref": "#/$defs/MetadataSchema"},
+        "metadata_schema": {
+          "$ref": "#/$defs/MetadataSchema"
+        },
         "providers": {
           "type": "object",
           "additionalProperties": {
@@ -4651,6 +4654,12 @@
         },
         "expires_at": {
           "type": "string"
+        },
+        "allowed_ips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -4687,6 +4696,12 @@
         "metadata": {
           "type": "object",
           "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "allowed_ips": {
+          "type": "array",
+          "items": {
             "type": "string"
           }
         }
@@ -4761,6 +4776,12 @@
         },
         "expires_at": {
           "type": "string"
+        },
+        "allowed_ips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },
@@ -4833,6 +4854,12 @@
         },
         "expires_at": {
           "type": "string"
+        },
+        "allowed_ips": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

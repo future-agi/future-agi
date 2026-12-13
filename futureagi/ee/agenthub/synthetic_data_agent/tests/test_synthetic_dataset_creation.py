@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from accounts.models.organization import Organization
+from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile, Row
 from rest_framework import status
 
@@ -141,10 +142,12 @@ def test_create_synthetic_dataset_refuses_kb_from_another_organization(
     auth_client, monkeypatch
 ):
     other_organization = Organization.objects.create(name="Other KB Organization")
+    # Ready, so the refusal below is about the organization alone.
     other_kb = KnowledgeBaseFile.no_workspace_objects.create(
         name="Other Organization KB",
         organization=other_organization,
         created_by="Other User",
+        status=StatusType.COMPLETED.value,
     )
 
     response, usage_calls, queued_tasks = _post_with_kb(
@@ -163,11 +166,13 @@ def test_create_synthetic_dataset_refuses_kb_from_another_organization(
 def test_create_synthetic_dataset_keeps_workspace_kb(
     auth_client, organization, workspace, monkeypatch
 ):
+    # Indexed and ready: synthetic data refuses a knowledge base still processing.
     kb = KnowledgeBaseFile.no_workspace_objects.create(
         name="Workspace KB",
         organization=organization,
         workspace=workspace,
         created_by="Test User",
+        status=StatusType.COMPLETED.value,
     )
 
     response, _, queued_tasks = _post_with_kb(

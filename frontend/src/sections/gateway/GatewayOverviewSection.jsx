@@ -17,7 +17,11 @@ import { useGatewayHealthCheck } from "./hooks/useGatewayHealthCheck";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useGatewayContext } from "./context/useGatewayContext";
-import { useProviderHealth } from "./providers/hooks/useGatewayConfig";
+import {
+  useGatewayConfig,
+  useProviderHealth,
+} from "./providers/hooks/useGatewayConfig";
+import RequestLoggingOffBanner from "./components/RequestLoggingOffBanner";
 import { providerDisplayName } from "./providers/providerDisplayName";
 import { useAnalyticsOverview } from "./analytics/hooks/useAnalyticsOverview";
 
@@ -86,6 +90,9 @@ const GatewayOverviewSection = () => {
   const [copied, setCopied] = useState(false);
 
   const { data: providerHealth } = useProviderHealth(gatewayId);
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const now = useMemo(() => new Date().toISOString(), []);
   const dayAgo = useMemo(() => {
     const d = new Date();
@@ -212,6 +219,11 @@ const GatewayOverviewSection = () => {
         }
       />
 
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        sx={{ mb: 2 }}
+      />
+
       <Section title="Gateway endpoint" variant="panel" sx={{ mb: 3 }}>
         <Stack
           direction="row"
@@ -334,7 +346,7 @@ const GatewayOverviewSection = () => {
                   <Iconify
                     icon={
                       healthCheckMutation.isPending
-                        ? "mdi:loading"
+                        ? "solar:refresh-linear"
                         : "solar:heart-pulse-linear"
                     }
                     width={16}

@@ -42,8 +42,10 @@ type Registry struct {
 	egress *egress.Dialer
 }
 
-// SetEgress configures the dial-time SSRF/egress guard used by FetchCards and
-// A2A provider outbound requests.
+// SetEgress configures the dial-time egress guard used by FetchCards and
+// A2A provider outbound requests. The server sets it on the registry of the
+// operator's config-file agents (configA2ARegistry in internal/server), built
+// from mcp.egress.private_allow.
 func (r *Registry) SetEgress(d *egress.Dialer) {
 	r.mu.Lock()
 	r.egress = d

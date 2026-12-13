@@ -636,6 +636,10 @@ def run_prompt_based_conversation(
         return False
 
 
+# The ended reason of a chat the SDK closed at its own turn limit.
+SDK_TURN_LIMIT_ENDED_REASON = "Chat ended: the SDK reached its turn limit"
+
+
 def send_message_to_chat(
     call_execution: CallExecution,
     organization: Organization,
@@ -644,8 +648,14 @@ def send_message_to_chat(
     metrics: dict[str, float | int | None] | None = None,
     store_sync: bool = False,
     started_at=_START_AS_READ,
+    final_turn: bool = False,
 ):
     """Send a turn to the chat.
+
+    ``final_turn`` marks the SDK's last reply (it reached its own turn
+    limit). The chat then ends on this send, as if the simulator had ended
+    it, unless the simulator already did, so the call completes and is
+    scored once instead of waiting for the timeout sweep.
 
     ``started_at`` is the start of the attempt this send belongs to; by
     default the call's ``started_at`` as the caller read it. The chat-ended
@@ -726,14 +736,20 @@ def send_message_to_chat(
         # meanwhile, or started again by another attempt, keeps its outcome,
         # and its messages are stored without the chat-ended completion,
         # charge and evals.
+        has_chat_ended = send_result.has_chat_ended
+        ended_reason = send_result.ended_reason
+        if final_turn and not has_chat_ended:
+            has_chat_ended = True
+            ended_reason = SDK_TURN_LIMIT_ENDED_REASON
+
         chat_ended = False
-        if send_result.has_chat_ended:
+        if has_chat_ended:
             ended_fields = {
                 "status": CallExecution.CallStatus.ANALYZING,
                 "completed_at": timezone.now(),
             }
-            if send_result.ended_reason:
-                ended_fields["ended_reason"] = send_result.ended_reason
+            if ended_reason:
+                ended_fields["ended_reason"] = ended_reason
             chat_ended = bool(
                 CallExecution.objects.filter(
                     id=call_execution.id,
@@ -791,7 +807,7 @@ def send_message_to_chat(
                         call_execution_id=str(call_execution.id),
                     )
 
-        if send_result.has_chat_ended:
+        if has_chat_ended:
             notify_simulation_update(
                 organization_id=str(organization.id),
                 run_test_id=str(call_execution.test_execution.run_test_id),
@@ -813,8 +829,8 @@ def send_message_to_chat(
             "input_message": send_result.input_messages,
             "output_message": send_result.output_messages,
             "message_history": full_message_history,
-            "chat_ended": send_result.has_chat_ended,
-            "ended_reason": send_result.ended_reason,
+            "chat_ended": has_chat_ended,
+            "ended_reason": ended_reason,
             # Whether this send's chat-ended write landed (chat_ended is the
             # simulator's flag, whatever happened to the call meanwhile).
             "chat_end_recorded": chat_ended,

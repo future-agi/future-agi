@@ -497,12 +497,12 @@ def _pending_invite_into_new_org(user):
 
 
 @pytest.mark.django_db
-def test_open_session_org_list_accepts_pending_invite(multi_user):
-    """An already-open session accepts a pending invite when it loads orgs.
+def test_open_session_org_list_leaves_a_pending_invite_pending(multi_user):
+    """Loading the organization list reads it and accepts nothing.
 
-    GuestGuard sends that user away from the login page, so they never
-    post /accounts/token/ again. GET /accounts/organizations/ is the
-    request that session already makes.
+    A session opened before the invite was sent lists only the organizations
+    the user has joined. The pending invite is accepted from the link in its
+    email.
     """
     from accounts.models.organization_invite import InviteStatus
     from accounts.services.token_service import issue_tokens
@@ -516,16 +516,16 @@ def test_open_session_org_list_accepts_pending_invite(multi_user):
     )
     assert response.status_code == status.HTTP_200_OK
     result = response.json().get("result", response.json())
-    assert str(other.id) in {org["id"] for org in result["organizations"]}
+    assert str(other.id) not in {org["id"] for org in result["organizations"]}
 
     membership.refresh_from_db()
     invite.refresh_from_db()
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=multi_user, workspace=other_ws
     )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
 
 
 @pytest.mark.django_db
@@ -554,7 +554,8 @@ def test_org_list_from_a_support_session_leaves_the_invite_pending(multi_user):
 
     It signs in as the user, so the org list answers, but a pending invite
     stays pending and no membership starts. The user's own session accepts
-    the same invite (test_open_session_org_list_accepts_pending_invite).
+    the same invite only by following the link in the invite email
+    (accounts/tests/test_invite_join_link.py).
     """
     from accounts.models.organization_invite import InviteStatus
     from accounts.services.sos_service import start_sos_session

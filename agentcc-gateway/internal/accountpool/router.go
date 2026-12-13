@@ -136,6 +136,9 @@ func NewManager(vault *Vault, store Store, oauth *OAuthManager, quota *QuotaTrac
 	if quota == nil {
 		quota = NewQuotaTracker()
 	}
+	if qs, ok := store.(QuotaStore); ok {
+		quota.SetStore(qs)
+	}
 	policies := make(map[string]PoolPolicy)
 	defaultStrategy := make(map[string]Strategy)
 	if ps, ok := store.(PolicyStore); ok {
@@ -956,6 +959,9 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				// Fresh tokens from a successful refresh make the account
+				// usable again after an upstream 401 flagged it.
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			}); updErr != nil {
@@ -1047,6 +1053,9 @@ func (m *Manager) RefreshAccountOAuth(ctx context.Context, caller Caller, id str
 			cur.Ciphertext = ct
 			cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 			cur.TokenExpiresAt = updated.ExpiresAt
+			// Fresh tokens from a successful refresh make the account
+			// usable again after an upstream 401 flagged it.
+			cur.ReauthRequired = false
 			cur.UpdatedAt = m.now()
 			return nil
 		})
@@ -1623,6 +1632,9 @@ func (m *Manager) refreshSingleAccount(ctx context.Context, a *Account) accountR
 				cur.Ciphertext = ct
 				cur.KeyFingerprint = MaskSecret(updated.ActiveSecret())
 				cur.TokenExpiresAt = updated.ExpiresAt
+				// Fresh tokens from a successful refresh make the account
+				// usable again after an upstream 401 flagged it.
+				cur.ReauthRequired = false
 				cur.UpdatedAt = m.now()
 				return nil
 			})
@@ -2056,7 +2068,7 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue
 		}
-		if a.Paused {
+		if a.Paused || a.ReauthRequired {
 			continue
 		}
 		if req.ExcludeIDs != nil && req.ExcludeIDs[a.ID] {
@@ -2290,9 +2302,31 @@ func (m *Manager) pickCandidate(candidates []scoredCandidate, strategy Strategy,
 	}
 }
 
+// MarkReauthRequired sets or clears the reauth_required flag on an OAuth account
+// so revoked tokens are skipped by Select until re-authenticated or refreshed.
+func (m *Manager) MarkReauthRequired(accountID string, required bool) {
+	if strings.TrimSpace(accountID) == "" {
+		return
+	}
+	_, _ = m.store.Update(accountID, func(a *Account) error {
+		if required && !IsOAuthAuthType(a.AuthType) {
+			return nil
+		}
+		if a.ReauthRequired == required {
+			return nil
+		}
+		a.ReauthRequired = required
+		a.UpdatedAt = m.now().UTC()
+		return nil
+	})
+}
+
 func (m *Manager) accountStatus(a *Account) AccountStatus {
 	if a.Paused {
 		return StatusPaused
+	}
+	if a.ReauthRequired {
+		return StatusReauthRequired
 	}
 	if m.quota.IsCooling(a.ID) {
 		return StatusCooling
@@ -2350,6 +2384,7 @@ func (m *Manager) toView(a *Account) *AccountView {
 		MonthlyUSDCap:       a.MonthlyUSDCap,
 		Strategy:            a.Strategy,
 		Paused:              a.Paused,
+		ReauthRequired:      a.ReauthRequired,
 		Status:              m.accountStatus(a),
 		KeyFingerprint:      a.KeyFingerprint,
 		BaseURL:             a.BaseURL,

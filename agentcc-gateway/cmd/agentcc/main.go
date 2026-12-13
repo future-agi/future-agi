@@ -287,45 +287,16 @@ func main() {
 		plugins = append(plugins, toolPolicyPlugin)
 	}
 
-	// Create cache plugin with pluggable backend.
-	if cfg.Cache.Enabled {
-		cacheBackend, err := cache.NewBackend(cfg.Cache)
-		if err != nil {
-			slog.Error("failed to create cache backend", "error", err)
-			os.Exit(1)
-		}
-		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
-		cachePlugin.SetTenantStore(tenantStore)
-		if guardrailPlugin != nil {
-			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
-		}
-
-		if cfg.Cache.Semantic.Enabled {
-			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
-			if err != nil {
-				slog.Error("failed to create semantic cache backend", "error", err)
-				os.Exit(1)
-			}
-			cachePlugin.SetSemanticStore(semBackend)
-			slog.Info("semantic cache enabled",
-				"backend", cfg.Cache.Semantic.Backend,
-				"threshold", cfg.Cache.Semantic.Threshold,
-				"dims", cfg.Cache.Semantic.Dimensions,
-			)
-		}
-
-		// Edge caching support.
-		if cfg.Cache.Edge.Enabled {
-			edgeHandler := cacheplugin.NewEdgeCacheHandler(cfg.Cache.Edge)
-			cachePlugin.SetEdgeHandler(edgeHandler)
-			slog.Info("edge cache enabled",
-				"default_ttl", cfg.Cache.Edge.DefaultTTL,
-				"cacheable_models", len(cfg.Cache.Edge.CacheableModels),
-			)
-		}
-
+	// Create cache plugin with pluggable backend. Wire org-level caching
+	// whenever cache.enabled is true OR a tenant store / org config sync is
+	// active (unless explicitly disabled via cache.enabled: false).
+	cachePlugin, err := buildCachePlugin(cfg, tenantStore, guardrailPlugin)
+	if err != nil {
+		slog.Error("failed to create cache plugin", "error", err)
+		os.Exit(1)
+	}
+	if cachePlugin != nil {
 		plugins = append(plugins, cachePlugin)
-		slog.Info("cache enabled", "backend", cfg.Cache.Backend, "ttl", cfg.Cache.DefaultTTL)
 	}
 
 	// Create rate limit plugin with optional Redis backend.
@@ -1647,11 +1618,62 @@ func buildToolPolicyPlugin(cfg *config.Config, tenantStore *tenant.Store) *toolp
 			"max_tools", cfg.ToolPolicy.MaxToolsPerRequest,
 		)
 		return toolpolicyplugin.New(cfg.ToolPolicy, tenantStore)
-	case orgConfigsArrive(cfg):
+	case tenantStore != nil || orgConfigsArrive(cfg):
 		slog.Info("tool policy enabled", "scope", "org", "node_rules", false)
 		return toolpolicyplugin.New(config.ToolPolicyConfig{}, tenantStore)
 	}
 	return nil
+}
+
+// buildCachePlugin creates the response cache plugin whenever cache.enabled is
+// true, or whenever org configs / tenantStore are active and the operator did
+// not explicitly set cache.enabled: false. Organizations opt in individually
+// via their own cache.enabled flag.
+func buildCachePlugin(cfg *config.Config, tenantStore *tenant.Store, guardrailPlugin *guardrails.GuardrailPlugin) (*cacheplugin.Plugin, error) {
+	if cfg.Cache.ExplicitlyDisabled {
+		return nil, nil
+	}
+	if !cfg.Cache.Enabled && tenantStore == nil && !orgConfigsArrive(cfg) {
+		return nil, nil
+	}
+	cacheBackend, err := cache.NewBackend(cfg.Cache)
+	if err != nil {
+		return nil, fmt.Errorf("cache backend: %w", err)
+	}
+	cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
+	cachePlugin.SetTenantStore(tenantStore)
+	if guardrailPlugin != nil {
+		cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+	}
+
+	if cfg.Cache.Semantic.Enabled {
+		semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
+		if err != nil {
+			return nil, fmt.Errorf("semantic cache backend: %w", err)
+		}
+		cachePlugin.SetSemanticStore(semBackend)
+		slog.Info("semantic cache enabled",
+			"backend", cfg.Cache.Semantic.Backend,
+			"threshold", cfg.Cache.Semantic.Threshold,
+			"dims", cfg.Cache.Semantic.Dimensions,
+		)
+	}
+
+	if cfg.Cache.Edge.Enabled {
+		edgeHandler := cacheplugin.NewEdgeCacheHandler(cfg.Cache.Edge)
+		cachePlugin.SetEdgeHandler(edgeHandler)
+		slog.Info("edge cache enabled",
+			"default_ttl", cfg.Cache.Edge.DefaultTTL,
+			"cacheable_models", len(cfg.Cache.Edge.CacheableModels),
+		)
+	}
+
+	scope := "node+org"
+	if !cfg.Cache.Enabled {
+		scope = "org"
+	}
+	slog.Info("cache enabled", "scope", scope, "backend", cfg.Cache.Backend, "ttl", cfg.Cache.DefaultTTL)
+	return cachePlugin, nil
 }
 
 // buildAlertingPlugin builds the alerting plugin: with the node's rules and

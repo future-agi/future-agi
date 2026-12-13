@@ -34,7 +34,9 @@ func TestWebhook_SendsNoCredentialFromItsInput(t *testing.T) {
 			"api_token":     "planted-api-token",
 			"auth_key_id":   "key_1",
 			"client_ip":     "203.0.113.7",
+			"custom_tag":    "prod",
 		},
+		CallerMetadataKeys: []string{"custom_tag"},
 	})
 
 	if !res.Pass {
@@ -43,7 +45,7 @@ func TestWebhook_SendsNoCredentialFromItsInput(t *testing.T) {
 	if strings.Contains(got, key) || strings.Contains(got, "planted-api-token") {
 		t.Errorf("the endpoint got a credential: %s", got)
 	}
-	if !strings.Contains(got, `"auth_key_id":"key_1"`) || !strings.Contains(got, "203.0.113.7") {
+	if !strings.Contains(got, `"auth_key_id":"key_1"`) || !strings.Contains(got, `"custom_tag":"prod"`) {
 		t.Errorf("the endpoint lost what is not a credential: %s", got)
 	}
 }

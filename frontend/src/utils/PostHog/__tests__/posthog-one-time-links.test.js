@@ -164,7 +164,7 @@ describe("PostHog one-time link codes in event text", () => {
     },
   );
 
-  it.each(["is_new_user", "code_challenge", "SAMLRequest"])(
+  it.each(["is_new_user", "kind", "code_challenge", "SAMLRequest"])(
     "sends the value of the %s parameter unchanged in page URLs and element text",
     async (name) => {
       const send = await beforeSend();
@@ -190,6 +190,16 @@ describe("PostHog one-time link codes in event text", () => {
       "in a fragment",
       `${APP}/dashboard#access_token=${CODE}&state=open`,
       `${APP}/dashboard#access_token=[one-time-code]&state=open`,
+    ],
+    [
+      "in a sign-in handoff fragment",
+      `${APP}/dashboard/develop#handoff=${CODE}&kind=sso&next=%2Fdashboard`,
+      `${APP}/dashboard/develop#handoff=[one-time-code]&kind=sso&next=%2Fdashboard`,
+    ],
+    [
+      "in a sign-in handoff fragment percent-encoded in a query value",
+      `${APP}/auth/jwt/login?returnTo=%2Fdashboard%23handoff%3D${CODE}%26kind%3Dsaml`,
+      `${APP}/auth/jwt/login?returnTo=%2Fdashboard%23handoff%3D[one-time-code]%26kind%3Dsaml`,
     ],
     [
       "that holds /, + and =",

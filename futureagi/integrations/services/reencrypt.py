@@ -315,22 +315,41 @@ def _count_delivery_columns(
     *,
     using: str | None = None,
 ) -> None:
+    page_size = 1000
     for model, cols in discover_delivery_columns():
         alias = using or router.db_for_read(model)
         conn = connections[alias]
         tbl_ident = sql.Identifier(model._meta.db_table)
+        pk_ident = sql.Identifier(model._meta.pk.column)
         for col in cols:
             key_name = f"{model._meta.db_table}.{col}"
             col_ident = sql.Identifier(_column_name(model, col))
             rem_count = 0
             undec_count = 0
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    sql.SQL("SELECT {col} FROM {tbl} WHERE {col} IS NOT NULL").format(
-                        col=col_ident, tbl=tbl_ident
-                    )
-                )
-                for (value,) in cursor.fetchall():
+            last_pk = None
+            while True:
+                with conn.cursor() as cursor:
+                    if last_pk is None:
+                        cursor.execute(
+                            sql.SQL(
+                                "SELECT {pk}, {col} FROM {tbl} "
+                                "WHERE {col} IS NOT NULL ORDER BY {pk} LIMIT %s"
+                            ).format(pk=pk_ident, col=col_ident, tbl=tbl_ident),
+                            [page_size],
+                        )
+                    else:
+                        cursor.execute(
+                            sql.SQL(
+                                "SELECT {pk}, {col} FROM {tbl} "
+                                "WHERE {pk} > %s AND {col} IS NOT NULL ORDER BY {pk} LIMIT %s"
+                            ).format(pk=pk_ident, col=col_ident, tbl=tbl_ident),
+                            [last_pk, page_size],
+                        )
+                    rows = cursor.fetchall()
+                if not rows:
+                    break
+                last_pk = rows[-1][0]
+                for _, value in rows:
                     kind, raw = _inspect_prefixed_text(
                         value, ENC_V1_PREFIX, "enc_v1_text"
                     )
@@ -339,9 +358,10 @@ def _count_delivery_columns(
                     if kind == "undecryptable" or raw is None:
                         undec_count += 1
                         continue
-                    if CredentialManager.on_newest_key(raw):
+                    status = CredentialManager.classify_blob(raw)
+                    if status == "newest":
                         continue
-                    if CredentialManager.needs_reencryption(raw):
+                    if status == "rotatable":
                         rem_count += 1
                     else:
                         undec_count += 1

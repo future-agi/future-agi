@@ -32,11 +32,18 @@ import PersonaCellRenderer from "./CellRenderers/PersonaCellRenderer";
 import { ORIGIN_OF_COLUMNS } from "src/utils/constants";
 import EvaluationReasonFallback from "../EvaluationReasonFallback";
 import { ShowComponent } from "src/components/show";
+import {
+  getColDefCol,
+  getColDefDataType,
+  getColDefOriginType,
+} from "src/utils/ag-grid-coldef";
 
 const CustomCellRender = (props) => {
-  const hoverButtonVisible = props?.column?.colDef?.col?.isHoverButtonVisible;
-  const dataType = props?.column?.colDef?.dataType;
-  const originType = props?.column?.colDef?.originType;
+  const colDef = props?.column?.colDef ?? props?.colDef;
+  const column = getColDefCol(colDef);
+  const hoverButtonVisible = column?.isHoverButtonVisible;
+  const dataType = getColDefDataType(colDef);
+  const originType = getColDefOriginType(colDef);
   const value = props?.value;
   const valueInfos =
     props?.data?.[props?.column?.colId]?.value_infos ||
@@ -44,9 +51,7 @@ const CustomCellRender = (props) => {
   const cellData = props?.data?.[props?.column?.colId];
   const status = cellData?.status?.toLowerCase();
   const valueReason = cellData?.value_infos?.reason?.toString();
-  const output =
-    cellData?.value_infos?.output || props?.column?.colDef?.col?.output_type;
-  const column = props?.column?.colDef?.col;
+  const output = cellData?.value_infos?.output || column?.output_type;
   const evalTag = column?.eval_tag || [];
   const isFutureAgiEval = evalTag.includes("futureagi");
 
@@ -83,7 +88,7 @@ const CustomCellRender = (props) => {
   })();
   const { setImageUrl } = useSingleImageViewContext();
   const rowId = props?.data?.row_id;
-  const choicesMap = props?.column?.colDef?.col?.choices_map;
+  const choicesMap = column?.choices_map;
   const isValueTypeArray = Array.isArray(value);
   const [expanded, setExpanded] = useState(false);
   const [hasScrolled, setHasScrolled] = useState(false);
@@ -286,13 +291,13 @@ const CustomCellRender = (props) => {
   ) {
     return (
       <RunningSkeletonRenderer
-        originType={props.colDef.col.originType}
+        originType={originType ?? column?.originType}
         originOfColumn={props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT}
       />
     );
   }
   if (dataType === DataTypes.AUDIO) {
-    const cacheKey = `wavesurfer-${rowId}-${column.id}-${value}`;
+    const cacheKey = `wavesurfer-${rowId}-${column?.id}-${value}`;
     return (
       <Box
         sx={{

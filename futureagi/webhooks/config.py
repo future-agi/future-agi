@@ -111,6 +111,28 @@ def sending_enabled() -> bool:
     )
 
 
+def schedules_enabled(*, hosted: bool | None = None) -> bool:
+    """Whether to register the ``webhooks`` queue schedules on this install.
+
+    Off hosted (standalone, self-hosted, local dev), the embedded or all-queues
+    worker polls ``webhooks``, so the schedules are registered by default. On
+    hosted, they are opt-in via ``WEBHOOKS_SCHEDULES_ENABLED=true`` so schedules
+    are not created without a dedicated webhooks worker polling that task queue.
+    """
+    if hosted is None:
+        from django.conf import settings
+
+        if settings.configured:
+            hosted = is_hosted()
+        else:
+            from tfc.ee_loader import is_cloud_env
+
+            hosted = is_cloud_env()
+    if not hosted:
+        return True
+    return _flag("WEBHOOKS_SCHEDULES_ENABLED")
+
+
 HOSTED_RESOLVER_BUILT = False
 """Hosted resolution through ``WEBHOOKS_RESOLVERS`` (public recursive resolvers behind the webhook NAT, never cluster
 DNS; section 6.2) needs a DNS client and lands with WH-1c. Until then a hosted install refuses to send."""

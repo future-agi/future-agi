@@ -102,11 +102,12 @@ test('SET-E2E-008: a saved provider key the provider rejected shows a banner on 
 
   await test.step('UI + API: replace the key and the banner goes away', async () => {
     // KeyCard: a saved key's field is read-only until its edit action
-    // (ConfigureKeys/Actions.jsx "Edit key" icon button; the name avoids
-    // "API Key" so getByLabel('API Key') still finds only the field).
+    // (ConfigureKeys/Actions.jsx "Edit key" icon button). The field's own
+    // "Show API key" toggle also has "API Key" in its name, so the field is
+    // found by its exact label.
     const card = page.locator('form').filter({ has: page.getByText(typesafeName, { exact: true }) });
     await ui(card).toHaveCount(1);
-    const keyField = card.getByLabel('API Key');
+    const keyField = card.getByLabel('API Key', { exact: true });
     await ui(keyField).toBeDisabled();
     await card.getByRole('button', { name: 'Edit key', exact: true }).click();
     await ui(keyField).toBeEnabled();

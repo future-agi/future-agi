@@ -200,7 +200,7 @@ const MatrixRowHeader = ({
               aria-label={`${notes.length} ${notes.length === 1 ? "note" : "notes"}`}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             >
-              <Iconify icon="mdi:comment-text-outline" width={14} />
+              <Iconify icon="solar:chat-round-line-linear" width={14} />
               <Typography typography="s3">{notes.length}</Typography>
             </Stack>
           </CustomTooltip>
@@ -223,7 +223,7 @@ const MatrixRowHeader = ({
               }}
               sx={{ p: 0.25, flexShrink: 0, color: "primary.main" }}
             >
-              <Iconify icon="mdi:compare-horizontal" width={16} />
+              <Iconify icon="solar:transfer-horizontal-linear" width={16} />
             </IconButton>
           </CustomTooltip>
         )}

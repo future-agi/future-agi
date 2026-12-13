@@ -139,7 +139,7 @@ const ExperimentBarDataRightSection = ({
           />
         }
         endIcon={
-          <Iconify icon="mdi:chevron-down" height={"16px"} width={"16px"} />
+          <Iconify icon="solar:alt-arrow-down-linear" height={"16px"} width={"16px"} />
         }
         sx={{ padding: "8px 12px" }}
       >

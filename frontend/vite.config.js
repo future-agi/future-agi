@@ -130,11 +130,19 @@ export default defineConfig({
     ],
   },
   build: {
-    // Don't preload all chunks — let the browser fetch them on demand.
-    // Vite's default injects <link rel="modulepreload"> for every chunk in the
-    // entry graph, which forces the browser to download 5MB+ of JS upfront
-    // (including AG Grid 2.1MB, charts 543KB) even if the page doesn't need them.
-    modulePreload: false,
+    // Preload only lightweight entry/route dependencies, never heavy optional
+    // feature chunks (AG Grid, OpenAPI contracts, Sentry Replay, editors,
+    // charts, or the dashboard shell).
+    modulePreload: {
+      polyfill: true,
+      resolveDependencies: (_filename, deps) =>
+        deps.filter(
+          (dep) =>
+            !/(?:grid|openapi-contract|sentry-replay|pdfjs|monaco|echarts|apexcharts|livekit|three|DashboardLayout|CommandPalette)/i.test(
+              dep,
+            ),
+        ),
+    },
     // Skip per-chunk gzip reporting (750+ chunks): nginx compresses at serve
     // time and nothing reads Vite's terminal gzip column.
     reportCompressedSize: false,

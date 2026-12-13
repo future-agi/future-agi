@@ -40,6 +40,8 @@ def _authorization_server_changed(previous: dict, current: dict) -> bool:
 logger = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = 15.0
+# A token this close to its expiry is refreshed before it is used.
+REFRESH_MARGIN = timedelta(seconds=60)
 
 # Endpoints taken from the server's metadata. The authorization endpoint is
 # opened in the user's browser; the token and registration endpoints receive
@@ -535,7 +537,17 @@ def _refresh_access_token(connector) -> dict:
     return token_data
 
 
-def get_valid_access_token(connector) -> str:
+def token_refresh_due(connector) -> bool:
+    """Whether ``get_valid_access_token`` refreshes this connector's token now,
+    with a request to the provider's token endpoint: its expiry is set and is
+    less than ``REFRESH_MARGIN`` away."""
+    expires_at = getattr(connector, "oauth_token_expires_at", None)
+    if not expires_at:
+        return False
+    return bool(timezone.now() >= expires_at - REFRESH_MARGIN)
+
+
+def get_valid_access_token(connector, refresh_due: bool | None = None) -> str:
     """Get a valid access token, refreshing if expired.
 
     Returns the plaintext access token string.
@@ -543,36 +555,38 @@ def get_valid_access_token(connector) -> str:
     ``ConnectorChanged`` as it is if the refresh lost to another change (a
     newer sign-in, a repoint): no token is returned then, and the caller
     answers that the connector changed without saving anything.
+    ``refresh_due`` is the caller's own ``token_refresh_due`` answer when it
+    rechecked the connector before a refresh; it is then not decided again.
     """
     access_token = _decode_token(connector.oauth_access_token)
 
     if not access_token:
         raise RuntimeError("No OAuth access token; connector requires authorization")
 
-    # Check expiration (with 60-second buffer)
-    if connector.oauth_token_expires_at:
-        if timezone.now() >= connector.oauth_token_expires_at - timedelta(seconds=60):
-            logger.info("oauth_token_expired_refreshing", connector=connector.name)
-            try:
-                refresh_access_token(connector)
-                access_token = _decode_token(connector.oauth_access_token)
-            except FalconCredentialError:
-                raise
-            except (outbound.ResponseTooLarge, outbound.ResponseEncoded) as exc:
-                logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
-                raise RuntimeError(
-                    f"OAuth token expired and refresh failed: "
-                    f"{outbound.oauth_failure_message(exc)}"
-                ) from None
-            except (
-                httpx.HTTPError,
-                RuntimeError,
-                ValueError,
-                KeyError,
-                TypeError,
-                OSError,
-            ):
-                logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
-                raise RuntimeError("OAuth token expired and refresh failed") from None
+    if refresh_due is None:
+        refresh_due = token_refresh_due(connector)
+    if refresh_due:
+        logger.info("oauth_token_expired_refreshing", connector=connector.name)
+        try:
+            refresh_access_token(connector)
+            access_token = _decode_token(connector.oauth_access_token)
+        except FalconCredentialError:
+            raise
+        except (outbound.ResponseTooLarge, outbound.ResponseEncoded) as exc:
+            logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
+            raise RuntimeError(
+                f"OAuth token expired and refresh failed: "
+                f"{outbound.oauth_failure_message(exc)}"
+            ) from None
+        except (
+            httpx.HTTPError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            OSError,
+        ):
+            logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
+            raise RuntimeError("OAuth token expired and refresh failed") from None
 
     return access_token

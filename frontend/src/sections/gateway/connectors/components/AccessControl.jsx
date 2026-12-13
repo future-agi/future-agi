@@ -102,6 +102,7 @@ const POSTURE_CHIPS = {
 };
 
 const MISSING_DECLARATION = "The catalog does not list tools for this method.";
+const RUNTIME_DISCOVERY_NOTE = "Tools are listed after you connect.";
 const UNCHECKED_LIST = "The tool list has not been checked for this account.";
 const UNKNOWN_LIST_NOTE =
   "A missing list does not mean read-only access or that tools are approved.";
@@ -360,9 +361,14 @@ function ToolFacts({
       {unknown && (
         <>
           {!server && (
-            <Typography typography="s2" color="text.secondary">
-              {MISSING_DECLARATION}
-            </Typography>
+            <>
+              <Typography typography="s2" color="text.secondary">
+                {MISSING_DECLARATION}
+              </Typography>
+              <Typography typography="s2" color="text.secondary">
+                {RUNTIME_DISCOVERY_NOTE}
+              </Typography>
+            </>
           )}
           {handingOff && (
             <Typography typography="s2" color="text.secondary">

@@ -827,11 +827,36 @@ def judged_sub_goals(receipt: Mapping[str, Any]) -> dict[str, bool | None]:
 
 _SYNTHETIC_JUDGED_KEYS = frozenset({REPEATED_WRITE, FAILED_BEYOND_CHECKS})
 
+# The simulated customer contradicted a fact fixed for them and nothing the contradiction cannot
+# explain failed (ALK runs such a trial once more first): inconclusive, never counted.
+OFF_SCRIPT = "caller_off_script"
+
 UNVERIFIED_SOURCE_MESSAGE = (
     "Scenario checks in this run were not verified by the suite proof, so there are no"
     " verified failing checks for an epoch to fix. Validate the suite's checks and run"
     " it again."
 )
+
+
+def _off_script_failures(receipt: Mapping[str, Any]) -> dict[str, bool]:
+    """The task checks an off-script trial found failed, to show beside it; ``{}`` for any other receipt.
+
+    Shown, never counted: the record stays an error, so no pass rate or fix target reads them (TH-12811)."""
+    failure = receipt.get("failure")
+    if (
+        receipt.get("status") != "errored"
+        or not isinstance(failure, Mapping)
+        or failure.get("code") != OFF_SCRIPT
+    ):
+        return {}
+    return {
+        str(one["name"]): False
+        for one in receipt.get("sub_goals") or []
+        if isinstance(one, Mapping)
+        and one.get("name")
+        and one.get("held") is False
+        and not is_worker_subject(one.get("subject"))
+    }
 
 
 def _has_verified_sub_goal(judged: Mapping[str, bool | None]) -> bool:
@@ -893,6 +918,13 @@ def _record_error(
     named in ``required_sub_goals``), any non-agent failure, or an agent failure with no
     failing verified check fails closed.
     """
+    failure = receipt.get("failure")
+    if (
+        not judged
+        and isinstance(failure, Mapping)
+        and failure.get("code") == OFF_SCRIPT
+    ):
+        return "the simulated customer went off script, so the trial is inconclusive"
     if not judged:
         return f"the trial ended {receipt.get('status') or 'without a result'}"
     undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
@@ -967,7 +999,8 @@ def _record(
         failure=check_failure(failure) if error and not agent_broke_it else None,
         sub_goals={
             name: held for name, held in judged.items() if isinstance(held, bool)
-        },
+        }
+        or _off_script_failures(receipt),
         reasons={
             str(one["name"]): str(one.get("reason") or "")
             for one in checks

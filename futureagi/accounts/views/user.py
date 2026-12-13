@@ -25,6 +25,7 @@ from accounts.authentication import (
     generate_encrypted_message,
     login_service_unavailable_result,
 )
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -317,10 +318,11 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 currentOrganizationId=str(_login_org.id),
             )
 
-            # Signing in to an organization accepts every invite to it still
-            # pending for this address, an expired one too, and records the
-            # account that accepted them. The token pair above accepted only
-            # the unexpired invites.
+            # The account is already an active member of the organization it
+            # signs in to, so every invite to it still pending for this
+            # address, an expired one too, is marked accepted by this
+            # account. Invites to other organizations stay pending until the
+            # account follows the link in their email.
             from accounts.models.organization_invite import (
                 InviteStatus,
                 OrganizationInvite,
@@ -800,12 +802,8 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
     return Response(data)
