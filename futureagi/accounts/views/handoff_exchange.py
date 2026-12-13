@@ -6,7 +6,8 @@ Marketplace launch redirect to the app with
 (``login_handoff_redirect``), never with a token in the query. The app posts
 that code here; the tokens come back only in this response body, which is
 never cached and never sent as a referrer. Only the app's configured origins
-(APP_BASE_URL, FRONTEND_URL and their loopback twins) may redeem, and every failure (spent,
+(APP_BASE_URL, FRONTEND_BASE_URL, FRONTEND_URL and the loopback twins) may
+redeem, and every failure (spent,
 expired, unknown or wrong-kind code, wrong or missing Origin, malformed body)
 is one categorical 400 that does not say which check failed.
 
@@ -121,8 +122,7 @@ def _configured_app_origins():
     deployments (``APP_BASE_URL`` on ``localhost`` or ``127.0.0.1``), also
     permits the loopback twin (``localhost`` <-> ``127.0.0.1``) and the
     documented self-hosted proxy origin (port ``3080`` on loopback). Nothing
-    in the request adds to this set. A sign-in handoff code is redeemed only
-    from one of these origins.
+    in the request adds to this set.
     """
     app_origin = _app_origin()
     if app_origin is None:
@@ -142,6 +142,22 @@ def _configured_app_origins():
         for proxy_port in _SELF_HOSTED_PROXY_PORTS:
             for host in _LOOPBACK_HOSTS:
                 allowed.add(f"{app_parts.scheme}://{host}:{proxy_port}")
+    return allowed
+
+
+def _redeem_origins():
+    """The origins a sign-in handoff code may be redeemed from.
+
+    The configured app origins, plus ``FRONTEND_BASE_URL``: the UI that
+    settings take from the ``FRONTEND_URL`` environment variable, or
+    ``APP_BASE_URL``. Empty when ``APP_BASE_URL`` is unset.
+    """
+    allowed = _configured_app_origins()
+    if not allowed:
+        return allowed
+    frontend_base = _normalize_origin(getattr(settings, "FRONTEND_BASE_URL", ""))
+    if frontend_base:
+        allowed.add(frontend_base)
     return allowed
 
 
@@ -313,9 +329,10 @@ class HandoffRedeemView(APIView):
         ),
     )
     def post(self, request):
-        # Only the configured app origins: APP_BASE_URL, FRONTEND_URL and, on
-        # loopback, their twins. A forwarded host never widens this set.
-        allowed_origins = _configured_app_origins()
+        # Only origins from settings: APP_BASE_URL, FRONTEND_BASE_URL,
+        # FRONTEND_URL and, on loopback, their twins. A forwarded host never
+        # widens this set.
+        allowed_origins = _redeem_origins()
         raw_origin = request.headers.get("Origin")
         origin = _normalize_origin(raw_origin) if isinstance(raw_origin, str) else None
         if not allowed_origins or origin is None or origin not in allowed_origins:

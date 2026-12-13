@@ -546,11 +546,48 @@ describe("index.html sign-in handoff intake", () => {
     );
     expect(window.__authHandoffScrubFailed).toBe(true);
     expect(window.location.replace).toHaveBeenCalledWith(
-      "/dashboard/develop?tab=1",
+      `${origin}/dashboard/develop?tab=1`,
     );
     expect(window.__authHandoff).toBeUndefined();
     expect(window.__analyticsAllowedAtLoad).toBe(false);
     expect(window.dataLayer).toBeUndefined();
     expect(googleUrlsIn(document)).toEqual([]);
+  });
+
+  // A path that starts with // must stay on this origin: as a relative
+  // address it would name another host.
+  const doubleSlashPath = `${origin}//other.example.test/x`;
+
+  it("keeps a //host path on this origin when it removes the code", () => {
+    const { window } = runHead(
+      `${doubleSlashPath}?tab=1#handoff=${HANDOFF_CODE}&kind=sso&keep=1`,
+    );
+    expect(window.location.href).toBe(`${doubleSlashPath}?tab=1#keep=1`);
+    expect(window.__authHandoff).toMatchObject({ code: HANDOFF_CODE });
+    expect(window.location.replace).not.toHaveBeenCalled();
+  });
+
+  it("reloads a //host path on this origin when the address cannot be replaced", () => {
+    const { window } = runHead(
+      `${doubleSlashPath}?tab=1#handoff=${HANDOFF_CODE}&kind=sso`,
+      undefined,
+      taggedBuild,
+      ({ history }) => {
+        history.replaceState = () => {
+          throw new Error("History unavailable");
+        };
+      },
+    );
+    expect(window.__authHandoffScrubFailed).toBe(true);
+    expect(window.location.replace).toHaveBeenCalledWith(
+      `${doubleSlashPath}?tab=1`,
+    );
+  });
+
+  it("holds new_org with the handoff instead of leaving it in the address", () => {
+    const { window } = runHead(
+      `/dashboard/develop#handoff=${HANDOFF_CODE}&kind=sso&new_org=true`,
+    );
+    expect(window.location.href).toBe(`${origin}/dashboard/develop`);
   });
 });

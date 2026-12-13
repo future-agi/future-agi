@@ -58,6 +58,7 @@ def handoff_env(settings: Any) -> Iterator[Any]:
     }
     settings.APP_BASE_URL = APP_ORIGIN
     settings.FRONTEND_URL = ""
+    settings.FRONTEND_BASE_URL = ""
     settings.ENV_TYPE = "local"
     cache.clear()
     yield settings
@@ -238,6 +239,18 @@ def test_frontend_url_origin_redeems(handoff_env: Any) -> None:
     assert redeemed.data["access"] == ACCESS
 
 
+def test_frontend_base_url_origin_redeems(handoff_env: Any) -> None:
+    # FRONTEND_BASE_URL is the setting the FRONTEND_URL variable populates.
+    handoff_env.FRONTEND_BASE_URL = FRONTEND_ORIGIN
+    code, name, binder = _issued(_redirect())
+
+    redeemed = _redeem(
+        code, KIND_SSO, cookie=f"{name}={binder}", origin=FRONTEND_ORIGIN
+    )
+
+    assert redeemed.status_code == 200
+
+
 def test_loopback_twin_origin_redeems(handoff_env: Any) -> None:
     handoff_env.APP_BASE_URL = "http://localhost:3000"
     code, name, binder = _issued(_redirect())
@@ -311,7 +324,8 @@ def test_aws_marketplace_launch_redirects_with_a_code_its_browser_redeems(
     # Marketplace customer lookup in front of it is replaced.
     tokens = _issue_launch_tokens(user)
     launch = ({**tokens, "new_org": False}, None)
-    monkeypatch.setattr(aws_views, "APP_URL", APP_ORIGIN)
+    # The module's https APP_URL differs; the launch lands on APP_BASE_URL.
+    monkeypatch.setattr(aws_views, "APP_URL", "https://aws-module.handoff.test")
     monkeypatch.setattr(aws_views, "process_aws_launch_software", lambda _: launch)
     request = APIRequestFactory().post(
         "/accounts/aws-marketplace/launch-software/",

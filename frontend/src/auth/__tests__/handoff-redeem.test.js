@@ -170,6 +170,7 @@ describe("redeemAuthHandoff", () => {
       credentials: "include",
       cache: "no-store",
       redirect: "error",
+      referrerPolicy: "strict-origin",
     });
     expect(JSON.parse(options.body)).toEqual({ code: CODE, kind: "sso" });
 

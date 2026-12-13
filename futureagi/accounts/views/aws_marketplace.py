@@ -252,9 +252,10 @@ def aws_marketplace_launch_software(request):
 
         # The tokens reach the app only through a one-time code in the
         # fragment, which this browser alone can redeem. new_org is "True" or
-        # "False".
+        # "False". The landing origin is APP_BASE_URL, an origin the redeem
+        # endpoint accepts, whenever it is configured.
         return login_handoff_redirect(
-            f"{APP_URL}/dashboard/develop",
+            f"{settings.APP_BASE_URL or APP_URL}/dashboard/develop",
             KIND_AWS_MARKETPLACE,
             access_token,
             refresh_token,
