@@ -213,7 +213,7 @@ func (p *Plugin) priceAttempt(rc *models.RequestContext, a *models.Attempt, serv
 	}
 	if c.priced = ok; !ok {
 		c.upstream, c.billed, c.landed, c.source = 0, 0, 0, models.CostSourceUnpriced
-		if serving && !modality && usage == nil && !responseMissingUsage(rc) {
+		if serving && !modality && usage == nil && (len(rc.Errors) > 0 || rc.Flags.Timeout || (rc.EndpointType != "genai_embed" && !responseMissingUsage(rc))) {
 			// Failed or timed-out requests with no usage leave cost_source unset.
 			c.source = ""
 			return c
