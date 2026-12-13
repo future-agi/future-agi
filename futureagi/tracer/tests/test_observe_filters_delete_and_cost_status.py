@@ -120,8 +120,11 @@ def test_filters_py_io_expr_quoting_is_valid():
 
 def test_environment_and_release_wired_across_catalog_dashboard_v1_and_public_query():
     # v1 SYSTEM_METRIC_MAP
-    assert ClickHouseFilterBuilder.SYSTEM_METRIC_MAP["environment"] == "environment"
-    assert ClickHouseFilterBuilder.SYSTEM_METRIC_MAP["release"] == "release"
+    assert (
+        "deployment.environment"
+        in ClickHouseFilterBuilder.SYSTEM_METRIC_MAP["environment"]
+    )
+    assert "service.version" in ClickHouseFilterBuilder.SYSTEM_METRIC_MAP["release"]
 
     # Dashboard maps
     assert "environment" in DashboardQueryBuilder._BREAKDOWN_COL_MAP

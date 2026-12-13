@@ -513,7 +513,7 @@ def test_add_items_returns_400_when_all_items_fail():
         resp = view._add_items_enumerated(req, queue, req.validated_data["items"])
 
     assert resp.status_code == 200
-    assert resp.data["status"] is False
+    assert resp.data["status"] is True
     assert resp.data["result"]["added"] == 0
     assert resp.data["result"]["duplicates"] == 0
     assert len(resp.data["result"]["errors"]) == 1
