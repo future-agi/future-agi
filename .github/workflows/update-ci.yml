@@ -82,6 +82,8 @@ on:
       - "futureagi/scripts/property_catalog_oss/**"
       - "futureagi/tracer/services/clickhouse/v2/observed_catalog/**"
       - ".gitattributes"
+      - "release/security/qualifications/omega-2.0-hosted-mcp-qualification.json"
+      - "release/security/qualifications/omega-2.0-hosted-tools-qualification.json"
   push:
     branches: [dev, main]
     paths:
