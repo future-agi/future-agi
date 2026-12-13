@@ -10,7 +10,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
-from accounts.middleware.require_2fa import Require2FAMiddleware
+from accounts.middleware.require_2fa import (
+    Require2FAMiddleware,
+    org_requires_caller_2fa,
+)
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
@@ -18,12 +21,14 @@ from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
 from accounts.tests.personal_keys import personal_key_for
 from model_hub.models.api_key import mask_key
-from simulate.tests.test_coding_agent_key import _job, _versioned
+from simulate.tests.test_coding_agent_key import MINT_URL, _job, _versioned
 from tfc.constants.levels import Level
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.tests.sign_in import sign_in
 
 FIRST_CHECKS_URL = "/accounts/first-checks/"
+# GetKeysView: the organization's system key pair.
+SYSTEM_KEY_URL = "/accounts/keys/"
 AFFECTED_KEYS_URL = "/accounts/organization/2fa-policy/affected-keys/"
 # A Langfuse-compatible route that accepts HTTP Basic key credentials.
 LANGFUSE_HEALTH_URL = "/api/public/health"
@@ -624,3 +629,219 @@ class TestOrgTwoFactorEnforcement:
 
         assert response.status_code == 403
         assert response.json()["detail"] == IsOrganizationAdmin.message
+
+    def test_affected_keys_need_an_organization_wide_caller(
+        self, organization, workspace
+    ):
+        """An admin's key bound to one workspace cannot read the list, which
+        spans every workspace's keys and their users."""
+        from accounts.permissions import RefusesWorkspaceBoundKey
+
+        admin = _member(organization, level=Level.ADMIN)
+        bound = personal_key_for(
+            admin, organization, workspace=workspace, name="Synthetic admin key"
+        )
+
+        response = _key_client(bound).get(AFFECTED_KEYS_URL)
+
+        assert response.status_code == 403
+        assert response.json()["detail"] == RefusesWorkspaceBoundKey.message
+
+
+def _policy(organization, policy):
+    """Put the organization's Require-2FA policy in ``policy``: "off", "grace"
+    (just switched on, seven days of grace left) or "enforced" (grace over)."""
+    if policy == "grace":
+        _require_2fa(organization, started_ago=timedelta(0))
+    elif policy == "enforced":
+        _require_2fa(organization)
+
+
+def _system_keys(organization):
+    return OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="system", deleted=False
+    )
+
+
+def _machine_key_body(key_type, workspace, settings):
+    """A mint request for a ``key_type`` key; a coding agent key names an
+    environment with a suite version."""
+    body = {"key_name": f"Synthetic {key_type} key", "type": key_type}
+    if key_type == "coding_agent":
+        _hosted_harness(settings)
+        settings.HARNESS_VERSIONING_ENABLED = True
+        body["simulation_environment_id"] = str(_versioned(_job(workspace)).id)
+    return body
+
+
+@pytest.mark.django_db
+class TestMachineKeysNeedTheCallers2FA:
+    """While the organization requires 2FA, grace period included, reading the
+    system key and minting a machine key need the caller's own second factor.
+    Keys that exist keep working, and personal keys mint as before."""
+
+    @pytest.mark.parametrize("policy", ["off", "grace", "enforced"])
+    def test_helper_follows_the_policy_and_the_callers_second_factor(
+        self, user, organization, policy
+    ):
+        _policy(organization, policy)
+
+        assert org_requires_caller_2fa(user, organization) is (policy != "off")
+
+        _enroll_totp(user)
+        assert org_requires_caller_2fa(user, organization) is False
+
+    def test_helper_counts_a_passkey_as_a_second_factor(self, organization):
+        member = _member(organization)
+        _require_2fa(organization, started_ago=timedelta(0))
+        assert org_requires_caller_2fa(member, organization) is True
+
+        WebAuthnCredential.objects.create(
+            user=member,
+            credential_id=f"synthetic-{uuid.uuid4().hex}",
+            public_key="synthetic-public-key",
+        )
+
+        assert org_requires_caller_2fa(member, organization) is False
+
+    @pytest.mark.parametrize("policy", ["grace", "enforced"])
+    def test_system_key_is_shown_only_after_the_admin_sets_up_2fa(
+        self, signed_in_client, user, organization, policy
+    ):
+        """An admin without a second factor is not shown the system key, and none
+        is created for them; once they confirm an authenticator app, they are."""
+        before = _system_keys(organization).count()
+        _policy(organization, policy)
+
+        stopped = signed_in_client.get(SYSTEM_KEY_URL)
+
+        assert stopped.status_code == 403, stopped.content
+        assert stopped.json()["code"] == "2fa_required"
+        assert _system_keys(organization).count() == before
+
+        _enroll_totp(user)
+        shown = signed_in_client.get(SYSTEM_KEY_URL)
+
+        assert shown.status_code == 200, shown.content
+        system_key = _system_keys(organization).get()
+        assert shown.json()["data"]["api_key"] == system_key.api_key
+        assert shown.json()["data"]["secret_key"] == system_key.secret_key
+
+    @pytest.mark.parametrize("policy", ["grace", "enforced"])
+    @pytest.mark.parametrize("key_type", ["coding_agent", "rl_trainer"])
+    def test_machine_key_is_minted_only_after_the_caller_sets_up_2fa(
+        self,
+        signed_in_client,
+        user,
+        organization,
+        workspace,
+        settings,
+        policy,
+        key_type,
+    ):
+        body = _machine_key_body(key_type, workspace, settings)
+        _policy(organization, policy)
+
+        stopped = signed_in_client.post(MINT_URL, body, format="json")
+
+        assert stopped.status_code == 403, stopped.content
+        assert stopped.json()["code"] == "2fa_required"
+        unminted = OrgApiKey.no_workspace_objects.filter(
+            organization=organization, name=body["key_name"]
+        )
+        assert not unminted.exists()
+
+        _enroll_totp(user)
+        minted = signed_in_client.post(MINT_URL, body, format="json")
+
+        assert minted.status_code == 200, minted.content
+        key = OrgApiKey.no_workspace_objects.get(id=minted.json()["result"]["key_id"])
+        assert (key.type, key.minted_by_id) == (key_type, user.id)
+
+    def test_personal_key_mints_without_2fa_during_grace(
+        self, signed_in_client, user, organization
+    ):
+        """A personal key is checked against its user's second factor on each
+        use, so minting one is unchanged by the policy."""
+        _policy(organization, "grace")
+
+        minted = signed_in_client.post(
+            MINT_URL, {"key_name": "Synthetic person key"}, format="json"
+        )
+
+        assert minted.status_code == 200, minted.content
+        key = OrgApiKey.no_workspace_objects.get(id=minted.json()["result"]["key_id"])
+        assert (key.type, key.user_id) == ("user", user.id)
+
+    def test_personal_key_of_a_user_without_2fa_cannot_read_the_system_key(
+        self, user, organization
+    ):
+        """The user a personal key acts as is the caller, so the check applies
+        to the key as it does to the user's own sign-in."""
+        # Organization-wide, as a workspace-bound key may not read the system key
+        # at all.
+        person_key = OrgApiKey(
+            name="Synthetic person key",
+            organization=organization,
+            type="user",
+            user=user,
+        )
+        person_key.disable_auto_workspace_assignment = True
+        person_key.save()
+        _policy(organization, "grace")
+
+        stopped = _key_client(person_key).get(SYSTEM_KEY_URL)
+
+        assert stopped.status_code == 403, stopped.content
+        assert stopped.json()["code"] == "2fa_required"
+
+    def test_without_the_policy_no_second_factor_is_needed(
+        self, signed_in_client, organization, workspace, settings
+    ):
+        _policy(organization, "off")
+
+        shown = signed_in_client.get(SYSTEM_KEY_URL)
+
+        assert shown.status_code == 200, shown.content
+        system_key = _system_keys(organization).get()
+        assert shown.json()["data"]["secret_key"] == system_key.secret_key
+        for key_type in ("coding_agent", "rl_trainer"):
+            body = _machine_key_body(key_type, workspace, settings)
+            minted = signed_in_client.post(MINT_URL, body, format="json")
+            assert minted.status_code == 200, (key_type, minted.content)
+
+    def test_machine_keys_from_before_the_policy_keep_working(
+        self, signed_in_client, organization, settings
+    ):
+        """Keys an admin without 2FA read or minted before the policy was switched
+        on still authenticate during grace and after it; the system key may still
+        read its own pair, since it acts without a second factor."""
+        _hosted_harness(settings)
+        shown = signed_in_client.get(SYSTEM_KEY_URL)
+        assert shown.status_code == 200, shown.content
+        minted = signed_in_client.post(
+            MINT_URL,
+            {"key_name": "Synthetic trainer key", "type": "rl_trainer"},
+            format="json",
+        )
+        assert minted.status_code == 200, minted.content
+        system_key = OrgApiKey.no_workspace_objects.get(id=shown.json()["data"]["id"])
+        trainer_key = OrgApiKey.no_workspace_objects.get(
+            id=minted.json()["result"]["key_id"]
+        )
+
+        for policy in ("grace", "enforced"):
+            _policy(organization, policy)
+
+            served = _key_client(system_key).get(FIRST_CHECKS_URL)
+            assert served.status_code == 200, (policy, served.content)
+
+            own_pair = _key_client(system_key).get(SYSTEM_KEY_URL)
+            assert own_pair.status_code == 200, (policy, own_pair.content)
+            assert own_pair.json()["data"]["secret_key"] == system_key.secret_key
+
+            trained = APIClient().get(
+                RL_LIST_ENVIRONMENTS_URL,
+                HTTP_X_API_KEY=f"{trainer_key.api_key}:{trainer_key.secret_key}",
+            )
+            assert trained.status_code == 200, (policy, trained.content)

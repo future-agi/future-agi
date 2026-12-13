@@ -18,6 +18,7 @@ from accounts.models.user import OrgApiKey, User
 from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.permissions import (
     RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
     RequiresIndependentAuth,
     RequiresPersonalSignIn,
     RequiresUserSignIn,
@@ -694,12 +695,19 @@ class OrgTwoFactorAffectedKeysView(APIView):
 
     Lists the organization's usable personal API keys whose user has no second
     factor (no confirmed authenticator app and no passkey), with that user.
-    Once the grace period ends these keys get ``2fa_required``; machine keys are
-    never listed. Keys are listed whether or not the policy is on, so admins can
-    preview it. Organization admins and owners only.
+    Once the grace period ends these keys get ``2fa_required`` on the REST API
+    and over Langfuse Basic auth; machine keys are never listed. Keys are listed
+    whether or not the policy is on, so admins can preview it. Organization
+    admins and owners only, from an organization-wide caller: a workspace-bound
+    key and a support session cannot read it.
     """
 
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(

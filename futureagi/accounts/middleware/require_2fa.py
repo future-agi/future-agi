@@ -35,6 +35,21 @@ def org_2fa_grace_end(org) -> datetime | None:
     return grace_end
 
 
+def org_requires_caller_2fa(user, org) -> bool:
+    """Whether ``user`` must set up a second factor before acting here.
+
+    True when ``org`` has its Require-2FA policy on and ``user`` has neither a
+    confirmed authenticator app nor a passkey. The grace period counts as on:
+    revealing the organization's system key or minting a machine key (system,
+    coding agent, RL trainer) needs the caller's own second factor from the
+    moment the policy is switched on, because those keys are never checked
+    against a second factor later.
+    """
+    if not org or not getattr(org, "require_2fa", False):
+        return False
+    return not _user_has_2fa(user)
+
+
 def evaluate_org_2fa(request, user, org) -> tuple[str, datetime | None]:
     """Evaluate organization 2FA enforcement for an authenticated request.
 
@@ -61,6 +76,16 @@ def evaluate_org_2fa(request, user, org) -> tuple[str, datetime | None]:
         return "grace", grace_end
 
     return "block", None
+
+
+def org_2fa_decision_for(user, org) -> tuple[str, datetime | None]:
+    """The organization Require-2FA decision for ``user`` outside Django routing.
+
+    For an entry point with no Django request, such as the MCP endpoint. It
+    gives the same answer as ``evaluate_org_2fa`` with no request path, so no
+    path in ``Require2FAMiddleware.EXEMPT_PATHS`` applies.
+    """
+    return evaluate_org_2fa(None, user, org)
 
 
 class Require2FAMiddleware:
