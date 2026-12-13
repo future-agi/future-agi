@@ -182,6 +182,14 @@ def _namespace_at_escape_depth(depth):
     return '{"kept":' + value
 
 
+def _no_mark_at_escape_depth(depth):
+    # The base's one escape takes one pass; each encoding adds one more.
+    value = '{"kept":"\\X'
+    for _ in range(depth - 1):
+        value = _encoded_again(value)
+    return value
+
+
 def test_container_text_layers_keep_the_limit_and_drop_one_past():
     base = {"skill": {"files_read": {"path": PRIVATE_PATH}}, "kept": "yes"}
     at_limit = json.dumps(json.dumps(base))
@@ -189,7 +197,8 @@ def test_container_text_layers_keep_the_limit_and_drop_one_past():
 
     # Cleaned container text is stored as the object it reads as.
     assert file_attributes_as_sent({"fi": at_limit}) == {"fi": {"kept": "yes"}}
-    _assert_clean(file_attributes_as_sent({"fi": one_past}))
+    # One layer past the limit is not read, so the whole holder is dropped.
+    assert file_attributes_as_sent({"fi": one_past}) == {}
 
 
 def test_escape_depth_and_escaped_value_size_are_bounded():
@@ -198,6 +207,11 @@ def test_escape_depth_and_escaped_value_size_are_bounded():
     for value in (at_depth, one_past_depth):
         assert _text_names_namespace(value)
         assert file_attributes_as_sent(value) == {}
+
+    # Without the mark: text that resolves in exactly the allowed passes is not
+    # read as the namespace; one more layer leaves an escape and is.
+    assert not _text_names_namespace(_no_mark_at_escape_depth(_MAX_UNESCAPES))
+    assert _text_names_namespace(_no_mark_at_escape_depth(_MAX_UNESCAPES + 1))
 
     prefix = '{"kept":"'
     suffix = r'\n"}'
