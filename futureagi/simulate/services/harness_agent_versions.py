@@ -41,6 +41,7 @@ from simulate.serializers.harness_job import (
     CONNECTOR_ALIASES,
     SETTLED_PROVIDER_CONNECTORS,
     present_provider_aliases,
+    settled_provider_connector,
 )
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
@@ -2527,6 +2528,95 @@ def refuse_rejected_values(runtime: HarnessAgentVersionRuntime | None) -> None:
     )
 
 
+def _finish_settled_preflight(
+    runtime: HarnessAgentVersionRuntime,
+    settled: str,
+    report: dict[str, Any],
+    now: Any,
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """Persist a passing check while settling an ``auto`` connector under lock.
+
+    Locks the agent row before the runtime row (rising lock order), flips an
+    unfixed ``TEXT`` agent to ``VOICE`` with the settled provider, and recomputes
+    the runtime hash while keeping the stored hash if another live row already
+    holds the recomputed one.
+    """
+    Types = AgentDefinition.AgentTypeChoices
+    provider = connector_provider(settled)
+    with transaction.atomic():
+        definition = (
+            AgentDefinition._base_manager.select_for_update()
+            .filter(id=runtime.agent_definition_id)
+            .only("id", "agent_type", "provider", "deleted")
+            .first()
+        )
+        locked = (
+            HarnessAgentVersionRuntime.no_workspace_objects.select_for_update()
+            .defer("credential_blob")
+            .filter(id=runtime.id)
+            .first()
+        )
+        if locked is None or locked.preflight_status != Status.PENDING:
+            return 0, report, dict(runtime.agent_payload or {})
+        kept = {
+            name: value
+            for name, value in (locked.preflight_report or {}).items()
+            if name in _KEPT_REPORT_KEYS
+        }
+        merged_report = {**kept, **report}
+        locked_payload = dict(locked.agent_payload or {})
+        current_connector = (
+            str(locked_payload.get("connector") or "auto").strip().lower()
+        )
+        fields: dict[str, Any] = {
+            "preflight_status": Status.PASSED,
+            "preflight_report": merged_report,
+            "preflighted_at": now,
+            "updated_at": now,
+        }
+        rehashed: str | None = None
+        if (
+            current_connector == "auto"
+            and definition is not None
+            and not definition.deleted
+            and (not definition.provider or definition.provider == provider)
+            and (
+                definition.agent_type == Types.VOICE
+                or (
+                    definition.agent_type == Types.TEXT
+                    and not agent_type_fixed(definition.id, Types.VOICE)
+                )
+            )
+        ):
+            locked_payload["connector"] = settled
+            locked.agent_payload = locked_payload
+            rehashed = _runtime_hash(locked)
+            fields["agent_payload"] = locked_payload
+            set_agent_type(definition.id, Types.VOICE)
+            if not definition.provider:
+                _set_agent_provider(definition.id, provider)
+        if rehashed is not None and rehashed != locked.hash:
+            try:
+                with transaction.atomic():
+                    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                        id=locked.id, preflight_status=Status.PENDING
+                    ).update(**fields, hash=rehashed)
+            except IntegrityError:
+                logger.warning(
+                    "harness_agent_version_hash_conflict version=%s connector=%s",
+                    locked.agent_version_id,
+                    settled,
+                )
+                updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    id=locked.id, preflight_status=Status.PENDING
+                ).update(**fields)
+        else:
+            updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                id=locked.id, preflight_status=Status.PENDING
+            ).update(**fields)
+        return updated, merged_report, locked_payload
+
+
 def preflight_agent_version(
     version: AgentVersion, *, activate: bool = True
 ) -> PreflightResult:
@@ -2555,6 +2645,7 @@ def preflight_agent_version(
             runtime.preflight_status,
             public_preflight_report(runtime.preflight_report),
         )
+    secret_payload: dict[str, Any] | None = None
     try:
         secret_set = credential_set(runtime)
         provider_secrets = _row_values(_own_provider_row(version.id))
@@ -2564,9 +2655,10 @@ def preflight_agent_version(
         passed, report = False, _report([], [], [], "credential_unavailable")
     else:
         try:
+            secret_payload = _preflight_payload(runtime, secret_set, provider_secrets)
             passed, report = _run_preflight(
                 runtime.organization,
-                _preflight_payload(runtime, secret_set, provider_secrets),
+                secret_payload,
                 _parent_scan(runtime),
                 workspace_id=runtime.workspace_id,
             )
@@ -2581,22 +2673,35 @@ def preflight_agent_version(
             passed, report = False, _report([], [], [], "preflight_error")
     status = Status.PASSED if passed else Status.FAILED
     now = timezone.now()
-    # What the version's reading left on the report stays beside the check's own.
-    kept = {
-        name: value
-        for name, value in (runtime.preflight_report or {}).items()
-        if name in _KEPT_REPORT_KEYS
-    }
-    report = {**kept, **report}
-    # A version discarded while it was checked stays discarded.
-    updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        id=runtime.id, preflight_status=Status.PENDING
-    ).update(
-        preflight_status=status,
-        preflight_report=report,
-        preflighted_at=now,
-        updated_at=now,
-    )
+    settled: str | None = None
+    if passed and secret_payload is not None:
+        scan = report.get("source_scan")
+        detected = (
+            scan.get("detected_connectors") or () if isinstance(scan, Mapping) else ()
+        )
+        settled = settled_provider_connector(secret_payload["agent"], detected)
+    if settled is not None:
+        updated, report, payload = _finish_settled_preflight(
+            runtime, settled, report, now
+        )
+    else:
+        # What the version's reading left on the report stays beside the check's own.
+        kept = {
+            name: value
+            for name, value in (runtime.preflight_report or {}).items()
+            if name in _KEPT_REPORT_KEYS
+        }
+        report = {**kept, **report}
+        # A version discarded while it was checked stays discarded.
+        updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            id=runtime.id, preflight_status=Status.PENDING
+        ).update(
+            preflight_status=status,
+            preflight_report=report,
+            preflighted_at=now,
+            updated_at=now,
+        )
+        payload = runtime.agent_payload or {}
     if not updated:
         current = _side_row(version.id)
         if activate and getattr(current, "preflight_status", None) == Status.PASSED:
@@ -2610,7 +2715,6 @@ def preflight_agent_version(
     logger.info(
         "harness_agent_version_preflighted version=%s status=%s", version.id, status
     )
-    payload = runtime.agent_payload or {}
     if passed and activate:
         activate_agent_version(version)
         report = _side_row(version.id).preflight_report
@@ -4942,12 +5046,16 @@ def _bind_connected_version(
 
 
 def uses_repository_agent(payload: Mapping[str, Any]) -> bool:
-    """Whether a build's agent is its repository's own code (connector ``auto``), so
-    it shares the repository's connected agent. A build that reaches its agent
-    through a connector (LiveKit, a phone line, an assistant) keeps an agent of its
-    own, typed for that connector. Reuse and binding both decide with this."""
+    """Whether a build's agent is its repository's own code (connector ``auto``, or a
+    settled voice provider connector with no assistant id), so it shares the
+    repository's connected agent. A build that reaches its agent through a connector
+    (LiveKit, a phone line, an assistant) keeps an agent of its own, typed for that
+    connector. Reuse and binding both decide with this."""
     agent = payload.get("agent") or {}
-    return str(agent.get("connector") or "auto").strip().lower() == "auto"
+    connector = str(agent.get("connector") or "auto").strip().lower()
+    return connector == "auto" or (
+        connector in SETTLED_PROVIDER_CONNECTORS and _shared_key(payload) is None
+    )
 
 
 def agent_type_fixed(definition_id: Any, agent_type: str) -> bool:
@@ -4992,6 +5100,28 @@ def set_agent_type(
             "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
             " '{agent_type}', %s::jsonb)",
             (json.dumps(str(agent_type)),),
+            output_field=JSONField(),
+        )
+    )
+
+
+def _set_agent_provider(definition_id: Any, provider: str) -> None:
+    """Give an agent with no provider ``provider``, and mirror it on snapshots that
+    have none. Only the provider key of a snapshot is written."""
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).filter(
+        Q(provider__isnull=True) | Q(provider="")
+    ).update(provider=provider, updated_at=timezone.now())
+    versions = AgentVersion.no_workspace_objects.filter(
+        agent_definition_id=definition_id
+    )
+    versions.filter(
+        Q(configuration_snapshot__provider__isnull=True)
+        | Q(configuration_snapshot__provider="")
+    ).update(
+        configuration_snapshot=RawSQL(
+            "jsonb_set(COALESCE(configuration_snapshot, '{}'::jsonb),"
+            " '{provider}', %s::jsonb)",
+            (json.dumps(str(provider)),),
             output_field=JSONField(),
         )
     )
@@ -5235,6 +5365,9 @@ def _bind_source_agent(
         return None
     if not uses_repository_agent(payload):
         return None
+    connector = (
+        str((payload.get("agent") or {}).get("connector") or "auto").strip().lower()
+    )
     metadata = dict(payload.get("metadata") or {})
     name = metadata.get("agent_name") or metadata.get("name")
     connected = connect_checked_source(
@@ -5250,6 +5383,7 @@ def _bind_source_agent(
         # version passes on the build's credential check without running the
         # standalone reading workflow, so it must not wait on found_check.
         found_checked=True,
+        connector=connector,
     )
     if connected.created:
         if check.required_variable_names is None:
