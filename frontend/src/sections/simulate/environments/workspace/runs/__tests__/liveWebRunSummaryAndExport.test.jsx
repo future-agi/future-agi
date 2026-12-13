@@ -1,0 +1,314 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import userEvent from "@testing-library/user-event";
+
+import { render, screen, waitFor } from "src/utils/test-utils";
+import axios, { endpoints } from "src/utils/axios";
+import {
+  exportBody,
+  exportRunResults,
+} from "src/api/simulate-environments/runAnalytics";
+import { runSummaryKey } from "src/api/simulate-environments/runCalls";
+
+vi.mock("notistack", async (orig) => ({
+  ...(await orig()),
+  enqueueSnackbar: vi.fn(),
+}));
+
+const runDetailState = {
+  identity: null,
+  liveWebMetrics: null,
+};
+
+vi.mock("src/api/simulate-environments/runDetail", async (orig) => ({
+  ...(await orig()),
+  useRunDetail: () => ({
+    identity: runDetailState.identity,
+    stats: {
+      total: 20,
+      passed: 15,
+      failed: 2,
+      connected: 20,
+      failingCalls: 2,
+      agentType: "text",
+    },
+    liveWebMetrics: runDetailState.liveWebMetrics,
+    isLoading: false,
+  }),
+  useOptimizationRuns: () => ({ runs: [], isLoading: false }),
+  useDebugAnalysis: () => ({
+    analysis: {
+      status: "not_requested",
+      clusters: [],
+      oneOffs: [],
+      summary: null,
+    },
+    isLoading: false,
+  }),
+}));
+
+vi.mock("src/api/simulate-environments/rerunScenarios", () => ({
+  useRerunCallsInRun: () => ({ mutate: vi.fn(), isPending: false }),
+  useResumeRun: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
+vi.mock("src/api/simulate-environments/fixRuns", async (orig) => ({
+  ...(await orig()),
+  useFixLaunchOptions: () => ({ options: null }),
+}));
+
+vi.mock("src/hooks/useCapabilities", async (orig) => ({
+  ...(await orig()),
+  useCapabilities: () => ({ data: {} }),
+  useFeatureAllowed: () => ({ allowed: false, isLoading: false }),
+}));
+
+vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
+  default: () => ({ canRun: true, canEdit: true }),
+}));
+
+vi.mock("../detail/trace/RunTraceTable", () => ({ default: () => <div /> }));
+vi.mock("../detail/ReliabilityHeadline", () => ({ default: () => null }));
+
+const { default: RunDetail } = await import("../detail/RunDetail");
+
+function makeIdentity(overrides = {}) {
+  return {
+    id: "exec-live-1",
+    executionId: "exec-live-1",
+    ordinal: 4,
+    letter: "4",
+    color: "data.1",
+    name: "Live web checkout",
+    status: "passed",
+    runState: "finished",
+    executionStatus: "completed",
+    scoringPending: false,
+    ...overrides,
+  };
+}
+
+function renderRunDetail({ executionId = "exec-live-1", queryClient = null } = {}) {
+  const qc =
+    queryClient ??
+    new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <RunDetail
+        env={{ id: "env-live-1", name: "Live web checkout" }}
+        backed
+        testId="rt-live-1"
+        executionId={executionId}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+describe("live-web run export API", () => {
+  let postSpy;
+  let origCreateObjectURL;
+  let origRevokeObjectURL;
+  let clickSpy;
+  let lastDownloadName;
+
+  beforeEach(() => {
+    lastDownloadName = null;
+    postSpy = vi.spyOn(axios, "post").mockResolvedValue({
+      data: new Blob(['{"episode":1}\n'], { type: "application/x-ndjson" }),
+      headers: {},
+    });
+    origCreateObjectURL = URL.createObjectURL;
+    origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn().mockReturnValue("blob:mock-export");
+    URL.revokeObjectURL = vi.fn();
+    clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(function recordDownload() {
+        lastDownloadName = this.download;
+      });
+  });
+
+  afterEach(() => {
+    postSpy.mockRestore();
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+    clickSpy.mockRestore();
+  });
+
+  it("passes format=rlds_jsonl and include_unmeasured=false with .rlds.jsonl filename", async () => {
+    await exportRunResults(
+      "exec-42",
+      {
+        search: "pricing",
+        filters: { goal: ["Checkout"], scenario_result: ["flaky"] },
+      },
+      { format: "rlds_jsonl" },
+    );
+
+    expect(postSpy).toHaveBeenCalledWith(
+      endpoints.runResultsV3.export("exec-42"),
+      {
+        search: "pricing",
+        filters: { goal: ["Checkout"] },
+        format: "rlds_jsonl",
+        include_unmeasured: false,
+      },
+      { responseType: "blob" },
+    );
+    expect(lastDownloadName).toBe("simulation-run-exec-42.rlds.jsonl");
+  });
+
+  it("passes format=sft_jsonl and include_unmeasured=false with .sft.jsonl filename", async () => {
+    await exportRunResults("exec-42", {}, { format: "sft_jsonl" });
+
+    expect(postSpy).toHaveBeenCalledWith(
+      endpoints.runResultsV3.export("exec-42"),
+      {
+        search: "",
+        filters: {},
+        format: "sft_jsonl",
+        include_unmeasured: false,
+      },
+      { responseType: "blob" },
+    );
+    expect(lastDownloadName).toBe("simulation-run-exec-42.sft.jsonl");
+  });
+
+  it("keeps exportBody backwards-compatible when called without options", () => {
+    expect(exportBody()).toEqual({ search: "", filters: {} });
+  });
+});
+
+describe("RunDetail live-web summary strip and export menu", () => {
+  let postSpy;
+  let origCreateObjectURL;
+  let origRevokeObjectURL;
+  let clickSpy;
+
+  beforeEach(() => {
+    runDetailState.identity = makeIdentity();
+    runDetailState.liveWebMetrics = null;
+    postSpy = vi.spyOn(axios, "post").mockResolvedValue({
+      data: new Blob(["{}\n"], { type: "application/x-ndjson" }),
+      headers: {},
+    });
+    origCreateObjectURL = URL.createObjectURL;
+    origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn().mockReturnValue("blob:mock-export");
+    URL.revokeObjectURL = vi.fn();
+    clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    postSpy.mockRestore();
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+    clickSpy.mockRestore();
+  });
+
+  it("renders Measured pass rate and Bot challenge rate chips when live_web_metrics are present", () => {
+    runDetailState.liveWebMetrics = {
+      measured_pass_rate: 0.85,
+      bot_challenge_rate: 0.15,
+      provider_error_rate: 0,
+    };
+    renderRunDetail();
+
+    expect(screen.getByTestId("live-web-metrics-strip")).toBeInTheDocument();
+    expect(screen.getByTestId("live-web-measured-pass-rate")).toHaveTextContent(
+      "Measured pass rate: 85%",
+    );
+    expect(screen.getByTestId("live-web-bot-challenge-rate")).toHaveTextContent(
+      "Bot challenge rate: 15%",
+    );
+  });
+
+  it("keeps the live-web metrics strip hidden for non-live-web runs", () => {
+    runDetailState.liveWebMetrics = null;
+    renderRunDetail();
+
+    expect(screen.queryByTestId("live-web-metrics-strip")).toBeNull();
+  });
+
+  it("does not mount a duplicate useQuery on runSummaryKey or overwrite its queryFn", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const summaryPayload = {
+      execution: { id: "exec-live-1", summary: { total: 10 } },
+      summary: {
+        live_web_metrics: {
+          measured_pass_rate: 0.9,
+          bot_challenge_rate: 0.1,
+          provider_error_rate: 0,
+        },
+      },
+      requestedAt: 1,
+    };
+    const summaryFetcher = vi.fn().mockResolvedValue(summaryPayload);
+    await qc.fetchQuery({
+      queryKey: runSummaryKey("exec-live-1"),
+      queryFn: summaryFetcher,
+    });
+
+    runDetailState.liveWebMetrics = summaryPayload.summary.live_web_metrics;
+    renderRunDetail({ executionId: "exec-live-1", queryClient: qc });
+
+    expect(screen.getByTestId("live-web-measured-pass-rate")).toHaveTextContent(
+      "Measured pass rate: 90%",
+    );
+    expect(screen.getByTestId("live-web-bot-challenge-rate")).toHaveTextContent(
+      "Bot challenge rate: 10%",
+    );
+
+    const cachedQuery = qc
+      .getQueryCache()
+      .find({ queryKey: runSummaryKey("exec-live-1") });
+    expect(cachedQuery).toBeDefined();
+    expect(cachedQuery.getObserversCount()).toBe(0);
+
+    await qc.invalidateQueries({
+      queryKey: runSummaryKey("exec-live-1"),
+      refetchType: "all",
+    });
+    expect(summaryFetcher).toHaveBeenCalledTimes(2);
+    expect(qc.getQueryData(runSummaryKey("exec-live-1"))).toEqual(
+      summaryPayload,
+    );
+  });
+
+  it("exports RLDS JSONL and SFT JSONL from the Export menu", async () => {
+    const user = userEvent.setup();
+    renderRunDetail();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    expect(screen.getByText("Export CSV")).toBeInTheDocument();
+    expect(screen.getByText("Export RLDS (JSONL)")).toBeInTheDocument();
+    expect(screen.getByText("Export SFT (JSONL)")).toBeInTheDocument();
+
+    await user.click(screen.getByText("Export RLDS (JSONL)"));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        endpoints.runResultsV3.export("exec-live-1"),
+        expect.objectContaining({
+          format: "rlds_jsonl",
+          include_unmeasured: false,
+        }),
+        { responseType: "blob" },
+      );
+    });
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByText("Export SFT (JSONL)"));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        endpoints.runResultsV3.export("exec-live-1"),
+        expect.objectContaining({
+          format: "sft_jsonl",
+          include_unmeasured: false,
+        }),
+        { responseType: "blob" },
+      );
+    });
+  });
+});

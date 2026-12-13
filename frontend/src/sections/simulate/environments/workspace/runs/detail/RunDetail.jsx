@@ -8,6 +8,11 @@ import {
   Alert,
   Box,
   ButtonBase,
+  Chip,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
   Stack,
   Typography,
   Button,
@@ -103,6 +108,25 @@ import {
   UNKNOWN_COUNTS_REASON,
   debugFailuresBlockedReason,
 } from "src/sections/test-detail/debugFailuresRule";
+
+const EXPORT_MENU_ITEM_SX = {
+  "& .MuiListItemIcon-root": { minWidth: 0, mr: 1.5 },
+};
+
+const EXPORT_MENU_TEXT_PROPS = {
+  primaryTypographyProps: { typography: "s2", fontWeight: 500 },
+  secondaryTypographyProps: {
+    typography: "s3",
+    color: "text.tertiary",
+    sx: { whiteSpace: "normal" },
+  },
+};
+
+function formatLiveWebRate(value) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  const pct = value > 1 ? value : value * 100;
+  return `${Math.round(pct)}%`;
+}
 
 function BenchmarkRunOfficialScore({ envId, executionId, live }) {
   const benchmarkReport = useHarnessRunReport(envId, executionId, null, {
@@ -227,9 +251,11 @@ export default function RunDetail({
   // Set by Run Epoch: the imported failing cases the fix starts from.
   const [fixTargets, setFixTargets] = useState(null);
   const [exporting, setExporting] = useState(false);
+  const [exportMenuAnchor, setExportMenuAnchor] = useState(null);
   const {
     identity,
     stats,
+    liveWebMetrics: runLiveWebMetrics,
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
@@ -237,6 +263,15 @@ export default function RunDetail({
     // run's grading, so the header then reads the run itself.
     callsShown: tab === "tasks" && countsWholeRun(tableQuery),
   });
+  const liveWebMetrics = runLiveWebMetrics ?? null;
+  const measuredPassRate = formatLiveWebRate(
+    liveWebMetrics?.measured_pass_rate,
+  );
+  const botChallengeRate = formatLiveWebRate(
+    liveWebMetrics?.bot_challenge_rate,
+  );
+  const showLiveWebMetrics =
+    measuredPassRate != null || botChallengeRate != null;
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
   // zero counts that then swap for the real run. A failed load, from either
@@ -440,11 +475,12 @@ export default function RunDetail({
         paths.dashboard.simulate.environments.workspaceTab(env.id, "runs"),
     );
 
-  const exportResults = async () => {
+  const exportResults = async (format = "csv") => {
+    setExportMenuAnchor(null);
     setExporting(true);
     try {
       // What the table shows: its search and filters.
-      await exportRunResults(executionId, tableQuery);
+      await exportRunResults(executionId, tableQuery, { format });
       enqueueSnackbar("Run export downloaded", { variant: "success" });
     } catch {
       enqueueSnackbar("Run export could not be generated", {
@@ -567,6 +603,47 @@ export default function RunDetail({
               executionId={executionId}
               enabled={!!identity && !live}
             />
+            {showLiveWebMetrics && (
+              <Stack
+                direction="row"
+                alignItems="center"
+                spacing={0.75}
+                data-testid="live-web-metrics-strip"
+              >
+                {measuredPassRate != null && (
+                  <Tooltip
+                    arrow
+                    title="Pass rate across measured live-web episodes, excluding bot challenges and provider errors."
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color="default"
+                      data-testid="live-web-measured-pass-rate"
+                      label={`Measured pass rate: ${measuredPassRate}`}
+                    />
+                  </Tooltip>
+                )}
+                {botChallengeRate != null && (
+                  <Tooltip
+                    arrow
+                    title="Share of live-web episodes blocked by an external bot challenge and marked unmeasured."
+                  >
+                    <Chip
+                      size="small"
+                      variant="outlined"
+                      color={
+                        Number(liveWebMetrics?.bot_challenge_rate) > 0
+                          ? "warning"
+                          : "default"
+                      }
+                      data-testid="live-web-bot-challenge-rate"
+                      label={`Bot challenge rate: ${botChallengeRate}`}
+                    />
+                  </Tooltip>
+                )}
+              </Stack>
+            )}
             {showRunCost && (
               <Tooltip
                 arrow
@@ -709,15 +786,66 @@ export default function RunDetail({
             <Button
               variant="outlined"
               size="small"
-              onClick={exportResults}
+              aria-haspopup="menu"
+              aria-expanded={exportMenuAnchor ? "true" : undefined}
+              onClick={(event) => setExportMenuAnchor(event.currentTarget)}
               disabled={!access.canEdit || live || exporting}
               startIcon={
                 <Iconify icon="solar:download-minimalistic-linear" width={15} />
               }
+              endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
             >
               {exporting ? "Exporting…" : "Export"}
             </Button>
           </ViewerLock>
+          <Menu
+            open={Boolean(exportMenuAnchor)}
+            anchorEl={exportMenuAnchor}
+            onClose={() => setExportMenuAnchor(null)}
+            anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+            transformOrigin={{ vertical: "top", horizontal: "right" }}
+            slotProps={{ paper: { sx: { mt: 0.5, width: 300 } } }}
+          >
+            <MenuItem
+              sx={EXPORT_MENU_ITEM_SX}
+              onClick={() => exportResults("csv")}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:document-text-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...EXPORT_MENU_TEXT_PROPS}
+                primary="Export CSV"
+                secondary="Filtered calls and evaluation scores as CSV"
+              />
+            </MenuItem>
+            <MenuItem
+              sx={EXPORT_MENU_ITEM_SX}
+              onClick={() => exportResults("rlds_jsonl")}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:database-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...EXPORT_MENU_TEXT_PROPS}
+                primary="Export RLDS (JSONL)"
+                secondary="Step-level visual trajectories as RLDS JSONL"
+              />
+            </MenuItem>
+            <MenuItem
+              sx={EXPORT_MENU_ITEM_SX}
+              onClick={() => exportResults("sft_jsonl")}
+            >
+              <ListItemIcon>
+                <Iconify icon="solar:chat-square-code-linear" width={16} />
+              </ListItemIcon>
+              <ListItemText
+                {...EXPORT_MENU_TEXT_PROPS}
+                primary="Export SFT (JSONL)"
+                secondary="Measured episodes formatted for supervised fine-tuning"
+              />
+            </MenuItem>
+          </Menu>
           {resumeState?.resumable &&
             (fixRun ||
               (runCost?.stopped_by !== "run_limit" &&

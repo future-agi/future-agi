@@ -71,6 +71,12 @@ class TestTraceObserveListResponseContract:
     def test_accepts_real_default_column_config(self):
         """config rows must match the asdict(FieldConfig) shape exactly —
         including choices defaulting to (None,) → [null] on the wire."""
+        config = get_default_trace_config()
+        issues_col = next((col for col in config if col["id"] == "issues"), None)
+        assert issues_col is not None
+        assert issues_col["name"] == "Issues"
+        assert issues_col["is_visible"] is True
+
         serializer = TraceObserveListResponseSerializer(data=self._payload([]))
         assert serializer.is_valid(), serializer.errors
 

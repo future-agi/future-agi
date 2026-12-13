@@ -524,6 +524,9 @@ def _ensure_workflows_registered() -> None:
         from simulate.temporal.workflows.hosted_harness_gateway_workflow import (
             HostedHarnessGatewayWorkflow,
         )
+        from simulate.temporal.workflows.remote_browser_sweeper_workflow import (
+            SweepOrphanRemoteBrowserSessionsWorkflow,
+        )
         from simulate.temporal.workflows.simulation_runner_workflow import (
             SimulationRunnerWorkflow,
         )
@@ -538,7 +541,12 @@ def _ensure_workflows_registered() -> None:
                 AgentFixIssueWorkflow,
                 AgentVersionWorkflow,
                 EvidenceReproduceWorkflow,
+                SweepOrphanRemoteBrowserSessionsWorkflow,
             ],
+        )
+        register_for_queues(
+            queues=["default"],
+            workflows=[SweepOrphanRemoteBrowserSessionsWorkflow],
         )
     except ImportError as e:
         from tfc.logging.temporal import get_logger
@@ -871,35 +879,46 @@ def _ensure_activities_registered() -> None:
             finalize_hosted_execution,
             run_hosted_sdk_job,
         )
+        from simulate.temporal.activities.remote_browser_sweeper import (
+            sweep_orphan_remote_browser_sessions,
+        )
         from simulate.temporal.constants import QUEUE_RUNNER
 
+        hosted_runner_activities: list[Callable] = [
+            build_runner_job,
+            run_hosted_sdk_job,
+            finalize_hosted_execution,
+            launch_hosted_harness_job,
+            record_hosted_harness_launch_failure,
+            poll_hosted_harness_attempt,
+            cancel_hosted_harness_attempt,
+            advance_agent_fix_variations,
+            advance_agent_fix_issue,
+            advance_agent_fix_verify,
+            prepare_agent_fix_recheck,
+            launch_agent_fix_sandbox,
+            watch_agent_fix_engine,
+            release_agent_fix_sandbox,
+            close_agent_fix_run,
+            supersede_agent_versions,
+            snapshot_agent_version,
+            read_agent_version,
+            check_agent_version,
+            fail_agent_version,
+            advance_evidence_reproduce,
+            sweep_orphan_remote_browser_sessions,
+        ]
         register_for_queues(
             queues=[QUEUE_RUNNER],
-            activities=[
-                build_runner_job,
-                run_hosted_sdk_job,
-                finalize_hosted_execution,
-                launch_hosted_harness_job,
-                record_hosted_harness_launch_failure,
-                poll_hosted_harness_attempt,
-                cancel_hosted_harness_attempt,
-                advance_agent_fix_variations,
-                advance_agent_fix_issue,
-                advance_agent_fix_verify,
-                prepare_agent_fix_recheck,
-                launch_agent_fix_sandbox,
-                watch_agent_fix_engine,
-                release_agent_fix_sandbox,
-                close_agent_fix_run,
-                supersede_agent_versions,
-                snapshot_agent_version,
-                read_agent_version,
-                check_agent_version,
-                fail_agent_version,
-                advance_evidence_reproduce,
-            ],
+            activities=hosted_runner_activities,
         )
-        log.info("registered_hosted_runner_activities", count=19)
+        register_for_queues(
+            queues=["default"],
+            activities=[sweep_orphan_remote_browser_sessions],
+        )
+        log.info(
+            "registered_hosted_runner_activities", count=len(hosted_runner_activities)
+        )
     except ImportError as e:
         log.warning("could_not_load_hosted_runner_activities", error=str(e))
 
@@ -994,6 +1013,20 @@ def _ensure_activities_registered() -> None:
         log.info("registered_voice_xl_activities", count=2)
     except ImportError as e:
         log.warning("could_not_load_voice_xl_activities", error=str(e))
+
+    # Verified client call enrichment (Enterprise Edition)
+    try:
+        from ee.voice.temporal.activities.voice_xl import (
+            fetch_verified_client_call_data,
+        )
+
+        register_for_queues(
+            queues=["tasks_xl"],
+            activities=[fetch_verified_client_call_data],
+        )
+        log.info("registered_verified_client_call_activities", count=1)
+    except ImportError as e:
+        log.warning("could_not_load_verified_client_call_activities", error=str(e))
 
     # Register bridge activities
     try:

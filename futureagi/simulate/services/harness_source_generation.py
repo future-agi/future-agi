@@ -22,7 +22,7 @@ from simulate.services.harness_source_writer import (
     missing_snapshot_error,
 )
 from simulate.services.harness_versioning import archives, assembly, drafts, versions
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import HostedHarnessError, default_pair_unsealed
 
 
 def _conflict():
@@ -38,6 +38,7 @@ _UNSEALED_MESSAGE = (
     "The generated scenarios could not be sealed against this Environment."
 )
 UNSAVED_SCENARIO_EDITS = "source_import_unsaved_scenario_edits"
+DEFAULT_UNSEALED = "source_import_default_unsealed"
 # Recorded on a generation refused for unsaved scenario edits, before any paid call.
 BEFORE_GENERATION = "failed_before_generation"
 
@@ -107,10 +108,30 @@ def dispatch(identifier, *, attempt=None):
     return True
 
 
+_SKIPPED_MESSAGE = (
+    "No approved source is visible to the tested agent, so scenario generation "
+    "was skipped."
+)
+
+
+def _nothing_visible_to_agent(row) -> bool:
+    """Every source of the accepted review is evaluator-only, as its acceptance
+    recorded. Generation builds cases only from what the tested agent sees."""
+    visibility = {
+        source.get("visibility") for source in (row.preview or {}).get("sources", [])
+    }
+    return visibility == {"evaluator_only"}
+
+
 def reserve(row, user, *, refuse_unsaved_edits=False):
     """Queue the review's generation once. With ``refuse_unsaved_edits`` (a repeated
     accept), queueing it again is refused for unsaved scenario edits, as an import is.
+
+    Nothing is queued, and ``None`` returned, when the tested agent sees none of the
+    review's sources: the import still stands with its evaluator-only facts.
     """
+    if _nothing_visible_to_agent(row):
+        return None
     if refuse_unsaved_edits:
         held = Generation.objects.filter(review=row).first()
         if held is None or (
@@ -157,9 +178,10 @@ def state_for_request(request, review_id, *, retry=False):
         raise _conflict()
     item = Generation.objects.filter(review=row).first()
     if item is None:
+        message = "No scenario generation has been started."
         raise HostedHarnessError(
             "source_generation_not_found",
-            "No scenario generation has been started.",
+            _SKIPPED_MESSAGE if _nothing_visible_to_agent(row) else message,
             status_code=404,
         )
     if retry:
@@ -286,6 +308,15 @@ def require_no_unsaved_scenario_edits(owner) -> None:
             "Save or discard your scenario edits before importing a source.",
             status_code=409,
         )
+    # A Save of scenario edits no reseal sealed leaves the saved pair with no bundle
+    # to extend, so generation could only fail after its paid calls.
+    if drafts.fresh_draft(owner, "suite") is None and default_pair_unsealed(owner):
+        raise HostedHarnessError(
+            DEFAULT_UNSEALED,
+            "The saved suite has no sealed bundle to add generated scenarios to, "
+            "so this source cannot be imported yet.",
+            status_code=409,
+        )
 
 
 def _suite_bundle(owner):
@@ -300,6 +331,11 @@ def _suite_bundle(owner):
     """
     suite, environment, kept = _suite_seals(owner)
     if suite is None:
+        # The saved default pair's bundle, checked as ``_seal`` will check it, so a
+        # pair saved without one fails before the paid generation, not after it.
+        default = drafts._default_authoring(owner)
+        if default is None or assembly.manifest_facts(default.sealed)[0] is None:
+            raise _UnsealedSuiteEdits()
         return None
     if not kept:
         raise _UnsealedSuiteEdits()
