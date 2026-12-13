@@ -1587,6 +1587,71 @@ keep upgrading it with `./bin/update`. See
 production installs (a two-step update around the release's initialization
 jobs), rollback and exit codes.
 
+**Standalone: moving uploads to the new object store (upgrading from v1.66 or
+earlier).** Standalone keeps uploaded files in VersityGW, under `/data/objects`
+on the `app-data` volume. Releases up to v1.66 kept them in a bundled MinIO,
+whose files are in MinIO's own format. A Standalone install that used the
+bundled store runs `deploy/standalone/migrate-object-store` once before
+uploads work on this release. Distributed installs and installs on external
+S3 storage (`STORAGE_BACKEND=s3` or `gcs`) need nothing.
+
+Until it runs, object storage stays off and the rest of the app keeps running:
+the app container's health check fails, uploads fail, and its log shows
+
+```text
+object storage: /data/objects holds data written by the previous bundled object store (MinIO). Uploads stay unavailable until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading). Nothing under /data/objects was changed.
+```
+
+Run it on the Docker host, from the install's directory, with the release's
+compose files checked out. It needs Docker Compose v2, `python3` 3.9 or newer
+(as `./bin/update` does) and free space on the volume of about the size of
+your current objects (1.05 × plus 1 GiB; it checks before it starts).
+`--to-image` is this release's `futureagi/standalone` image, pinned by digest
+when you have it:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z
+deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
+./bin/update apply        # or ./bin/install, as for any upgrade
+```
+
+The script stops the `app` container and leaves it stopped; Postgres and
+ClickHouse keep running. It runs the MinIO that wrote your files read-only next
+to this release's VersityGW, copies every object with its content type and
+metadata, reads each copy back to check its size and sha256, and only then
+renames `/data/objects` to `/data/objects.minio-legacy` and puts the copy in
+its place. Until that rename the release you came from still starts on the
+volume as it was. If the copy stops (an error, a reboot, Ctrl-C), run the same
+command again: it continues where it stopped. Run after the migration, it
+reports that the migration is done and changes nothing.
+
+If you upgraded first and see the message above, run the script now (it stops
+the app), then start the stack again with `docker compose up -d`.
+
+It refuses, before it copies anything, a bucket with versioning (add
+`--latest-only` to copy the current version of each object), encrypted
+objects, and object names a directory tree cannot hold, such as `a` and `a/b`
+in one bucket; it lists them by bucket. A bucket's access policy is copied when
+the new store accepts it; otherwise the app sets the policy itself the next
+time it uses the bucket. Unfinished multipart uploads are not copied.
+
+To go back to the release you came from, put MinIO's files back first, then
+roll back as usual (`./bin/update rollback --yes`, or set the version in `.env`
+back and run `docker compose up -d`):
+
+```bash
+deploy/standalone/migrate-object-store --restore-legacy
+```
+
+Files uploaded after the migration are kept in
+`/data/objects.versity-post-migration`, not deleted. Do not start the earlier
+release on the volume without `--restore-legacy`. Once this release has proven
+itself, free the space MinIO's files take (this cannot be undone):
+
+```bash
+deploy/standalone/migrate-object-store --remove-legacy
+```
+
 > **Upgrading from a release where `docker-compose.yml` was the Distributed
 > stack.** The root `docker-compose.yml` is now Standalone, and the old
 > topology moved to `docker-compose.distributed.yml`. `./bin/install`

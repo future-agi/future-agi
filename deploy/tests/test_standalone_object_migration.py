@@ -816,6 +816,16 @@ class WiringTests(unittest.TestCase):
         self.assertIn("run deploy/standalone/migrate-object-store", guard)
         self.assertTrue(SCRIPT.is_file())
 
+    def test_the_upgrade_note_shows_the_guard_message_and_the_commands(self):
+        installation = (ROOT / "INSTALLATION.md").read_text(encoding="utf-8")
+        upgrading = installation.split("\n## Upgrading\n", 1)[1].split("\n## ", 1)[0]
+        guard = (STANDALONE / "bin" / "objects-store").read_text(encoding="utf-8")
+        logged = guard.split('echo "object storage: ', 1)[1].split('" >&2', 1)[0]
+        message = "object storage: " + logged.replace("${root}", "/data/objects")
+        self.assertIn(f"\n{message}\n", upgrading)
+        for option in ("--to-image", "--restore-legacy", "--remove-legacy"):
+            self.assertIn(f"deploy/standalone/migrate-object-store {option}", upgrading)
+
     def test_install_smoke_rehearses_only_in_the_standalone_install_job(self):
         self.assertTrue(REHEARSAL.is_file())
         smoke = SMOKE.read_text(encoding="utf-8")
