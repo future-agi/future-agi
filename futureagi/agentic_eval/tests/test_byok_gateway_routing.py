@@ -23,7 +23,9 @@ class _PolicyRefusalError(Exception):
 def _fake_completion(text: str = "ok"):
     return SimpleNamespace(
         model="openrouter/openai/gpt-4o",
-        choices=[SimpleNamespace(message=SimpleNamespace(content=text, tool_calls=None))],
+        choices=[
+            SimpleNamespace(message=SimpleNamespace(content=text, tool_calls=None))
+        ],
         usage=SimpleNamespace(prompt_tokens=10, completion_tokens=5, total_tokens=15),
     )
 
@@ -54,7 +56,10 @@ def test_llm_routes_gateway_byok_through_gateway_with_org_header():
         ),
     ):
         resp = llm._try_gateway_completion(
-            {"model": "openrouter/openai/gpt-4o", "messages": [{"role": "user", "content": "hi"}]}
+            {
+                "model": "openrouter/openai/gpt-4o",
+                "messages": [{"role": "user", "content": "hi"}],
+            }
         )
 
     assert resp is not None
@@ -92,7 +97,10 @@ def test_llm_propagates_gateway_403_guardrail_refusal_without_fallback():
     ):
         with pytest.raises(_PolicyRefusalError):
             llm._try_gateway_completion(
-                {"model": "openrouter/openai/gpt-4o", "messages": [{"role": "user", "content": "deny"}]}
+                {
+                    "model": "openrouter/openai/gpt-4o",
+                    "messages": [{"role": "user", "content": "deny"}],
+                }
             )
 
 

@@ -1449,8 +1449,12 @@ class RunExperimentV2Workflow:
                         start_to_close_timeout=timedelta(minutes=2),
                         retry_policy=SETUP_RETRY_POLICY,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - best-effort cleanup before final status check
+                    workflow.logger.warning(
+                        "cleanup_running_cells_failed experiment_id=%s error=%s",
+                        input.experiment_id,
+                        exc,
+                    )
 
             # Step 5: Check final experiment status
             status_result = await workflow.execute_activity(

@@ -24,7 +24,9 @@ class TestAPIKeyAllowedIPs:
         }
         mock_client.update_key.return_value = {"id": "key_ip_test_1"}
 
-        with patch("agentcc.services.auth_bridge.get_gateway_client", return_value=mock_client):
+        with patch(
+            "agentcc.services.auth_bridge.get_gateway_client", return_value=mock_client
+        ):
             # 1. Invalid IP/CIDR rejected on create
             bad_create = auth_client.post(
                 "/agentcc/api-keys/",

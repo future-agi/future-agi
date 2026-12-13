@@ -124,8 +124,8 @@ class LLMHandler(BaseModelHandler):
     # Regular (Non-Streaming) Execution
     # -------------------------------------------------------------------------
 
-    def _gateway_extra_headers(self) -> Dict[str, str]:
-        headers: Dict[str, str] = {
+    def _gateway_extra_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {
             "X-Org-Id": str(self.context.organization_id),
             "X-Fi-Source": "run_prompt",
         }
@@ -137,7 +137,7 @@ class LLMHandler(BaseModelHandler):
             headers["X-Fi-Template-Id"] = str(self.context.template_id)
         return headers
 
-    def _build_gateway_kwargs(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _build_gateway_kwargs(self, payload: dict[str, Any]) -> dict[str, Any]:
         allowed = (
             "model",
             "messages",
@@ -150,7 +150,9 @@ class LLMHandler(BaseModelHandler):
             "tools",
             "tool_choice",
         )
-        kwargs: Dict[str, Any] = {k: payload[k] for k in allowed if k in payload and payload[k] is not None}
+        kwargs: dict[str, Any] = {
+            k: payload[k] for k in allowed if k in payload and payload[k] is not None
+        }
         kwargs["extra_headers"] = self._gateway_extra_headers()
         return kwargs
 
@@ -162,7 +164,7 @@ class LLMHandler(BaseModelHandler):
             status = getattr(resp, "status_code", None)
         return status in (403, 429)
 
-    def _try_gateway_completion(self, payload: Dict[str, Any]) -> Any:
+    def _try_gateway_completion(self, payload: dict[str, Any]) -> Any:
         if not (self.context.uses_saved_provider_key and self.context.organization_id):
             return None
         try:
@@ -185,7 +187,7 @@ class LLMHandler(BaseModelHandler):
             )
             return None
 
-    async def _try_gateway_completion_async(self, payload: Dict[str, Any]) -> Any:
+    async def _try_gateway_completion_async(self, payload: dict[str, Any]) -> Any:
         if not (self.context.uses_saved_provider_key and self.context.organization_id):
             return None
         try:
@@ -196,7 +198,9 @@ class LLMHandler(BaseModelHandler):
         if client is None:
             return None
         try:
-            return await client.chat.completions.create(**self._build_gateway_kwargs(payload))
+            return await client.chat.completions.create(
+                **self._build_gateway_kwargs(payload)
+            )
         except Exception as gw_err:
             if self._is_gateway_policy_refusal(gw_err):
                 raise

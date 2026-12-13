@@ -585,7 +585,8 @@ class LLM:
                 workspace_id=getattr(self, "workspace_id", None),
             )
             return bool(gw_key or gw_cfg)
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - best-effort BYOK lookup falls back to direct provider
+            logger.warning("gateway_byok_lookup_failed", error=str(exc))
             return False
 
     @staticmethod
@@ -619,7 +620,10 @@ class LLM:
 
         if not getattr(self, "_gateway_client", None):
             return None
-        if getattr(self, "api_key", None) and not self._should_route_byok_through_gateway():
+        if (
+            getattr(self, "api_key", None)
+            and not self._should_route_byok_through_gateway()
+        ):
             return None
 
         extra_headers = {}
@@ -730,7 +734,10 @@ class LLM:
 
         if not getattr(self, "_async_gateway_client", None):
             return None
-        if getattr(self, "api_key", None) and not self._should_route_byok_through_gateway():
+        if (
+            getattr(self, "api_key", None)
+            and not self._should_route_byok_through_gateway()
+        ):
             return None
 
         extra_headers = {}

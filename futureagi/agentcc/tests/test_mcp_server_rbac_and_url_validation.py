@@ -120,7 +120,9 @@ class TestMCPServerRBACAndValidation:
                     {"server_id": "srv-bad", "config": {"url": bad_url}},
                     format="json",
                 )
-                assert bad_resp.status_code == 400, f"{bad_url} should be 400, got {bad_resp.status_code}: {bad_resp.content}"
+                assert bad_resp.status_code == 400, (
+                    f"{bad_url} should be 400, got {bad_resp.status_code}: {bad_resp.content}"
+                )
 
             ok_resp = client.post(
                 "/agentcc/gateways/default/update-mcp-server/",

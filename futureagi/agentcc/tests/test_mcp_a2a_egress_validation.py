@@ -46,7 +46,9 @@ def test_dual_a_record_and_dns_rebinding_blocked_for_mcp_and_a2a():
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 0)),
     ]
-    with patch("agentcc.services.url_safety.socket.getaddrinfo", return_value=dual_answers):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", return_value=dual_answers
+    ):
         assert (
             mcp_settings_error(
                 {"servers": {"rebind": {"url": "https://rebind.example.com/mcp"}}}
@@ -65,7 +67,9 @@ def test_public_ip_resolution_allowed_for_mcp_and_a2a():
     public_answers = [
         (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
     ]
-    with patch("agentcc.services.url_safety.socket.getaddrinfo", return_value=public_answers):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", return_value=public_answers
+    ):
         assert (
             mcp_settings_error(
                 {"servers": {"ok": {"url": "https://mcp.example.com/mcp"}}}
