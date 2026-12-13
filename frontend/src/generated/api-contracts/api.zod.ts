@@ -155493,6 +155493,51 @@ export const TracerProjectRunSummaryReadResponse = zod.object({
 });
 
 /**
+ * Soft-deletes the project's traces, including traces that exist only in ClickHouse. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.
+ * @summary Delete up to 1,000 traces of a project
+ */
+export const TracerProjectTracesDeleteParams = zod.object({
+  project_id: zod.string(),
+});
+
+export const tracerProjectTracesDeleteBodyTraceIdsItemMax = 128;
+
+export const TracerProjectTracesDeleteBody = zod.object({
+  trace_ids: zod
+    .array(
+      zod.string().min(1).max(tracerProjectTracesDeleteBodyTraceIdsItemMax),
+    )
+    .min(1)
+    .describe(
+      "Ids of the project's traces to delete (1 to 1000 distinct ids; a repeated id counts once).",
+    ),
+  confirm_count: zod
+    .number()
+    .min(1)
+    .describe(
+      "The number of distinct trace ids the person confirmed. The request is refused unless it equals the number of distinct ids sent.",
+    ),
+});
+
+export const TracerProjectTracesDeleteResponse = zod.object({
+  deleted_count: zod.number().describe("Traces deleted by this call."),
+  deleted: zod
+    .array(zod.string().min(1))
+    .describe("Trace ids deleted by this call."),
+  not_found: zod
+    .array(zod.string().min(1))
+    .describe(
+      "Requested ids that are not live traces of the project (absent, already deleted or in another project).",
+    ),
+  failed: zod
+    .array(zod.string().min(1))
+    .optional()
+    .describe(
+      "Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done.",
+    ),
+});
+
+/**
  * Query params:
     project_id: uuid (optional) - filter by project
     page: int (optional) - page number

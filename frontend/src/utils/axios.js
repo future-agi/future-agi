@@ -1452,7 +1452,8 @@ export const endpoints = {
     chooseWinner: () =>
       apiPath("/tracer/project-version/project_version_winner/"),
     deleteRuns: () => apiPath("/tracer/project-version/delete_runs/"),
-    deleteTraces: (projectId) => `/tracer/project/${projectId}/traces/delete/`,
+    deleteTraces: (projectId) =>
+      apiPath("/tracer/project/{project_id}/traces/delete/", { project_id: projectId }),
     exportRuns: () => apiPath("/tracer/project-version/get_export_data/"),
     runListSearch: () =>
       apiPath("/tracer/project-version/get_project_version_ids/"),

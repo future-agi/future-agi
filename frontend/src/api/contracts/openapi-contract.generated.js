@@ -61935,6 +61935,49 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/project/{project_id}/traces/delete/": {
+      post: {
+        operationId: "tracer_project_traces_delete",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/TraceUiDeleteRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/TraceUiDeleteResponse",
+          },
+          207: {
+            $ref: "#/definitions/TraceUiDeleteResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          413: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/replay-session/": {
       get: {
         operationId: "tracer_replay-session_list",
@@ -133244,6 +133287,67 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/TraceToGraphResult",
+        },
+      },
+    },
+    TraceUiDeleteRequest: {
+      required: ["trace_ids", "confirm_count"],
+      type: "object",
+      properties: {
+        trace_ids: {
+          description:
+            "Ids of the project's traces to delete (1 to 1000 distinct ids; a repeated id counts once).",
+          type: "array",
+          items: {
+            type: "string",
+            maxLength: 128,
+            minLength: 1,
+          },
+          minItems: 1,
+        },
+        confirm_count: {
+          title: "Confirm count",
+          description:
+            "The number of distinct trace ids the person confirmed. The request is refused unless it equals the number of distinct ids sent.",
+          type: "integer",
+          minimum: 1,
+        },
+      },
+    },
+    TraceUiDeleteResponse: {
+      required: ["deleted_count", "deleted", "not_found"],
+      type: "object",
+      properties: {
+        deleted_count: {
+          title: "Deleted count",
+          description: "Traces deleted by this call.",
+          type: "integer",
+        },
+        deleted: {
+          description: "Trace ids deleted by this call.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        not_found: {
+          description:
+            "Requested ids that are not live traces of the project (absent, already deleted or in another project).",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+        },
+        failed: {
+          description:
+            "Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
         },
       },
     },

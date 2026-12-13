@@ -1065,16 +1065,10 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         # Emit usage event for the new billing pipeline
         try:
             from ee.usage.schemas.event_types import BillingEventType
-        except ImportError:
-            BillingEventType = None
-        try:
             from ee.usage.schemas.events import UsageEvent
-        except ImportError:
-            UsageEvent = None
-        try:
             from ee.usage.services.emitter import emit
         except ImportError:
-            emit = None
+            return
 
         org_id = str(call.test_execution.run_test.organization_id)
         is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE

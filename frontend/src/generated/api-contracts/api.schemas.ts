@@ -60934,6 +60934,30 @@ export interface TracerRunSummaryResponseApi {
   result: TracerRunSummaryApi;
 }
 
+export interface TraceUiDeleteRequestApi {
+  /**
+   * Ids of the project's traces to delete (1 to 1000 distinct ids; a repeated id counts once).
+   * @minItems 1
+   */
+  trace_ids: string[];
+  /**
+   * The number of distinct trace ids the person confirmed. The request is refused unless it equals the number of distinct ids sent.
+   * @minimum 1
+   */
+  confirm_count: number;
+}
+
+export interface TraceUiDeleteResponseApi {
+  /** Traces deleted by this call. */
+  deleted_count: number;
+  /** Trace ids deleted by this call. */
+  deleted: string[];
+  /** Requested ids that are not live traces of the project (absent, already deleted or in another project). */
+  not_found: string[];
+  /** Only on a 207: ids whose ClickHouse tombstones could not be written; retry with just these ids. Ids in `deleted` are done. */
+  failed?: string[];
+}
+
 export type ReplaySessionListApiReplayType =
   (typeof ReplaySessionListApiReplayType)[keyof typeof ReplaySessionListApiReplayType];
 

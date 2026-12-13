@@ -2071,6 +2071,8 @@ import type {
   TraceTagsUpdateApi,
   TraceToGraphRequestApi,
   TraceToGraphResponseApi,
+  TraceUiDeleteRequestApi,
+  TraceUiDeleteResponseApi,
   TraceVoiceCallDetailResponseApi,
   TraceVoiceCallListQueryApi,
   TraceVoiceCallListResponseApi,
@@ -126446,6 +126448,106 @@ export const tracerProjectRunSummaryRead = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type tracerProjectTracesDeleteResponse200 = {
+  data: TraceUiDeleteResponseApi;
+  status: 200;
+};
+
+export type tracerProjectTracesDeleteResponse207 = {
+  data: TraceUiDeleteResponseApi;
+  status: 207;
+};
+
+export type tracerProjectTracesDeleteResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerProjectTracesDeleteResponse401 = {
+  data: ApiErrorResponseApi;
+  status: 401;
+};
+
+export type tracerProjectTracesDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerProjectTracesDeleteResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerProjectTracesDeleteResponse413 = {
+  data: ApiErrorResponseApi;
+  status: 413;
+};
+
+export type tracerProjectTracesDeleteResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type tracerProjectTracesDeleteResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type tracerProjectTracesDeleteResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 207 | 400 | 401 | 403 | 404 | 413 | 429 | 503
+  >;
+};
+
+export type tracerProjectTracesDeleteResponseSuccess = (
+  | tracerProjectTracesDeleteResponse200
+  | tracerProjectTracesDeleteResponse207
+) & {
+  headers: ApiResponseHeaders;
+};
+export type tracerProjectTracesDeleteResponseError = (
+  | tracerProjectTracesDeleteResponse400
+  | tracerProjectTracesDeleteResponse401
+  | tracerProjectTracesDeleteResponse403
+  | tracerProjectTracesDeleteResponse404
+  | tracerProjectTracesDeleteResponse413
+  | tracerProjectTracesDeleteResponse429
+  | tracerProjectTracesDeleteResponse503
+  | tracerProjectTracesDeleteResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerProjectTracesDeleteResponse =
+  | tracerProjectTracesDeleteResponseSuccess
+  | tracerProjectTracesDeleteResponseError;
+
+export const getTracerProjectTracesDeleteUrl = (projectId: string) => {
+  return `/tracer/project/${projectId}/traces/delete/`;
+};
+
+/**
+ * Soft-deletes the project's traces, including traces that exist only in ClickHouse. `confirm_count` must equal the number of distinct ids. Ids that are not live traces of the project come back in `not_found`; nothing outside the project is deleted.
+ * @summary Delete up to 1,000 traces of a project
+ */
+export const tracerProjectTracesDelete = async (
+  projectId: string,
+  traceUiDeleteRequestApi: TraceUiDeleteRequestApi,
+  options?: RequestInit,
+): Promise<tracerProjectTracesDeleteResponse> => {
+  return apiMutator<tracerProjectTracesDeleteResponse>(
+    getTracerProjectTracesDeleteUrl(projectId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(traceUiDeleteRequestApi),
     },
   );
 };
