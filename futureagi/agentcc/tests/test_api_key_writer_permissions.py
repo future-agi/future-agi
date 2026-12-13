@@ -110,7 +110,7 @@ def test_org_viewer_with_workspace_member_role_cannot_write_or_sync_keys(
     actor = _make_user(
         organization,
         org_level=Level.VIEWER,
-        org_role=OrganizationRoles.VIEWER,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
         workspace=workspace,
         ws_level=Level.WORKSPACE_MEMBER,
         ws_role=OrganizationRoles.WORKSPACE_MEMBER,
@@ -158,7 +158,7 @@ def test_org_viewer_workspace_member_api_key_cannot_write_or_sync_keys(
     actor = _make_user(
         organization,
         org_level=Level.VIEWER,
-        org_role=OrganizationRoles.VIEWER,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
         workspace=workspace,
         ws_level=Level.WORKSPACE_MEMBER,
         ws_role=OrganizationRoles.WORKSPACE_MEMBER,
@@ -206,7 +206,7 @@ def test_workspace_viewer_can_read_but_is_denied_writes_and_sync_over_http(
     viewer = _make_user(
         organization,
         org_level=Level.VIEWER,
-        org_role=OrganizationRoles.VIEWER,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
         workspace=workspace,
         ws_level=Level.WORKSPACE_VIEWER,
         ws_role=OrganizationRoles.WORKSPACE_VIEWER,
@@ -243,7 +243,7 @@ def test_viewset_permission_denies_viewer_and_invalid_scope_directly(
     viewer = _make_user(
         organization,
         org_level=Level.VIEWER,
-        org_role=OrganizationRoles.VIEWER,
+        org_role=OrganizationRoles.MEMBER_VIEW_ONLY,
         workspace=workspace,
         ws_level=Level.WORKSPACE_VIEWER,
         ws_role=OrganizationRoles.WORKSPACE_VIEWER,
@@ -376,7 +376,7 @@ def test_owner_in_home_org_who_is_viewer_in_target_org_cannot_write_keys(
     target_membership = OrganizationMembership.no_workspace_objects.create(
         user=actor,
         organization=target_org,
-        role=OrganizationRoles.VIEWER,
+        role=OrganizationRoles.MEMBER_VIEW_ONLY,
         level=Level.VIEWER,
         is_active=True,
     )
