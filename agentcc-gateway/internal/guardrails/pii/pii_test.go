@@ -588,6 +588,141 @@ func TestDetails_Structure(t *testing.T) {
 	}
 }
 
+// --- Multi-Part Remediation Tests ---
+
+func TestMultimodalRemediation_DefaultDropsNonTextAndKeepsStructuredText(t *testing.T) {
+	parts := []map[string]interface{}{
+		{"type": "text", "text": "Reach me at alice@example.com"},
+		{"type": "image_url", "image_url": map[string]string{"url": "https://img.example.com/id.png"}},
+		{"type": "text", "text": "Thanks"},
+	}
+	raw, _ := json.Marshal(parts)
+	g := New(map[string]interface{}{
+		"entities":    []interface{}{"email"},
+		"remediation": "redact",
+	})
+	input := &guardrails.CheckInput{
+		Request: &models.ChatCompletionRequest{
+			Model:    "gpt-4o",
+			Messages: []models.Message{{Role: "user", Content: raw}},
+		},
+		Metadata: map[string]string{},
+	}
+
+	r := g.Check(context.Background(), input)
+	if r.Pass {
+		t.Fatal("expected PII detection on multi-part message")
+	}
+
+	var got []map[string]interface{}
+	if err := json.Unmarshal(input.Request.Messages[0].Content, &got); err != nil {
+		t.Fatalf("expected structured array content after remediation, got %s: %v", string(input.Request.Messages[0].Content), err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 text parts (non-text dropped by default), got %d: %+v", len(got), got)
+	}
+	if got[0]["type"] != "text" || got[0]["text"] != "Reach me at [REDACTED:email]" {
+		t.Errorf("unexpected first part: %+v", got[0])
+	}
+	if got[1]["type"] != "text" || got[1]["text"] != "Thanks" {
+		t.Errorf("unexpected second part: %+v", got[1])
+	}
+}
+
+func TestMultimodalRemediation_KeepNonTextPartsOptIn(t *testing.T) {
+	parts := []map[string]interface{}{
+		{"type": "text", "text": "Reach me at alice@example.com", "cache_control": map[string]string{"type": "ephemeral"}},
+		{"type": "image_url", "image_url": map[string]string{"url": "https://img.example.com/id.png"}},
+	}
+	raw, _ := json.Marshal(parts)
+	g := New(map[string]interface{}{
+		"entities":            []interface{}{"email"},
+		"remediation":         "mask",
+		"keep_non_text_parts": true,
+	})
+	input := &guardrails.CheckInput{
+		Request: &models.ChatCompletionRequest{
+			Model:    "gpt-4o",
+			Messages: []models.Message{{Role: "user", Content: raw}},
+		},
+		Metadata: map[string]string{},
+	}
+
+	r := g.Check(context.Background(), input)
+	if r.Pass {
+		t.Fatal("expected PII detection")
+	}
+
+	var got []map[string]interface{}
+	if err := json.Unmarshal(input.Request.Messages[0].Content, &got); err != nil {
+		t.Fatalf("expected structured array content, got %s: %v", string(input.Request.Messages[0].Content), err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 parts with keep_non_text_parts=true, got %d: %+v", len(got), got)
+	}
+	if got[0]["text"] != "Reach me at ***" {
+		t.Errorf("unexpected remediated text: %+v", got[0])
+	}
+	if got[0]["cache_control"] == nil {
+		t.Errorf("expected extra fields on text part to be preserved: %+v", got[0])
+	}
+	if got[1]["type"] != "image_url" {
+		t.Errorf("expected image_url part preserved in place, got %+v", got[1])
+	}
+}
+
+func TestMultimodalRemediation_MatchSpanningAdjacentTextParts(t *testing.T) {
+	parts := []map[string]interface{}{
+		{"type": "text", "text": "Card 4111 1111"},
+		{"type": "text", "text": "1111 1111 confirmed"},
+	}
+	raw, _ := json.Marshal(parts)
+	g := New(map[string]interface{}{
+		"entities":    []interface{}{"credit_card"},
+		"remediation": "redact",
+	})
+	input := &guardrails.CheckInput{
+		Request: &models.ChatCompletionRequest{
+			Model:    "gpt-4o",
+			Messages: []models.Message{{Role: "user", Content: raw}},
+		},
+		Metadata: map[string]string{},
+	}
+
+	r := g.Check(context.Background(), input)
+	if r.Pass {
+		t.Fatal("expected spanning credit_card detection")
+	}
+
+	var got []map[string]interface{}
+	if err := json.Unmarshal(input.Request.Messages[0].Content, &got); err != nil {
+		t.Fatalf("expected structured array content, got %s: %v", string(input.Request.Messages[0].Content), err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 text parts, got %d: %+v", len(got), got)
+	}
+	if got[0]["text"] != "Card [REDACTED:credit_card]" {
+		t.Errorf("unexpected first part: %q", got[0]["text"])
+	}
+	if got[1]["text"] != " confirmed" {
+		t.Errorf("unexpected second part: %q", got[1]["text"])
+	}
+	if strings.Contains(string(input.Request.Messages[0].Content), "4111") || strings.Contains(string(input.Request.Messages[0].Content), "1111") {
+		t.Fatalf("raw credit card digits survived remediation: %s", string(input.Request.Messages[0].Content))
+	}
+}
+
+func TestValidateConfig_KeepNonTextPartsMustBeBool(t *testing.T) {
+	g := New(map[string]interface{}{"keep_non_text_parts": "yes"})
+	if err := g.ValidateConfig(); err == nil {
+		t.Fatal("expected validation error for non-boolean keep_non_text_parts")
+	}
+	g2 := New(map[string]interface{}{"keep_non_text_parts": true})
+	if err := g2.ValidateConfig(); err != nil {
+		t.Fatalf("unexpected validation error for boolean keep_non_text_parts: %v", err)
+	}
+}
+
 // helpers
 
 func assertEntityFound(t *testing.T, r *guardrails.CheckResult, entityType string) {
