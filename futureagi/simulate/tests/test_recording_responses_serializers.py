@@ -310,7 +310,10 @@ def test_a_call_serves_no_url_of_its_provider_data_or_metadata_where_none_is_kep
         assert _rendered(serializer.data) == _rendered(_fields_payload(serializer))
         assert serializer.data["recording_url"] == RECORDING_URL
         assert serializer.data["provider_call_data"] == _provider_call_data()
-        assert serializer.data["call_metadata"] == _call_metadata()
+        assert "user_api_key" not in serializer.data["call_metadata"]
+        assert serializer.data["call_metadata"] == {
+            k: v for k, v in _call_metadata().items() if k != "user_api_key"
+        }
 
 
 @pytest.mark.parametrize("failure", FAILURES)

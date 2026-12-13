@@ -1743,7 +1743,16 @@ class OptimiserAnalysisRefreshResponseSerializer(serializers.Serializer):
     result = OptimiserAnalysisRefreshResultSerializer()
 
 
+class _SanitizedCallMetadataField(serializers.JSONField):
+    def to_representation(self, value):
+        data = super().to_representation(value)
+        if isinstance(data, dict) and "user_api_key" in data:
+            return {k: v for k, v in data.items() if k != "user_api_key"}
+        return data
+
+
 class CallExecutionSerializer(serializers.ModelSerializer):
+    call_metadata = _SanitizedCallMetadataField(required=False, allow_null=True)
     """Serializer for CallExecution model"""
 
     transcripts = serializers.SerializerMethodField()
@@ -1812,11 +1821,6 @@ class CallExecutionSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        meta = data.get("call_metadata")
-        if isinstance(meta, dict) and "user_api_key" in meta:
-            data["call_metadata"] = {
-                k: v for k, v in meta.items() if k != "user_api_key"
-            }
         # Where the call's run is not known to keep recordings, its recording
         # fields read empty, its provider data and metadata hold no URL, and
         # its error-localizer tasks are served without their sources. Only

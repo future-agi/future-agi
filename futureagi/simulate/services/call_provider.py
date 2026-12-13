@@ -2,7 +2,7 @@
 
 from typing import Any, cast
 
-from django.db.models import Q, Case, F, Func, JSONField, TextField, Value, When
+from django.db.models import Case, F, Func, JSONField, Q, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce, NullIf
 
