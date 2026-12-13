@@ -380,7 +380,7 @@ def _reported_unserved(
             and stored.get("bundle_digest") == digest
             and isinstance(stored.get("unserved"), dict)
         ):
-            return stored["unserved"]
+            return dict(stored["unserved"])
     return {}
 
 
