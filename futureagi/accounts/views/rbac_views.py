@@ -633,6 +633,11 @@ class InviteCreateAPIView(APIView):
             invite.status = InviteStatus.ACCEPTED
             invite.accepted_by = account
             invite.save(update_fields=["status", "accepted_by"])
+        elif invite.status == InviteStatus.PENDING:
+            # Ensure invite.created_at is at or after _dual_write_legacy's
+            # OrganizationMembership.updated_at so accept() and resend() recognize
+            # a fresh admin re-invite as post-removal.
+            invite.refresh_expiration()
 
         message = _prepare_for_account(account, organization, inviter, offer=invite)
         transaction.on_commit(message.deliver)
@@ -1505,7 +1510,7 @@ class MemberRemoveAPIView(APIView):
                 # Soft-deactivate org membership (row preserved for audit trail
                 # and future re-invite via update_or_create).
                 target_membership.is_active = False
-                target_membership.save(update_fields=["is_active"])
+                target_membership.save(update_fields=["is_active", "updated_at"])
 
                 # Removal covers the member's seats in this organization,
                 # including legacy seats without an organization_membership FK.

@@ -28,6 +28,7 @@ class RemoveUserTool(BaseTool):
 
     def execute(self, params: RemoveUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
+        from django.utils import timezone
 
         from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
@@ -96,7 +97,7 @@ class RemoveUserTool(BaseTool):
             ).first()
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
-            ).update(is_active=False)
+            ).update(is_active=False, updated_at=timezone.now())
             ws_count = WorkspaceMembership.no_workspace_objects.filter(
                 user=target_user,
                 workspace__organization=org,

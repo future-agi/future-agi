@@ -26,6 +26,7 @@ class DeactivateUserTool(BaseTool):
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
+        from django.utils import timezone
 
         from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
@@ -96,7 +97,7 @@ class DeactivateUserTool(BaseTool):
             OrganizationInvite.cancel_pending_for(target_user, org)
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
-            ).update(is_active=False)
+            ).update(is_active=False, updated_at=timezone.now())
             WorkspaceMembership.no_workspace_objects.filter(
                 user=target_user, workspace__organization=org
             ).update(is_active=False)

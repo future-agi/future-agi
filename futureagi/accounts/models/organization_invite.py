@@ -161,13 +161,21 @@ class OrganizationInvite(BaseModel):
         if not org_membership.deleted and org_membership.is_active:
             return False
         if org_membership.deleted:
-            return (
-                org_membership.deleted_at is not None
-                and org_membership.deleted_at > self.created_at
-            )
+            deleted_at = org_membership.deleted_at or org_membership.updated_at
+            return deleted_at is None or deleted_at >= self.created_at
         if not user.is_active and not user.ever_activated:
             return False
+        if org_membership.updated_at and org_membership.updated_at > self.created_at:
+            return True
+        if (
+            self.accepted_by_id == user.pk
+            and org_membership.invited_by_id == self.invited_by_id
+            and org_membership.updated_at is not None
+            and self.created_at >= org_membership.updated_at
+        ):
+            return False
         if user.organization_id == self.organization_id:
+            # The account's own organization: its membership there was turned off.
             return True
         return (
             type(self)

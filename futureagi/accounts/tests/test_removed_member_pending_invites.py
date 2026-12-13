@@ -281,3 +281,82 @@ class TestPendingInvitesClosedOnRemovalAndDeactivation:
         mail.assert_not_called()
         leftover.refresh_from_db()
         assert leftover.status == InviteStatus.CANCELLED
+
+    def test_org_admin_reinvite_of_removed_multi_org_member_succeeds_on_resend_and_accept(
+        self,
+    ):
+        org, ws, owner = _make_org_with_owner(
+            "Reinvite Org", "owner-reinv@other.example"
+        )
+        other_org, other_ws, _ = _make_org_with_owner(
+            "Other Active Reinv Org", "owner-other-reinv@other.example"
+        )
+        member, org_mem = _make_member(
+            org,
+            ws,
+            "member-reinv@other.example",
+            OrganizationRoles.MEMBER,
+            Level.MEMBER,
+        )
+        other_mem = OrganizationMembership.objects.create(
+            user=member,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        WorkspaceMembership.objects.create(
+            user=member,
+            workspace=other_ws,
+            role=Level.to_ws_role(Level.WORKSPACE_MEMBER),
+            level=Level.WORKSPACE_MEMBER,
+            organization_membership=other_mem,
+            is_active=True,
+        )
+        # Historical accepted invite + soft-deleted membership from earlier removal.
+        OrganizationInvite.objects.create(
+            organization=org,
+            target_email=member.email,
+            level=Level.MEMBER,
+            invited_by=owner,
+            status=InviteStatus.ACCEPTED,
+            accepted_by=member,
+        )
+        OrganizationMembership.all_objects.filter(pk=org_mem.pk).update(
+            is_active=False,
+            deleted=True,
+            deleted_at=timezone.now() - timedelta(hours=1),
+        )
+
+        client = _auth_client(owner, org, ws)
+        with patch("accounts.utils.email_helper"):
+            inv_resp = client.post(
+                "/accounts/organization/invite/",
+                {
+                    "emails": [member.email],
+                    "org_level": Level.MEMBER,
+                    "workspace_access": [
+                        {"workspace_id": str(ws.id), "level": Level.WORKSPACE_MEMBER}
+                    ],
+                },
+                format="json",
+            )
+        assert inv_resp.status_code == status.HTTP_200_OK, inv_resp.content
+
+        fresh_invite = OrganizationInvite.objects.get(
+            organization=org,
+            target_email=member.email,
+            status=InviteStatus.PENDING,
+        )
+        with patch("accounts.utils.email_helper"):
+            resend_resp = client.post(
+                "/accounts/organization/invite/resend/",
+                {"invite_id": str(fresh_invite.id)},
+                format="json",
+            )
+        assert resend_resp.status_code == status.HTTP_200_OK, resend_resp.content
+
+        accept_pending_invites(member)
+        org_mem.refresh_from_db()
+        assert org_mem.is_active is True
+        assert org_mem.deleted is False
