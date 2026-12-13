@@ -21,7 +21,7 @@ import {
 } from "../common";
 import { OriginTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import axios, { endpoints } from "src/utils/axios";
-import { isAuthFailCloseCode } from "../../common";
+import { authFailMessage, isAuthFailCloseCode } from "../../common";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import "src/components/VariableDrawer/grid.css";
@@ -232,7 +232,7 @@ const EvaluationData = () => {
             onClose: (event) => {
               release();
               if (isAuthFailCloseCode(event)) {
-                reject(new Error(event?.reason || "Permission denied"));
+                reject(new Error(authFailMessage(event)));
               } else {
                 reject(new Error("Stream connection closed unexpectedly"));
               }

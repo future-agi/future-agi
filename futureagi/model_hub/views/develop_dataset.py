@@ -4393,15 +4393,14 @@ class GetColumnDetailView(APIView):
     )
     def get(self, request, dataset_id, *args, **kwargs):
         try:
-            dataset = Dataset.objects.filter(
-                id=dataset_id,
-                deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-            ).first()
-            exp_dataset = ExperimentDatasetTable.objects.filter(
-                id=dataset_id, deleted=False
-            ).first()
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            exp_dataset = (
+                _request_experiment_dataset_queryset(request)
+                .filter(id=dataset_id)
+                .first()
+                if dataset is None
+                else None
+            )
 
             include_prompt = request.GET.get("include_prompt", False)
             source = request.GET.get("source", None)
@@ -4445,9 +4444,17 @@ class GetColumnDetailView(APIView):
                         }
                     )
             elif exp_dataset:
-                columns_in_experiment = list(exp_dataset.columns.all())
-                experiment = exp_dataset.experiments_datasets_created.first()
-                user_eval_metric = list(experiment.user_eval_template_ids.all())
+                try:
+                    experiment = _scoped_experiment_for_dataset(request, exp_dataset)
+                except ExperimentDatasetIntegrityError:
+                    return self._gm.bad_request("Dataset Not Found")
+                columns_in_experiment = list(exp_dataset.columns.filter(deleted=False))
+                user_eval_metric = list(
+                    experiment.user_eval_template_ids.filter(
+                        deleted=False,
+                        organization=_request_organization(request),
+                    )
+                )
                 total_columns = []
                 for metric in user_eval_metric:
                     runner = EvaluationRunner(
@@ -4455,47 +4462,59 @@ class GetColumnDetailView(APIView):
                         is_only_eval=True,
                         format_output=True,
                     )
-                    user_eval = UserEvalMetric.objects.get(id=metric.id)
                     cols_used = runner._get_all_column_ids_being_used(
-                        user_eval_metric=user_eval
+                        user_eval_metric=metric
                     )
                     total_columns.extend(cols_used)
 
-                total_columns.append(experiment.column.id)
-                if experiment.column.source == SourceChoices.RUN_PROMPT.value:
-                    run_prompt = RunPrompter.objects.get(id=experiment.column.source_id)
-                    # Extract all column UUIDs from messages
-                    message_column_ids = []
-                    for message in run_prompt.messages:
-                        content = message.get("content", "")
-                        if isinstance(content, list):
-                            # Process all text items in the list
-                            for item in content:
-                                if isinstance(item, dict):
-                                    text_content = item.get("text", "")
+                if experiment.column is not None:
+                    total_columns.append(experiment.column.id)
+                    if experiment.column.source == SourceChoices.RUN_PROMPT.value:
+                        run_prompt = RunPrompter.objects.filter(
+                            id=experiment.column.source_id,
+                            dataset=experiment.dataset,
+                            deleted=False,
+                        ).first()
+                        if run_prompt is not None:
+                            # Extract all column UUIDs from messages
+                            message_column_ids = []
+                            for message in run_prompt.messages:
+                                content = message.get("content", "")
+                                if isinstance(content, list):
+                                    # Process all text items in the list
+                                    for item in content:
+                                        if isinstance(item, dict):
+                                            text_content = item.get("text", "")
+                                            # Find all UUIDs between {{ and }}
+                                            column_ids = re.findall(
+                                                r"\{\{([^}]*)\}\}", text_content
+                                            )
+                                            # Clean up any whitespace and add to list
+                                            message_column_ids.extend(
+                                                [
+                                                    col_id.strip()
+                                                    for col_id in column_ids
+                                                ]
+                                            )
+                                else:
+                                    # Handle case where content is not a list
+                                    if isinstance(content, dict):
+                                        content = content.get("text", "")
                                     # Find all UUIDs between {{ and }}
-                                    column_ids = re.findall(
-                                        r"\{\{([^}]*)\}\}", text_content
-                                    )
+                                    column_ids = re.findall(r"\{\{([^}]*)\}\}", content)
                                     # Clean up any whitespace and add to list
                                     message_column_ids.extend(
                                         [col_id.strip() for col_id in column_ids]
                                     )
-                        else:
-                            # Handle case where content is not a list
-                            if isinstance(content, dict):
-                                content = content.get("text", "")
-                            # Find all UUIDs between {{ and }}
-                            column_ids = re.findall(r"\{\{([^}]*)\}\}", content)
-                            # Clean up any whitespace and add to list
-                            message_column_ids.extend(
-                                [col_id.strip() for col_id in column_ids]
-                            )
 
-                    # Add unique column IDs to total_columns
-                    total_columns.extend(
-                        [uuid.UUID(col_id) for col_id in message_column_ids if col_id]
-                    )
+                            # Add unique column IDs to total_columns
+                            total_columns.extend(
+                                [
+                                    uuid.UUID(col_id)
+                                    for col_id in message_column_ids
+                                    if col_id
+                                ]
+                            )
 
                 columns_in_datasets = list(
                     Column.objects.filter(

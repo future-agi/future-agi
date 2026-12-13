@@ -215,6 +215,8 @@ class ALKSimulateRecordingsNotKeptError(ALKSimulateIngestionError):
 FINISHED_CALL_WRITE_REFUSAL = "This call has finished and takes no further results"
 # Names no artifact level, so the refusal says nothing about the environment.
 RECORDING_NOT_KEPT_REFUSAL = "This call takes no recordings"
+# Kept under the name the upload tests import; the same refusal text.
+RECORDINGS_NOT_KEPT_REFUSAL = RECORDING_NOT_KEPT_REFUSAL
 
 
 def with_result_sink(metadata: dict | None, sink: str) -> dict:
@@ -2060,13 +2062,13 @@ def _apply_payload(
             setattr(call_execution, field, value)
 
     recording_url = payload.get("recording_url")
-    if recording_url:
-        call_execution.recording_url = recording_url
-        call_execution.recording_available = True
-
     stereo = payload.get("stereo_recording_url")
-    if stereo:
-        call_execution.stereo_recording_url = stereo
+    if (recording_url or stereo) and call_recordings_kept(call_execution):
+        if recording_url:
+            call_execution.recording_url = recording_url
+            call_execution.recording_available = True
+        if stereo:
+            call_execution.stereo_recording_url = stereo
 
     costs = payload.get("costs") or {}
     for field in _COST_FIELDS:

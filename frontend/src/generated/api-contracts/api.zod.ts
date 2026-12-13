@@ -117209,6 +117209,7 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     .describe(
       "Names of the required evaluations this call failed; any one fails the call.",
     ),
+  outcome_reason: zod.string().min(1).optional(),
   cost_breakdown_cents: zod.object({
     stt: zod.number(),
     llm: zod.number(),
@@ -118551,6 +118552,19 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     "skipped",
   ]),
   csat_reason: zod.string().min(1),
+  failure_domain: zod.enum([
+    "agent",
+    "simulator",
+    "environment",
+    "connectivity",
+    "infrastructure",
+    "grading",
+    "platform_sync",
+    "artifact",
+    "policy",
+    "trainer",
+  ]),
+  failure_code: zod.string().min(1),
 });
 
 /**

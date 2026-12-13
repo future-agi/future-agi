@@ -132,14 +132,17 @@ def _result_carrying(data, name):
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
-    Sessions are cached per connector and URL to avoid reinitializing on every
-    call.
+    Sessions are cached per connector (id, URL, transport and a hash of its
+    credential) to avoid reinitializing on every call. Connectors that share a
+    URL each keep their own session, and a changed URL, transport or credential
+    opens a new session.
     """
 
     TIMEOUT = 30.0  # seconds per call
     TOKEN_REFRESH_DEADLINE = 20.0  # seconds, total, for building auth headers
     _request_id = 0
-    # Cache: (connector id, connector_url) -> (session_id, endpoint_url)
+    # Cache: (connector_id, connector_url, transport, credential_hash)
+    #     -> (session_id, endpoint_url)
     #
     # Session cache is process-level (not shared across workers).
     # In multi-worker deployments (e.g., gunicorn with multiple workers),
@@ -430,7 +433,10 @@ class MCPConnectorProxy:
 
     @staticmethod
     def _session_cache_key(connector):
-        """Cache key for a connector's session: id, URL, and credential fingerprint."""
+        """Cache key for a connector's session: the connector itself, not
+        only its URL, so two connectors pointing at the same server never
+        share a remote session, plus its transport and a hash of its current
+        credential. ``None`` when the connector has no id."""
         connector_id = getattr(connector, "id", None)
         if connector_id is None:
             connector_id = getattr(connector, "pk", None)
@@ -439,8 +445,16 @@ class MCPConnectorProxy:
         return (
             str(connector_id),
             connector.server_url,
+            str(getattr(connector, "transport", "") or ""),
             MCPConnectorProxy._credential_fingerprint(connector),
         )
+
+    def _drop_other_sessions(self, cache_key):
+        """Drop entries kept for this connector under an older URL,
+        transport or credential."""
+        for key in list(self._session_cache):
+            if key[0] == cache_key[0] and key != cache_key:
+                self._session_cache.pop(key, None)
 
     def _session_key(self, connector):
         """A session belongs to one connector at one address with one credential."""
@@ -454,15 +468,14 @@ class MCPConnectorProxy:
         cached = self._session_cache.get(cache_key)
         if cached:
             return cached  # (session_id, endpoint_url)
+        self._drop_other_sessions(cache_key)
         return None, None
 
     def _cache_session(self, connector, session_id, url):
         """Cache a successful session for reuse and drop stale credential entries."""
         cache_key = self._session_cache_key(connector)
         if session_id and cache_key is not None:
-            for key in list(self._session_cache):
-                if key[0] == cache_key[0] and key != cache_key:
-                    self._session_cache.pop(key, None)
+            self._drop_other_sessions(cache_key)
             self._session_cache[cache_key] = (session_id, url)
 
     def _clear_session(self, connector):
