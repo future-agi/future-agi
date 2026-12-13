@@ -103,7 +103,7 @@ class SyntheticDataAgent:
         request_uuid=None,
         simulation_mode="voice",
         max_workers=DEFAULT_SDA_MAX_WORKERS,
-        org_id: Optional[str] = None,
+        org_id: str | None = None,
     ):
         embedding_manager = EmbeddingManager()
 

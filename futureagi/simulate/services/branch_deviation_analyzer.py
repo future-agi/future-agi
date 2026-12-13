@@ -66,7 +66,7 @@ class BranchDeviationAnalyzer:
     """Service to analyze CallExecution transcripts against graph branches using LLM"""
 
     def __init__(self, org_id: str | None = None):
-        self._sda = None
+        self._sda: Any = None
         self._org_id: str | None = str(org_id) if org_id else None
 
     @property
@@ -121,7 +121,7 @@ class BranchDeviationAnalyzer:
                     event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                 )
             )
-        except Exception as exc:
+        except (ImportError, RuntimeError, ValueError, OSError) as exc:
             logger.warning(
                 "branch_analysis_usage_emit_failed",
                 org_id=org_id,
