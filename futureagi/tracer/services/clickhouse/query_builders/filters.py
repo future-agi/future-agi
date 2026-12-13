@@ -1147,6 +1147,8 @@ class ClickHouseFilterBuilder:
         "model": "model",
         "provider": "provider",
         "status": "status",
+        "environment": "environment",
+        "release": "release",
         "observation_type": "observation_type",
         "span_kind": "observation_type",
         "node_type": "observation_type",
@@ -3428,19 +3430,20 @@ class ClickHouseFilterBuilder:
         elif col_id in ("input", "output"):
             # Trace/span input and output columns may store either a plain
             # string ("lighthouse-birch") or a JSON-encoded string
-            # (""lighthouse-birch""). Normalize JSON string scalars to match
+            # ('"lighthouse-birch"'). Normalize JSON string scalars to match
             # the list projection.
             io_expr = (
-                f"if(startsWith({col_id}, '"
-                ") AND endsWith({col_id}, "
-                "') "
+                f"if(startsWith({col_id}, '\"') "
+                f"AND endsWith({col_id}, '\"') "
                 f"AND JSONType({col_id}) = 'String', "
                 f"JSONExtractString({col_id}), {col_id})"
             )
             if filter_op == "is_null":
-                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '')"
+                inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '\"\"')"
             elif filter_op == "is_not_null":
-                inner = f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '')"
+                inner = (
+                    f"({col_id} IS NOT NULL AND {col_id} != '' AND {col_id} != '\"\"')"
+                )
             else:
                 inner = self._build_expr_condition(
                     io_expr,

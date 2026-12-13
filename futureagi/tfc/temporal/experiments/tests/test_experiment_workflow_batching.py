@@ -9,14 +9,17 @@ from unittest import mock
 import pytest
 
 from tfc.temporal.experiments.types import (
+    ProcessAgentWorkflowInput,
     ProcessPromptV2WorkflowInput,
     ProcessPromptWorkflowInput,
     RunExperimentInput,
 )
 from tfc.temporal.experiments.workflows import (
+    ProcessAgentWorkflow,
     ProcessPromptV2Workflow,
     ProcessPromptWorkflow,
     RunExperimentV2Workflow,
+    RunExperimentWorkflow,
 )
 
 pytestmark = pytest.mark.unit
@@ -261,4 +264,146 @@ def test_v2_parent_workflow_cleans_up_running_cells_on_child_failure():
     assert executed.count("cleanup_running_cells_activity") == 2
     assert executed.index("check_experiment_status_activity") > (
         len(executed) - 1 - executed[::-1].index("cleanup_running_cells_activity")
+    )
+
+
+def test_agent_workflow_batches_evals_per_batch_and_continues_as_new():
+    row_ids = [f"agent-row-{i}" for i in range(6)]
+    started_activities = []
+    executed_activities = []
+
+    async def fake_execute_activity(name, arg, **_kwargs):
+        executed_activities.append((name, arg))
+        if name == "setup_agent_activity":
+            return {
+                "status": "READY",
+                "experiment_dataset_id": "edt-agent-1",
+                "graph_version_id": "gv-1",
+                "node_column_mapping": {"node-1": "col-a1", "node-2": "col-term"},
+                "terminal_column_ids": ["col-term"],
+                "row_ids": row_ids,
+            }
+        return {"status": "COMPLETED"}
+
+    def fake_start_activity(name, arg, **_kwargs):
+        started_activities.append((name, arg))
+
+        async def _done():
+            return {"status": "COMPLETED"}
+
+        return asyncio.create_task(_done())
+
+    async def fake_process_agent_for_row(self, *, row_id, **_kwargs):
+        if row_id == "agent-row-1":
+            return "FAILED"
+        return "COMPLETED"
+
+    def fake_continue_as_new(next_input):
+        raise _ContinueAsNewRaised(next_input)
+
+    info_mock = SimpleNamespace(is_continue_as_new_suggested=lambda: False)
+    wf = ProcessAgentWorkflow()
+    inp = ProcessAgentWorkflowInput(
+        experiment_id="exp-agent-1",
+        dataset_id="ds-agent-1",
+        experiment_agent_config_id="eac-1",
+        eval_template_ids=["et-1", "et-2"],
+        max_concurrent_rows=2,
+        continue_as_new_batch_threshold=2,
+    )
+
+    with (
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.execute_activity",
+            side_effect=fake_execute_activity,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.start_activity",
+            side_effect=fake_start_activity,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.continue_as_new",
+            side_effect=fake_continue_as_new,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.info",
+            return_value=info_mock,
+        ),
+        mock.patch.object(
+            ProcessAgentWorkflow,
+            "_process_agent_for_row",
+            new=fake_process_agent_for_row,
+        ),
+    ):
+        with pytest.raises(_ContinueAsNewRaised) as hop:
+            asyncio.run(wf.run(inp))
+
+        next_input = hop.value.next_input
+        assert next_input.row_offset == 4
+        assert next_input.completed_count == 3
+        assert next_input.failed_count == 1
+        assert next_input.terminal_column_ids == ["col-term"]
+
+        out = asyncio.run(wf.run(next_input))
+        assert out.total_rows == 6
+        assert out.completed_rows == 5
+        assert out.failed_rows == 1
+        assert out.status == "PARTIAL"
+        # setup_agent_activity ran only once (not re-run after continue-as-new)
+        assert sum(1 for name, _ in executed_activities if name == "setup_agent_activity") == 1
+        # Evals batched per (batch, template, terminal_col): 3 batches * 2 templates = 6
+        batch_evals = [
+            arg for name, arg in started_activities
+            if name == "process_batch_template_eval_activity"
+        ]
+        assert len(batch_evals) == 6
+        assert any(len(arg.row_ids) == 2 for arg in batch_evals)
+        # Error eval cells batched once for failed batch
+        err_evals = [
+            arg for name, arg in started_activities
+            if name == "create_error_eval_cells_activity"
+        ]
+        assert len(err_evals) == 1
+        assert err_evals[0].failed_row_ids == ["agent-row-1"]
+
+
+def test_v1_parent_workflow_cleans_up_running_cells_on_child_failure():
+    executed = []
+
+    async def fake_execute_activity(name, arg, **_kwargs):
+        executed.append(name)
+        if name == "setup_experiment_activity":
+            return {
+                "status": "READY",
+                "dataset_id": "ds-v1",
+                "prompt_configs": [{"name": "p1", "model": ["test-model"]}],
+                "eval_template_ids": [],
+            }
+        if name == "check_experiment_status_activity":
+            return {"status": "ERROR"}
+        return {"status": "COMPLETED"}
+
+    async def fake_start_child_workflow(*_args, **_kwargs):
+        async def _boom():
+            raise RuntimeError("child terminated")
+
+        return asyncio.create_task(_boom())
+
+    wf = RunExperimentWorkflow()
+    with (
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.execute_activity",
+            side_effect=fake_execute_activity,
+        ),
+        mock.patch(
+            "tfc.temporal.experiments.workflows.workflow.start_child_workflow",
+            side_effect=fake_start_child_workflow,
+        ),
+    ):
+        out = asyncio.run(wf.run(RunExperimentInput(experiment_id="exp-v1-fail")))
+
+    assert out.failed_rows == 1
+    assert "cleanup_running_cells_activity" in executed
+    assert executed.index("check_experiment_status_activity") > executed.index(
+        "cleanup_running_cells_activity"
     )

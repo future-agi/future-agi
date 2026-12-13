@@ -104,7 +104,18 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
     # Only an explicit coverage result can replace a numeric root with NULL.
     # An absent/join-default rollup must still leave the root unchanged.
     if rollup.get("trace_rollup_cost_unknown"):
-        row["cost"] = None
+        known_sum = rollup.get("trace_rollup_cost")
+        if known_sum is not None and float(known_sum) > 0:
+            row["cost"] = known_sum
+            row["cost_status"] = "partial"
+            row["price_known"] = False
+        else:
+            row["cost"] = None
+            row["cost_status"] = "unknown"
+            row["price_known"] = False
+    elif rollup.get("trace_rollup_cost") is not None:
+        row["cost_status"] = "known"
+        row["price_known"] = True
     capture = capture_coverage_from_counts(
         source_summary_present=bool(rollup.get("trace_rollup_source_summary_present")),
         request_count=int(rollup.get("trace_rollup_request_count") or 0),

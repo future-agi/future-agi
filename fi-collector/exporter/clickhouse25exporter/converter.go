@@ -590,7 +590,8 @@ func spanToRow(
 			priced = true
 		}
 	}
-	if trackCost {
+	hasUnpricedBillableUsage := !nonAdditive && !hot.CostUserSet && !priced && (hot.TotalTokens > 0 || hot.PromptTokens > 0 || hot.CompletionTokens > 0)
+	if trackCost || hasUnpricedBillableUsage {
 		// The derived label is the only one: a sender's non-string
 		// fi.cost.kind would otherwise override it when the maps are merged.
 		delete(attrsNum, "fi.cost.kind")

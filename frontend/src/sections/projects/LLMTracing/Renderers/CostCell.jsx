@@ -86,22 +86,39 @@ const CostCell = ({ value, data }) => {
   const inputCost = data?.input_cost;
   const outputCost = data?.output_cost;
 
-  const hasTokenUsage =
-    Number(data?.total_tokens ?? 0) > 0 ||
-    Number(data?.prompt_tokens ?? 0) > 0 ||
-    Number(data?.completion_tokens ?? 0) > 0;
+  const isPartialPrice = data?.cost_status === "partial";
   const isUnpriced =
-    data?.cost_status === "unknown" ||
-    data?.price_known === false ||
-    data?.unpriced === true ||
-    data?.cost_is_unknown === true ||
-    (isMoneyValue(totalCost) &&
-      Number(totalCost) === 0 &&
-      hasTokenUsage &&
-      data?.cost_is_explicit !== true &&
-      data?.price_known !== true &&
-      inputCost == null &&
-      outputCost == null);
+    !isPartialPrice &&
+    (data?.cost_status === "unknown" ||
+      data?.price_known === false ||
+      data?.unpriced === true ||
+      data?.cost_is_unknown === true);
+
+  if (isPartialPrice && isMoneyValue(totalCost)) {
+    return (
+      <Tooltip
+        enterTouchDelay={0}
+        classes={{ tooltip: "ds-hovercard" }}
+        title="Some spans use a model with an unknown price — total spend is partial."
+        arrow
+        placement="bottom"
+      >
+        <Typography
+          variant="body2"
+          data-testid="cost-cell-partial"
+          sx={{
+            fontSize: 12,
+            color: "text.secondary",
+            fontStyle: "italic",
+            cursor: "pointer",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {fmt(totalCost)} (+ unknown)
+        </Typography>
+      </Tooltip>
+    );
+  }
 
   if (isUnpriced) {
     return (

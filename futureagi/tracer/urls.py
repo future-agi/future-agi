@@ -124,6 +124,7 @@ from tracer.views.trace_investigation import (
     SimulationEvidenceView,
     UpdateInvestigationAttemptView,
 )
+from tracer.views.trace_delete import ProjectTraceDeleteView
 from tracer.views.trace_session import TraceSessionView
 from tracer.views.trace_severity import (
     ClaimSeverityView,
@@ -213,6 +214,11 @@ urlpatterns = [
         "project/run-summary/",
         ProjectRunSummaryBatchView.as_view(),
         name="project-run-summary-batch",
+    ),
+    path(
+        "project/<uuid:project_id>/traces/delete/",
+        ProjectTraceDeleteView.as_view(),
+        name="project-trace-delete",
     ),
     path(
         "project/<uuid:project_id>/run-summary/",

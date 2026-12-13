@@ -50,24 +50,41 @@ export function completionOf(run) {
 }
 
 function scoredMetricSuccess(run, metricKey = null) {
-  const aggs = run?.metrics?.aggregates;
+  const aggs =
+    run?.metrics?.aggregates && typeof run.metrics.aggregates === "object"
+      ? run.metrics.aggregates
+      : run?.metrics && typeof run.metrics === "object"
+        ? run.metrics
+        : null;
   if (!aggs || typeof aggs !== "object") return null;
   const keys =
     metricKey && aggs[metricKey]
       ? [metricKey]
-      : Object.keys(aggs).filter((k) => !k.startsWith("ops:"));
+      : Object.keys(aggs).filter(
+          (k) => !k.startsWith("ops:") && k !== "aggregates" && k !== "rows"
+        );
   for (const key of keys) {
     const m = aggs[key];
     if (!m || typeof m !== "object") continue;
-    const total = isNum(m.total) ? m.total : isNum(m.count) ? m.count : null;
+    const total = isNum(m.total)
+      ? m.total
+      : isNum(m.n)
+        ? m.n
+        : isNum(m.count)
+          ? m.count
+          : null;
     if (isNum(m.passed) && isNum(total) && total > 0) {
       return { passed: m.passed, total, rate: m.passed / total };
     }
     const rateVal = isNum(m.pass_rate)
       ? m.pass_rate
-      : isNum(m.mean)
-        ? m.mean
-        : null;
+      : isNum(m.avg)
+        ? m.avg
+        : isNum(m.value)
+          ? m.value
+          : isNum(m.mean)
+            ? m.mean
+            : null;
     if (isNum(rateVal) && rateVal >= 0 && rateVal <= 1) {
       const denom = isNum(total) && total > 0 ? total : run?.success_rate?.total;
       if (isNum(denom) && denom > 0) {
@@ -90,6 +107,7 @@ export function successOf(run, metricKey = null) {
   }
   const s = run?.success_rate;
   const isExternal =
+    run?.task_kind === "external" ||
     run?.source === "external" ||
     run?.run_type === "external" ||
     run?.origin === "external" ||
