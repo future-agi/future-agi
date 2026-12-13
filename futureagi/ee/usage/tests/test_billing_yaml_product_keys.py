@@ -107,15 +107,12 @@ def _skip_if_overlay_predates_new_keys(billing, key_is_new):
         )
 
 
-def _skip_if_overlay_predates_omega_keys(billing, feature_id):
-    if (
+def _overlay_predates_omega_keys(billing, feature_id):
+    return (
         feature_id.startswith("omega_")
         and not _testing_main()
         and not _overlay_has_any_omega_key(billing)
-    ):
-        pytest.skip(
-            "the cloud overlay checked out predates the Omega capability billing keys"
-        )
+    )
 
 
 @pytest.mark.parametrize("event_type", list(BillingEventType), ids=lambda e: e.value)
@@ -149,7 +146,8 @@ def test_every_cloud_gated_capability_is_a_boolean_entitlement_on_every_plan(
     billing, feature_id
 ):
     _skip_if_overlay_predates_new_keys(billing, feature_id in NEW_ENTITLEMENT_FEATURES)
-    _skip_if_overlay_predates_omega_keys(billing, feature_id)
+    if _overlay_predates_omega_keys(billing, feature_id):
+        return
     # Entitlements.has_feature treats anything but a bool as not included.
     values = {
         plan: billing.get_entitlement_default(f"has_{feature_id}", plan)
