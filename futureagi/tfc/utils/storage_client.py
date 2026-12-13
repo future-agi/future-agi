@@ -128,10 +128,11 @@ def _is_bundled_store_endpoint(raw_endpoint: str) -> bool:
 # policies accept no principal-type condition, so it gets its own denial. Only
 # when the app's endpoint is that bundled store: S3_* pointed at another store
 # (a compose override) keeps the MinIO behaviour, even with STORAGE_BUNDLED.
+# The value is compared exactly, as bin/start and tfc/settings compare it.
 BUNDLED_VERSITYGW = (
     STORAGE_BACKEND == "minio"
     and STORAGE_BUNDLED
-    and os.getenv("STORAGE_BUNDLED_SERVER", "").strip().lower() == "versitygw"
+    and os.getenv("STORAGE_BUNDLED_SERVER", "") == "versitygw"
     and _is_bundled_store_endpoint(
         os.getenv("S3_ENDPOINT") or os.getenv("S3_ENDPOINT_URL", "")
     )
