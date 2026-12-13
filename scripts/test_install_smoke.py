@@ -19,6 +19,9 @@ OBJECT_READS = (
     / "tests"
     / "standalone-object-reads.sh"
 )
+WORKFLOW = (
+    Path(__file__).resolve().parents[1] / ".github" / "workflows" / "standalone-ci.yml"
+)
 
 # Answers `docker compose ps -q SERVICE` and `docker inspect --format ... ID`
 # from the containers file: one "service id image" line per container.
@@ -168,6 +171,14 @@ class _ObjectStorage(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        """fi-collector's OTLP/HTTP ingest, for smoke_send_trace."""
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.server.traces += self.path == "/v1/traces"
+        self.send_response(200 if self.path == "/v1/traces" else 404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def log_message(self, *args):
         pass
 
@@ -181,6 +192,7 @@ class ObjectReads(unittest.TestCase):
             IMAGE: ("image/png", _seeded_png()),
         }
         self.server.agent_fix_open = False
+        self.server.traces = 0
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(self.server.server_close)
@@ -199,7 +211,12 @@ class ObjectReads(unittest.TestCase):
             }
         )
 
-    def run_check(self, seed_output, seed_status=0):
+    def run_check(
+        self, seed_output, seed_status=0, call="smoke_object_reads", **extra_env
+    ):
+        """Source install-smoke.sh and run call; RUNNER_TEMP/object-reads.txt
+        ends up in self.object_reads_log (None when it was not written)."""
+        self.object_reads_log = None
         with tempfile.TemporaryDirectory() as tmp:
             docker = Path(tmp) / "docker"
             docker.write_text(FAKE_DOCKER_EXEC)
@@ -214,15 +231,20 @@ class ObjectReads(unittest.TestCase):
                 "FAKE_SEED_STATUS": str(seed_status),
                 "OBJECT_READS_BASE": self.base,
                 "OBJECT_READS_SEED": SEED,
+                **extra_env,
             }
-            return subprocess.run(
-                ["bash", "-c", '. "$0"; smoke_object_reads', SMOKE],
+            result = subprocess.run(
+                ["bash", "-c", f'. "$0"; {call}', SMOKE],
                 env=env,
                 capture_output=True,
                 text=True,
                 check=False,
                 timeout=120,
             )
+            log = Path(tmp) / "object-reads.txt"
+            if log.exists():
+                self.object_reads_log = log.read_text()
+            return result
 
     def test_every_read_answers_as_a_browser_needs(self):
         result = self.run_check(self.seeded())
@@ -266,6 +288,52 @@ class ObjectReads(unittest.TestCase):
         result = self.run_check("booting")
         self.assertEqual(result.returncode, 1)
         self.assertIn("printed no URLs", result.stderr)
+
+    def send_trace(self, job):
+        """smoke_send_trace as a smoke step calls it, in the job named."""
+        return self.run_check(
+            self.seeded(),
+            call="smoke_send_trace ci-smoke api-key secret-key",
+            GITHUB_JOB=job,
+            SMOKE_OTLP=self.base,
+        )
+
+    def test_the_standalone_install_job_reads_stored_files_after_the_trace(self):
+        result = self.send_trace("standalone-install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.server.traces, 1)
+        self.assertEqual(
+            self.object_reads_log.count("PASS  "), 4, self.object_reads_log
+        )
+
+    def test_a_failed_read_fails_the_standalone_install_jobs_trace_step(self):
+        self.server.agent_fix_open = True
+        result = self.send_trace("standalone-install")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.server.traces, 1)
+        self.assertIn(
+            "agent-fix/ object, unsigned: answered 200, wanted 403", result.stderr
+        )
+        self.assertNotIn("PASS  ", result.stderr)
+
+    def test_other_jobs_send_the_trace_only(self):
+        self.server.agent_fix_open = True
+        for job in ("upgrade", "standalone-unit", ""):
+            with self.subTest(job=job):
+                result = self.send_trace(job)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsNone(self.object_reads_log)
+        self.assertEqual(self.server.traces, 3)
+
+    def test_the_standalone_install_smoke_step_sends_the_trace(self):
+        """The workflow's own smoke step is what runs the reads."""
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        job = workflow.split("\n  standalone-install:\n", 1)[1]
+        job = re.split(r"\n  [a-z][\w-]*:\n", job, maxsplit=1)[0]
+        step = job.split("- name: Smoke-test the running stack\n", 1)[1]
+        step = step.split("\n      - name: ", 1)[0]
+        self.assertIn(". scripts/install-smoke.sh", step)
+        self.assertIn('smoke_send_trace "$SMOKE_PROJECT"', step)
 
 
 if __name__ == "__main__":

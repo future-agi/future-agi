@@ -67,6 +67,19 @@ smoke_send_trace() {
     echo "OTLP/HTTP ingest on $SMOKE_OTLP answered ${code:-nothing}: $(head -c 300 "$RUNNER_TEMP/otlp-response.txt" || true)" >&2
     return 1
   fi
+  # The Standalone install job's smoke step (GITHUB_JOB=standalone-install in
+  # .github/workflows/standalone-ci.yml) calls this once, with the app up and
+  # signed in to, and calls no check of its own for stored files: they are
+  # read here, after the trace went in (smoke_object_reads). Its output stays
+  # in RUNNER_TEMP/object-reads.txt; when a read fails, the failing reads go
+  # to stderr and this fails. Other jobs and callers send the trace only.
+  if [ "${GITHUB_JOB:-}" = standalone-install ]; then
+    if ! smoke_object_reads > "$RUNNER_TEMP/object-reads.txt" 2>&1; then
+      echo "stored files read through the published object-storage port:" >&2
+      grep -v '^PASS  ' "$RUNNER_TEMP/object-reads.txt" >&2 || true
+      return 1
+    fi
+  fi
 }
 
 # token, project: the trace smoke_send_trace sent reads back through the
@@ -88,7 +101,8 @@ smoke_trace_readable() {
 # host through the published object-storage port, as a browser reads them. A
 # public object answers, an agent-fix/ object answers only when presigned, and
 # a dataset image loads (deploy/tests/standalone-object-reads.sh). Names each
-# read that did not on stderr.
+# read that did not on stderr. smoke_send_trace runs it in the Standalone
+# install job.
 smoke_object_reads() {
   bash "$(dirname "${BASH_SOURCE[0]}")/../deploy/tests/standalone-object-reads.sh"
 }

@@ -36,14 +36,6 @@ STORAGE_BACKEND = os.getenv("STORAGE_BACKEND", "s3").lower()
 # The MinIO that the compose files and the Helm chart (bundled mode) run: only
 # there does the app keep agent source private in an existing bucket's policy.
 STORAGE_BUNDLED = os.getenv("STORAGE_BUNDLED", "false").lower() == "true"
-# The Standalone image bundles VersityGW instead of MinIO and says so with
-# STORAGE_BUNDLED_SERVER=versitygw (deploy/standalone/Dockerfile). Its bucket
-# policies accept no principal-type condition, so it gets its own denial.
-BUNDLED_VERSITYGW = (
-    STORAGE_BACKEND == "minio"
-    and STORAGE_BUNDLED
-    and os.getenv("STORAGE_BUNDLED_SERVER", "").strip().lower() == "versitygw"
-)
 DEFAULT_PRESIGN_EXPIRY = timedelta(minutes=15)
 _MAX_PRESIGN_EXPIRY = timedelta(days=7)
 _client = None
@@ -110,6 +102,40 @@ def _parse_endpoint(raw_endpoint: str) -> tuple[str, bool | None]:
         raise ValueError(error) from None
     authority = f"{host}:{parsed.port}" if parsed.port is not None else host
     return authority, parsed.scheme == "https" if has_scheme else None
+
+
+# Where the Standalone app reaches the object storage bundled in its own
+# container: nginx on port 9005 (S3_ENDPOINT_URL in docker-compose.yml) in
+# front of VersityGW on port 9007, both on loopback.
+_BUNDLED_STORE_AUTHORITIES = frozenset(
+    f"{host}:{port}"
+    for host in ("127.0.0.1", "localhost", "[::1]")
+    for port in (9005, 9007)
+)
+
+
+def _is_bundled_store_endpoint(raw_endpoint: str) -> bool:
+    """Whether the endpoint is the store bundled in the Standalone container."""
+    try:
+        authority, _ = _parse_endpoint(raw_endpoint)
+    except ValueError:
+        return False
+    return authority in _BUNDLED_STORE_AUTHORITIES
+
+
+# The Standalone image bundles VersityGW instead of MinIO and says so with
+# STORAGE_BUNDLED_SERVER=versitygw (deploy/standalone/Dockerfile). Its bucket
+# policies accept no principal-type condition, so it gets its own denial. Only
+# when the app's endpoint is that bundled store: S3_* pointed at another store
+# (a compose override) keeps the MinIO behaviour, even with STORAGE_BUNDLED.
+BUNDLED_VERSITYGW = (
+    STORAGE_BACKEND == "minio"
+    and STORAGE_BUNDLED
+    and os.getenv("STORAGE_BUNDLED_SERVER", "").strip().lower() == "versitygw"
+    and _is_bundled_store_endpoint(
+        os.getenv("S3_ENDPOINT") or os.getenv("S3_ENDPOINT_URL", "")
+    )
+)
 
 
 def _configured_authority(raw_endpoint: str) -> tuple[str, bool | None]:

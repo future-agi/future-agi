@@ -998,6 +998,12 @@ def _whole_versitygw_policy(storage_client, bucket="futureagi"):
     return policy
 
 
+# Where docker-compose.yml points the Standalone app: the store in its own
+# container. An operator's own MinIO, as a compose override would name it.
+BUNDLED_STORE = "http://127.0.0.1:9005"
+OPERATORS_MINIO = "http://minio.example.internal:9000"
+
+
 @pytest.mark.parametrize(
     "env",
     [
@@ -1009,6 +1015,13 @@ def _whole_versitygw_policy(storage_client, bucket="futureagi"):
             "STORAGE_BACKEND": "s3",
             "STORAGE_BUNDLED": "true",
             "STORAGE_BUNDLED_SERVER": "versitygw",
+            "S3_ENDPOINT_URL": BUNDLED_STORE,
+        },
+        {
+            "STORAGE_BACKEND": "minio",
+            "STORAGE_BUNDLED": "true",
+            "STORAGE_BUNDLED_SERVER": "versitygw",
+            "S3_ENDPOINT_URL": OPERATORS_MINIO,
         },
     ],
     ids=[
@@ -1017,6 +1030,7 @@ def _whole_versitygw_policy(storage_client, bucket="futureagi"):
         "bundled-minio",
         "standalone-image-on-operators-minio",
         "standalone-image-on-s3",
+        "standalone-compose-on-operators-minio",
     ],
 )
 def test_s3_and_minio_new_bucket_policy_keeps_its_conditional_denial(env, monkeypatch):
@@ -1030,13 +1044,57 @@ def test_s3_and_minio_new_bucket_policy_keeps_its_conditional_denial(env, monkey
 
 
 def _bundled_versitygw(monkeypatch):
-    """The VersityGW the Standalone image bundles, which its Dockerfile names."""
+    """The VersityGW the Standalone image bundles, which its Dockerfile names,
+    reached where docker-compose.yml points the app."""
     return reload_storage_client(
         monkeypatch,
         STORAGE_BACKEND="minio",
         STORAGE_BUNDLED="true",
         STORAGE_BUNDLED_SERVER="versitygw",
+        S3_ENDPOINT_URL=BUNDLED_STORE,
     )
+
+
+@pytest.mark.parametrize(
+    ("endpoint_env", "bundled"),
+    [
+        ({"S3_ENDPOINT_URL": "http://127.0.0.1:9005"}, True),
+        ({"S3_ENDPOINT_URL": "http://127.0.0.1:9007/"}, True),
+        ({"S3_ENDPOINT_URL": "localhost:9005"}, True),
+        ({"S3_ENDPOINT_URL": "http://[::1]:9005"}, True),
+        (
+            {"S3_ENDPOINT": OPERATORS_MINIO, "S3_ENDPOINT_URL": BUNDLED_STORE},
+            False,
+        ),
+        ({"S3_ENDPOINT_URL": OPERATORS_MINIO}, False),
+        ({"S3_ENDPOINT_URL": "http://127.0.0.1:9000"}, False),
+        ({"S3_ENDPOINT_URL": "http://app:9005"}, False),
+        ({}, False),
+    ],
+    ids=[
+        "compose-endpoint",
+        "versitygw-port",
+        "localhost-without-scheme",
+        "ipv6-loopback",
+        "s3-endpoint-wins",
+        "operators-minio",
+        "other-loopback-port",
+        "container-name",
+        "unset",
+    ],
+)
+def test_versitygw_form_only_for_the_store_in_the_standalone_container(
+    endpoint_env, bundled, monkeypatch
+):
+    storage_client = reload_storage_client(
+        monkeypatch,
+        STORAGE_BACKEND="minio",
+        STORAGE_BUNDLED="true",
+        STORAGE_BUNDLED_SERVER="versitygw",
+        **endpoint_env,
+    )
+
+    assert storage_client.BUNDLED_VERSITYGW is bundled
 
 
 def test_versitygw_new_bucket_denies_agent_source_without_a_condition(monkeypatch):
@@ -1064,6 +1122,7 @@ def test_versitygw_new_bucket_denies_agent_source_without_a_condition(monkeypatc
             "STORAGE_BACKEND": "minio",
             "STORAGE_BUNDLED": "true",
             "STORAGE_BUNDLED_SERVER": "versitygw",
+            "S3_ENDPOINT_URL": BUNDLED_STORE,
         },
     ],
     ids=["s3", "bundled-minio", "bundled-versitygw"],
@@ -1125,8 +1184,19 @@ def test_existing_versitygw_bucket_without_a_policy_gets_the_whole_policy(
         {"STORAGE_BACKEND": "minio"},
         {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED": "true"},
         {"STORAGE_BACKEND": "minio", "STORAGE_BUNDLED_SERVER": "versitygw"},
+        {
+            "STORAGE_BACKEND": "minio",
+            "STORAGE_BUNDLED": "true",
+            "STORAGE_BUNDLED_SERVER": "versitygw",
+            "S3_ENDPOINT_URL": OPERATORS_MINIO,
+        },
     ],
-    ids=["operators-minio", "bundled-minio", "standalone-image-on-operators-minio"],
+    ids=[
+        "operators-minio",
+        "bundled-minio",
+        "standalone-image-on-operators-minio",
+        "standalone-compose-on-operators-minio",
+    ],
 )
 def test_other_minio_bucket_without_a_policy_is_left_private(env, monkeypatch):
     storage_client = reload_storage_client(monkeypatch, **env)
