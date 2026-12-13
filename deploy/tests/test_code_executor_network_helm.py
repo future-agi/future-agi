@@ -246,3 +246,16 @@ def test_network_flag_in_extra_env_fails_the_render():
     )
     assert res.returncode != 0, res.stdout
     assert "codeExecutor.extraEnv.CODE_EXECUTOR_ALLOW_NETWORK" in res.stderr
+
+
+def test_a_resolver_in_extra_env_fails_the_render():
+    """The executor allows port 53 to its resolver ahead of every blocked
+    range, so on Kubernetes it stays the cluster DNS the policy allows."""
+    res = _helm(
+        "-f",
+        str(NETWORK_VALUES),
+        "--set-string",
+        "codeExecutor.extraEnv.CODE_EXECUTOR_DNS_IP=10.0.0.53",
+    )
+    assert res.returncode != 0, res.stdout
+    assert "codeExecutor.extraEnv.CODE_EXECUTOR_DNS_IP" in res.stderr

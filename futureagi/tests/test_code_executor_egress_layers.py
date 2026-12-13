@@ -71,6 +71,11 @@ def load_executor(env=None, run=None, *, nsjail=True, tmp=None):
         forward = Path(tmp) / "sys" / "net" / "ipv4" / "ip_forward"
         forward.parent.mkdir(parents=True, exist_ok=True)
         forward.write_text("0\n")
+        # The kernel makes conf/<dev>/ when a veth appears; here every slot's.
+        for n in range(16):
+            conf = forward.parent / "conf" / f"cxr{n}h"
+            conf.mkdir(parents=True, exist_ok=True)
+            (conf / "rp_filter").write_text("0\n")
         values["CODE_EXECUTOR_NET_STATE_DIR"] = str(Path(tmp) / "state")
         values["CODE_EXECUTOR_PROC_SYS"] = str(Path(tmp) / "sys")
     real_which = shutil.which
@@ -632,8 +637,10 @@ def test_network_on_loads_the_table_then_checks_a_run_namespace(tmp_path):
     assert len(adds) == 1
     namespace = argvs[adds[0]][2]
     route = ["-n", namespace, "-4", "-j", "route", "show", "default"]
-    assert argvs[adds[0] + 1 : adds[0] + 5] == [
+    host = namespace + "h"
+    assert argvs[adds[0] + 1 : adds[0] + 6] == [
         ["-batch", "-"],
+        ["link", "set", "dev", host, "up"],
         ["-n", namespace, "-batch", "-"],
         route,
         ["-force", "-batch", "-"],
@@ -808,9 +815,13 @@ def test_health_reports_the_table_with_network_on(
     monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
     monkeypatch.setattr(executor, "_nftables_table_loaded", lambda: loaded)
     monkeypatch.setattr(executor, "_ip_forward_enabled", lambda: forwarding)
+    stopped = []
+    monkeypatch.setattr(executor, "_stop_forwarding", lambda: stopped.append(True))
     response = types.SimpleNamespace(media=None, status="200 OK")
     executor.HealthResource().on_get(None, response)
     healthy = loaded and forwarding
+    # Without the table, forwarding stops: no run's packets pass unfiltered.
+    assert stopped == ([] if loaded else [True])
     assert response.media["network_guard"] == "nftables"
     assert response.media["network_isolation"] == "per-run-netns"
     assert response.media["network_table_loaded"] is loaded
@@ -895,8 +906,8 @@ def test_a_run_sets_up_and_tears_down_its_namespace_in_order(net, language):
     assert run_code(executor, language) == json.loads(JAIL_SUCCESS)
     steps = [(argv[1:], stdin) for argv, stdin in fake.calls]
     flush = (["-D", "--orig-src", "198.18.0.10"], None)
-    jail = steps[7]
-    assert steps[:7] == [
+    jail = steps[8]
+    assert steps[:8] == [
         (["list", "table", "inet", "codeexec"], None),
         (["-force", "-batch", "-"], teardown_input(2)),
         flush,
@@ -905,21 +916,26 @@ def test_a_run_sets_up_and_tears_down_its_namespace_in_order(net, language):
         (
             ["-batch", "-"],
             "link add cxr2h mtu 1450 type veth peer name cxr2j mtu 1450 netns cxr2\n"
-            "addr add 198.18.0.9/30 dev cxr2h\n"
-            "link set dev cxr2h up\n",
+            "link set dev cxr2h addrgenmode none\n"
+            "addr add 198.18.0.9/30 dev cxr2h\n",
         ),
+        (["link", "set", "dev", "cxr2h", "up"], None),
         (
             ["-n", "cxr2", "-batch", "-"],
             "link set dev lo up\n"
+            "link set dev cxr2j addrgenmode none\n"
             "addr add 198.18.0.10/30 dev cxr2j\n"
             "link set dev cxr2j up\n"
             "route add default via 198.18.0.9 dev cxr2j\n",
         ),
     ]
+    # Strict reverse-path check on the server side before the veth is up.
+    rp_filter = executor.PROC_SYS + "/net/ipv4/conf/cxr2h/rp_filter"
+    assert Path(rp_filter).read_text() == "1"
     netns = os.path.join(executor.NETNS_RUN_DIR, "cxr2")
-    assert fake.calls[7][0][:2] == [executor.NSENTER_PATH, f"--net={netns}"]
+    assert fake.calls[8][0][:2] == [executor.NSENTER_PATH, f"--net={netns}"]
     assert jail[0][1:4] == [executor.SETPRIV_PATH, "--pdeathsig", "KILL"]
-    assert steps[8:] == [(["-force", "-batch", "-"], teardown_input(2)), flush]
+    assert steps[9:] == [(["-force", "-batch", "-"], teardown_input(2)), flush]
     # The slot is free again.
     fd = executor._try_lock_slot(2)
     assert fd is not None
@@ -966,6 +982,8 @@ def test_a_failed_setup_never_starts_the_jail(net, language, failure):
     result = run_code(executor, language)
     assert result == {"status": "error", "data": executor.NETWORK_SETUP_FAILED}
     assert not any(argv[1].startswith("--net=") for argv, _ in fake.calls)
+    # A changed table also stops forwarding until the server loads it again.
+    assert executor._ip_forward_enabled() is (failure != "table-changed")
     assert fake.calls[-2][0][1:] == ["-force", "-batch", "-"]
     for n in (2, 3):
         fd = executor._try_lock_slot(n)

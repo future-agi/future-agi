@@ -558,6 +558,15 @@ def _ip_forward_enabled() -> bool:
         return False
 
 
+def _stop_forwarding() -> None:
+    """With the table gone or changed, stop forwarding: runs then have no way
+    out at all rather than an unfiltered one. Best effort."""
+    try:
+        _write_sysctl("net/ipv4/ip_forward", "0")
+    except OSError as e:
+        print(f"code-executor: cannot stop forwarding: {e}", file=sys.stderr)
+
+
 def _run_cmd(
     argv: list, stdin: str | None = None, timeout: int = 10
 ) -> subprocess.CompletedProcess:
@@ -740,16 +749,25 @@ def _setup_slot(n: int) -> None:
     _conntrack_flush(run_ip, strict=True)
     # Its own call: `ip netns add` unshares inside the ip process.
     _ip(["netns", "add", namespace])
+    # addrgenmode none: neither end gets an IPv6 link-local address.
     _ip(
         ["-batch", "-"],
         f"link add {host} mtu {_NET_MTU} type veth peer name {run_side} "
         f"mtu {_NET_MTU} netns {namespace}\n"
-        f"addr add {gateway}/30 dev {host}\n"
-        f"link set dev {host} up\n",
+        f"link set dev {host} addrgenmode none\n"
+        f"addr add {gateway}/30 dev {host}\n",
     )
+    # Strict reverse-path check: the server side takes packets from this
+    # slot's /30 only, never another run's address.
+    try:
+        _write_sysctl(f"net/ipv4/conf/{host}/rp_filter", "1")
+    except OSError as e:
+        raise NetworkSetupError(f"rp_filter of {host}: {e}") from None
+    _ip(["link", "set", "dev", host, "up"])
     _ip(
         ["-n", namespace, "-batch", "-"],
         "link set dev lo up\n"
+        f"link set dev {run_side} addrgenmode none\n"
         f"addr add {run_ip}/30 dev {run_side}\n"
         f"link set dev {run_side} up\n"
         f"route add default via {gateway} dev {run_side}\n",
@@ -766,6 +784,7 @@ def _run_network() -> Iterator[str | None]:
     n, fd = _acquire_slot()
     try:
         if not _nftables_table_loaded():
+            _stop_forwarding()
             raise NetworkSetupError(f"table inet {NFT_TABLE} is not as loaded")
         _setup_slot(n)
         yield os.path.join(NETNS_RUN_DIR, _slot_names(n)[0])
@@ -1914,6 +1933,10 @@ class HealthResource:
         }
         if CODE_EXECUTOR_ALLOW_NETWORK and not (table_loaded and forwarding):
             # Runs would get no way out, or one without the table: unhealthy.
+            # Without the table, forwarding stops too, so no run's packets
+            # pass unfiltered until the pod restarts and loads it again.
+            if not table_loaded:
+                _stop_forwarding()
             resp.media["status"] = "error"
             resp.status = falcon.HTTP_503
 
