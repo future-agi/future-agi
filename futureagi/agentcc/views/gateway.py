@@ -146,6 +146,7 @@ from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
+    mcp_settings_error,
 )
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
@@ -2393,6 +2394,8 @@ class AgentccGatewayViewSet(ViewSet):
             server_config = request.validated_data.get("config")
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
+            if reason := mcp_settings_error({"servers": {server_id: server_config}}):
+                return self._gm.bad_request(reason)
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
