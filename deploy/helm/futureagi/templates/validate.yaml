@@ -289,7 +289,7 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- end -}}
 {{- end -}}
 {{- $gwCfg := $v.agentccGateway.config | default dict -}}
-{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "control_plane" "key" "token") -}}
+{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "control_plane" "key" "token") (dict "section" "control_plane" "key" "admin_token") (dict "section" "control_plane" "key" "webhook_secret") -}}
 {{- $sec := get $gwCfg $spec.section -}}
 {{- if kindIs "map" $sec -}}
 {{- if hasKey $sec $spec.key -}}

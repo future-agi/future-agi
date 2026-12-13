@@ -113,6 +113,8 @@ refused=(
   "gateway admin token in ConfigMap|agentccGateway.config.admin.token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.token=t"
   "gateway previous admin token in ConfigMap|agentccGateway.config.admin.previous_token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.previous_token=t"
   "gateway control-plane token in ConfigMap|agentccGateway.config.control_plane.token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.token=t"
+  "gateway control-plane admin token in ConfigMap|agentccGateway.config.control_plane.admin_token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.admin_token=t"
+  "gateway webhook secret in ConfigMap|agentccGateway.config.control_plane.webhook_secret must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.webhook_secret=t"
   "gateway TLS without a Secret|agentccGateway.tls.existingSecret is required|--set agentccGateway.tls.enabled=true"
   "frontend TLS without a Secret|frontend.tls.existingSecret is required|--set frontend.tls.enabled=true"
   "gateway TLS overlaps HTTP|agentccGateway.tls.port must differ|--set agentccGateway.tls.enabled=true --set agentccGateway.tls.existingSecret=gw --set agentccGateway.tls.port=8080"
