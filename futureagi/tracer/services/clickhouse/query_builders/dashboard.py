@@ -4327,17 +4327,11 @@ class DashboardQueryBuilder:
                         raise InvalidMetricCombinationError(
                             "Range filters require numeric annotation output"
                         )
-                    if output_type == "thumbs_up_down":
-                        from tracer.services.clickhouse.query_builders.filters import (
-                            thumbs_vote_sql_expr,
-                        )
-
-                        filter_expr = thumbs_vote_sql_expr(f"{annotation_alias}.value")
-                    else:
-                        filter_expr = (
-                            f"JSONExtract({annotation_alias}.value, 'text', "
-                            "'Nullable(String)')"
-                        )
+                    json_key = "value" if output_type == "thumbs_up_down" else "text"
+                    filter_expr = (
+                        f"JSONExtract({annotation_alias}.value, '{json_key}', "
+                        "'Nullable(String)')"
+                    )
                     filter_value = _coerce_string_filter_value(val, op)
                     if output_type == "thumbs_up_down":
                         thumb_tokens = {

@@ -27,6 +27,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from model_hub.models.run_prompt import PromptTemplate
 from model_hub.utils.utils import send_message_to_channel, send_message_to_uuid
 from sockets.routing import websocket_urlpatterns
 from tfc.constants.levels import Level
@@ -159,6 +160,28 @@ def create_organization():
         clear_workspace_context()
 
 
+def create_template(org):
+    """Return the id of a prompt template in the organization's default workspace.
+
+    A targeted subscription names a template the subscriber may open, as the
+    prompt editor does; a UUID that names no template is refused.
+    """
+
+    set_workspace_context(organization=org)
+    try:
+        workspace = Workspace.no_workspace_objects.get(
+            organization=org, is_default=True
+        )
+        template = PromptTemplate.no_workspace_objects.create(
+            name=f"Synthetic relay template {uuid4().hex}",
+            organization=org,
+            workspace=workspace,
+        )
+        return str(template.id)
+    finally:
+        clear_workspace_context()
+
+
 def login(server, user):
     session, http, _ = server
     response = session.post(
@@ -182,6 +205,16 @@ def subscribe(ws, target):
     confirmed = json.loads(ws.recv(timeout=10))
     assert confirmed["type"] == "subscription_confirmed", confirmed
     return confirmed["current_subscription"]
+
+
+def assert_subscription_refused(ws, target):
+    """Another organization's template is refused without joining its group."""
+
+    ws.send(json.dumps({"type": "subscribe", "uuid": target}))
+    assert json.loads(ws.recv(timeout=10)) == {
+        "type": "error",
+        "message": "Subscription unavailable",
+    }
 
 
 @contextmanager
@@ -290,11 +323,13 @@ def remove_member_and_log_in_again(server, org, owner, member):
 def test_system_key_delivers_only_to_its_organization(relay_server, targeted):
     org, owner, _, key = create_organization()
     other_org, other_owner, _, _ = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     with (
         subscriber(relay_server, org, owner, target) as own,
-        subscriber(relay_server, other_org, other_owner, target) as other,
+        subscriber(relay_server, other_org, other_owner, None) as other,
     ):
+        if target:
+            assert_subscription_refused(other, target)
         response, message = relay(relay_server, internal_headers(key), target)
         assert response.status_code == 200, response.text
         assert json.loads(own.recv(timeout=10)) == message
@@ -313,7 +348,7 @@ def test_removed_member_fresh_login_cannot_relay(
     relay_server, targeted, former_org_header
 ):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     old_login = login(relay_server, member)
     assert not old_login.get("requires_org_setup", False)
     with subscriber(relay_server, org, owner, target) as ws:
@@ -389,7 +424,7 @@ def caller_headers(server, caller, org, owner, member, key):
 )
 def test_relay_accepts_only_internal_callers(relay_server, caller, targeted):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     headers = caller_headers(relay_server, caller, org, owner, member, key)
     with subscriber(relay_server, org, owner, target) as ws:
         # A rejected request must not even reach the publisher, regardless of
@@ -427,7 +462,7 @@ def test_removed_member_socket_receives_no_former_org_traffic(
     relay_server, targeted, publisher
 ):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     with subscriber(relay_server, org, owner, target) as own:
         token = remove_member_and_log_in_again(relay_server, org, owner, member)
         url = f"{relay_server[2]}/ws/connect/?token={token['access']}"
@@ -451,7 +486,7 @@ def test_removed_member_socket_receives_no_former_org_traffic(
 
 def test_client_frames_never_reach_stream_subscribers(relay_server):
     org, owner, member, _ = create_organization()
-    target = str(uuid4())
+    target = create_template(org)
     with subscriber(relay_server, org, owner, target) as own:
         # Stream frames come only from the server-side relay, even for members.
         with subscriber(relay_server, org, member, target) as peer:
@@ -486,7 +521,7 @@ def close_code(ws):
 @pytest.mark.parametrize("targeted", [False, True], ids=["broadcast", "targeted"])
 def test_open_member_socket_closes_when_membership_is_removed(relay_server, targeted):
     org, owner, member, key = create_organization()
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     with (
         subscriber(relay_server, org, owner, target) as own,
         subscriber(relay_server, org, member, target) as open_member,
@@ -515,14 +550,16 @@ def test_internal_relay_client_reaches_only_its_organization(
     other_org, other_owner, _, _ = create_organization()
     settings.CLOUD_DEPLOYMENT = ""
     settings.WEBSOCKET_ENDPOINT = relay_server[1] + "/call-websocket/"
-    target = str(uuid4()) if targeted else None
+    target = create_template(org) if targeted else None
     message = {"alert_title": "Synthetic usage", "marker": uuid4().hex}
     if target:
         message["uuid"] = target
     with (
         subscriber(relay_server, org, owner, target) as own,
-        subscriber(relay_server, other_org, other_owner, target) as other,
+        subscriber(relay_server, other_org, other_owner, None) as other,
     ):
+        if target:
+            assert_subscription_refused(other, target)
         # Callers pass the organization as a UUID or as its string form.
         result = call_websocket(
             org.pk if organization_id == "uuid" else str(org.pk),
@@ -533,3 +570,24 @@ def test_internal_relay_client_reaches_only_its_organization(
         assert result["status"] is True, result
         assert json.loads(own.recv(timeout=10)) == message
         assert receive_optional(other) is None
+
+
+def test_unknown_uuid_target_is_denied(relay_server):
+    org, owner, _, key = create_organization()
+    target = str(uuid4())
+    with subscriber(relay_server, org, owner, None) as ws:
+        ws.send(json.dumps({"type": "subscribe", "uuid": target}))
+        assert json.loads(ws.recv(timeout=10)) == {
+            "type": "subscription_denied",
+            "uuid": target,
+            "reason": "unknown_target",
+            "message": "Subscription unavailable",
+        }
+        # The socket did not join the target's group.
+        response, _ = relay(relay_server, internal_headers(key), target)
+        assert response.status_code == 200, response.text
+        assert receive_optional(ws) is None
+        # The socket stays open for organization traffic.
+        control, message = relay(relay_server, internal_headers(key), None)
+        assert control.status_code == 200, control.text
+        assert json.loads(ws.recv(timeout=10)) == message

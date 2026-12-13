@@ -1,5 +1,6 @@
-import React, { useMemo } from "react";
-import { Box, Typography, useTheme } from "@mui/material";
+import React, { useMemo, useState } from "react";
+import { Box, IconButton, InputAdornment, Typography, useTheme } from "@mui/material";
+import Iconify from "src/components/iconify";
 import { FormCodeEditor } from "../form-code-editor";
 import { ShowComponent } from "../show";
 import { editorOptions } from "./KeysHelper";
@@ -26,6 +27,35 @@ const APIKeyForm = ({
   ...restProps
 }) => {
   const theme = useTheme();
+  const [showKey, setShowKey] = useState(false);
+  // Only a secret (fieldType "password", the default) is masked and gets the
+  // show/hide button; any other fieldType renders as that type.
+  const isSecret = fieldType === "password";
+  const secretProps = isSecret
+    ? {
+        type: showKey ? "text" : "password",
+        InputProps: {
+          ...(restProps.InputProps || {}),
+          endAdornment: (
+            <InputAdornment position="end">
+              <IconButton
+                size="small"
+                aria-label={showKey ? "Hide API key" : "Show API key"}
+                onClick={() => setShowKey((prev) => !prev)}
+                edge="end"
+              >
+                <Iconify
+                  icon={
+                    showKey ? "solar:eye-closed-linear" : "solar:eye-linear"
+                  }
+                  width={16}
+                />
+              </IconButton>
+            </InputAdornment>
+          ),
+        },
+      }
+    : {};
 
   const formWrapperStyles = useMemo(
     () => ({
@@ -58,6 +88,7 @@ const APIKeyForm = ({
             defaultValue=""
             onBlur={() => {}}
             disabled={disabled}
+            {...secretProps}
             {...restProps}
           />
         </ShowComponent>

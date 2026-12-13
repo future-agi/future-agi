@@ -356,12 +356,14 @@ def _compute_cost(entry):
         ):
             continue
 
-        token_usage = {
+        token_usage: dict[str, object] = {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
-            "input_characters": input_characters,
-            "audio_seconds": audio_seconds,
         }
+        if (input_characters or 0) > 0:
+            token_usage["input_characters"] = input_characters
+        if (audio_seconds or 0) > 0:
+            token_usage["audio_seconds"] = audio_seconds
 
         if images_generated is not None or is_image_model:
             token_usage["images_generated"] = (
@@ -370,9 +372,14 @@ def _compute_cost(entry):
             token_usage["quality"] = quality
 
         try:
-            result = calculate_total_cost(model, token_usage)
-            total = result.get("total_cost", 0)
-            if total:
+            result = calculate_total_cost(model, token_usage) or {}
+            total = result.get("total_cost")
+            if total is None and result.get("pricing_source") == "unknown":
+                logger.warning(
+                    "gateway_unknown_model_pricing model=%s pricing_source=unknown",
+                    model,
+                )
+            elif total:
                 return total
         except Exception:
             pass

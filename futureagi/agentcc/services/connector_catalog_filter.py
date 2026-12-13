@@ -19,6 +19,7 @@ from typing import Any
 ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
 OAUTH_NOT_BUILT_REASON = "oauth_not_built"
 OAUTH_OWN_APP_REQUIRED_REASON = "registration_required"
+UNVALIDATED_REST_SPEC_REASON = "unvalidated_rest_spec"
 
 _URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
 _VERIFIED_TIERS = frozenset({"verified", "optimized"})
@@ -368,6 +369,119 @@ def filter_app_providers(
     return result
 
 
+_DOUBLED_WORD_RE = re.compile(r"\b([A-Za-z]{2,})\s+\1\b", re.IGNORECASE)
+_ENGLISH_DOUBLED_WORDS = frozenset({"that", "had", "is", "in", "to"})
+
+
+def is_sunset_app(app: Mapping[str, Any]) -> bool:
+    """Return True when an app has been sunset into a canonical replacement."""
+    lifecycle = app.get("lifecycle")
+    if isinstance(lifecycle, Mapping):
+        return str(lifecycle.get("status") or "").strip().lower() == "sunset"
+    return str(app.get("lifecycle_status") or "").strip().lower() == "sunset"
+
+
+def resolve_app_alias(
+    app_id: str,
+    apps_by_id: Mapping[str, Mapping[str, Any]],
+) -> tuple[Mapping[str, Any] | None, list[str]]:
+    """Resolve ``app_id``, following ``lifecycle.replacedBy`` for sunset twins.
+
+    Returns ``(resolved_app, alias_chain)`` with cycle protection so existing
+    connections created under retired twin IDs (for example ``grafana-mcp``)
+    continue to resolve to their canonical app (``grafana``).
+    """
+    cur = (app_id or "").strip()
+    if not cur:
+        return None, []
+    chain: list[str] = []
+    seen: set[str] = set()
+    while cur:
+        if cur in seen:
+            return apps_by_id.get(cur), chain
+        seen.add(cur)
+        app = apps_by_id.get(cur)
+        if app is None:
+            return None, chain
+        lifecycle = app.get("lifecycle")
+        replaced_by = ""
+        if isinstance(lifecycle, Mapping):
+            if str(lifecycle.get("status") or "").strip().lower() == "sunset":
+                replaced_by = str(
+                    lifecycle.get("replacedBy") or lifecycle.get("replaced_by") or ""
+                ).strip()
+        if replaced_by and replaced_by in apps_by_id:
+            chain.append(cur)
+            cur = replaced_by
+            continue
+        return app, chain
+    return None, chain
+
+
+def _is_likely_html_docs_url(raw_url: str | None) -> bool:
+    """Return True if ``raw_url`` looks like a docs site root or HTML page."""
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        return False
+    cleaned = raw_url.strip()
+    if "://" not in cleaned:
+        return False
+    after_scheme = cleaned.split("://", 1)[1]
+    if "?" in after_scheme:
+        path_part, query_part = after_scheme.split("?", 1)
+    else:
+        path_part, query_part = after_scheme, ""
+    if "/" not in path_part:
+        return not query_part
+    path = "/" + path_part.split("/", 1)[1]
+    lowered = path.lower().strip()
+    if lowered.endswith((".html", ".htm")):
+        return True
+    return lowered in ("", "/") and not query_part
+
+
+def _has_template_doubled_word(text: str | None) -> bool:
+    if not isinstance(text, str) or not text:
+        return False
+    for match in _DOUBLED_WORD_RE.finditer(text):
+        if match.group(1).lower() not in _ENGLISH_DOUBLED_WORDS:
+            return True
+    return False
+
+
+def is_unvalidated_rest_provider(provider: Mapping[str, Any]) -> bool:
+    """Return True if a REST provider lacks a machine-readable spec or reviewed tools.
+
+    Catches template-generated long-tail REST providers whose ``upstream.spec.url``
+    is a bare docs root / HTML page or whose inline tool titles repeat words
+    (e.g. ``"List Abacum abacum datasets"``). Verified/optimized providers with
+    reviewed ``tools.yaml`` or spec fixtures are always allowed.
+    """
+    kind = str(provider.get("kind") or "").strip().lower()
+    if kind not in _REST_PROVIDER_KINDS:
+        return False
+    quality = provider.get("quality")
+    tier = ""
+    if isinstance(quality, Mapping):
+        tier = str(quality.get("tier") or "").strip().lower()
+    if not tier:
+        tier = str(provider.get("tier") or "").strip().lower()
+    if tier in _VERIFIED_TIERS:
+        return False
+    upstream = provider.get("upstream")
+    if isinstance(upstream, Mapping):
+        spec = upstream.get("spec")
+        if isinstance(spec, Mapping) and _is_likely_html_docs_url(spec.get("url")):
+            return True
+    tools = provider.get("tools")
+    if isinstance(tools, list):
+        for tool in tools:
+            if isinstance(tool, Mapping) and _has_template_doubled_word(
+                tool.get("title")
+            ):
+                return True
+    return False
+
+
 def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     """Compute honest dynamic catalog counts directly from live catalog records.
 
@@ -382,11 +496,18 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     oauth_ready = 0
     oauth_own_app_required = 0
     oauth_not_built = 0
+    provider_count = 0
+    vendors: set[str] = set()
 
     for app in apps:
-        if not isinstance(app, Mapping):
+        if not isinstance(app, Mapping) or is_sunset_app(app):
             continue
         is_held = str(app.get("status") or "").lower() == "coming_soon"
+        vendor = app.get("vendor")
+        if isinstance(vendor, Mapping):
+            vname = str(vendor.get("name") or "").strip().lower()
+            if vname:
+                vendors.add(vname)
         if is_held:
             coming_soon += 1
         else:
@@ -408,6 +529,7 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
         ):
             oauth_not_built += 1
 
+        provider_count += len(providers)
         for prov in providers:
             tools = prov.get("tools")
             if isinstance(tools, list):
@@ -424,6 +546,9 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
         "oauth_own_app_required": oauth_own_app_required,
         "oauth_not_built": oauth_not_built,
         "inline_tools": inline_tools,
+        "product_count": total,
+        "provider_count": provider_count,
+        "vendor_count": len(vendors),
     }
 
 
@@ -446,7 +571,7 @@ def search_and_paginate_catalog(
 
     normalized: list[dict[str, Any]] = []
     for raw in apps:
-        if not isinstance(raw, Mapping):
+        if not isinstance(raw, Mapping) or is_sunset_app(raw):
             continue
         app = filter_app_providers(raw)
         if not include_unreachable and (

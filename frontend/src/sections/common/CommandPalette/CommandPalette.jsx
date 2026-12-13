@@ -56,7 +56,11 @@ import {
   useCommandStore,
 } from "./commandRegistry";
 import { currentProtoStage } from "src/sections/experiment-detail/results/shareLink";
-import { activePaletteHost, registerPaletteHost } from "./shortcutOwner";
+import {
+  activePaletteHost,
+  commandKOwner,
+  registerPaletteHost,
+} from "./shortcutOwner";
 import { guardedNavigate } from "./navigationGuard";
 import { AREA_LABEL, areaOf, goToRank, inArea } from "./paletteAreas";
 import {
@@ -176,7 +180,7 @@ function Row({ cmd, active, onHover, onRun, id, touch, shortLabel }) {
       }}
     >
       <Iconify
-        icon={cmd.icon ?? "mdi:chevron-right"}
+        icon={cmd.icon ?? "solar:alt-arrow-right-linear"}
         width={18}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
@@ -292,9 +296,11 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette"),
-  // Cmd/Ctrl+Shift+K, and plain Cmd/Ctrl+K (when not already claimed by
-  // FalconAIFab and not focused in a text input, textarea, or contenteditable).
+  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
+  // Cmd/Ctrl+Shift+K always. Plain Cmd/Ctrl+K only when commandKOwner gives
+  // it to the palette (Falcon AI takes it where the deployment allows Falcon,
+  // except while the palette is open), and not from a text input, textarea
+  // or contenteditable while the palette is closed.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
@@ -305,8 +311,13 @@ export default function CommandPalette({ host = "app" }) {
         String(e.key).toLowerCase() === "k";
       if (!isPaletteAction && !isModK) return;
       if (!isPaletteAction && !e.shiftKey) {
-        if (e.defaultPrevented) return;
-        if (!useShortcutStore.getState().paletteOpen && (isTextInput(e.target) || isTextInput(document.activeElement))) return;
+        const { paletteOpen } = useShortcutStore.getState();
+        if (commandKOwner({ falconAllowed, paletteOpen }) !== "palette") return;
+        if (
+          !paletteOpen &&
+          (isTextInput(e.target) || isTextInput(document.activeElement))
+        )
+          return;
       }
       e.preventDefault();
       e.stopPropagation();
@@ -315,7 +326,7 @@ export default function CommandPalette({ host = "app" }) {
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [setOpen, hostId]);
+  }, [setOpen, hostId, falconAllowed]);
 
   useEffect(() => {
     if (open) {
@@ -436,7 +447,7 @@ export default function CommandPalette({ host = "app" }) {
           group: "Glossary",
           label: `What does “${entry.label}” mean?`,
           hint: entry.short,
-          icon: "mdi:book-open-variant",
+          icon: "solar:book-2-linear",
           run: () => openSheet({ tab: "glossary", query: entry.label }),
         }),
       );
@@ -485,7 +496,7 @@ export default function CommandPalette({ host = "app" }) {
             id: "falcon.askText",
             group: "Falcon",
             label: `Ask Falcon: “${q}”`,
-            icon: "mdi:creation-outline",
+            icon: "solar:stars-minimalistic-linear",
             run: () => askFalcon(q),
           },
         ],
@@ -618,7 +629,7 @@ export default function CommandPalette({ host = "app" }) {
           }}
           startAdornment={
             <InputAdornment position="start" sx={{ ml: 2 }}>
-              <Iconify icon="mdi:magnify" width={20} />
+              <Iconify icon="solar:magnifer-linear" width={20} />
             </InputAdornment>
           }
           endAdornment={
@@ -628,7 +639,7 @@ export default function CommandPalette({ host = "app" }) {
                 onClick={close}
                 sx={{ mr: 1, width: 44, height: 44 }}
               >
-                <Iconify icon="mdi:close" width={20} />
+                <Iconify icon="solar:close-linear" width={20} />
               </IconButton>
             ) : (
               <KeyCap sx={{ mr: 2, typography: "s3", height: 20 }}>Esc</KeyCap>
@@ -681,8 +692,7 @@ export default function CommandPalette({ host = "app" }) {
                 px: 2.25,
                 pt: 1,
                 pb: 0.5,
-                textTransform: "uppercase",
-                letterSpacing: 0.4,
+                fontWeight: "fontWeightMedium",
               }}
             >
               {g.group}

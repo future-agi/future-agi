@@ -214,20 +214,20 @@ def _unparsable_upload(request) -> Response | None:
     return None
 
 
-_E164_PHONE = re.compile(r"^\+[1-9]\d{6,14}$")
-
-
 def _validate_phone_connectivity(payload) -> None:
     """A phone-only target uses platform telephony, never customer SIP credentials."""
-    agent = payload["agent"]
-    if agent["connector"] != "phone" and not (
-        agent["connector"] in {"vapi", "retell"}
-        and agent.get("mode") == "connect_only"
-        and (agent.get("config") or {}).get("phone_number")
-    ):
-        return
-    from simulate.services.phone_telephony import platform_phone_telephony
+    from simulate.services.phone_telephony import (
+        E164_PATTERN,
+        platform_phone_telephony,
+        refuse_disallowed_destination,
+        refuse_excessive_dial_calls,
+        uses_platform_phone_telephony,
+    )
 
+    if not uses_platform_phone_telephony(payload):
+        return
+    refuse_disallowed_destination(payload)
+    refuse_excessive_dial_calls(payload)
     telephony = platform_phone_telephony()
     missing = [name for name, value in telephony.items() if not value]
     if missing:
@@ -238,7 +238,7 @@ def _validate_phone_connectivity(payload) -> None:
             "Platform outbound calling is not configured: " + ", ".join(missing),
             status_code=503,
         )
-    if not _E164_PHONE.fullmatch(telephony["SIP_OUTBOUND_FROM_NUMBER"]):
+    if not E164_PATTERN.fullmatch(telephony["SIP_OUTBOUND_FROM_NUMBER"]):
         from simulate.services.hosted_harness import HostedHarnessError
 
         raise HostedHarnessError(

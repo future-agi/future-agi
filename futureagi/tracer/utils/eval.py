@@ -1,10 +1,11 @@
 import json
+import math
 import uuid
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
@@ -1353,12 +1354,51 @@ def _emit_eval_billing(
         ):
             return
         billing_config = BillingConfig.get()
-        _llm_cost = (result.cost or {}).get("total_cost", 0)
+        _cost_dict = result.cost or {}
+        _raw_llm_cost = _cost_dict.get("total_cost")
+        try:
+            _llm_float = float(_raw_llm_cost) if _raw_llm_cost is not None else 0.0
+            _llm_cost = (
+                _raw_llm_cost
+                if _raw_llm_cost is not None and math.isfinite(_llm_float)
+                else 0
+            )
+        except (TypeError, ValueError):
+            _llm_cost = 0
+        _cost_unknown = (_raw_llm_cost is None or _llm_cost == 0) and _cost_dict.get(
+            "pricing_source"
+        ) == "unknown"
+        if _cost_unknown:
+            logger.warning(
+                "eval_unknown_model_pricing",
+                source="tracer" if not feedback_id else "feedback",
+                model=custom_eval_config.model or "",
+                pricing_source="unknown",
+            )
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
         credits = billing_config.calculate_ai_credits(_actual_cost)
 
+        _props = {
+            "source": "tracer" if not feedback_id else "feedback",
+            "source_id": source_id,
+            "model": custom_eval_config.model or "",
+            "workspace_id": ws_id or "",
+            "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
+            "target_type": target_type,
+            **token_usage_properties(_token_usage),
+        }
+        if _cost_unknown:
+            _props["pricing_source"] = "unknown"
+        else:
+            _props["raw_cost_usd"] = str(_actual_cost)
+
+        _tracer_ev_kwargs: dict[str, Any] = {}
+        if api_call_log_row is not None and getattr(api_call_log_row, "log_id", None):
+            _tracer_ev_kwargs["event_id"] = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"eval:tracer:{api_call_log_row.log_id}")
+            )
         emit(
             UsageEvent(
                 org_id=org_id,
@@ -1368,16 +1408,8 @@ def _emit_eval_billing(
                     getattr(custom_eval_config, "model", None),
                 ),
                 amount=credits,
-                properties={
-                    "source": "tracer" if not feedback_id else "feedback",
-                    "source_id": source_id,
-                    "model": custom_eval_config.model or "",
-                    "workspace_id": ws_id or "",
-                    "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
-                    "raw_cost_usd": str(_actual_cost),
-                    "target_type": target_type,
-                    **token_usage_properties(_token_usage),
-                },
+                properties=_props,
+                **_tracer_ev_kwargs,
             )
         )
     except Exception:

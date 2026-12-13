@@ -756,6 +756,42 @@ export interface OrgTwoFactorPolicyApi {
   require_2fa_grace_period_days?: number;
 }
 
+export type OrgTwoFactorAffectedKeysResponseApiStatus =
+  (typeof OrgTwoFactorAffectedKeysResponseApiStatus)[keyof typeof OrgTwoFactorAffectedKeysResponseApiStatus];
+
+export const OrgTwoFactorAffectedKeysResponseApiStatus = {
+  off: "off",
+  grace: "grace",
+  enforced: "enforced",
+} as const;
+
+export interface OrgTwoFactorAffectedKeyApi {
+  id: string;
+  name: string;
+  /** @minLength 1 */
+  type: string;
+  /**
+   * The key's public part, masked.
+   * @minLength 1
+   */
+  api_key: string;
+  workspace_id: string;
+  workspace_name: string;
+  created_at: string;
+  expires_at: string;
+  user_id: string;
+  user_name: string;
+  /** @minLength 1 */
+  user_email: string;
+}
+
+export interface OrgTwoFactorAffectedKeysResponseApi {
+  require_2fa: boolean;
+  status: OrgTwoFactorAffectedKeysResponseApiStatus;
+  grace_ends_at: string;
+  keys: OrgTwoFactorAffectedKeyApi[];
+}
+
 /**
  * Integer org level to grant (Owner=15, Admin=8, Member=3, Viewer=1).
  */
@@ -832,6 +868,31 @@ export interface RBACMessageResultApi {
 export interface RBACMessageResponseApi {
   status: boolean;
   result: RBACMessageResultApi;
+}
+
+export interface InviteJoinPreviewResultApi {
+  /** @minLength 1 */
+  organization_name: string;
+  org_level: number;
+  /** @minLength 1 */
+  org_role: string;
+  invited_by: string;
+}
+
+export interface InviteJoinPreviewResponseApi {
+  status: boolean;
+  result: InviteJoinPreviewResultApi;
+}
+
+export interface InviteJoinResultApi {
+  organization_id: string;
+  /** @minLength 1 */
+  organization_name: string;
+}
+
+export interface InviteJoinResponseApi {
+  status: boolean;
+  result: InviteJoinResultApi;
 }
 
 export type InviteResendApiOrgLevel =
@@ -2848,6 +2909,7 @@ export interface APIKeyBulkItemApi {
   key_prefix: string;
   models: string[];
   providers: string[];
+  allowed_ips?: string[];
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   expires_at: string | null;
@@ -35077,7 +35139,7 @@ export const HarnessVersionApiSourceKind = {
 } as const;
 
 /**
- * checks_pending until every release check has passed.
+ * checks_pending until every release check has passed (a not-applicable reset counts).
  */
 export type HarnessReleaseChecksApiStatus =
   (typeof HarnessReleaseChecksApiStatus)[keyof typeof HarnessReleaseChecksApiStatus];
@@ -35097,6 +35159,9 @@ export const HarnessReleaseCheckResultsApiStarts = {
   pending: "pending",
 } as const;
 
+/**
+ * not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.
+ */
 export type HarnessReleaseCheckResultsApiResets =
   (typeof HarnessReleaseCheckResultsApiResets)[keyof typeof HarnessReleaseCheckResultsApiResets];
 
@@ -35104,6 +35169,7 @@ export const HarnessReleaseCheckResultsApiResets = {
   passed: "passed",
   failed: "failed",
   pending: "pending",
+  not_applicable: "not_applicable",
 } as const;
 
 export type HarnessReleaseCheckResultsApiReferencePasses =
@@ -35135,6 +35201,7 @@ export const HarnessReleaseCheckResultsApiHiddenChecksKept = {
 
 export interface HarnessReleaseCheckResultsApi {
   starts: HarnessReleaseCheckResultsApiStarts;
+  /** not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status. */
   resets: HarnessReleaseCheckResultsApiResets;
   reference_passes: HarnessReleaseCheckResultsApiReferencePasses;
   wrong_answer_fails: HarnessReleaseCheckResultsApiWrongAnswerFails;
@@ -35142,10 +35209,10 @@ export interface HarnessReleaseCheckResultsApi {
 }
 
 /**
- * An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.
+ * An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.
  */
 export interface HarnessReleaseChecksApi {
-  /** checks_pending until every release check has passed. */
+  /** checks_pending until every release check has passed (a not-applicable reset counts). */
   status: HarnessReleaseChecksApiStatus;
   checks: HarnessReleaseCheckResultsApi;
 }
@@ -43792,6 +43859,8 @@ export type HarnessUsageRecordApiAction =
 export const HarnessUsageRecordApiAction = {
   text_call: "text_call",
   voice_call: "voice_call",
+  rl_environment_model_usd: "rl_environment_model_usd",
+  rl_environment_model_micros: "rl_environment_model_micros",
 } as const;
 
 export type HarnessUsageRecordApiFunding =
@@ -43800,6 +43869,7 @@ export type HarnessUsageRecordApiFunding =
 export const HarnessUsageRecordApiFunding = {
   platform: "platform",
   customer: "customer",
+  byok: "byok",
 } as const;
 
 export type HarnessUsageRecordApiOutcome =
@@ -43840,6 +43910,7 @@ export interface HarnessUsageRecordApi {
   funding: HarnessUsageRecordApiFunding;
   outcome?: HarnessUsageRecordApiOutcome;
   failure_domain?: HarnessUsageRecordApiFailureDomain;
+  provider_cost_usd?: string;
 }
 
 export interface HarnessUsageRequestApi {
@@ -66807,6 +66878,108 @@ export interface WorkspaceConfigStateResponseApi {
   workspace: WorkspaceRefApi;
   items: ManagedSettingItemApi[];
   document: WorkspaceSettingsDocumentApi;
+}
+
+export interface GatewayMCPResourceReadRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  uri: string;
+}
+
+export interface GatewayMCPResourceContentApi {
+  /** @minLength 1 */
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+export interface GatewayMCPResourceReadResultApi {
+  contents?: GatewayMCPResourceContentApi[];
+  error?: string;
+  server_id?: string;
+  code?: string;
+  duration_ms?: number;
+}
+
+export interface GatewayMCPResourceReadResponseApi {
+  status: boolean;
+  result: GatewayMCPResourceReadResultApi;
+}
+
+export type GatewayMCPPromptGetRequestApiArguments = { [key: string]: string };
+
+export interface GatewayMCPPromptGetRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  name: string;
+  arguments?: GatewayMCPPromptGetRequestApiArguments;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiSize = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiResource = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiAnnotations = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiIcons = { [key: string]: unknown };
+
+export interface GatewayMCPPromptContentPartApi {
+  /** @minLength 1 */
+  type: string;
+  text?: string;
+  data?: string;
+  mimeType?: string;
+  uri?: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  /** Any valid JSON value. */
+  size?: GatewayMCPPromptContentPartApiSize;
+  /** Any valid JSON value. */
+  resource?: GatewayMCPPromptContentPartApiResource;
+  /** Any valid JSON value. */
+  annotations?: GatewayMCPPromptContentPartApiAnnotations;
+  /** Any valid JSON value. */
+  icons?: GatewayMCPPromptContentPartApiIcons;
+}
+
+export interface GatewayMCPPromptMessageApi {
+  /** @minLength 1 */
+  role: string;
+  content: GatewayMCPPromptContentPartApi;
+}
+
+export interface GatewayMCPPromptGetResultApi {
+  description?: string;
+  messages?: GatewayMCPPromptMessageApi[];
+  error?: string;
+  server_id?: string;
+  code?: string;
+  duration_ms?: number;
+}
+
+export interface GatewayMCPPromptGetResponseApi {
+  status: boolean;
+  result: GatewayMCPPromptGetResultApi;
 }
 
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {

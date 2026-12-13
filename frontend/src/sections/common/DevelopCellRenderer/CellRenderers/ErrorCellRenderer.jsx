@@ -5,6 +5,10 @@ import { Box, Button, IconButton, Typography } from "@mui/material";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { tooltipSlotProp } from "./cellRendererHelper";
 import { ORIGIN_OF_COLUMNS } from "src/utils/constants";
+import {
+  getColDefCol,
+  getColDefOriginType,
+} from "src/utils/ag-grid-coldef";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
 import Iconify from "src/components/iconify";
@@ -46,12 +50,14 @@ const ErrorCellRenderer = ({
   onRerun,
 }) => {
   const navigate = useNavigate();
+  const colDef = props?.colDef ?? props?.column?.colDef;
+  const column = getColDefCol(colDef);
   const canRerunAtCell = props?.originOfColumn === ORIGIN_OF_COLUMNS.EXPERIMENT;
   const showRerun = ["experiment", "evaluation"].includes(
-    props?.colDef?.col?.originType,
+    column?.originType ?? getColDefOriginType(colDef),
   );
 
-  const columnId = props?.colDef?.col?.id;
+  const columnId = column?.id;
 
   const rowId = props?.data?.rowId;
 

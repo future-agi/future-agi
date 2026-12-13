@@ -1,4 +1,5 @@
 import { LoadingButton } from "@mui/lab";
+import { getColDefCol } from "src/utils/ag-grid-coldef";
 import {
   Box,
   Button,
@@ -146,7 +147,7 @@ const EditPersona = ({
   params,
 }) => {
   const simulationType =
-    params?.colDef?.col?.metadata?.simulationType ?? AGENT_TYPES.VOICE;
+    getColDefCol(params?.colDef)?.metadata?.simulationType ?? AGENT_TYPES.VOICE;
   const covered = useDrawerCovered(open);
   return (
     <Drawer

@@ -20,6 +20,8 @@ from accounts.serializers.contracts import (
     AWSMarketplaceSignupResponseSerializer,
 )
 from accounts.services.aws_marketplace import AWSMarketplaceService
+from accounts.services.handoff_exchange import KIND_AWS_MARKETPLACE
+from accounts.views.handoff_exchange import login_handoff_redirect
 from tfc.utils.api_contracts import validated_api_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -248,18 +250,17 @@ def aws_marketplace_launch_software(request):
         refresh_token = response_data.get("refresh")
         new_org = response_data.get("new_org", False)
 
-        dashboard_base = f"{APP_URL}/dashboard/develop"
-
-        query = urllib.parse.urlencode(
-            {
-                "access_token": access_token,
-                "refresh_token": refresh_token,
-                "new_org": new_org,
-            }
+        # The tokens reach the app only through a one-time code in the
+        # fragment, which this browser alone can redeem. new_org is "True" or
+        # "False". The landing origin is APP_BASE_URL, an origin the redeem
+        # endpoint accepts, whenever it is configured.
+        return login_handoff_redirect(
+            f"{settings.APP_BASE_URL or APP_URL}/dashboard/develop",
+            KIND_AWS_MARKETPLACE,
+            access_token,
+            refresh_token,
+            extra={"new_org": str(new_org)},
         )
-        redirect_url = f"{dashboard_base}?{query}"
-
-        return HttpResponseRedirect(redirect_url)
 
     except Exception as e:
         logger.error("aws_marketplace_launch_failed", error_type=type(e).__name__)
