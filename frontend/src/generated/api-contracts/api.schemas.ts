@@ -2848,6 +2848,7 @@ export interface APIKeyBulkItemApi {
   key_prefix: string;
   models: string[];
   providers: string[];
+  allowed_ips?: string[];
   metadata: APIKeyBulkItemApiMetadata;
   metadata_enforcement?: APIKeyBulkItemApiMetadataEnforcement;
   expires_at: string | null;
