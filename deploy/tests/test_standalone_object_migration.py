@@ -1,7 +1,8 @@
 """The Standalone object store migration: the copier
 (deploy/standalone/bin/migrate_objects.py) against in-memory stores and temp
-directories, and how deploy/standalone/migrate-object-store calls it. Standard
-library only; nothing here starts a store or a container."""
+directories, and how deploy/standalone/migrate-object-store and
+scripts/install-smoke.sh call it. Standard library only; nothing here starts a
+store or a container."""
 
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ import io
 import json
 import math
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +25,8 @@ ROOT = Path(__file__).resolve().parents[2]
 STANDALONE = ROOT / "deploy" / "standalone"
 COPIER = STANDALONE / "bin" / "migrate_objects.py"
 SCRIPT = STANDALONE / "migrate-object-store"
+SMOKE = ROOT / "scripts" / "install-smoke.sh"
+REHEARSAL = ROOT / "deploy" / "tests" / "standalone_object_migration_rehearsal.sh"
 
 _spec = importlib.util.spec_from_file_location("migrate_objects", COPIER)
 mo = importlib.util.module_from_spec(_spec)
@@ -810,6 +815,43 @@ class WiringTests(unittest.TestCase):
         guard = (STANDALONE / "bin" / "objects-store").read_text(encoding="utf-8")
         self.assertIn("run deploy/standalone/migrate-object-store", guard)
         self.assertTrue(SCRIPT.is_file())
+
+    def test_install_smoke_rehearses_only_in_the_standalone_install_job(self):
+        self.assertTrue(REHEARSAL.is_file())
+        smoke = SMOKE.read_text(encoding="utf-8")
+        self.assertIn('[ "${GITHUB_JOB:-}" = standalone-install ]', smoke)
+        self.assertIn("deploy/tests/standalone_object_migration_rehearsal.sh", smoke)
+
+    @unittest.skipUnless(shutil.which("bash"), "bash unavailable")
+    def test_sourcing_install_smoke_elsewhere_runs_no_rehearsal(self):
+        work = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        record = work / "docker-called"
+        docker = work / "docker"
+        docker.write_text(f'#!/bin/sh\necho "$@" >> "{record}"\nexit 1\n')
+        docker.chmod(0o755)
+        for job, setting in (
+            ("standalone-unit", ""),
+            ("", ""),
+            ("standalone-install", "skip"),
+        ):
+            with self.subTest(job=job, setting=setting):
+                env = {
+                    **os.environ,
+                    "PATH": f"{work}{os.pathsep}{os.environ.get('PATH', '')}",
+                    "GITHUB_JOB": job,
+                    "FAGI_OBJECT_MIGRATION_REHEARSAL": setting,
+                }
+                result = subprocess.run(
+                    ["bash", "-c", '. "$0" && echo sourced', str(SMOKE)],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "sourced\n")
+                self.assertFalse(record.exists())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# Upgrade rehearsal for deploy/standalone/migrate-object-store with real
+# objects, run by scripts/install-smoke.sh in the Standalone install job:
+#
+#   deploy/tests/standalone_object_migration_rehearsal.sh [TO_IMAGE]
+#
+# FROM is futureagi/standalone:v1.66.0, pinned by digest: its bundled MinIO
+# writes the objects, through v1.66.0's own storage code. TO is the image under
+# test (default futureagi/standalone:local, the image the job built). Every
+# container, network and volume is the rehearsal's own and is removed at the
+# end; the migration runs against a Compose project of its own, never the
+# job's install. Seeded: a small object (inline in MinIO's xl.meta), a 6 MiB
+# one (part files), a two-part multipart one, keys with slashes, spaces and
+# non-ASCII characters, an object with a content type and user metadata, an
+# empty object, a folder marker, the bucket policy v1.66.0 sets, an unfinished
+# multipart upload, and a bulk bucket that keeps the copy busy for (d).
+#
+#   (a) TO's object store program on the MinIO tree: its start wrapper logs the
+#       migration message, VersityGW does not start, and every file under
+#       /data/objects is unchanged.
+#   (b) migrate-object-store, then TO's object store: every seeded object reads
+#       back with the same sha256, size, content type and metadata; listings
+#       hold only the seeded keys; the bucket policy is v1.66.0's or none (the
+#       copier leaves out a policy VersityGW refuses, and the app writes one).
+#   (c) migrate-object-store again: nothing to do, exit 0.
+#   (e) --restore-legacy, then FROM's MinIO: every seeded object reads back, and
+#       MinIO's tree outside .minio.sys is as it was before the migration.
+#   (d) migrate-object-store stopped (docker kill) during the copy, then run
+#       again: it completes with (b)'s manifest, and (b)'s read-back passes.
+#   (f) a volume with too little free space: refused (exit 3), nothing changed.
+#
+# Needs docker, jq and openssl. Prints no credentials.
+set -euo pipefail
+
+ROOT=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+MIGRATE="$ROOT/deploy/standalone/migrate-object-store"
+HELPER_DIR="$ROOT/deploy/tests"
+HELPER=/rehearsal/standalone_object_migration_rehearsal.py
+FROM_IMAGE=${OBJECT_MIGRATION_FROM_IMAGE:-futureagi/standalone:v1.66.0@sha256:51ed490dbb6baf135a3f35ad6fd4aa6ed6cb3b36c488d10a84defa45214e56cd}
+TO_IMAGE=${1:-futureagi/standalone:local}
+BULK=${OBJECT_MIGRATION_BULK:-400}
+GUARD_MESSAGE="object storage: /data/objects holds data written by the previous bundled object store (MinIO). Uploads stay unavailable until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading). Nothing under /data/objects was changed."
+
+ID="objmig$$"
+PROJECT="fagi-rehearsal-$ID"
+SMALL_PROJECT="$PROJECT-small"
+VOLUME="${PROJECT}_app-data"
+SMALL_VOLUME="${SMALL_PROJECT}_app-data"
+NET="$PROJECT-net"
+LABEL=ai.futureagi.object-migration-rehearsal
+MIGRATION_LABEL=ai.futureagi.object-migration
+WORK=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/object-migration-rehearsal.XXXXXX")
+mkdir -p "$WORK/out"
+pulled_from=""
+
+log() { printf '[object store migration rehearsal] %s\n' "$*" >&2; }
+summary() {
+  [ -z "${GITHUB_STEP_SUMMARY:-}" ] || printf -- '- %s: object store migration %s\n' "$1" "$2" >> "$GITHUB_STEP_SUMMARY"
+}
+pass() {
+  log "PASS $*"
+  summary PASS "$*"
+}
+fail() {
+  log "FAIL $*"
+  summary FAIL "$*"
+  exit 1
+}
+
+cleanup() {
+  local ids volume
+  ids=$(docker ps -aq --filter "label=$LABEL=$ID") || true
+  for volume in "$VOLUME" "$SMALL_VOLUME"; do
+    ids="$ids $(docker ps -aq --filter "label=$MIGRATION_LABEL.volume=$volume" || true)"
+  done
+  # shellcheck disable=SC2086 # one container ID per word
+  [ -z "${ids// /}" ] || docker rm -f $ids >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+  docker volume rm -f "$VOLUME" "$SMALL_VOLUME" >/dev/null 2>&1 || true
+  [ -z "$pulled_from" ] || docker image rm "$FROM_IMAGE" >/dev/null 2>&1 || true
+  rm -rf "$WORK" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# Credentials for this rehearsal only.
+store_user=rehearsal
+store_password=$(openssl rand -hex 24)
+[ -z "${GITHUB_ACTIONS:-}" ] || echo "::add-mask::$store_password"
+(
+  umask 077
+  printf 'MINIO_ROOT_USER=%s\nMINIO_ROOT_PASSWORD=%s\nROOT_ACCESS_KEY_ID=%s\nROOT_SECRET_ACCESS_KEY=%s\n' \
+    "$store_user" "$store_password" "$store_user" "$store_password" > "$WORK/store.env"
+)
+
+# dir, project: an install directory with this checkout's docker-compose.yml
+# whose Compose project (and so its app-data volume) is the rehearsal's own.
+make_project() {
+  local name
+  mkdir -p "$1"
+  cp "$ROOT/docker-compose.yml" "$1/"
+  (
+    umask 077
+    printf 'COMPOSE_PROJECT_NAME=%s\nMINIO_ROOT_USER=%s\nMINIO_ROOT_PASSWORD=%s\n' \
+      "$2" "$store_user" "$store_password" > "$1/.env"
+  )
+  name=$(cd "$1" && env -u COMPOSE_FILE -u COMPOSE_PROFILES COMPOSE_PROJECT_NAME="$2" \
+    docker compose config --format json | jq -r .name)
+  [ "$name" = "$2" ] || fail "docker compose resolves the project in $1 as '$name', not $2"
+}
+
+# dir, project, arguments...: migrate-object-store for that project.
+migrate_in() {
+  local dir=$1 project=$2
+  shift 2
+  timeout 900 env -u COMPOSE_FILE -u COMPOSE_PROFILES COMPOSE_PROJECT_NAME="$project" \
+    "$MIGRATE" --project-dir "$dir" "$@"
+}
+
+# network, image, helper arguments...: the helper in a container of the image.
+helper() {
+  local network=$1 image=$2
+  shift 2
+  docker run --rm --label "$LABEL=$ID" --network "$network" --env-file "$WORK/store.env" \
+    -v "$HELPER_DIR:/rehearsal:ro" -v "$WORK/out:/work" --entrypoint python "$image" \
+    -I "$HELPER" "$@"
+}
+
+# volume, directory under /data, tree arguments...: its listing with hashes.
+tree() {
+  local volume=$1 dir=$2
+  shift 2
+  docker run --rm --label "$LABEL=$ID" --network none --user 0:0 -v "$volume:/data:ro" \
+    -v "$HELPER_DIR:/rehearsal:ro" --entrypoint python "$TO_IMAGE" \
+    -I "$HELPER" tree --root "/data/$dir" "$@"
+}
+
+# volume, shell test: true when the test holds on the volume (read-only).
+on_volume() {
+  docker run --rm --label "$LABEL=$ID" --network none --user 0:0 -v "$1:/data:ro" \
+    --entrypoint sh "$TO_IMAGE" -c "$2"
+}
+
+# volume, container name: v1.66.0's MinIO on the volume, as v1.66.0 runs it
+# (root, /data and /data/objects 0700), reachable as minio:9000 on $NET.
+start_from_minio() {
+  docker run --rm --label "$LABEL=$ID" --network none --user 0:0 -v "$1:/data" \
+    --entrypoint sh "$FROM_IMAGE" -c 'mkdir -p /data/objects && chmod 700 /data /data/objects'
+  docker run -d --name "$2" --label "$LABEL=$ID" --network "$NET" --network-alias minio \
+    --user 0:0 --env-file "$WORK/store.env" -e MINIO_BROWSER=off -v "$1:/data" \
+    --entrypoint /usr/local/bin/minio "$FROM_IMAGE" server /data/objects --address :9000 \
+    --console-address 127.0.0.1:9006 --quiet >/dev/null
+}
+
+stop_container() {
+  docker stop -t 30 "$1" >/dev/null
+  docker rm -f "$1" >/dev/null
+}
+
+# container name: TO's [program:objects] command line on $VOLUME, as the
+# objects user, listening on its own loopback (127.0.0.1:9007).
+start_to_store() {
+  docker run -d --name "$1" --label "$LABEL=$ID" --network none --user 18061:18061 \
+    -e HOME=/nonexistent --env-file "$WORK/store.env" -v "$VOLUME:/data" \
+    --entrypoint "${objects_cmd[0]}" "$TO_IMAGE" "${objects_cmd[@]:1}" >/dev/null
+}
+
+# leg, check arguments...: TO's store on $VOLUME reads back every seeded object.
+check_to_store() {
+  local leg=$1 store="$PROJECT-store"
+  shift
+  start_to_store "$store"
+  if ! helper "container:$store" "$TO_IMAGE" check --endpoint 127.0.0.1:9007 \
+      --seed /work/seed.json "$@" > "$WORK/check-$leg.txt" 2>&1; then
+    cat "$WORK/check-$leg.txt" >&2
+    docker logs --tail 50 "$store" >&2 2>&1 || true
+    fail "($leg) the new store does not serve every seeded object as v1.66.0 stored it"
+  fi
+  cat "$WORK/check-$leg.txt" >&2
+  stop_container "$store"
+}
+
+manifest_of() {
+  on_volume "$VOLUME" 'cat /data/objects-migration/manifest.jsonl' | sort -u
+}
+
+log "FROM $FROM_IMAGE"
+log "TO $TO_IMAGE"
+docker image inspect "$TO_IMAGE" >/dev/null 2>&1 || fail "there is no image $TO_IMAGE"
+if ! docker image inspect "$FROM_IMAGE" >/dev/null 2>&1; then
+  docker pull --quiet "$FROM_IMAGE" >/dev/null || fail "cannot pull $FROM_IMAGE"
+  pulled_from=1
+fi
+cmd=$(docker run --rm --label "$LABEL=$ID" --network none --entrypoint sed "$TO_IMAGE" \
+  -n '/^\[program:objects\]/,/^\[/{s/^command=//p;}' /etc/futureagi/supervisord.conf)
+read -r -a objects_cmd <<<"$cmd"
+[ "${objects_cmd[0]:-}" = /opt/futureagi/bin/objects-store ] \
+  || fail "TO's [program:objects] does not start through bin/objects-store: $cmd"
+
+docker network create --internal --label "$LABEL=$ID" "$NET" >/dev/null
+docker volume create --label "$LABEL=$ID" --label "com.docker.compose.project=$PROJECT" \
+  --label com.docker.compose.volume=app-data "$VOLUME" >/dev/null
+make_project "$WORK/install" "$PROJECT"
+
+# ---- seed with v1.66.0 ------------------------------------------------------
+start_from_minio "$VOLUME" "$PROJECT-from"
+helper "$NET" "$FROM_IMAGE" seed --endpoint minio:9000 --out /work/seed.json \
+  --bulk "$BULK" || fail "seeding through v1.66.0's MinIO"
+stop_container "$PROJECT-from"
+seeded=$(jq '[.buckets[].objects | length] | add' "$WORK/out/seed.json")
+pass "seeded $seeded objects through v1.66.0's storage code and MinIO"
+tree "$VOLUME" objects > "$WORK/legacy-tree.txt"
+tree "$VOLUME" objects --skip .minio.sys > "$WORK/legacy-data.txt"
+
+# ---- (a) the guard ----------------------------------------------------------
+guard="$PROJECT-guard"
+docker run -d --name "$guard" --label "$LABEL=$ID" --network none --user 0:0 \
+  --env-file "$WORK/store.env" -v "$VOLUME:/data" \
+  --entrypoint "${objects_cmd[0]}" "$TO_IMAGE" "${objects_cmd[@]:1}" >/dev/null
+logs=""
+for _ in $(seq 1 60); do
+  logs=$(docker logs "$guard" 2>&1 || true)
+  [ -z "$logs" ] || break
+  sleep 1
+done
+sleep 2
+logs=$(docker logs "$guard" 2>&1)
+[ "$logs" = "$GUARD_MESSAGE" ] || {
+  printf '%s\n' "$logs" | head -n 20 >&2
+  fail "(a) the object store program does not log exactly the migration message"
+}
+[ "$(docker inspect --format '{{.State.Running}}' "$guard")" = true ] \
+  || fail "(a) the start wrapper exited instead of waiting"
+procs=$(docker exec "$guard" sh -c 'cat /proc/[0-9]*/comm 2>/dev/null; true')
+! grep -qx versitygw <<<"$procs" || fail "(a) VersityGW runs on the MinIO tree"
+docker rm -f "$guard" >/dev/null
+tree "$VOLUME" objects > "$WORK/after-guard.txt"
+if ! cmp -s "$WORK/legacy-tree.txt" "$WORK/after-guard.txt"; then
+  diff "$WORK/legacy-tree.txt" "$WORK/after-guard.txt" | head -n 20 >&2 || true
+  fail "(a) files under /data/objects changed while the guard ran"
+fi
+pass "(a) on the MinIO tree the object store logs the migration message, VersityGW does not start, and /data/objects is unchanged"
+
+# ---- (b) migrate, then read back through the new store ----------------------
+rc=0
+migrate_in "$WORK/install" "$PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-b.log" 2>&1 || rc=$?
+cat "$WORK/migrate-b.log" >&2
+[ "$rc" -eq 0 ] || fail "(b) migrate-object-store exited $rc"
+on_volume "$VOLUME" 'test -f /data/objects-migration/DONE &&
+  test -f /data/objects.minio-legacy/.minio.sys/format.json &&
+  ! test -e /data/objects/.minio.sys && ! test -e /data/objects-v2' \
+  || fail "(b) the trees are not in place after the migration"
+check_to_store b --policy same-or-absent
+manifest_of > "$WORK/manifest-b.txt"
+rows=$(wc -l < "$WORK/manifest-b.txt")
+[ "$rows" -eq "$seeded" ] || fail "(b) the manifest has $rows rows for $seeded objects"
+pass "(b) after the migration every seeded object reads back from VersityGW with the same sha256, size, content type and metadata ($(grep '^policy ' "$WORK/check-b.txt" | paste -sd ';' -))"
+
+# ---- (c) a second run -------------------------------------------------------
+rc=0
+migrate_in "$WORK/install" "$PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-c.log" 2>&1 || rc=$?
+cat "$WORK/migrate-c.log" >&2
+[ "$rc" -eq 0 ] || fail "(c) a second migrate-object-store exited $rc"
+grep -q "the migration is done already" "$WORK/migrate-c.log" \
+  || fail "(c) a second migrate-object-store did not report the migration as done"
+pass "(c) a second run changes nothing and exits 0"
+
+# ---- (e) restore, then v1.66.0 reads every object ---------------------------
+rc=0
+migrate_in "$WORK/install" "$PROJECT" --restore-legacy --image "$TO_IMAGE" \
+  > "$WORK/migrate-e.log" 2>&1 || rc=$?
+cat "$WORK/migrate-e.log" >&2
+[ "$rc" -eq 0 ] || fail "(e) migrate-object-store --restore-legacy exited $rc"
+on_volume "$VOLUME" 'test -f /data/objects/.minio.sys/format.json &&
+  test -d /data/objects.versity-post-migration &&
+  test -f /data/objects-migration.restored/DONE && ! test -e /data/objects-migration' \
+  || fail "(e) the MinIO tree is not back in place"
+start_from_minio "$VOLUME" "$PROJECT-from"
+if ! helper "$NET" "$TO_IMAGE" check --endpoint minio:9000 --seed /work/seed.json \
+    --policy same > "$WORK/check-e.txt" 2>&1; then
+  cat "$WORK/check-e.txt" >&2
+  fail "(e) v1.66.0's MinIO does not serve every seeded object after --restore-legacy"
+fi
+stop_container "$PROJECT-from"
+tree "$VOLUME" objects --skip .minio.sys > "$WORK/restored-data.txt"
+if ! cmp -s "$WORK/legacy-data.txt" "$WORK/restored-data.txt"; then
+  diff "$WORK/legacy-data.txt" "$WORK/restored-data.txt" | head -n 20 >&2 || true
+  fail "(e) MinIO's tree differs from before the migration"
+fi
+pass "(e) after --restore-legacy v1.66.0's MinIO serves every seeded object, and its tree is as before"
+
+# ---- (d) a copy stopped half way, then run again ----------------------------
+migrate_in "$WORK/install" "$PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-d1.log" 2>&1 &
+pid=$!
+killed=""
+deadline=$((SECONDS + 600))
+while [ "$SECONDS" -lt "$deadline" ] && kill -0 "$pid" 2>/dev/null; do
+  copier=$(docker ps -q --filter "label=$MIGRATION_LABEL=copy" \
+    --filter "label=$MIGRATION_LABEL.volume=$VOLUME" || true)
+  if [ -n "$copier" ]; then
+    done_rows=$(docker exec "$copier" sh -c \
+      'wc -l < /data/objects-migration/manifest.jsonl 2>/dev/null || echo 0' 2>/dev/null || echo 0)
+    done_rows=${done_rows//[!0-9]/}
+    if [ "${done_rows:-0}" -ge 25 ]; then
+      docker kill "$copier" >/dev/null && killed=$done_rows
+      break
+    fi
+  fi
+  sleep 0.2
+done
+rc=0
+wait "$pid" || rc=$?
+cat "$WORK/migrate-d1.log" >&2
+[ -n "$killed" ] || fail "(d) the copy was not stopped half way (raise OBJECT_MIGRATION_BULK)"
+[ "$rc" -ne 0 ] || fail "(d) migrate-object-store reported success after its copier was killed"
+on_volume "$VOLUME" 'test -f /data/objects/.minio.sys/format.json &&
+  ! test -e /data/objects-migration/DONE' \
+  || fail "(d) a stopped copy changed /data/objects"
+rc=0
+migrate_in "$WORK/install" "$PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-d2.log" 2>&1 || rc=$?
+cat "$WORK/migrate-d2.log" >&2
+[ "$rc" -eq 0 ] || fail "(d) migrate-object-store after a stopped copy exited $rc"
+manifest_of > "$WORK/manifest-d.txt"
+if ! cmp -s "$WORK/manifest-b.txt" "$WORK/manifest-d.txt"; then
+  diff "$WORK/manifest-b.txt" "$WORK/manifest-d.txt" | head -n 20 >&2 || true
+  fail "(d) the manifest after a stopped copy differs from (b)'s"
+fi
+check_to_store d --policy same-or-absent
+pass "(d) a copy killed after $killed objects continues on the next run and ends with (b)'s manifest"
+
+# ---- (f) not enough free space ----------------------------------------------
+# tmpfs keeps its files only while a container has it mounted: a holder keeps
+# it mounted through the leg.
+docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=64m \
+  --label "$LABEL=$ID" --label "com.docker.compose.project=$SMALL_PROJECT" \
+  --label com.docker.compose.volume=app-data "$SMALL_VOLUME" >/dev/null
+docker run -d --name "$PROJECT-holder" --label "$LABEL=$ID" --network none \
+  -v "$SMALL_VOLUME:/data" --entrypoint sleep "$TO_IMAGE" infinity >/dev/null
+make_project "$WORK/small" "$SMALL_PROJECT"
+start_from_minio "$SMALL_VOLUME" "$PROJECT-from-small"
+helper "$NET" "$FROM_IMAGE" seed --endpoint minio:9000 --out /work/seed-small.json \
+  --no-large || fail "(f) seeding the small volume"
+stop_container "$PROJECT-from-small"
+tree "$SMALL_VOLUME" . > "$WORK/small-before.txt"
+rc=0
+migrate_in "$WORK/small" "$SMALL_PROJECT" --to-image "$TO_IMAGE" --from-image "$FROM_IMAGE" \
+  > "$WORK/migrate-f.log" 2>&1 || rc=$?
+cat "$WORK/migrate-f.log" >&2
+[ "$rc" -eq 3 ] || fail "(f) migrate-object-store exited $rc on a volume without room, not 3"
+grep -q "not enough free space on the volume" "$WORK/migrate-f.log" \
+  || fail "(f) the refusal does not name the free space"
+tree "$SMALL_VOLUME" . > "$WORK/small-after.txt"
+cmp -s "$WORK/small-before.txt" "$WORK/small-after.txt" \
+  || fail "(f) a refused migration changed the volume"
+docker rm -f "$PROJECT-holder" >/dev/null
+pass "(f) without room for the copy the migration is refused (exit 3) and the volume is unchanged"
