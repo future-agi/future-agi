@@ -233,7 +233,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         # Resolve workspace. Without one, only organization-wide roles may chat:
         # tools treat a missing workspace as covering the whole organization.
         # An explicit selector that was unavailable can still land for reads, but
-        # never perform writes.
+        # never perform writes. A malformed selector is no selector: it lands on
+        # the user's own workspace as if none was sent.
         try:
             self.workspace = await self._get_workspace()
         except ValidationError:
