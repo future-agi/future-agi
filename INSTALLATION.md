@@ -1623,8 +1623,9 @@ deploy/standalone/migrate-object-store --to-image futureagi/standalone:vX.Y.Z
 ```
 
 The script stops the `app` container and leaves it stopped; Postgres and
-ClickHouse keep running. It runs the MinIO that wrote your files read-only next
-to this release's VersityGW, copies every object with its content type and
+ClickHouse keep running. It runs the MinIO that wrote your files, which writes
+only its own `.minio.sys`, next to this release's VersityGW, copies every
+object with its content type and
 metadata, reads each copy back to check its size and sha256, and only then
 renames `/data/objects` to `/data/objects.minio-legacy` and puts the copy in
 its place. Until that rename the release you came from still starts on the
