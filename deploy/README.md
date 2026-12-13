@@ -50,6 +50,10 @@ not references to other variables; single quotes protect literal dollar signs.
 Fresh setup does not import the optional `AGENTCC_ADMIN_TOKEN_PREVIOUS`.
 To end an overlap, remove or empty that entry in the file and rerun the
 production `up` command for both services.
+If an overlap is in progress with `AGENTCC_ADMIN_TOKEN_PREVIOUS` in the
+repository-root `.env`, move it into `deploy/.env.production` before you
+upgrade: the helper's backend env file overrides the root `.env` and sets the
+previous token empty.
 The helper requires a non-empty `AGENTCC_ADMIN_TOKEN` and an env file that
 only its owner can open (mode `600`, as setup writes it). It names the setting
 or the file and stops before Compose runs; the production overlay also stops

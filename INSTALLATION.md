@@ -808,7 +808,10 @@ and moving on. Use the command for your deployment each time:
   open (mode `600`, as `deploy/setup.sh` writes it): for one other users can
   open, run `chmod 600 deploy/.env.production`.
   At retirement, write `AGENTCC_ADMIN_TOKEN_PREVIOUS=` in that file;
-  do not delete the entry. Run the production command from the repository root
+  do not delete the entry. An overlap started with the previous token in the
+  repository-root `.env` must move it into `deploy/.env.production` before
+  upgrading: the helper's backend env file overrides the root `.env` and sets
+  the previous token empty. Run the production command from the repository root
   at every step:
 
   ```bash

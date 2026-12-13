@@ -94,6 +94,42 @@ def admin_environment(
         yield env
 
 
+def stable_config(model: object, directory: str | None) -> object:
+    """`model` (Compose `config --format json`) without the projection path.
+
+    Compose v2.24.7 prints each service's resolved env_file paths, and every
+    Compose call projects the tokens into a new directory. Entries under
+    `directory` get one fixed name instead, so the resolved model, and the
+    updater's fingerprints of it, stay the same from one call to the next.
+    """
+
+    services = model.get("services") if isinstance(model, dict) else None
+    if not directory or not isinstance(services, dict):
+        return model
+    prefixes = {os.path.join(directory, ""), os.path.join(os.path.realpath(directory), "")}
+
+    def stable(path: object) -> object:
+        for prefix in prefixes:
+            if isinstance(path, str) and path.startswith(prefix):
+                return "${" + DIRECTORY + "}/" + path[len(prefix):]
+        return path
+
+    def entry(item: object) -> object:
+        if isinstance(item, dict) and "path" in item:
+            return dict(item, path=stable(item["path"]))
+        return stable(item)
+
+    stabilised = {}
+    for name, service in services.items():
+        files = service.get("env_file") if isinstance(service, dict) else None
+        if isinstance(files, list):
+            service = dict(service, env_file=[entry(item) for item in files])
+        elif isinstance(files, (str, dict)):
+            service = dict(service, env_file=entry(files))
+        stabilised[name] = service
+    return dict(model, services=stabilised)
+
+
 def main(args: list[str]) -> int:
     if args.count("--env-file") != 1 or any(a.startswith("--env-file=") for a in args):
         sys.exit("production Compose requires one --env-file PATH")

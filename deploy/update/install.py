@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .admin_tokens import admin_environment
+from .admin_tokens import DIRECTORY, admin_environment, stable_config
 from .envfile import read_env
 from .manifest import ImageRef, ManifestError, parse_image_ref
 
@@ -540,6 +540,8 @@ class Installation:
                 admin_environment(self.env_file, env) if compose else nullcontext(env)
             )
             with context as selected:
+                # The projection directory of this call, for config() (see stable_config).
+                self._admin_env_dir = selected.get(DIRECTORY) if compose else None
                 result = self.runner(list(args), env=selected, **kwargs)
         except FileNotFoundError as exc:
             raise InstallError(f"cannot run {args[0]}: {exc}") from exc
@@ -616,11 +618,12 @@ class Installation:
 
         if self._config is None or refresh:
             result = self.compose_run("config", "--format", "json")
+            directory = getattr(self, "_admin_env_dir", None)
             try:
                 model = json.loads(result.stdout)
             except json.JSONDecodeError as exc:
                 raise InstallError(f"docker compose config returned invalid JSON: {exc}") from exc
-            self._config = self._active_only(model)
+            self._config = self._active_only(stable_config(model, directory))
         return self._config
 
     def _active_only(self, model: Any) -> Any:

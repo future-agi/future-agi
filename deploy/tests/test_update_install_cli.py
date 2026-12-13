@@ -1280,6 +1280,37 @@ class ConfigTests(TempRootTest):
         self.assertEqual(runner.commands()[0][-3:], ["config", "--format", "json"])
         self.assertIn("--env-file", runner.commands()[0])
 
+    def test_production_fingerprints_ignore_the_projection_directory(self):
+        # Compose v2.24.7 prints each service's resolved env_file paths, and
+        # every production Compose call projects the tokens into a new directory.
+        from deploy.update.orchestrator import fingerprints
+        self.production_files("FUTURE_AGI_VERSION=v1.0.0\n")
+        root_env = str(self.root / ".env")
+        directories = []
+
+        def handler(args, kwargs):
+            directory = kwargs["env"]["FI_ADMIN_ENV_DIR"]
+            directories.append(directory)
+            return completed(0, json.dumps({"name": "futureagi", "services": {
+                "backend": {"env_file": [{"path": root_env, "required": True},
+                                         {"path": f"{directory}/backend.env", "required": True}]},
+                "agentcc-gateway": {"env_file": [f"{directory}/gateway.env"]},
+            }}))
+
+        def installation():
+            return Installation(self.root, production=True, environ={}, runner=Runner(handler), compose=COMPOSE)
+
+        inst = installation()
+        first = fingerprints(inst)
+        self.assertEqual(fingerprints(inst), first)
+        self.assertEqual(fingerprints(installation()), first)
+        self.assertGreater(len(set(directories)), 1)
+        services = inst.config()["services"]
+        self.assertEqual(services["backend"]["env_file"], [{"path": root_env, "required": True},
+                                                           {"path": "${FI_ADMIN_ENV_DIR}/backend.env",
+                                                            "required": True}])
+        self.assertEqual(services["agentcc-gateway"]["env_file"], ["${FI_ADMIN_ENV_DIR}/gateway.env"])
+
     def test_invalid_json(self):
         inst = self.install("", runner=self.counting([completed(0, "not json")]))
         with self.assertRaises(InstallError) as caught:
