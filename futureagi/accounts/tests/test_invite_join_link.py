@@ -28,6 +28,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.views.invite_join import (
     INVITE_JOIN_LINK_REFUSED,
     InviteJoinPreviewThrottle,
+    InviteJoinUserThrottle,
 )
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.constants.roles import OrganizationRoles
@@ -333,21 +334,33 @@ def test_joins_are_limited_per_account(user, invited):
     _assert_still_pending(invite, membership)
 
 
-def test_joins_are_limited_per_invite(user, invited):
+def test_joins_are_limited_per_invite_and_account(user, invited):
     _, _, membership, invite = invited
     bad = _url(invite, "1-abc")
-    first, second, third = (
-        _another_account(f"guesser-{n}@futureagi.com") for n in range(3)
-    )
+    client = sign_in(user)
 
-    for account in (first, second):
-        client = sign_in(account)
-        for _ in range(10):
-            _assert_refused(client.post(bad))
-    limited = sign_in(third).post(bad)
+    with patch.object(InviteJoinUserThrottle, "rate", "100/min"):
+        answers = [client.post(bad).status_code for _ in range(21)]
 
-    assert limited.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+    assert answers[:20] == [status.HTTP_400_BAD_REQUEST] * 20
+    assert answers[20] == status.HTTP_429_TOO_MANY_REQUESTS
     _assert_still_pending(invite, membership)
+
+
+def test_other_accounts_attempts_leave_the_invitee_able_to_join(user, invited):
+    _, _, membership, invite = invited
+    bad = _url(invite, "1-abc")
+    guessers = [_another_account(f"guesser-{n}@futureagi.com") for n in range(3)]
+
+    for account in guessers:
+        guesser = sign_in(account)
+        for _ in range(10):
+            _assert_refused(guesser.post(bad))
+    joined = sign_in(user).post(_url(invite, _token(invite, user)))
+
+    assert joined.status_code == status.HTTP_200_OK, joined.content
+    membership.refresh_from_db()
+    assert membership.is_active is True
 
 
 def test_reading_the_link_is_limited_per_account_apart_from_joins(user, invited):

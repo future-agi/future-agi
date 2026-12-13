@@ -23,6 +23,10 @@ describe("analyticsUrl", () => {
       `/auth/jwt/invitation/set-password/${USER}/${CODE}`,
       "/auth/jwt/invitation/set-password/:uuid/:token",
     ],
+    [
+      `https://app.example.test/invite/join/${USER}/${CODE}`,
+      "https://app.example.test/invite/join/:inviteId/:token",
+    ],
     [`/shared/${CODE}`, "/shared/:token"],
   ])("reports the link %s by its route pattern", (href, expected) => {
     expect(analyticsUrl(href)).toBe(expected);

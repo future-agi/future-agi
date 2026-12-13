@@ -74,10 +74,14 @@ class InviteJoinOfferThrottle(_CountsJoinsOnly, SimpleRateThrottle):
     rate = "20/hour"
 
     def get_cache_key(self, request, view):
+        # Counted per invite and account, so one account's attempts on an
+        # invite never use up another account's.
         invite_id = view.kwargs.get("invite_id")
-        if invite_id is None:
+        user_id = getattr(request.user, "pk", None)
+        if invite_id is None or user_id is None:
             return None
-        return self.cache_format % {"scope": self.scope, "ident": str(invite_id)}
+        ident = f"{invite_id}:{user_id}"
+        return self.cache_format % {"scope": self.scope, "ident": ident}
 
 
 class InviteJoinAPIView(APIView):
