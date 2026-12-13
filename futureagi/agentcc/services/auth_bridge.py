@@ -13,7 +13,9 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.key_metadata import (
+    PLATFORM_ALLOWED_IPS,
     PLATFORM_SPEECH_RELAY,
+    key_allowed_ips,
     platform_key_metadata,
     platform_speech_relay,
 )
@@ -82,6 +84,7 @@ def gateway_key_payload(key):
         "key_prefix": key.key_prefix,
         "models": key.allowed_models or [],
         "providers": key.allowed_providers or [],
+        "allowed_ips": key_allowed_ips(key.metadata),
         "metadata": metadata,
         "metadata_enforcement": key.metadata_enforcement,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
@@ -109,6 +112,7 @@ def provision_key(
     project=None,
     models=None,
     providers=None,
+    allowed_ips=None,
     metadata=None,
     organization=None,
     metadata_enforcement="off",
@@ -136,6 +140,7 @@ def provision_key(
         owner=owner,
         models=models,
         providers=providers,
+        allowed_ips=allowed_ips,
         metadata=platform_key_metadata(
             metadata, org.id if org else None, user_id=user.pk if user else None
         ),
@@ -177,7 +182,11 @@ def provision_key(
                 "status": AgentccAPIKey.ACTIVE,
                 "allowed_models": result.get("models") or [],
                 "allowed_providers": result.get("providers") or [],
-                "metadata": gw_metadata,
+                "metadata": (
+                    {**gw_metadata, PLATFORM_ALLOWED_IPS: list(allowed_ips)}
+                    if allowed_ips
+                    else gw_metadata
+                ),
                 "metadata_enforcement": metadata_enforcement,
                 "deleted": False,
             },
@@ -198,6 +207,7 @@ def update_key(api_key, **kwargs):
     Update an API key on the Go gateway and update the local record.
     Accepted kwargs: name, owner, models, providers, metadata.
     """
+    existing_allowed_ips = key_allowed_ips(api_key.metadata)
     if "metadata" in kwargs:
         # The gateway merges metadata into the key, so every update re-sends
         # the key's own org_id and never a reserved name: the person a key
@@ -216,6 +226,15 @@ def update_key(api_key, **kwargs):
             kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
                 PLATFORM_SPEECH_RELAY
             ]
+        if existing_allowed_ips and "allowed_ips" not in kwargs:
+            kwargs["metadata"][PLATFORM_ALLOWED_IPS] = existing_allowed_ips
+    if "allowed_ips" in kwargs:
+        target_meta = dict(kwargs.get("metadata") or api_key.metadata or {})
+        if kwargs["allowed_ips"]:
+            target_meta[PLATFORM_ALLOWED_IPS] = list(kwargs["allowed_ips"])
+        else:
+            target_meta.pop(PLATFORM_ALLOWED_IPS, None)
+        kwargs["metadata"] = target_meta
     client = get_gateway_client()
     gw_kwargs = {}
     field_map = {
@@ -223,6 +242,7 @@ def update_key(api_key, **kwargs):
         "owner": "owner",
         "allowed_models": "models",
         "allowed_providers": "providers",
+        "allowed_ips": "allowed_ips",
         "metadata": "metadata",
         "metadata_enforcement": "metadata_enforcement",
     }
@@ -230,7 +250,10 @@ def update_key(api_key, **kwargs):
         if local_field in kwargs:
             gw_kwargs[gw_field] = kwargs[local_field]
     if "metadata" in kwargs:
-        gw_kwargs["metadata"] = gw_metadata
+        if "gw_metadata" in locals():
+            gw_kwargs["metadata"] = gw_metadata
+        else:
+            gw_kwargs.pop("metadata", None)
 
     if kwargs.get("metadata_enforcement", "off") != "off" and api_key.organization_id:
         from agentcc.services.org_config_service import get_or_create_org_config
