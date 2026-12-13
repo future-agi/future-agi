@@ -4369,6 +4369,19 @@ class TestBulkRerunConcurrencyGuard:
         # (c) Same-mode eval_only: already-cleared call skips duplicate snapshot &
         # refreshes eval_queued; already-settled call (eval_completed=True) gets new snapshot.
         CallExecutionSnapshot.objects.all().delete()
+        recovery_eval_template = EvalTemplate.objects.create(
+            name="Expired Claim Recovery Eval",
+            config={"required_keys": ["output"], "output": "Pass/Fail"},
+            organization=run_test.organization,
+        )
+        recovery_eval_config = SimulateEvalConfig.objects.create(
+            name="Expired claim recovery config",
+            eval_template=recovery_eval_template,
+            run_test=run_test,
+            config={},
+            mapping={"output": "transcript"},
+        )
+        recovery_eval_key = str(recovery_eval_config.id)
         plant_expired_claim(
             TestExecution.ExecutionStatus.EVALUATING,
             "eval_only",
@@ -4379,7 +4392,7 @@ class TestBulkRerunConcurrencyGuard:
         call_execution.call_metadata = {
             "eval_started": False,
             "eval_completed": False,
-            EVAL_QUEUED_KEY: {"_all": expired_at.isoformat()},
+            EVAL_QUEUED_KEY: {recovery_eval_key: expired_at.isoformat()},
         }
         call_execution.save(update_fields=["status", "eval_outputs", "call_metadata"])
         e_snap1 = CallExecutionSnapshot.objects.create(
@@ -4443,7 +4456,8 @@ class TestBulkRerunConcurrencyGuard:
         call_execution.refresh_from_db()
         assert call_execution.call_metadata["eval_completed"] is False
         queued_map = call_execution.call_metadata.get(EVAL_QUEUED_KEY) or {}
-        assert queued_map != {"_all": expired_at.isoformat()}
+        refreshed_stamp = parse_datetime(queued_map.get(recovery_eval_key, ""))
+        assert refreshed_stamp is not None and refreshed_stamp > expired_at
 
         # (d) Cross-mode call_and_eval expired -> eval_only refused with 409.
         plant_expired_claim(
@@ -4759,8 +4773,26 @@ class TestBulkRerunConcurrencyGuard:
         test_execution.save(
             update_fields=["status", "picked_up_by_executor", "execution_metadata"]
         )
-        cancel_harness = auth_client.post(cancel_url, {}, format="json")
+        with (
+            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=True),
+            patch(
+                "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
+                True,
+                create=True,
+            ),
+            patch(
+                "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
+            ) as mock_cancel_hosted_gw,
+            patch("simulate.temporal.client.cancel_test_execution", return_value=False),
+            patch(
+                "simulate.temporal.client.cancel_simulation_runner_workflow",
+                return_value=False,
+            ),
+            patch("simulate.temporal.client.cancel_workflow", return_value=False),
+        ):
+            cancel_harness = auth_client.post(cancel_url, {}, format="json")
         assert cancel_harness.status_code == status.HTTP_200_OK
+        mock_cancel_hosted_gw.assert_not_called()
         test_execution.refresh_from_db()
         assert test_execution.status == TestExecution.ExecutionStatus.CANCELLED
         assert self.CLAIM_KEY not in (test_execution.execution_metadata or {})
@@ -4786,6 +4818,11 @@ class TestBulkRerunConcurrencyGuard:
 
         with (
             override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=True),
+            patch(
+                "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
+                True,
+                create=True,
+            ),
             patch("simulate.temporal.client.cancel_test_execution", return_value=False),
             patch(
                 "simulate.temporal.client.cancel_simulation_runner_workflow",

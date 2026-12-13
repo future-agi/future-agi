@@ -229,9 +229,13 @@ def cancel_test_execution(test_execution_id: str) -> bool:
 
 
 def cancel_simulation_runner_workflow(
-    test_execution_id: str, *, max_retries: int = 3
+    test_execution_id: str, *, max_retries: int | None = None
 ) -> bool:
     """Cancel the hosted runner workflow for a test execution."""
+    if max_retries is None:
+        return async_to_sync(_cancel_simulation_runner_workflow_async)(
+            test_execution_id
+        )
     return async_to_sync(_cancel_simulation_runner_workflow_async)(
         test_execution_id, max_retries=max_retries
     )

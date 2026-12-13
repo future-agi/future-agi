@@ -460,7 +460,7 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
 
     def _mark_terminal() -> str:
         scoring = False
-        execution_id = input.test_execution_id
+        execution_id: Any = input.test_execution_id
         with transaction.atomic():
             execution = TestExecution.no_workspace_objects.select_for_update().get(
                 id=input.test_execution_id

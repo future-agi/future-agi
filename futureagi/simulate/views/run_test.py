@@ -8848,17 +8848,15 @@ class TestExecutionRerunView(APIView):
                     workspace_id_str = str(workspace_id) if workspace_id else ""
                     eval_only = rerun_type == "eval_only"
 
+                    dispatched_workflow_id: str | None = None
+                    dispatched_merged = False
                     try:
                         if is_hosted and not eval_only:
-                            workflow_id = _dispatch_hosted_rerun(
+                            dispatched_workflow_id = _dispatch_hosted_rerun(
                                 test_execution,
                                 successful_reruns,
                                 rerun_id=prepared.rerun_id,
                             )
-                            rerun_result = {
-                                "merged": False,
-                                "workflow_id": workflow_id,
-                            }
                         else:
                             rerun_result = temporal_client.rerun_call_executions(
                                 test_execution_id=str(test_execution.id),
@@ -8869,10 +8867,16 @@ class TestExecutionRerunView(APIView):
                                 active_workflow_id=None,
                                 rerun_id=prepared.rerun_id,
                             )
+                            raw_workflow_id = rerun_result.get("workflow_id")
+                            dispatched_workflow_id = (
+                                raw_workflow_id
+                                if isinstance(raw_workflow_id, str)
+                                else None
+                            )
+                            dispatched_merged = bool(rerun_result.get("merged"))
                     except Exception as dispatch_error:  # noqa: BLE001 - dispatch failures roll back cleanly in Tx2
                         dispatch_error_message = str(dispatch_error)
                         dispatch_error_count += 1
-                        rerun_result = {"merged": False, "workflow_id": None}
                         logger.exception(
                             "test_execution_rerun_dispatch_failed",
                             test_execution_id=str(test_execution.id),
@@ -8890,13 +8894,13 @@ class TestExecutionRerunView(APIView):
                     else:
                         complete_bulk_rerun_dispatch(
                             prepared,
-                            workflow_id=rerun_result.get("workflow_id"),
-                            merged=bool(rerun_result.get("merged")),
+                            workflow_id=dispatched_workflow_id,
+                            merged=dispatched_merged,
                         )
                         logger.info(
                             "test_execution_rerun_workflow_launched",
-                            workflow_id=rerun_result.get("workflow_id"),
-                            merged=bool(rerun_result.get("merged")),
+                            workflow_id=dispatched_workflow_id,
+                            merged=dispatched_merged,
                             test_execution_id=str(test_execution.id),
                             call_count=len(successful_reruns),
                         )
