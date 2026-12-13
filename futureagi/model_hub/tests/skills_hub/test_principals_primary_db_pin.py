@@ -37,7 +37,7 @@ def _reset_workspace_context():
 
 def _make_principal(*, kind: str):
     org = make_organization()
-    member = add_user(org, level=Level.MEMBER)
+    member = add_user(org, level=Level.VIEWER)
     key = make_key(org, member, key_type="user", user=member)
     workspace = key.workspace
     grant = create_workspace_membership(
