@@ -184,6 +184,20 @@ export function requestBaseUrl(baseUrl, options = {}) {
     if (derived && derived === endpoint.url) {
       return { kind: "configured", url: endpoint.url };
     }
+    const loc =
+      options.location === undefined ? defaults.location : options.location;
+    const isLoopback = (host) => {
+      const h = String(host || "").toLowerCase();
+      return h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]";
+    };
+    try {
+      const parsedEndpoint = new URL(endpoint.url);
+      if (loc?.hostname && isLoopback(loc.hostname) && isLoopback(parsedEndpoint.hostname)) {
+        return { kind: "configured", url: endpoint.url };
+      }
+    } catch {
+      // Fall back to placeholder below if URL cannot be parsed.
+    }
   }
   return snippetBaseUrl(baseUrl, options);
 }
