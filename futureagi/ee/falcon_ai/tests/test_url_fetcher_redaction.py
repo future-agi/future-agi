@@ -351,7 +351,7 @@ def test_userinfo_and_ssrf_failure_labels_never_leak_credentials(traced_url_serv
         assert secret not in res_blocked
         assert secret not in str(events)
     assert traced_url_server.received == []
-    assert traced_url_server.exporter.get_finished_spans() == []
+    assert list(traced_url_server.exporter.get_finished_spans()) == []
 
 
 @pytest.mark.parametrize("final_status", [200, 404], ids=["success", "failure"])
