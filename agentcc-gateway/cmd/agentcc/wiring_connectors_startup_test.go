@@ -101,3 +101,19 @@ func TestOME1643_ListenerOpensBeforeConnectorCatalogLoadsAndAnswers503RetryAfter
 	}
 	t.Fatalf("/readyz did not become 200 ready after connector catalog handoff")
 }
+
+func TestGatewayConnectorCatalogStartupBudget(t *testing.T) {
+	cfg := config.DefaultConfig()
+	d := &wiringDeps{cfg: cfg}
+	start := time.Now()
+	if err := initConnectors(d); err != nil {
+		t.Fatalf("initConnectors: %v", err)
+	}
+	elapsed := time.Since(start)
+	if elapsed > 10*time.Second {
+		t.Fatalf("connector catalog startup load took %v, exceeds 10s budget", elapsed)
+	}
+	if d.connectorCatalog == nil {
+		t.Fatal("connectorCatalog was not initialized")
+	}
+}

@@ -278,6 +278,8 @@ class FixRequest(BaseModel):
     # The locked version whose test split chose the held-back cases, picked at launch so
     # an unlock mid-Epoch changes nothing; None when a sample chose them.
     locked_version_id: UUID | None = None
+    # Engine model chosen by the caller to propose changes; None uses the platform default.
+    proposer_model: str | None = Field(default=None, max_length=200)
     # The models the agent may call. Every model call a check run's spans show must name
     # one of them; with no spans, only the candidate's diff is checked.
     allowed_models: list[str] = Field(
@@ -358,6 +360,7 @@ class EngineBrief(BaseModel):
     source_failures: list["CheckRecord"] = Field(default_factory=list)
     checkpoint: dict[str, Any] | None = None
     launch: int | None = None
+    proposer_model: str | None = None
 
 
 class CandidateCreated(BaseModel):
@@ -749,6 +752,8 @@ class LaunchOptions(BaseModel):
     excluded_without_sub_goal_count: int = 0
     # Organization-wide Epoch concurrency, monthly quota, and spend cap snapshot.
     quotas: "LaunchOrgQuotas | None" = None
+    # Engine models the caller may pick as proposer_model when launching an Epoch.
+    engine_models: list[str] = Field(default_factory=list)
 
 
 class CodingAgentTarget(BaseModel):

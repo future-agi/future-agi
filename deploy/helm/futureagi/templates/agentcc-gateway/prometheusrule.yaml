@@ -22,7 +22,7 @@ spec:
             component: agentcc-gateway
           annotations:
             summary: "Gateway log flusher dropped request-log records"
-            description: "agentcc_log_flusher_dropped_records_total increased by {{ $value }} in the last 5m. Check the dedicated backend-logs-webhook Deployment and Redis log spool health."
+            description: "agentcc_log_flusher_dropped_records_total increased by {{ "{{ $value }}" }} in the last 5m. Check the dedicated backend-logs-webhook Deployment and Redis log spool health."
         - alert: GatewayLogSpoolDroppedBatches
           expr: increase(agentcc_logspool_dropped_batches_total[5m]) > 0
           for: 0m
@@ -31,5 +31,5 @@ spec:
             component: agentcc-gateway
           annotations:
             summary: "Gateway log spool evicted request-log batches"
-            description: "agentcc_logspool_dropped_batches_total increased by {{ $value }} in the last 5m. Check backend-logs-webhook throughput and spool capacity."
+            description: "agentcc_logspool_dropped_batches_total increased by {{ "{{ $value }}" }} in the last 5m. Check backend-logs-webhook throughput and spool capacity."
 {{- end }}

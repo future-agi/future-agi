@@ -51,7 +51,7 @@ describe("searchbar command index for RL Environments", () => {
     });
 
     expect(rlMatches.map((item) => item.title)).toEqual(
-      expect.arrayContaining(["Environment", "Epochs"]),
+      expect.arrayContaining(["Environments", "Epochs"]),
     );
     for (const item of rlMatches) {
       expect(item.group).toBe("RL Environments");
@@ -63,7 +63,7 @@ describe("searchbar command index for RL Environments", () => {
       query: "reinforcement learning",
     });
     expect(reinforcementMatches.map((item) => item.title)).toEqual(
-      expect.arrayContaining(["Environment", "Epochs"]),
+      expect.arrayContaining(["Environments", "Epochs"]),
     );
   });
 

@@ -1551,7 +1551,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.external.host` | `""` | [PG_HOST] PostgreSQL 16 server (11 or newer works), reached directly: the outbox CDC holds a session advisory lock and migrations set session options. Put a pooler in `postgres.pooler`, not here. |
 | `postgres.external.port` | `5432` | [PG_PORT] |
 | `postgres.external.sslMode` | `"prefer"` | [PGSSLMODE] disable, allow, prefer, require, verify-ca or verify-full. verify-ca and verify-full need the server's CA: mount it with `backend`, `worker`, `bootstrap` and `fiCollector` `extraVolumes`/`extraVolumeMounts`, and point PGSSLROOTCERT at it in `config.extraEnv` and `fiCollector.extraEnv`. |
-| `postgres.pooler.enabled` | `false` | Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`. |
+| `postgres.pooler.enabled` | `false` | Send the backend's and workers' Django connections through a transaction-mode pooler such as PgBouncer [PGBOUNCER_HOST, PGBOUNCER_PORT], for many API and worker pods. `PG_HOST` stays the direct server (outbox CDC, migrations), and the bootstrap job always connects directly [PG_DIRECT_HOST]. PgBouncer settings the app needs: `pool_mode = transaction`, `server_reset_query_always = 1`, `ignore_startup_parameters = extra_float_digits,search_path`, `idle_transaction_timeout = 60`. |
 | `postgres.pooler.host` | `""` | [PGBOUNCER_HOST] host of the pooler. |
 | `postgres.pooler.port` | `6432` | [PGBOUNCER_PORT] port of the pooler. |
 | `postgres.readReplica.enabled` | `false` | Register a read replica (or a pooler in front of one) for the backend and workers [PGBOUNCER_READ_HOST, PGBOUNCER_READ_PORT, PG_READ_DB]. Only the models and features in `optIn` read from it; everything else stays on the primary. |
@@ -1563,7 +1563,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `postgres.bundled.image.repository` | `"library/postgres"` | Repository of the bundled PostgreSQL image. Debian-based, like the compose setups, so data directories are interchangeable. |
 | `postgres.bundled.image.tag` | `"16.15-trixie"` | Tag of the bundled PostgreSQL image: an exact 16.x release on Debian (the compose setups run `postgres:16`, also Debian). |
 | `postgres.bundled.image.digest` | `""` | Digest pinned after the tag; wins over the chart's own pin. Empty: the default tag above runs pinned to the digest the chart was tested with (while `image.pinDigests` is on), and any other tag or repository runs by tag. |
-| `postgres.bundled.parameters` | `{"max_connections": "300", "shared_buffers": "256MB"}` | Server settings passed as `-c name=value`. |
+| `postgres.bundled.parameters` | see values.yaml | Server settings passed as `-c name=value`. |
 | `postgres.bundled.persistence.size` | `"20Gi"` | Size of the data volume. Install-time only (see "Install-time settings" in README.md). |
 | `postgres.bundled.persistence.storageClass` | `""` | StorageClass of the data volume. Empty: `global.storageClass`, else the cluster default. Install-time only. |
 | `postgres.bundled.resources` | see values.yaml | Resources of the bundled PostgreSQL. |
@@ -1694,6 +1694,15 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `backend.tolerations` | `[]` | Tolerations of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `tolerations`. |
 | `backend.affinity` | `{}` | Affinity of the API pods, the bootstrap job and the `helm test` pod. Empty: the top-level `affinity`. |
 | `backend.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `backend.logsWebhook.enabled` | `true` | Dedicated Deployment + Service for /agentcc/webhook/logs/ so gateway |
+| `backend.logsWebhook.replicas` | `2` | Replicas of the dedicated logs-webhook Deployment. |
+| `backend.logsWebhook.service.type` | `"ClusterIP"` | Service type of the logs-webhook Service. |
+| `backend.logsWebhook.service.port` | `8000` | Service port of the logs-webhook Service. |
+| `backend.logsWebhook.service.annotations` | `{}` | Service annotations. |
+| `backend.logsWebhook.resources` | see values.yaml | Resources of each logs-webhook pod. |
+| `backend.logsWebhook.podLabels` | `{}` | Extra pod labels. |
+| `backend.logsWebhook.podAnnotations` | `{}` | Extra pod annotations. |
+| `backend.logsWebhook.extraEnv` | `{}` | Extra environment variables (name: value). |
 | `worker.image.registry` | `""` | Registry. Empty: `backend.image.registry`, else `image.registry`. |
 | `worker.image.repository` | `""` | Repository. Empty: `backend.image.repository` (workers run the backend image). |
 | `worker.image.tag` | `""` | Tag. Empty: `backend.image.tag`, else `image.tag`, else the chart's appVersion. |
@@ -1810,6 +1819,8 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
 | `fiCollector.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `agentccGateway.prometheusRule.enabled` | `false` | Create a PrometheusRule alerting on any log-flusher or log-spool drops. |
+| `agentccGateway.prometheusRule.labels` | `{}` | Extra labels on the PrometheusRule (e.g. release: kube-prometheus-stack). |
 | `agentccGateway.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `agentccGateway.image.repository` | `"futureagi/agentcc-gateway"` | Repository of the LLM gateway image. |
 | `agentccGateway.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |
@@ -1834,14 +1845,14 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.hostedMcpQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed. |
 | `agentccGateway.hostedToolsQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed. |
 | `agentccGateway.deploymentEnvironment` | `""` | Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset. |
-| `agentccGateway.redis.enabled` | `"auto"` | Keep rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on when the gateway runs more than one replica (`replicas` above 1 or autoscaling), off with `redis.external.tls` (the gateway has no Redis TLS): give it a Redis without TLS with AGENTCC_REDIS_ADDRESS in `extraEnv` instead (examples/cloud/aks.yaml). The chart refuses more than one replica without either. |
+| `agentccGateway.redis.enabled` | `"auto"` | Keep Connected Accounts, rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on whenever `redis.external.tls` is off (so single-replica and multi-replica deploys alike store Connected Accounts durably in Redis); with `redis.external.tls` (the gateway has no Redis TLS), point AGENTCC_REDIS_ADDRESS in `extraEnv` at a non-TLS Redis or enable `agentccGateway.poolStore.persistence` for single-replica PVC durability. |
 | `agentccGateway.redis.db` | `4` | [AGENTCC_REDIS_DB] Redis database of the gateway, apart from the app's 0-3. |
 | `agentccGateway.gcpCredentials.existingSecret` | `""` | Existing Secret with a GCP service-account JSON for Vertex AI, mounted read-only [GOOGLE_APPLICATION_CREDENTIALS]. |
 | `agentccGateway.gcpCredentials.key` | `"credentials.json"` | Key of the JSON in `existingSecret`. |
 | `agentccGateway.service.type` | `"ClusterIP"` | Service type of the gateway. Keep it internal unless your apps call the gateway directly. |
 | `agentccGateway.service.port` | `8080` | Service port of the gateway. |
 | `agentccGateway.service.annotations` | `{}` | Service annotations. |
-| `agentccGateway.goMemLimit` | `"450MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. |
+| `agentccGateway.goMemLimit` | `"768MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. Sized for the embedded connector catalog working set. |
 | `agentccGateway.resources` | see values.yaml | Resources of each gateway pod. |
 | `agentccGateway.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the gateway. |
 | `agentccGateway.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -1851,7 +1862,13 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2), e.g. `{scaleDown: {stabilizationWindowSeconds: 300}}`. Empty: the Kubernetes defaults. |
 | `agentccGateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
 | `agentccGateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
-| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration. |
+| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts file store when Redis is not used. When `poolStore.persistence.enabled` is true (or `existingClaim` is set) and this value is left at `/tmp/account-pools.json`, the chart points it at `<poolStore.persistence.mountPath>/account-pools.json`. |
+| `agentccGateway.poolStore.persistence.enabled` | `false` | Mount a PersistentVolumeClaim for the gateway Connected Accounts file store (durable across pod restarts when Redis is unavailable). |
+| `agentccGateway.poolStore.persistence.existingClaim` | `""` | Existing PersistentVolumeClaim name to mount for the Connected Accounts file store instead of creating one. |
+| `agentccGateway.poolStore.persistence.storageClass` | `""` | StorageClass for the Connected Accounts file store PVC. Empty: cluster default. |
+| `agentccGateway.poolStore.persistence.accessMode` | `"ReadWriteOnce"` | Access mode of the Connected Accounts file store PVC (`ReadWriteOnce` for one replica, `ReadWriteMany` for multiple replicas). |
+| `agentccGateway.poolStore.persistence.size` | `"1Gi"` | Size of the Connected Accounts file store PVC. |
+| `agentccGateway.poolStore.persistence.mountPath` | `"/var/lib/agentcc-gateway"` | Mount path of the durable Connected Accounts store inside the gateway container. |
 | `agentccGateway.extraEnv` | `{}` | Extra environment variables (AGENTCC_* and provider keys referenced by `config`), as `NAME: value`. |
 | `agentccGateway.extraEnvFrom` | `[]` | Extra `envFrom` sources, e.g. a Secret with more provider keys. |
 | `agentccGateway.podAnnotations` | `{}` | Pod annotations. |

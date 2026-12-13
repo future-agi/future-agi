@@ -189,12 +189,12 @@ describe("Simulate menu", () => {
 
   it("shows only Environment to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles()).toEqual(["Environment"]);
+    expect(simulateTitles()).toEqual(["Environments"]);
   });
 
   it("lists Epochs right after Environment, opening the Epochs page", () => {
     expect(simulateTitles(WITH_EPOCHS)).toEqual([
-      "Environment",
+      "Environments",
       "Epochs",
       "Scenarios",
       "Run Simulation",
@@ -207,7 +207,7 @@ describe("Simulate menu", () => {
 
   it("shows Epochs to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles(WITH_EPOCHS)).toEqual(["Environment", "Epochs"]);
+    expect(simulateTitles(WITH_EPOCHS)).toEqual(["Environments", "Epochs"]);
   });
 
   it.each([
@@ -222,7 +222,7 @@ describe("Simulate menu", () => {
     (flag) => {
       authState.user.restrict_simulate_to_environments = flag;
       expect(simulateTitles()).toEqual([
-        "Environment",
+        "Environments",
         "Scenarios",
         "Run Simulation",
       ]);

@@ -55,7 +55,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 	// Alice creates one personal account; non-admin Alice MUST be refused creating workspace_pool (P0-3).
 	w := send(aliceKey, http.MethodPost, "/v1/account-pools", `{
 		"provider":"xai","label":"Alice Secret Personal","auth_type":"oauth2",
-		"scope":"personal","oauth_access_token":"test-fixture-alice-personal-1111","models":["gpt-4o-alice"]
+		"scope":"personal","oauth_access_token":"test-fixture-alice-personal-1111","models":["grok-4.5"]
 	}`, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("alice create personal = %d; body=%s", w.Code, w.Body.String())
@@ -67,7 +67,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 
 	w = send(aliceKey, http.MethodPost, "/v1/account-pools", `{
 		"provider":"xai","label":"Unauthorized Shared Pool","auth_type":"oauth2",
-		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-unauth","models":["gpt-4o-shared"]
+		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-unauth","models":["grok-4.7"]
 	}`, nil)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("non-admin alice create workspace_pool = %d, want 403; body=%s", w.Code, w.Body.String())
@@ -76,7 +76,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 	// Admin Carol creates the org's workspace_pool account.
 	w = send(carolAdminKey, http.MethodPost, "/v1/account-pools", `{
 		"provider":"xai","label":"Org Shared Pool","auth_type":"oauth2",
-		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-2222","models":["gpt-4o-shared"]
+		"scope":"workspace_pool","oauth_access_token":"test-fixture-shared-pool-2222","models":["grok-4.7"]
 	}`, nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("carol admin create workspace_pool = %d; body=%s", w.Code, w.Body.String())
@@ -134,7 +134,7 @@ func TestSecurity_AccountPoolSpoofedUserAndRoleHeadersIgnoredForCustomerKey(t *t
 
 	// 5. Bob MUST NOT be able to test-run Alice's personal account via spoofed headers.
 	w = send(bobKey, http.MethodPost, "/v1/account-pools/test",
-		`{"model":"openai/gpt-4o-alice","account_id":"`+alicePersonal.ID+`","prompt":"ping"}`, spoofHeaders)
+		`{"model":"openai/grok-4.5","account_id":"`+alicePersonal.ID+`","prompt":"ping"}`, spoofHeaders)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("bob spoofed /test alice personal = %d, want 409; body=%s", w.Code, w.Body.String())
 	}
@@ -252,7 +252,7 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 	// Alice creates a personal account via HTTP.
 	req := httptest.NewRequest(http.MethodPost, "/v1/account-pools", bytes.NewBufferString(`{
 		"provider":"xai","label":"Alice Only","auth_type":"oauth2",
-		"scope":"personal","oauth_access_token":"test-fixture-alice-only-1234","models":["gpt-alice-only"]
+		"scope":"personal","oauth_access_token":"test-fixture-alice-only-1234","models":["grok-4.5"]
 	}`))
 	req.Header.Set("Authorization", "Bearer "+aliceKey)
 	w := httptest.NewRecorder()
@@ -290,26 +290,26 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 			"user_id": "alice",
 		},
 	}
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, spoofRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, spoofRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("Bob resolved Alice's personal provider using spoofed rc.Metadata[user_id]!")
 	}
 
 	// Sanity check: Alice's own context resolves her personal account.
 	aliceCtx := captureKeyAuthCtx(aliceKey)
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-prov", "gpt-alice-only"); !ok || p == nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, &models.RequestContext{}, "org-prov", "grok-4.5"); !ok || p == nil {
 		t.Fatalf("Alice failed to resolve her own personal provider")
 	}
 
 	// P1-3: Managed-only or internal-key calls MUST NOT be hijacked by account pool resolution.
 	managedRC := &models.RequestContext{}
 	managedRC.Billing.ModeRestriction = models.BillingModeManaged
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, managedRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, managedRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("P1-3: resolveAccountPoolProvider hijacked a BillingModeManaged call!")
 	}
 	internalRC := &models.RequestContext{
 		Metadata: map[string]string{"key_type": "internal"},
 	}
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, internalRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(aliceCtx, internalRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("P1-3: resolveAccountPoolProvider hijacked a key_type=internal call!")
 	}
 
@@ -317,13 +317,13 @@ func TestSecurity_ResolveAccountPoolProviderIgnoresSpoofedMetadataUserID(t *test
 	bobHeaderRC := &models.RequestContext{
 		RequestHeaders: http.Header{"X-Account-Pool-User-Id": {"alice"}},
 	}
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, bobHeaderRC, "org-prov", "gpt-alice-only"); ok || p != nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(bobCtx, bobHeaderRC, "org-prov", "grok-4.5"); ok || p != nil {
 		t.Fatalf("P0-4: customer key spoofed X-Account-Pool-User-Id on resolveAccountPoolProvider!")
 	}
 
 	// P0-4: Trusted admin-token proxy context CAN resolve Alice's personal account via X-Account-Pool-User-Id.
 	trustedBobCtx := context.WithValue(bobCtx, trustedAccountPoolAdminContextKey{}, true)
-	if p, _, ok := srv.handlers.resolveAccountPoolProvider(trustedBobCtx, bobHeaderRC, "org-prov", "gpt-alice-only"); !ok || p == nil {
+	if p, _, ok := srv.handlers.resolveAccountPoolProvider(trustedBobCtx, bobHeaderRC, "org-prov", "grok-4.5"); !ok || p == nil {
 		t.Fatalf("P0-4: trusted admin-token proxy failed to resolve Alice's personal provider via X-Account-Pool-User-Id")
 	}
 }

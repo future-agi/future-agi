@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings as django_settings
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
@@ -122,6 +123,17 @@ class AgentFixLaunchSerializer(serializers.Serializer):
     max_minutes = serializers.IntegerField(
         min_value=1, max_value=MAX_MINUTES_MAX, required=False
     )
+    # Engine model that proposes changes; must be listed in launch-options engine_models.
+    proposer_model = serializers.CharField(
+        max_length=200,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        help_text=(
+            "Engine model that proposes candidate changes. Must be one of the"
+            " engine_models returned by launch-options; leave unset for the platform default."
+        ),
+    )
     # The models the agent may call; left out, the run's defaults.allowed_models.
     allowed_models = serializers.ListField(
         child=serializers.CharField(max_length=200),
@@ -141,6 +153,24 @@ class AgentFixLaunchSerializer(serializers.Serializer):
     cost_limit_usd = serializers.FloatField(required=False, allow_null=True)
     # Email the caller once when this Epoch finishes.
     notify_me = serializers.BooleanField(required=False, default=False)
+
+    def validate_proposer_model(self, value):
+        if value is None:
+            return None
+        cleaned = str(value).strip()
+        if not cleaned:
+            return None
+        allowed = [
+            m.strip()
+            for m in getattr(django_settings, "AGENT_FIX_ENGINE_MODELS", ())
+            if isinstance(m, str) and m.strip()
+        ]
+        if cleaned not in allowed:
+            choices = ", ".join(allowed) if allowed else "(none configured)"
+            raise serializers.ValidationError(
+                f"Proposer model {cleaned!r} is not allowed. Choose one of: {choices}."
+            )
+        return cleaned
 
     def validate_cost_limit_usd(self, value):
         if value is not None and not (math.isfinite(value) and value > 0):
@@ -264,6 +294,9 @@ class AgentFixRequestSerializer(serializers.Serializer):
     )
     # What the fix is held to beyond the scenarios. A fix started before these existed
     # reads as FixRequest reads it: untraced, so its lock and cost limit are not verified.
+    proposer_model = serializers.CharField(
+        allow_null=True, required=False, default=None
+    )
     allowed_models = serializers.ListField(child=serializers.CharField(), default=list)
     reply_latency_margin_pct = serializers.IntegerField(default=MARGIN_PCT_DEFAULT)
     cost_margin_pct = serializers.IntegerField(default=MARGIN_PCT_DEFAULT)
@@ -751,6 +784,8 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
     estimated_seconds_remaining = serializers.SerializerMethodField()
     # Queue position, reason, and wait estimate while state is queued; null otherwise.
     queue = serializers.SerializerMethodField()
+    # Engine model chosen to propose changes for this Epoch; null for platform default.
+    proposer_model = serializers.SerializerMethodField()
     # Whether the requesting user will receive an email when this Epoch finishes.
     notify_me = serializers.SerializerMethodField()
     # Whether Raise budget and continue can start a continuation from this Epoch.
@@ -796,6 +831,14 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
         return cached[fix_run.id]
 
     @swagger_serializer_method(serializer_or_field=serializers.FloatField())
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_proposer_model(self, fix_run: AgentFixRun) -> str | None:
+        req = fix_run.request if isinstance(fix_run.request, dict) else {}
+        val = req.get("proposer_model")
+        return str(val) if isinstance(val, str) and val.strip() else None
+
     def get_spent_credits(self, fix_run: AgentFixRun) -> float:
         if is_verify_mode(fix_run):
             total = sum(
@@ -1082,6 +1125,7 @@ class AgentFixRunSerializer(serializers.ModelSerializer):
             "plan",
             "diagnosis",
             "request",
+            "proposer_model",
             "spent_credits",
             "committed_credits",
             "report",
@@ -1553,6 +1597,12 @@ class AgentFixLaunchOptionsSerializer(serializers.Serializer):
         required=False,
         default=None,
         help_text="Organization-wide Epoch concurrency, monthly quota, and spend cap usage.",
+    )
+    engine_models = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        default=list,
+        help_text="Allowed engine (proposer) models that may be selected as proposer_model.",
     )
     must_pass_summary = serializers.SerializerMethodField()
     excluded_without_sub_goal_count = serializers.IntegerField(

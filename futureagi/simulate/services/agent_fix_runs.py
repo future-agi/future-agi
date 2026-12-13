@@ -213,6 +213,7 @@ def launch_fix_run(
     notify_user_ids: Sequence[str] = (),
     rca_synthesis: str | None = None,
     tree_check: TreeCheck | None = None,
+    proposer_model: str | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -362,6 +363,15 @@ def launch_fix_run(
         allowed_models=allowed,
         seen_models=seen,
     )
+    chosen_proposer = (proposer_model or "").strip() or None
+    engine_models = list(dict.fromkeys(settings.AGENT_FIX_ENGINE_MODELS))
+    if chosen_proposer is not None and chosen_proposer not in engine_models:
+        raise HostedHarnessError(
+            "fix_proposer_model_not_allowed",
+            f"proposer_model {chosen_proposer!r} is not in the allowed engine models: "
+            + (", ".join(engine_models) or "none configured"),
+            status_code=400,
+        )
     request = FixRequest(
         target_scenario_keys=target_scenario_keys,
         protected_scenario_keys=list(protected_scenario_keys),
@@ -395,6 +405,7 @@ def launch_fix_run(
         excused_sub_goals=suite_excused_sub_goals(
             source_run, base_agent_version_id=base_version_id, scan=scan
         ),
+        proposer_model=chosen_proposer,
     )
     # The engine's model calls bill AI credits. Each check run checks its call rail when it starts.
     require_agent_fix_usage(str(environment.organization_id))

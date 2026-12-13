@@ -105,3 +105,39 @@ smoke_services_run_tag() {
     done
   done
 }
+
+# gateway_url [max_seconds]: verifies the gateway becomes ready (/readyz -> 200)
+# within max_seconds (default 15) while never producing TCP connection resets
+# during startup (only 503 with Retry-After or 200).
+smoke_gateway_startup_budget() {
+  local gw_url=${1:-${SMOKE_GATEWAY:-http://127.0.0.1:${AGENTCC_GATEWAY_PORT:-8090}}}
+  local max_seconds=${2:-15}
+  local start=$SECONDS
+  local deadline=$((start + max_seconds))
+  local hdr_file="$RUNNER_TEMP/gw-readyz.hdr"
+  while true; do
+    local code
+    code=$(curl -sS --max-time 5 -D "$hdr_file" -o /dev/null -w %{http_code} "$gw_url/readyz") || {
+      echo "gateway $gw_url/readyz connection failed (possible reset) during startup" >&2
+      return 1
+    }
+    if [ "$code" = "200" ]; then
+      echo "gateway ready in $((SECONDS - start))s (budget ${max_seconds}s)"
+      return 0
+    fi
+    if [ "$code" = "503" ]; then
+      if ! grep -iq ^retry-after: "$hdr_file"; then
+        echo "gateway $gw_url/readyz answered 503 without Retry-After header" >&2
+        return 1
+      fi
+    else
+      echo "gateway $gw_url/readyz returned unexpected status $code" >&2
+      return 1
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "gateway $gw_url/readyz did not become ready within ${max_seconds}s" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}

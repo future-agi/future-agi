@@ -38,7 +38,7 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 		}
 		lastPrompt.Store(joined.String())
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"chatcmpl-probe","object":"chat.completion","created":1,"model":"gpt-probe","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":1,"total_tokens":9}}`))
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-probe","object":"chat.completion","created":1,"model":"grok-4.5","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":1,"total_tokens":9}}`))
 	}))
 	defer upstream.Close()
 
@@ -48,7 +48,7 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 	t.Cleanup(orgCache.EvictAll)
 	srv.handlers.orgProviderCache = orgCache
 
-	_, memberKey := srv.keyStore.Create("member-f2", "alice", []string{"gpt-probe"}, nil, map[string]string{
+	_, memberKey := srv.keyStore.Create("member-f2", "alice", []string{"grok-4.5"}, nil, map[string]string{
 		"org_id":  "org-f2",
 		"user_id": "alice",
 	})
@@ -68,7 +68,7 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 
 	// Create alice's personal OAuth account.
 	w := do(memberKey, http.MethodPost, "/v1/account-pools",
-		`{"provider":"xai","label":"Probe Acct","auth_type":"oauth2","scope":"personal","oauth_access_token":"oa-probe-secret-12345","models":["gpt-probe"]}`)
+		`{"provider":"xai","label":"Probe Acct","auth_type":"oauth2","scope":"personal","oauth_access_token":"oa-probe-secret-12345","models":["grok-4.5"]}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("create account = %d; body=%s", w.Code, w.Body.String())
 	}
@@ -76,28 +76,28 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 	// 1. Oversized caller prompt (> 64 chars) is rejected with 400.
 	longPrompt := strings.Repeat("write me a novel ", 20)
 	w = do(memberKey, http.MethodPost, "/v1/account-pools/test",
-		`{"model":"gpt-probe","prompt":"`+longPrompt+`"}`)
+		`{"model":"grok-4.5","prompt":"`+longPrompt+`"}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("oversized prompt got HTTP %d, want 400; body=%s", w.Code, w.Body.String())
 	}
 
 	// 2. max_tokens > 16 is rejected with 400.
 	w = do(memberKey, http.MethodPost, "/v1/account-pools/test",
-		`{"model":"gpt-probe","prompt":"ping","max_tokens":512}`)
+		`{"model":"grok-4.5","prompt":"ping","max_tokens":512}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("max_tokens=512 got HTTP %d, want 400; body=%s", w.Code, w.Body.String())
 	}
 
 	// 3. Restricted API key trying to probe a disallowed model is rejected with 403.
 	w = do(restrictedKey, http.MethodPost, "/v1/account-pools/test",
-		`{"model":"gpt-probe","prompt":"ping"}`)
+		`{"model":"grok-4.5","prompt":"ping"}`)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("restricted key disallowed model got HTTP %d, want 403; body=%s", w.Code, w.Body.String())
 	}
 
 	// 4. Valid health probe NEVER forwards caller prompt text and caps max_tokens <= 16.
 	w = do(memberKey, http.MethodPost, "/v1/account-pools/test",
-		`{"model":"gpt-probe","prompt":"SECRET_CALLER_TEXT","system":"SECRET_SYS","max_tokens":12}`)
+		`{"model":"grok-4.5","prompt":"SECRET_CALLER_TEXT","system":"SECRET_SYS","max_tokens":12}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("valid health probe got HTTP %d, want 200; body=%s", w.Code, w.Body.String())
 	}
@@ -115,7 +115,7 @@ func TestRedTeamF2_AccountPoolTestLockedToHealthProbeAndRateLimited(t *testing.T
 	// 5. Per-user rate limit triggers HTTP 429 with Retry-After header.
 	got429 := false
 	for i := 0; i < poolTestUserLimitPerWindow+5; i++ {
-		resp := do(memberKey, http.MethodPost, "/v1/account-pools/test", `{"model":"gpt-probe"}`)
+		resp := do(memberKey, http.MethodPost, "/v1/account-pools/test", `{"model":"grok-4.5"}`)
 		if resp.Code == http.StatusTooManyRequests {
 			if resp.Header().Get("Retry-After") == "" {
 				t.Fatalf("429 response missing Retry-After header")
@@ -151,7 +151,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"chatcmpl-f3","object":"chat.completion","created":1,"model":"gpt-f3-pool",` +
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-f3","object":"chat.completion","created":1,"model":"grok-4.5",` +
 			`"choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],` +
 			`"usage":{"prompt_tokens":400,"completion_tokens":200,"total_tokens":600}}`))
 	}))
@@ -186,7 +186,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 		AuthType:         accountpool.AuthTypeOAuth2,
 		Scope:            accountpool.ScopeWorkspacePool,
 		OAuthAccessToken: "oa-pool-acct1-secret",
-		Models:           []string{"gpt-f3-pool"},
+		Models:           []string{"grok-4.5"},
 		Priority:         1,
 		DailyTokenCap:    1000,
 	})
@@ -199,7 +199,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 		AuthType:         accountpool.AuthTypeOAuth2,
 		Scope:            accountpool.ScopeWorkspacePool,
 		OAuthAccessToken: "oa-pool-acct2-secret",
-		Models:           []string{"gpt-f3-pool"},
+		Models:           []string{"grok-4.5"},
 		Priority:         2,
 		DailyTokenCap:    600,
 	})
@@ -209,7 +209,7 @@ func TestRedTeamF3_InferenceTrafficFeedsPoolQuotaCapsAndCooldowns(t *testing.T) 
 
 	callChat := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions",
-			strings.NewReader(`{"model":"gpt-f3-pool","messages":[{"role":"user","content":"hi"}]}`))
+			strings.NewReader(`{"model":"grok-4.5","messages":[{"role":"user","content":"hi"}]}`))
 		req.Header.Set("Authorization", "Bearer "+key)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()

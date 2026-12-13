@@ -27,6 +27,7 @@ from agentcc.services.connector_catalog_filter import (
     filter_app_providers,
     search_and_paginate_catalog,
 )
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -140,8 +141,51 @@ def _load_catalog_bundle() -> dict[str, Any]:
     return bundle
 
 
-def _connected_app_ids(organization) -> set[str]:
-    """Return app IDs connected in the organization's active MCP config."""
+def _parse_catalog_ref(catalog_ref: Any) -> tuple[str, str]:
+    """Extract (app_id, provider_id) from a string or dict catalog_ref."""
+    if isinstance(catalog_ref, dict):
+        app_ref = str(catalog_ref.get("app") or catalog_ref.get("app_id") or "").strip()
+        prov_ref = str(
+            catalog_ref.get("provider") or catalog_ref.get("provider_id") or ""
+        ).strip()
+        return app_ref, prov_ref
+    if isinstance(catalog_ref, str):
+        raw = catalog_ref.strip()
+        if "/" in raw:
+            app_part, rest = raw.split("/", 1)
+            prov_part = rest.split("@", 1)[0].strip()
+            return app_part.strip(), prov_part
+        if raw:
+            return raw, ""
+    return "", ""
+
+
+def _live_mcp_server_status(organization) -> dict[str, dict[str, Any]]:
+    """Fetch live per-server MCP reachability and tool counts from the gateway."""
+    org_id = getattr(organization, "id", None)
+    if not org_id:
+        return {}
+    try:
+        payload = get_gateway_client().mcp_status(org_id=str(org_id))
+    except (GatewayClientError, Exception):  # noqa: BLE001 - catalog degrades cleanly when gateway unreachable
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    servers = payload.get("servers")
+    if not isinstance(servers, list):
+        return {}
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in servers:
+        if not isinstance(row, dict):
+            continue
+        sid = row.get("server_id") or row.get("id")
+        if isinstance(sid, str) and sid:
+            by_id[sid] = row
+    return by_id
+
+
+def _org_catalog_servers_by_app(organization) -> dict[str, list[dict[str, Any]]]:
+    """Return per-app configured MCP server cards enriched with live discovery status."""
     try:
         config_row = (
             AgentccOrgConfig.objects.filter(
@@ -151,23 +195,81 @@ def _connected_app_ids(organization) -> set[str]:
             .first()
         )
     except Exception:  # noqa: BLE001 - best-effort org config lookup; catalog falls back to unconnected
-        return set()
+        return {}
     if config_row is None or not isinstance(config_row.mcp, dict):
-        return set()
-    mcp_cfg = config_row.mcp
-    servers = mcp_cfg.get("servers")
-    if not isinstance(servers, dict):
-        return set()
-    connected: set[str] = set()
+        return {}
+    servers = config_row.mcp.get("servers")
+    if not isinstance(servers, dict) or not servers:
+        return {}
+
+    live_by_id = _live_mcp_server_status(organization)
+    by_app: dict[str, list[dict[str, Any]]] = {}
     for server_key, server_cfg in servers.items():
-        if isinstance(server_key, str) and server_key:
-            connected.add(server_key)
-        if isinstance(server_cfg, dict):
-            catalog_ref = server_cfg.get("catalog_ref")
-            if isinstance(catalog_ref, dict):
-                app_ref = catalog_ref.get("app") or catalog_ref.get("app_id")
-                if isinstance(app_ref, str) and app_ref:
-                    connected.add(app_ref)
+        if not isinstance(server_key, str) or not server_key:
+            continue
+        cfg = server_cfg if isinstance(server_cfg, dict) else {}
+        enabled = cfg.get("enabled", True) is not False
+        catalog_ref = cfg.get("catalog_ref")
+        app_ref, prov_ref = _parse_catalog_ref(catalog_ref)
+        target_app = app_ref or server_key
+
+        live = live_by_id.get(server_key)
+        healthy: bool | None = None
+        reachable: bool | None = None
+        tool_count = 0
+        discovered = False
+        last_discovered_at: str | None = None
+        status = "disabled" if not enabled else "configured"
+
+        if isinstance(live, dict):
+            raw_healthy = live.get("healthy")
+            raw_error = str(live.get("last_error") or "").strip()
+            raw_tools = live.get("tool_count")
+            if isinstance(raw_tools, int) and raw_tools >= 0:
+                tool_count = raw_tools
+            refreshed_at = live.get("last_refreshed_at")
+            if raw_healthy is True:
+                healthy = True
+                reachable = True
+                discovered = tool_count > 0 or bool(refreshed_at)
+                if discovered and isinstance(refreshed_at, str) and refreshed_at:
+                    last_discovered_at = refreshed_at
+                status = "healthy" if enabled else "disabled"
+            elif raw_healthy is False or raw_error:
+                healthy = False
+                reachable = False
+                discovered = False
+                status = "unreachable" if enabled else "disabled"
+
+        card = {
+            "server_id": server_key,
+            "catalog_ref": catalog_ref,
+            "provider": prov_ref or str(cfg.get("provider") or ""),
+            "credential_mode": str(cfg.get("credential_mode") or ""),
+            "enabled": enabled,
+            "connected": bool(enabled and reachable is not False),
+            "reachable": reachable,
+            "healthy": healthy,
+            "discovered": discovered,
+            "tool_count": tool_count,
+            "status": status,
+            "last_discovered_at": last_discovered_at,
+        }
+        by_app.setdefault(target_app, []).append(card)
+        if server_key != target_app:
+            by_app.setdefault(server_key, []).append(card)
+    return by_app
+
+
+def _connected_app_ids(organization) -> set[str]:
+    """Return app IDs with an enabled, reachable server in active MCP config."""
+    by_app = _org_catalog_servers_by_app(organization)
+    connected: set[str] = set()
+    for app_id, server_cards in by_app.items():
+        if any(
+            s.get("enabled") and s.get("reachable") is not False for s in server_cards
+        ):
+            connected.add(app_id)
     return connected
 
 
@@ -230,11 +332,17 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             return err
 
         bundle = _load_catalog_bundle()
+        servers_by_app = _org_catalog_servers_by_app(org)
         connected_ids = _connected_app_ids(org)
         apps = [
             {
                 **app,
                 "connected": app["id"] in connected_ids,
+                **(
+                    {"servers": servers_by_app[app["id"]]}
+                    if app["id"] in servers_by_app
+                    else {}
+                ),
             }
             for app in bundle["apps"]
         ]
@@ -312,6 +420,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
             return err
 
         bundle = _load_catalog_bundle()
+        servers_by_app = _org_catalog_servers_by_app(org)
         connected_ids = _connected_app_ids(org)
         for app in bundle["apps"]:
             if app["id"] == app_id:
@@ -319,6 +428,11 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
                     {
                         **app,
                         "connected": app_id in connected_ids,
+                        **(
+                            {"servers": servers_by_app[app_id]}
+                            if app_id in servers_by_app
+                            else {}
+                        ),
                     }
                 )
         return self.gm.not_found(f"Connector app '{app_id}' not found.")

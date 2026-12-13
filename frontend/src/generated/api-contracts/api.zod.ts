@@ -64126,6 +64126,8 @@ export const simulateApiAgentFixIssuesRunBodyBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixIssuesRunBodyMaxMinutesMax = 1440;
 
+export const simulateApiAgentFixIssuesRunBodyProposerModelOneMax = 200;
+
 export const simulateApiAgentFixIssuesRunBodyAllowedModelsItemMax = 200;
 
 export const simulateApiAgentFixIssuesRunBodyAllowedModelsMax = 50;
@@ -64159,6 +64161,17 @@ export const SimulateApiAgentFixIssuesRunBody = zod.object({
     .number()
     .min(1)
     .max(simulateApiAgentFixIssuesRunBodyMaxMinutesMax)
+    .optional(),
+  proposer_model: zod
+    .union([
+      zod
+        .string()
+        .max(simulateApiAgentFixIssuesRunBodyProposerModelOneMax)
+        .describe(
+          "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+        ),
+      zod.null(),
+    ])
     .optional(),
   allowed_models: zod
     .array(
@@ -64751,6 +64764,7 @@ export const simulateApiAgentFixRunsListResponseResultsItemRequestVariationsPend
   false;
 export const simulateApiAgentFixRunsListResponseResultsItemRequestVariationParentsDefault =
   {};
+
 export const simulateApiAgentFixRunsListResponseResultsItemRequestAllowedModelsDefault =
   [];
 export const simulateApiAgentFixRunsListResponseResultsItemRequestReplyLatencyMarginPctDefault = 25;
@@ -64969,6 +64983,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           .default(
             simulateApiAgentFixRunsListResponseResultsItemRequestVariationParentsDefault,
           ),
+        proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
         allowed_models: zod
           .array(zod.string().min(1))
           .default(
@@ -65091,6 +65106,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           .optional(),
         diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
       }),
+      proposer_model: zod.number().optional(),
       spent_credits: zod.number().optional(),
       committed_credits: zod.number().optional(),
       report: zod.union([
@@ -65443,6 +65459,8 @@ export const simulateApiAgentFixRunsCreateBodyBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixRunsCreateBodyMaxMinutesMax = 1440;
 
+export const simulateApiAgentFixRunsCreateBodyProposerModelMax = 200;
+
 export const simulateApiAgentFixRunsCreateBodyAllowedModelsItemMax = 200;
 
 export const simulateApiAgentFixRunsCreateBodyAllowedModelsMax = 50;
@@ -65493,6 +65511,13 @@ export const SimulateApiAgentFixRunsCreateBody = zod.object({
     .min(1)
     .max(simulateApiAgentFixRunsCreateBodyMaxMinutesMax)
     .optional(),
+  proposer_model: zod
+    .string()
+    .max(simulateApiAgentFixRunsCreateBodyProposerModelMax)
+    .optional()
+    .describe(
+      "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+    ),
   allowed_models: zod
     .array(
       zod
@@ -65772,6 +65797,8 @@ export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlyRunsUse
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseQuotasOneMonthlySpendCreditsMin = 0;
 
+export const simulateApiAgentFixRunsLaunchOptionsResponseEngineModelsDefault =
+  [];
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneTotalMin = 0;
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseMustPassSummaryOneRerunWithCandidateMin = 0;
@@ -66024,6 +66051,12 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
       zod.null(),
     ])
     .optional(),
+  engine_models: zod
+    .array(zod.string().min(1))
+    .default(simulateApiAgentFixRunsLaunchOptionsResponseEngineModelsDefault)
+    .describe(
+      "Allowed engine (proposer) models that may be selected as proposer_model.",
+    ),
   must_pass_summary: zod
     .union([
       zod.object({
@@ -66183,6 +66216,7 @@ export const simulateApiAgentFixRunsReadResponseRequestVariationsPendingDefault 
   false;
 export const simulateApiAgentFixRunsReadResponseRequestVariationParentsDefault =
   {};
+
 export const simulateApiAgentFixRunsReadResponseRequestAllowedModelsDefault =
   [];
 export const simulateApiAgentFixRunsReadResponseRequestReplyLatencyMarginPctDefault = 25;
@@ -66382,6 +66416,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
       .default(
         simulateApiAgentFixRunsReadResponseRequestVariationParentsDefault,
       ),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     allowed_models: zod
       .array(zod.string().min(1))
       .default(simulateApiAgentFixRunsReadResponseRequestAllowedModelsDefault),
@@ -66496,6 +66531,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
     lineage_budget_credits: zod.union([zod.number(), zod.null()]).optional(),
     diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
   }),
+  proposer_model: zod.number().optional(),
   spent_credits: zod.number().optional(),
   committed_credits: zod.number().optional(),
   report: zod.union([
@@ -66983,6 +67019,7 @@ export const simulateApiAgentFixRunsDispositionResponseRequestVariationsPendingD
   false;
 export const simulateApiAgentFixRunsDispositionResponseRequestVariationParentsDefault =
   {};
+
 export const simulateApiAgentFixRunsDispositionResponseRequestAllowedModelsDefault =
   [];
 export const simulateApiAgentFixRunsDispositionResponseRequestReplyLatencyMarginPctDefault = 25;
@@ -67182,6 +67219,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       .default(
         simulateApiAgentFixRunsDispositionResponseRequestVariationParentsDefault,
       ),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     allowed_models: zod
       .array(zod.string().min(1))
       .default(
@@ -67302,6 +67340,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
     lineage_budget_credits: zod.union([zod.number(), zod.null()]).optional(),
     diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
   }),
+  proposer_model: zod.number().optional(),
   spent_credits: zod.number().optional(),
   committed_credits: zod.number().optional(),
   report: zod.union([
@@ -67882,6 +67921,7 @@ export const simulateApiAgentFixRunsStopResponseRequestVariationsPendingDefault 
   false;
 export const simulateApiAgentFixRunsStopResponseRequestVariationParentsDefault =
   {};
+
 export const simulateApiAgentFixRunsStopResponseRequestAllowedModelsDefault =
   [];
 export const simulateApiAgentFixRunsStopResponseRequestReplyLatencyMarginPctDefault = 25;
@@ -68075,6 +68115,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
       .default(
         simulateApiAgentFixRunsStopResponseRequestVariationParentsDefault,
       ),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     allowed_models: zod
       .array(zod.string().min(1))
       .default(simulateApiAgentFixRunsStopResponseRequestAllowedModelsDefault),
@@ -68189,6 +68230,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
     lineage_budget_credits: zod.union([zod.number(), zod.null()]).optional(),
     diagnosis_override: zod.union([zod.string(), zod.null()]).optional(),
   }),
+  proposer_model: zod.number().optional(),
   spent_credits: zod.number().optional(),
   committed_credits: zod.number().optional(),
   report: zod.union([
@@ -90222,6 +90264,8 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyBudgetCreditsMax 
 
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyMaxMinutesMax = 1440;
 
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyProposerModelOneMax = 200;
+
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyAllowedModelsItemMax = 200;
 
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyAllowedModelsMax = 50;
@@ -90260,6 +90304,19 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
     .number()
     .min(1)
     .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyMaxMinutesMax)
+    .optional(),
+  proposer_model: zod
+    .union([
+      zod
+        .string()
+        .max(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochBodyProposerModelOneMax,
+        )
+        .describe(
+          "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+        ),
+      zod.null(),
+    ])
     .optional(),
   allowed_models: zod
     .array(
@@ -167844,6 +167901,9 @@ export const WebhooksDeliveriesListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   event: zod
@@ -167915,6 +167975,9 @@ export const WebhooksDeliveriesRedeliverBulkBody = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   subject: zod
@@ -168000,6 +168063,10 @@ export const WebhooksEndpointsListQueryParams = zod.object({
       "deployment.run.completed",
       "deployment.run.failed",
       "deployment.run.*",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
+      "epoch.*",
     ])
     .optional(),
   status: zod
@@ -168102,7 +168169,7 @@ export const WebhooksEndpointsCreateBody = zod.object({
         .string()
         .min(1)
         .max(webhooksEndpointsCreateBodySubscriptionsItemEventTypeMax)
-        .describe("A catalog type or prompt.* / deployment.run.*"),
+        .describe("A catalog type or prompt.* / deployment.run.* / epoch.*"),
       filters: zod
         .record(zod.string(), zod.string())
         .default(webhooksEndpointsCreateBodySubscriptionsItemFiltersDefault),
@@ -168239,7 +168306,7 @@ export const WebhooksEndpointsPartialUpdateBody = zod.object({
           .string()
           .min(1)
           .max(webhooksEndpointsPartialUpdateBodySubscriptionsItemEventTypeMax)
-          .describe("A catalog type or prompt.* / deployment.run.*"),
+          .describe("A catalog type or prompt.* / deployment.run.* / epoch.*"),
         filters: zod
           .record(zod.string(), zod.string())
           .default(
@@ -168431,6 +168498,9 @@ export const WebhooksEndpointsDeliveriesListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   event: zod
@@ -168759,6 +168829,9 @@ export const WebhooksEventsListQueryParams = zod.object({
       "prompt.label.changed",
       "deployment.run.completed",
       "deployment.run.failed",
+      "epoch.completed",
+      "epoch.ready_for_review",
+      "epoch.failed",
     ])
     .optional(),
   subject: zod

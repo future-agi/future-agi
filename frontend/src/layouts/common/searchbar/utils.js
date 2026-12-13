@@ -7,7 +7,10 @@ const SEARCH_ALIASES_BY_PATH = Object.freeze({
     "RL Environments",
     "RL",
     "Reinforcement Learning",
+    "Environment",
     "Environments",
+    "Simulation",
+    "Simulate",
   ],
   "/dashboard/simulate/improvements": [
     "RL Environments",
@@ -15,6 +18,8 @@ const SEARCH_ALIASES_BY_PATH = Object.freeze({
     "Reinforcement Learning",
     "Epochs",
     "Improvements",
+    "Simulation",
+    "Simulate",
   ],
 });
 

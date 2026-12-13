@@ -140,3 +140,136 @@ def test_connector_catalog_returns_empty_200_when_bundle_absent(tmp_path, monkey
     assert resp.status_code == 200
     assert resp.data["count"] == 0
     assert resp.data["results"] == []
+
+
+@pytest.mark.unit
+def test_connector_catalog_attaches_live_discovery_and_unreachable_state(
+    tmp_path, monkeypatch
+):
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "version": "2026.12.13",
+                "sha256": "def456",
+                "sourceCommit": "cafebabe",
+                "apps": [
+                    {
+                        "id": "aws-knowledge",
+                        "name": "AWS Knowledge",
+                        "category": "cloud",
+                        "tier": "official",
+                        "description": "AWS docs MCP",
+                    },
+                    {
+                        "id": "cloudflare-docs",
+                        "name": "Cloudflare Docs",
+                        "category": "cloud",
+                        "tier": "official",
+                        "description": "Cloudflare docs MCP",
+                    },
+                    {
+                        "id": "unreachable-docs",
+                        "name": "Unreachable Docs",
+                        "category": "cloud",
+                        "tier": "official",
+                        "description": "Broken public MCP",
+                    },
+                ],
+                "providers": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    org = SimpleNamespace(id="org-live")
+
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                "aws-knowledge": {
+                    "enabled": True,
+                    "catalog_ref": "aws-knowledge/official@1.0.0",
+                    "credential_mode": "none",
+                },
+                "cloudflare-docs": {
+                    "enabled": True,
+                    "catalog_ref": "cloudflare-docs/official@1.0.0",
+                    "credential_mode": "none",
+                },
+                "unreachable-docs": {
+                    "enabled": True,
+                    "catalog_ref": "unreachable-docs/official@1.0.0",
+                    "credential_mode": "none",
+                },
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _FakeGatewayClient:
+        def mcp_status(self, org_id=None):
+            assert org_id == "org-live"
+            return {
+                "enabled": True,
+                "servers": [
+                    {
+                        "server_id": "aws-knowledge",
+                        "healthy": True,
+                        "tool_count": 2,
+                        "last_refreshed_at": "2026-12-13T12:00:00Z",
+                    },
+                    {
+                        "server_id": "cloudflare-docs",
+                        "healthy": True,
+                        "tool_count": 3,
+                        "last_refreshed_at": "2026-12-13T12:00:00Z",
+                    },
+                    {
+                        "server_id": "unreachable-docs",
+                        "healthy": False,
+                        "tool_count": 0,
+                        "last_error": "dial tcp: connection refused",
+                    },
+                ],
+            }
+
+    with (
+        patch(
+            "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+            return_value=_FakeQS(),
+        ),
+        patch(
+            "agentcc.views.connector_catalog.get_gateway_client",
+            return_value=_FakeGatewayClient(),
+        ),
+    ):
+        req = _make_request("/agentcc/connectors/catalog/?connected=true", org=org)
+        resp = ConnectorCatalogListView.as_view()(req)
+        assert resp.status_code == 200
+        ids = [item["id"] for item in resp.data["results"]]
+        assert sorted(ids) == ["aws-knowledge", "cloudflare-docs"]
+        by_id = {item["id"]: item for item in resp.data["results"]}
+        assert by_id["aws-knowledge"]["servers"][0]["reachable"] is True
+        assert by_id["aws-knowledge"]["servers"][0]["discovered"] is True
+        assert by_id["aws-knowledge"]["servers"][0]["tool_count"] == 2
+
+        detail_req = _make_request(
+            "/agentcc/connectors/catalog/unreachable-docs/", org=org
+        )
+        detail_resp = ConnectorCatalogAppView.as_view()(
+            detail_req, app_id="unreachable-docs"
+        )
+        assert detail_resp.status_code == 200
+        unr = detail_resp.data["result"]
+        assert unr["connected"] is False
+        assert unr["servers"][0]["reachable"] is False
+        assert unr["servers"][0]["discovered"] is False
+        assert unr["servers"][0]["status"] == "unreachable"

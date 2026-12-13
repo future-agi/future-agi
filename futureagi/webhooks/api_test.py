@@ -60,6 +60,8 @@ def envelope_workspace(caller, workspace_id) -> str | None:
 def _subject(event_type: str, data: dict) -> tuple[str, str]:
     if event_type.startswith("prompt."):
         return "prompt", data["prompt"]["id"]
+    if event_type.startswith("epoch."):
+        return "epoch", data["epoch"]["id"]
     return "deployment", data["deployment"]["id"]
 
 

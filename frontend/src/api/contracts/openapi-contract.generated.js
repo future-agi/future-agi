@@ -72455,6 +72455,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "prompt.label.changed",
                 "deployment.run.completed",
                 "deployment.run.failed",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
               ],
             },
           },
@@ -72632,6 +72635,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "deployment.run.completed",
                 "deployment.run.failed",
                 "deployment.run.*",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
+                "epoch.*",
               ],
             },
           },
@@ -72804,6 +72811,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "prompt.label.changed",
                 "deployment.run.completed",
                 "deployment.run.failed",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
               ],
             },
           },
@@ -73034,6 +73044,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
                 "prompt.label.changed",
                 "deployment.run.completed",
                 "deployment.run.failed",
+                "epoch.completed",
+                "epoch.ready_for_review",
+                "epoch.failed",
               ],
             },
           },
@@ -77572,6 +77585,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 1440,
           minimum: 1,
         },
+        proposer_model: {
+          title: "Proposer model",
+          description:
+            "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+          type: "string",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         allowed_models: {
           type: "array",
           items: {
@@ -77697,6 +77718,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maximum: 1440,
           minimum: 1,
         },
+        proposer_model: {
+          title: "Proposer model",
+          description:
+            "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+          type: "string",
+          maxLength: 200,
+          "x-nullable": true,
+        },
         allowed_models: {
           type: "array",
           items: {
@@ -77818,6 +77847,16 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         quotas: {
           $ref: "#/definitions/AgentFixOrgQuotas",
+        },
+        engine_models: {
+          description:
+            "Allowed engine (proposer) models that may be selected as proposer_model.",
+          type: "array",
+          items: {
+            type: "string",
+            minLength: 1,
+          },
+          default: [],
         },
         must_pass_summary: {
           $ref: "#/definitions/AgentFixMustPassSummary",
@@ -77990,6 +78029,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         request: {
           $ref: "#/definitions/AgentFixRequest",
+        },
+        proposer_model: {
+          title: "Proposer model",
+          type: "number",
+          readOnly: true,
         },
         spent_credits: {
           title: "Spent credits",
@@ -78247,6 +78291,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         request: {
           $ref: "#/definitions/AgentFixRequest",
+        },
+        proposer_model: {
+          title: "Proposer model",
+          type: "number",
+          readOnly: true,
         },
         spent_credits: {
           title: "Spent credits",
@@ -83519,6 +83568,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "prompt.label.changed",
             "deployment.run.completed",
             "deployment.run.failed",
+            "epoch.completed",
+            "epoch.ready_for_review",
+            "epoch.failed",
           ],
         },
         subject: {
@@ -94700,6 +94752,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           maximum: 1440,
           minimum: 1,
+        },
+        proposer_model: {
+          title: "Proposer model",
+          description:
+            "Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.",
+          type: "string",
+          maxLength: 200,
+          "x-nullable": true,
         },
         allowed_models: {
           type: "array",
@@ -141376,6 +141436,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: {},
         },
+        proposer_model: {
+          title: "Proposer model",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         allowed_models: {
           type: "array",
           items: {
@@ -150569,7 +150635,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
       properties: {
         event_type: {
           title: "Event type",
-          description: "A catalog type or prompt.* / deployment.run.*",
+          description:
+            "A catalog type or prompt.* / deployment.run.* / epoch.*",
           type: "string",
           maxLength: 100,
           minLength: 1,

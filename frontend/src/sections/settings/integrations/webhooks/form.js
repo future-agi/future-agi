@@ -13,6 +13,9 @@ export const ALL_EVENTS = [
   "prompt.label.changed",
   "deployment.run.completed",
   "deployment.run.failed",
+  "epoch.completed",
+  "epoch.ready_for_review",
+  "epoch.failed",
 ];
 
 export function emptyForm({ orgWide = false } = {}) {
@@ -163,6 +166,9 @@ const FORM_FILTERS = {
   "prompt.label.changed": ["prompt_ids", "label_names", "actions"],
   "deployment.run.completed": ["environments", "trigger_kinds"],
   "deployment.run.failed": ["environments", "trigger_kinds", "statuses"],
+  "epoch.completed": [],
+  "epoch.ready_for_review": [],
+  "epoch.failed": [],
 };
 const CHOICES = {
   actions: LABEL_ACTIONS.map((o) => o.value),

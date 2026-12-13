@@ -31,10 +31,14 @@ import { consoleLinks } from "./consoleBridge";
 
 export const APP_PAGES_SOURCE = "app-pages";
 
-const sentenceCase = (text) =>
-  typeof text === "string" && text
+const formatGroupHint = (text) => {
+  if (typeof text !== "string" || !text) return "";
+  // Preserve intentional mixed-case section names such as "RL Environments"
+  // while normalizing ALL-CAPS section subheaders (e.g. "GATEWAY" -> "Gateway").
+  return text === text.toUpperCase()
     ? text.charAt(0).toUpperCase() + text.slice(1).toLowerCase()
-    : "";
+    : text;
+};
 
 const isAppPath = (path) =>
   typeof path === "string" && path.startsWith("/") && !path.startsWith("//");
@@ -69,27 +73,35 @@ export function pageCommandsOf(sections, { role, area } = {}) {
     items: visibleRows(section.items, shown),
   }));
   const seen = new Set();
-  return getAllItems({ data }).flatMap(({ group, title, path }) => {
-    if (!isAppPath(path) || typeof title !== "string" || seen.has(path))
-      return [];
-    seen.add(path);
-    const where = sentenceCase(group);
-    return [
-      {
-        id: `go.page:${path}`,
-        group: "Go to",
-        label: WORKSPACE_SETTINGS.test(path)
-          ? `Open ${title} settings`
-          : `Go to ${title}`,
-        keywords: [title, where, path, "open", "navigate"].filter(Boolean),
-        hint: [area, where].filter(Boolean).join(" · ") || undefined,
-        href: path,
-        // Listed in Recent only while the menu still offers it to this person.
-        requiresLiveRegistration: true,
-        run: ({ navigate }) => navigate(path),
-      },
-    ];
-  });
+  return getAllItems({ data }).flatMap(
+    ({ group, title, path, keywords: itemKeywords = [] }) => {
+      if (!isAppPath(path) || typeof title !== "string" || seen.has(path))
+        return [];
+      seen.add(path);
+      const where = formatGroupHint(group);
+      return [
+        {
+          id: `go.page:${path}`,
+          group: "Go to",
+          label: WORKSPACE_SETTINGS.test(path)
+            ? `Open ${title} settings`
+            : `Go to ${title}`,
+          keywords: [
+            ...new Set(
+              [title, where, ...itemKeywords, path, "open", "navigate"].filter(
+                Boolean,
+              ),
+            ),
+          ],
+          hint: [area, where].filter(Boolean).join(" · ") || undefined,
+          href: path,
+          // Listed in Recent only while the menu still offers it to this person.
+          requiresLiveRegistration: true,
+          run: ({ navigate }) => navigate(path),
+        },
+      ];
+    },
+  );
 }
 
 /** What a person sees of a command list: a change here registers again. */

@@ -21,6 +21,7 @@ from webhooks.core.payloads import BUILDERS, NIL_UUID, TEST_DEPLOYMENT_ID, TEST_
 SAMPLE_PROMPT = "support-reply"
 SAMPLE_LABEL = "Production"
 SAMPLE_DEPLOYMENT = "support-agent"
+SAMPLE_ENVIRONMENT = "support-environment"
 SAMPLE_UUID = "6c0e2a51-0000-4000-8000-000000000001"
 SAMPLE_DEPLOYMENT_ID = "dep-3f9a0c1d2e4b5a69"
 ZERO_RUN = "run_" + "0" * 26
@@ -165,6 +166,42 @@ def _run_data(event_type: str, names: dict, test: bool, at_ms: int) -> dict:
     }
 
 
+def _epoch_data(event_type: str, names: dict, test: bool, at_ms: int) -> dict:
+    eid = NIL_UUID if test else SAMPLE_UUID
+    env_id = NIL_UUID if test else SAMPLE_UUID
+    failed = event_type == "epoch.failed"
+    ready = event_type == "epoch.ready_for_review"
+    state = "failed" if failed else "ready"
+    status_label = "Failed" if failed else "Ready for review"
+    summary = (
+        "This epoch stopped because of an error. Open it to see what happened or retry."
+        if failed
+        else "A verified candidate is ready for your review."
+    )
+    app = _base("FRONTEND_BASE_URL")
+    return {
+        "epoch": {
+            "id": eid,
+            "number": 1,
+            "state": state,
+            "status_label": status_label,
+            "summary": summary,
+            "has_winner": True if ready else (not failed),
+            "proposer_model": None,
+            "finished_at": ids.iso_ms(at_ms),
+        },
+        "environment": {
+            "id": env_id,
+            "name": (TEST_PREFIX if test else "")
+            + names.get("environment", SAMPLE_ENVIRONMENT),
+        },
+        "agent": {"name": SAMPLE_DEPLOYMENT},
+        "links": {
+            "epoch": f"{app}/dashboard/simulate/environments/{env_id}/improvements/{eid}",
+        },
+    }
+
+
 def sample_event(
     event_type: str,
     *,
@@ -198,6 +235,14 @@ def sample_event(
             "data": thin["data"],
             "builder_input": inp,
             "timestamp": thin["timestamp"],
+        }
+    if event_type.startswith("epoch."):
+        data = _epoch_data(event_type, names, test, now_ms)
+        return {
+            "id": eid,
+            "data": data,
+            "builder_input": None,
+            "timestamp": data["epoch"]["finished_at"],
         }
     data = _run_data(event_type, names, test, now_ms)
     return {

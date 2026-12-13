@@ -29143,6 +29143,7 @@ export interface AgentFixIssueRunApi {
    * @maximum 1440
    */
   max_minutes?: number;
+  proposer_model?: string | null;
   /** @maxItems 50 */
   allowed_models?: string[];
   /**
@@ -29284,6 +29285,7 @@ export interface AgentFixRequestApi {
   max_minutes: number;
   variations_pending?: boolean;
   variation_parents?: AgentFixRequestApiVariationParents;
+  proposer_model?: string | null;
   allowed_models?: string[];
   reply_latency_margin_pct?: number;
   cost_margin_pct?: number;
@@ -29431,6 +29433,7 @@ export interface AgentFixRunApi {
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
+  readonly proposer_model?: number;
   readonly spent_credits?: number;
   readonly committed_credits?: number;
   report: AgentFixReportApi | null;
@@ -29525,6 +29528,11 @@ export interface AgentFixLaunchApi {
    * @maximum 1440
    */
   max_minutes?: number;
+  /**
+   * Engine model that proposes candidate changes. Must be one of the engine_models returned by launch-options; leave unset for the platform default.
+   * @maxLength 200
+   */
+  proposer_model?: string;
   /** @maxItems 50 */
   allowed_models?: string[];
   /**
@@ -29751,6 +29759,8 @@ export interface AgentFixLaunchOptionsApi {
   locked_version_label: string | null;
   agent_constraints?: AgentEpochConstraintsApi;
   quotas?: AgentFixOrgQuotasApi | null;
+  /** Allowed engine (proposer) models that may be selected as proposer_model. */
+  engine_models?: string[];
   must_pass_summary?: AgentFixMustPassSummaryApi | null;
   /**
    * Scenarios in the source run that failed without any failing sub-goal and so cannot be targeted by an Epoch.
@@ -29926,6 +29936,7 @@ export interface AgentFixRunDetailApi {
   plan: AgentFixPlanApi | null;
   diagnosis: AgentFixDiagnosisApi | null;
   request: AgentFixRequestApi;
+  readonly proposer_model?: number;
   readonly spent_credits?: number;
   readonly committed_credits?: number;
   report: AgentFixReportApi | null;
@@ -39133,6 +39144,7 @@ export interface EvidenceImportRunEpochApi {
    * @maximum 1440
    */
   max_minutes?: number;
+  proposer_model?: string | null;
   /** @maxItems 50 */
   allowed_models?: string[];
   /**
@@ -65831,6 +65843,9 @@ export const BulkRedeliverRequestApiEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export interface BulkRedeliverRequestApi {
@@ -66036,7 +66051,7 @@ export type SubscriptionInputApiFilters = { [key: string]: string };
 
 export interface SubscriptionInputApi {
   /**
-   * A catalog type or prompt.* / deployment.run.*
+   * A catalog type or prompt.* / deployment.run.* / epoch.*
    * @minLength 1
    * @maxLength 100
    */
@@ -77781,6 +77796,9 @@ export const WebhooksDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEndpointsListParams = {
@@ -77800,6 +77818,10 @@ export const WebhooksEndpointsListEventType = {
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
   "deploymentrun*": "deployment.run.*",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
+  "epoch*": "epoch.*",
 } as const;
 
 export type WebhooksEndpointsListStatus =
@@ -77892,6 +77914,9 @@ export const WebhooksEndpointsDeliveriesListEventType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WebhooksEventsListParams = {
@@ -77923,6 +77948,9 @@ export const WebhooksEventsListType = {
   promptlabelchanged: "prompt.label.changed",
   deploymentruncompleted: "deployment.run.completed",
   deploymentrunfailed: "deployment.run.failed",
+  epochcompleted: "epoch.completed",
+  epochready_for_review: "epoch.ready_for_review",
+  epochfailed: "epoch.failed",
 } as const;
 
 export type WorkspaceConfigPlansListParams = {

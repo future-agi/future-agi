@@ -56,6 +56,7 @@ class IssueLaunch(BaseModel):
     # Left out, sized from the suite the epoch can select from.
     max_minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES_MAX)
     # Left out, the models the baseline's spans show.
+    proposer_model: str | None = Field(default=None, max_length=200)
     allowed_models: list[str] | None = Field(
         default=None, max_length=ALLOWED_MODELS_MAX
     )

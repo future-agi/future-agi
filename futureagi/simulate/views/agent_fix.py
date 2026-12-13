@@ -606,6 +606,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
             cost_margin_pct=data.get("cost_margin_pct"),
             cost_limit_usd=data.get("cost_limit_usd"),
             notify_user_ids=[str(request.user.id)] if data.get("notify_me") else (),
+            proposer_model=data.get("proposer_model"),
         )
         return Response(
             self._epoch(request, self._fix_run(request, fix_run.id)),

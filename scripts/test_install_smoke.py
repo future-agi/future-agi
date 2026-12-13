@@ -102,3 +102,81 @@ class ServicesRunTag(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GatewayStartupBudget(unittest.TestCase):
+    def run_budget(self, curl_script, max_seconds=15):
+        with tempfile.TemporaryDirectory() as tmp:
+            curl = Path(tmp) / "curl"
+            curl.write_text(curl_script)
+            curl.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{tmp}:{os.environ['PATH']}",
+                "RUNNER_TEMP": tmp,
+            }
+            return subprocess.run(
+                [
+                    "bash",
+                    "-c",
+                    f'. "$0"; smoke_gateway_startup_budget "http://127.0.0.1:8090" {max_seconds}',
+                    SMOKE,
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+    def test_503_with_retry_after_then_200_passes_within_budget(self):
+        script = textwrap.dedent(
+            """\
+            #!/bin/sh
+            hdr=""
+            while [ $# -gt 0 ]; do
+              case "$1" in
+                -D) hdr="$2"; shift 2 ;;
+                *) shift ;;
+              esac
+            done
+            count_file="$RUNNER_TEMP/curl_count"
+            n=$(cat "$count_file" 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" > "$count_file"
+            if [ "$n" -eq 1 ]; then
+              printf "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 1\r\n\r\n" > "$hdr"
+              printf "503"
+            else
+              printf "HTTP/1.1 200 OK\r\n\r\n" > "$hdr"
+              printf "200"
+            fi
+            """
+        )
+        res = self.run_budget(script, max_seconds=10)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("gateway ready in", res.stdout)
+
+    def test_503_without_retry_after_fails(self):
+        script = textwrap.dedent(
+            """\
+            #!/bin/sh
+            hdr=""
+            while [ $# -gt 0 ]; do
+              case "$1" in
+                -D) hdr="$2"; shift 2 ;;
+                *) shift ;;
+              esac
+            done
+            printf "HTTP/1.1 503 Service Unavailable\r\n\r\n" > "$hdr"
+            printf "503"
+            """
+        )
+        res = self.run_budget(script, max_seconds=5)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("without Retry-After", res.stderr)
+
+    def test_connection_reset_fails_immediately(self):
+        script = "#!/bin/sh\nexit 56\n"
+        res = self.run_budget(script, max_seconds=5)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("connection failed", res.stderr)

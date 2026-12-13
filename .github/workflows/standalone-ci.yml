@@ -532,6 +532,10 @@ jobs:
           fi
           pass "every supervised program is running"
 
+          docker compose exec -T app supervisorctl -c /etc/futureagi/supervisord.conf restart gateway
+          why=$(smoke_gateway_startup_budget "http://127.0.0.1:8090" 15 2>&1) || fail "$why"
+          pass "gateway restart ready within 15s budget ($why)"
+
           token=$(smoke_sign_in) || fail "sign-in as $FAGI_ADMIN_EMAIL (POST /accounts/token/)"
           pass "sign-in with the account ./bin/install created"
 

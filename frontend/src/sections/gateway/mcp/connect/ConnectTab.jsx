@@ -21,7 +21,7 @@ import { GATEWAY_MONO } from "../../utils/fonts";
 import CopyField from "../components/CopyField";
 import McpIcon from "../components/McpIcon";
 import SectionTitle from "../components/SectionTitle";
-import { clientInstalls } from "./clientInstalls";
+import { clientInstalls, isPlaceholderGatewayUrl } from "./clientInstalls";
 
 export default function ConnectTab({ gatewayId }) {
   const navigate = useNavigate();
@@ -49,10 +49,11 @@ export default function ConnectTab({ gatewayId }) {
     : Object.keys(servers)[0];
   // The address this browser calls the gateway at, not an internal default
   // (utils/gatewayEndpoint.js).
-  const baseUrl = reachableGatewayUrl(gateway?.baseUrl, {
+  const rawBaseUrl = reachableGatewayUrl(gateway?.baseUrl, {
     hosted,
     deploymentModeConfirmed,
   });
+  const baseUrl = isPlaceholderGatewayUrl(rawBaseUrl) ? "" : rawBaseUrl;
   const generated = useMemo(() => {
     if (!slug || !baseUrl) return { rows: [] };
     try {

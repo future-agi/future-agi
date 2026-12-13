@@ -8,7 +8,9 @@ import {
   Button,
   Collapse,
   Link,
+  MenuItem,
   Stack,
+  TextField,
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
@@ -207,6 +209,7 @@ export function LaunchFixSetup({
   const [budget, setBudget] = useState(0);
   const [minutes, setMinutes] = useState(0);
   const [models, setModels] = useState([]);
+  const [proposerModel, setProposerModel] = useState("");
   const [latencyMargin, setLatencyMargin] = useState(0);
   const [costMargin, setCostMargin] = useState(0);
   const [costLimit, setCostLimit] = useState("");
@@ -235,6 +238,7 @@ export function LaunchFixSetup({
       setBudget(options.defaults.budget_credits);
       setMinutes(options.defaults.max_minutes);
       setModels(initialAllowedModels(options));
+      setProposerModel("");
       // `?? 0` (No increase) only covers a backend older than dev, which leaves the
       // margin defaults out; remove once every environment runs current dev.
       setLatencyMargin(options.defaults.reply_latency_margin_pct ?? 0);
@@ -447,6 +451,7 @@ export function LaunchFixSetup({
         max_minutes: minutes,
         // A form that saw no model leaves the default to the platform.
         ...(lockable ? { allowed_models: models } : {}),
+        ...(proposerModel ? { proposer_model: proposerModel } : {}),
         reply_latency_margin_pct: latencyMargin,
         cost_margin_pct: costMargin,
         cost_limit_usd: costLimitOf(costLimit),
@@ -691,6 +696,30 @@ export function LaunchFixSetup({
             </Row>
           ) : null}
           {ship && !ship.blocked ? shipsAs : null}
+          {Array.isArray(options.engine_models) &&
+          options.engine_models.length > 0 ? (
+            <Row k="Proposer model" center>
+              <TextField
+                select
+                size="small"
+                fullWidth
+                value={proposerModel}
+                onChange={(e) => setProposerModel(e.target.value)}
+                inputProps={{
+                  "aria-label": "Proposer model",
+                  "data-testid": "epoch-proposer-model-select",
+                }}
+                helperText="Model the Epoch engine uses to propose changes."
+              >
+                <MenuItem value="">Automatic (platform default)</MenuItem>
+                {options.engine_models.map((name) => (
+                  <MenuItem key={name} value={name}>
+                    {name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Row>
+          ) : null}
           <Row k="Locked files" center>
             <ChipsInput
               values={locked}

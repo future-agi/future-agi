@@ -482,6 +482,9 @@ export function deriveMethodReadiness({
   const appliedProof =
     applied?.state === "applied" &&
     currentProof(applied, bound, [...ASSET_SCOPE, "setupRevision"], now);
+  // Require real server-side discovery or live health proof — never treat a
+  // static stored `tools` allowlist alone as confirmation that the server is
+  // reachable and serving tools.
   const serverDiscovered =
     !serverUnreachable &&
     (live?.state === "ready" ||
@@ -489,8 +492,10 @@ export function deriveMethodReadiness({
       server?.health === "healthy" ||
       server?.status === "healthy" ||
       server?.discovered === true ||
-      (Number.isFinite(server?.tool_count) && server.tool_count > 0) ||
-      (Array.isArray(server?.tools) && server.tools.length > 0));
+      Boolean(server?.last_discovered_at) ||
+      (server?.reachable !== false &&
+        Number.isFinite(server?.tool_count) &&
+        server.tool_count > 0));
   const confirmed =
     readinessReleased &&
     eligible &&

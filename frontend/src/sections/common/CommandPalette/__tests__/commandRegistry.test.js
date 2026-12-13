@@ -111,3 +111,53 @@ describe("glossary", () => {
     expect(searchGlossary("flaky")[0].key).toBe("flaky");
   });
 });
+
+import { pageCommandsOf } from "../AppPageCommands";
+
+describe("RL Environments command search & hidden Simulate alias", () => {
+  const rlSections = [
+    {
+      subheader: "RL Environments",
+      items: [
+        { title: "Environments", path: "/dashboard/simulate/environments" },
+        { title: "Epochs", path: "/dashboard/simulate/improvements" },
+      ],
+    },
+  ];
+  const commands = pageCommandsOf(rlSections, { role: "OWNER" });
+
+  it("matches RL, RL environments, environment(s), simulation, and hidden Simulate alias", () => {
+    for (const query of [
+      "RL",
+      "RL environments",
+      "environment",
+      "environments",
+      "reinforcement",
+      "simulation",
+      "Simulate",
+    ]) {
+      const ranked = rankCommands(commands, query);
+      expect(ranked.length).toBeGreaterThan(0);
+      expect(ranked.some((c) => c.href === "/dashboard/simulate/environments")).toBe(
+        true,
+      );
+    }
+  });
+
+  it("never displays Simulate in any visible command label or hint and keeps RL Environments casing", () => {
+    for (const cmd of commands) {
+      expect(cmd.label).not.toMatch(/simulate/i);
+      expect(cmd.hint ?? "").not.toMatch(/simulate/i);
+    }
+    const envCmd = commands.find(
+      (c) => c.href === "/dashboard/simulate/environments",
+    );
+    expect(envCmd.label).toBe("Go to Environments");
+    expect(envCmd.hint).toBe("RL Environments");
+    const epochCmd = commands.find(
+      (c) => c.href === "/dashboard/simulate/improvements",
+    );
+    expect(epochCmd.label).toBe("Go to Epochs");
+    expect(epochCmd.hint).toBe("RL Environments");
+  });
+});

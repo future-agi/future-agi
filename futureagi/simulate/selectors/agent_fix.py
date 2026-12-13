@@ -568,6 +568,7 @@ def engine_brief(fix_run: AgentFixRun) -> EngineBrief:
         ),
         checkpoint=checkpoint,
         launch=launch,
+        proposer_model=request.proposer_model,
     )
 
 
@@ -4638,6 +4639,7 @@ def launch_options(source_run: HostedHarnessJob) -> LaunchOptions:
         quotas=org_epoch_quotas(
             source_run.organization_id, limits=quota_limits, usage=quota_usage
         ),
+        engine_models=list(dict.fromkeys(settings.AGENT_FIX_ENGINE_MODELS)),
     )
 
 
