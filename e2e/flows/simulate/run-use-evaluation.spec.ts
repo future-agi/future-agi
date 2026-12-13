@@ -137,7 +137,10 @@ interface Detail {
   id: string; status: string; requested: number; pending: number;
   questions: {
     key: string; name: string; counts: Counts;
-    configured_eval: { name: string; mapping: Record<string, string> } | null;
+    configured_eval: {
+      name: string; eval_config_id: string | null; mapping: Record<string, string>;
+      applied_settings: Record<string, unknown> | null;
+    } | null;
   }[];
   results: { call_execution_id: string; question_key: string; state: string }[];
 }
@@ -403,7 +406,9 @@ test(
     const closed = detail!;
     expect(closed).toMatchObject({ id: askId, status: 'finished', requested: 2, pending: 0 });
     expect(closed.questions).toEqual([expect.objectContaining({
-      key: 'q1', name: tpl, configured_eval: { name: tpl, mapping: { [inputKey]: TRANSCRIPT } },
+      key: 'q1', name: tpl,
+      // A platform eval has no run config, so both of the config's fields come back null.
+      configured_eval: { name: tpl, eval_config_id: null, mapping: { [inputKey]: TRANSCRIPT }, applied_settings: null },
     })]);
     const counts = closed.questions[0].counts;
     expect(counts).toMatchObject({ requested: 2, pending: 0, calls_gone: 0 });
