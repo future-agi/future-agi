@@ -21,12 +21,18 @@ def test_retention_alias_degrades_with_warning_when_ee_cloud_absent(monkeypatch)
         return real_import(name, globals, locals, fromlist, level)
 
     for key in list(sys.modules):
-        if key == "ee.cloud" or key.startswith("ee.cloud.") or key == "ee.usage.tasks.retention":
+        if (
+            key == "ee.cloud"
+            or key.startswith("ee.cloud.")
+            or key == "ee.usage.tasks.retention"
+        ):
             monkeypatch.delitem(sys.modules, key, raising=False)
 
     warnings_logged: list[tuple[str, dict]] = []
     fake_logger = MagicMock()
-    fake_logger.warning.side_effect = lambda event, **kw: warnings_logged.append((event, kw))
+    fake_logger.warning.side_effect = lambda event, **kw: warnings_logged.append(
+        (event, kw)
+    )
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
     import structlog
@@ -46,11 +52,18 @@ def test_retention_alias_reraises_unrelated_module_not_found(monkeypatch):
 
     def fake_import(name, globals=None, locals=None, fromlist=(), level=0):
         if name == "ee.cloud.tasks" or name.startswith("ee.cloud.tasks"):
-            raise ModuleNotFoundError("No module named 'broken_third_party_dep'", name="broken_third_party_dep")
+            raise ModuleNotFoundError(
+                "No module named 'broken_third_party_dep'",
+                name="broken_third_party_dep",
+            )
         return real_import(name, globals, locals, fromlist, level)
 
     for key in list(sys.modules):
-        if key == "ee.cloud" or key.startswith("ee.cloud.") or key == "ee.usage.tasks.retention":
+        if (
+            key == "ee.cloud"
+            or key.startswith("ee.cloud.")
+            or key == "ee.usage.tasks.retention"
+        ):
             monkeypatch.delitem(sys.modules, key, raising=False)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
@@ -69,7 +82,11 @@ def test_temporal_retention_activities_warn_when_ee_cloud_absent(monkeypatch):
         return real_import(name, globals, locals, fromlist, level)
 
     for key in list(sys.modules):
-        if key == "ee.cloud" or key.startswith("ee.cloud.") or key == "ee.usage.tasks.retention":
+        if (
+            key == "ee.cloud"
+            or key.startswith("ee.cloud.")
+            or key == "ee.usage.tasks.retention"
+        ):
             monkeypatch.delitem(sys.modules, key, raising=False)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
@@ -86,8 +103,12 @@ def test_temporal_retention_activities_warn_when_ee_cloud_absent(monkeypatch):
     assert sched_retention.soft_delete_expired_data_activity() == {}
     assert sched_retention.hard_delete_expired_data_activity() == {}
 
-    events = {ev: kw for ev, kw in recorded}
+    events = dict(recorded)
     assert "soft_delete_activity_skipped" in events
-    assert "deletion did not run" in events["soft_delete_activity_skipped"].get("detail", "")
+    assert "deletion did not run" in events["soft_delete_activity_skipped"].get(
+        "detail", ""
+    )
     assert "hard_delete_activity_skipped" in events
-    assert "deletion did not run" in events["hard_delete_activity_skipped"].get("detail", "")
+    assert "deletion did not run" in events["hard_delete_activity_skipped"].get(
+        "detail", ""
+    )

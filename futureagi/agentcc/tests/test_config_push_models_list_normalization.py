@@ -9,8 +9,8 @@ import pytest
 from agentcc.services.config_push import (
     ProviderConfigRefused,
     _normalize_models_list,
-    _provider_raw,
     _provider_entry,
+    _provider_raw,
 )
 
 

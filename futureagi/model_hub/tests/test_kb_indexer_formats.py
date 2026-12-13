@@ -36,7 +36,9 @@ def test_document_text_extracts_markdown():
         ("sample.rtf", b"{\\rtf1\\ansi RTF document content.}"),
     ],
 )
-def test_process_file_indexes_text_md_and_rtf(tmp_path: Path, filename: str, content: bytes):
+def test_process_file_indexes_text_md_and_rtf(
+    tmp_path: Path, filename: str, content: bytes
+):
     path = tmp_path / filename
     path.write_bytes(content)
 

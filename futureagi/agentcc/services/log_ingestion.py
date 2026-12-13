@@ -2,7 +2,7 @@ import json
 import math
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import structlog
@@ -22,7 +22,6 @@ def _entry_is_error(entry: dict) -> bool:
     if status_code == CLIENT_CANCELLED_STATUS_CODE:
         return False
     return bool(entry.get("is_error", False)) or status_code >= 400
-
 
 
 # The codes the gateway sets on a request a budget refused.
@@ -168,7 +167,7 @@ def _send_email_alerts(org, logs):
     from agentcc.models import AgentccEmailAlert
     from agentcc.services.email_sender import send_alert_email_activity
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     )
@@ -565,7 +564,7 @@ def _ingest_org_logs(org, logs):
         if isinstance(entry, dict)
     } - {None, ""}
     if api_key_ids:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         AgentccAPIKey.no_workspace_objects.filter(
             organization=org,
             gateway_key_id__in=api_key_ids,

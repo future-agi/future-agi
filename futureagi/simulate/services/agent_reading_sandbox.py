@@ -5,14 +5,13 @@ point and no build. The sandbox writes files and exits; the platform reads them.
 from __future__ import annotations
 
 import base64
-from urllib.parse import quote
-
 import json
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import structlog
@@ -658,9 +657,9 @@ def _scrub_with_variants(value: Any, variants: tuple[str, ...]) -> Any:
         return _scrub_text(value, variants)
     if isinstance(value, dict):
         return {
-            (_scrub_text(k, variants) if isinstance(k, str) else k): _scrub_with_variants(
-                v, variants
-            )
+            (
+                _scrub_text(k, variants) if isinstance(k, str) else k
+            ): _scrub_with_variants(v, variants)
             for k, v in value.items()
         }
     if isinstance(value, list):
@@ -687,7 +686,12 @@ def _collected(
             _spend(run.sandbox),
         )
     if run.exit_code:
-        return _scrub_with_variants(_crashed(run), variants), None, None, _spend(run.sandbox)
+        return (
+            _scrub_with_variants(_crashed(run), variants),
+            None,
+            None,
+            _spend(run.sandbox),
+        )
     return (
         None,
         _scrub_with_variants(reading.agent, variants),
@@ -1206,9 +1210,17 @@ def scan_source(scan_id: UUID | str) -> None:
                 _spend(run.sandbox),
             )
         if found.failure is not None:
-            return _scrub_with_variants(found.failure, variants), None, _spend(run.sandbox)
+            return (
+                _scrub_with_variants(found.failure, variants),
+                None,
+                _spend(run.sandbox),
+            )
         if run.exit_code:
-            return _scrub_with_variants(_crashed(run), variants), None, _spend(run.sandbox)
+            return (
+                _scrub_with_variants(_crashed(run), variants),
+                None,
+                _spend(run.sandbox),
+            )
         return None, _scrub_with_variants(found.scan, variants), _spend(run.sandbox)
 
     job_document = scan_job_document(scan)

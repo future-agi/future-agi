@@ -25,9 +25,6 @@ from django.db.models import (
     Value,
 )
 from django.db.models.fields.json import KeyTextTransform
-
-# HTTP 499 (client_cancelled) is never counted as a gateway/provider error.
-_ERROR_FILTER = Q(is_error=True) & ~Q(status_code=499)
 from django.db.models.functions import (
     Coalesce,
     NullIf,
@@ -54,6 +51,10 @@ TRUNC_MAP = {
     "week": TruncWeek,
     "month": TruncMonth,
 }
+
+# HTTP 499 (client_cancelled) is never counted as a gateway/provider error.
+_ERROR_FILTER = Q(is_error=True) & ~Q(status_code=499)
+
 
 GRANULARITY_DELTA = {
     "minute": timedelta(minutes=1),

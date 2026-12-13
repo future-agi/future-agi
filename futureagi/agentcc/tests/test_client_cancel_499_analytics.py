@@ -6,11 +6,19 @@ from agentcc.services import analytics, log_ingestion
 
 
 def test_log_ingestion_treats_499_as_non_error():
-    assert log_ingestion._entry_is_error({"status_code": 499, "is_error": False}) is False
-    assert log_ingestion._entry_is_error({"status_code": 499, "is_error": True}) is False
-    assert log_ingestion._entry_is_error({"status_code": 500, "is_error": False}) is True
+    assert (
+        log_ingestion._entry_is_error({"status_code": 499, "is_error": False}) is False
+    )
+    assert (
+        log_ingestion._entry_is_error({"status_code": 499, "is_error": True}) is False
+    )
+    assert (
+        log_ingestion._entry_is_error({"status_code": 500, "is_error": False}) is True
+    )
     assert log_ingestion._entry_is_error({"status_code": 502}) is True
-    assert log_ingestion._entry_is_error({"status_code": 200, "is_error": False}) is False
+    assert (
+        log_ingestion._entry_is_error({"status_code": 200, "is_error": False}) is False
+    )
     assert log_ingestion._entry_is_error({"status_code": 200, "is_error": True}) is True
 
 
