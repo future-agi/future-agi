@@ -297,7 +297,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		p.metrics.ErrorCount.Add(1)
 	}
 
-	guardrailRefused := rc.Flags.GuardrailTriggered && rc.Flags.ShortCircuited
+	// Warn and log actions set GuardrailTriggered but refuse nothing, so a
+	// cache hit they flag keeps its caller attributes.
+	guardrailRefused := rc.Flags.GuardrailRefused && rc.Flags.ShortCircuited
 	if guardrailRefused {
 		// Pre-stage guardrails run after ProcessRequest; remove caller-supplied
 		// attributes attached earlier so refused spans omit request input.

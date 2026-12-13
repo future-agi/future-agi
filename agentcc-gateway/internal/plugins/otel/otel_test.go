@@ -310,6 +310,7 @@ func TestPlugin_GuardrailRefusalOmitsBodies(t *testing.T) {
 	p, _ := bodyPlugin(t, true)
 	rc := rcWithBodies()
 	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
 	rc.Flags.ShortCircuited = true
 	rc.AddError(models.ErrGuardrailBlocked("blocked", "request declined"))
 	attrs := runOnce(p, rc)
@@ -355,6 +356,7 @@ func TestPlugin_GuardrailRefusalOmitsCallerAttributesAndEndpointInput(t *testing
 
 			// Pre-stage guardrail refuses and short-circuits the request.
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			rc.Flags.ShortCircuited = true
 			rc.AddError(models.ErrGuardrailBlocked("blocked", "request declined"))
 

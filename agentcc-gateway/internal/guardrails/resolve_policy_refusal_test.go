@@ -17,7 +17,7 @@ func (noopPreGuardrail) Check(context.Context, *CheckInput) *CheckResult {
 	return &CheckResult{}
 }
 
-func TestGuardrailPlugin_ResolvePolicyRefusalSetsGuardrailTriggered(t *testing.T) {
+func TestGuardrailPlugin_ResolvePolicyRefusalSetsGuardrailRefused(t *testing.T) {
 	eng := NewEngine(config.GuardrailsConfig{
 		Rules: []config.GuardrailRuleConfig{
 			{Name: "noop-pre", Stage: "pre", Action: "block"},
@@ -56,8 +56,12 @@ func TestGuardrailPlugin_ResolvePolicyRefusalSetsGuardrailTriggered(t *testing.T
 			if res.Action != pipeline.ShortCircuit || res.Error == nil {
 				t.Fatalf("ProcessRequest action=%v err=%v, want ShortCircuit with error", res.Action, res.Error)
 			}
-			if !rc.Flags.GuardrailTriggered {
-				t.Fatal("expected rc.Flags.GuardrailTriggered=true on resolvePolicy refusal")
+			if !rc.Flags.GuardrailRefused {
+				t.Fatal("expected rc.Flags.GuardrailRefused=true on resolvePolicy refusal")
+			}
+			// No guardrail ran, so logs, audit and analytics must not count a trigger.
+			if rc.Flags.GuardrailTriggered {
+				t.Fatal("expected rc.Flags.GuardrailTriggered=false on resolvePolicy refusal")
 			}
 		})
 	}
