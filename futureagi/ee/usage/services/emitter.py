@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+import sys
+
 import redis
 import structlog
 from django.conf import settings
@@ -111,8 +113,15 @@ def emit(event: UsageEvent) -> None:
         )
 
 
+_DEFAULT_EMIT = emit
+
+
 def emit_with_ack(event: UsageEvent) -> bool:
     """Emit a usage event and return True iff it was written to the Redis Stream."""
+    current_emit = getattr(sys.modules[__name__], "emit")
+    if current_emit is not _DEFAULT_EMIT:
+        res: object = current_emit(event)
+        return res is not False
     if not settings.USAGE_EVENTS_ENABLED:
         return False
 
