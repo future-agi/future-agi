@@ -5,7 +5,8 @@ Some links carry their credential in the URL path:
 - account activation, password reset and invitation links
   (``/accounts/<route>/<uidb64>/<token>/``);
 - public shared trace links (``/tracer/shared/<token>/...``);
-- hosted harness ingress (``/simulate/api/harness/ingress/<token>/...``).
+- hosted harness ingress (``/simulate/api/harness/ingress/<token>/...``);
+- Falcon file downloads (``/falcon-ai/files/download/<token>/``).
 
 Request logs record the path, so each place that logs one passes it through
 ``redact_token_path``. Only the logged text changes: views still receive the
@@ -27,6 +28,7 @@ _TOKEN_PATH = re.compile(
     r"[^/?#\s\"']+/"
     r"|/tracer/shared/"
     r"|/simulate/api/harness/ingress/"
+    r"|/falcon-ai/files/download/"
     r")[^/?#\s\"']+"
 )
 

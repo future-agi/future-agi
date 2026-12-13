@@ -65,7 +65,10 @@ def _ephemeral_keys_enabled() -> bool:
 
 
 def _ephemeral_keys_required() -> bool:
-    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=True)
+    # Off by default: a gateway that loads its keys from the control plane
+    # creates only keys that name an org_id and a user_id, and a sandbox key
+    # names neither, so there the launch uses the shared harness key.
+    return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=False)
 
 
 def _sandbox_key_max_spend_usd(override: float | None = None) -> float:
@@ -125,23 +128,28 @@ def _remember_key_id(run_id: str, key_id: str, ttl_seconds: int) -> None:
         logger.debug("sandbox_ephemeral_key_cache_store_failed", run_id=run_id)
 
 
-def _pop_key_id(run_id: str) -> str | None:
+def _peek_key_id(run_id: str) -> str | None:
     with _ACTIVE_KEYS_LOCK:
-        key_id = _ACTIVE_KEY_IDS.pop(run_id, None)
-    cache_key = f"{_CACHE_KEY_PREFIX}{run_id}"
-    if key_id is None:
-        try:
-            cached = cache.get(cache_key)
-            if isinstance(cached, str) and cached.strip():
-                key_id = cached.strip()
-        except _CACHE_ERRORS:
-            logger.debug("sandbox_ephemeral_key_cache_read_failed", run_id=run_id)
-            key_id = None
+        key_id = _ACTIVE_KEY_IDS.get(run_id)
+    if key_id is not None:
+        return key_id
     try:
-        cache.delete(cache_key)
+        cached = cache.get(f"{_CACHE_KEY_PREFIX}{run_id}")
+    except _CACHE_ERRORS:
+        logger.debug("sandbox_ephemeral_key_cache_read_failed", run_id=run_id)
+        return None
+    if isinstance(cached, str) and cached.strip():
+        return cached.strip()
+    return None
+
+
+def _forget_key_id(run_id: str) -> None:
+    with _ACTIVE_KEYS_LOCK:
+        _ACTIVE_KEY_IDS.pop(run_id, None)
+    try:
+        cache.delete(f"{_CACHE_KEY_PREFIX}{run_id}")
     except _CACHE_ERRORS:
         logger.debug("sandbox_ephemeral_key_cache_delete_failed", run_id=run_id)
-    return key_id
 
 
 def issue_ephemeral_sandbox_key(
@@ -153,11 +161,12 @@ def issue_ephemeral_sandbox_key(
 ) -> EphemeralSandboxKey | None:
     """Mint a short-lived, model-scoped, spend-capped AgentCC key for one sandbox run.
 
-    Returns ``None`` when gateway admin credentials are unavailable and strict
-    ephemeral-key enforcement is off (allowing callers to fall back to the
-    deployment's scoped ``AGENTCC_HARNESS_API_KEY``). Raises
-    ``HostedHarnessError`` when ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY=true``
-    and minting cannot succeed.
+    The key stops working at ``expires_at``, even if it is never revoked.
+    Returns ``None`` when the key cannot be created and
+    ``AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY`` is not true (the default), so the
+    caller keeps the deployment's ``AGENTCC_HARNESS_API_KEY``. Raises
+    ``HostedHarnessError`` (503) when that setting is true and the key cannot
+    be created.
     """
     from simulate.services.hosted_harness import HostedHarnessError
 
@@ -200,6 +209,7 @@ def issue_ephemeral_sandbox_key(
             owner="simulate-sandbox",
             models=scoped_models or None,
             metadata=metadata,
+            expires_at=expires_at,
         )
     except Exception as exc:
         logger.warning(
@@ -246,29 +256,40 @@ def issue_ephemeral_sandbox_key(
 
 
 def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> bool:
-    """Revoke the ephemeral gateway key issued for ``run_id`` (best-effort, idempotent)."""
-    resolved_id = (key_id or "").strip() or _pop_key_id(str(run_id))
+    """Revoke the ephemeral gateway key issued for ``run_id`` (best-effort, idempotent).
+
+    The key id is kept until the gateway confirms the key is gone (revoked, or
+    404), so a later call for the same run can try again.
+    """
+    run_id = str(run_id)
+    resolved_id = (key_id or "").strip() or _peek_key_id(run_id)
     if not resolved_id:
         return False
-    # Ensure in-memory/cache state is cleared even when key_id was passed explicitly.
-    if key_id:
-        _pop_key_id(str(run_id))
 
     client = _build_gateway_admin_client()
     if client is None:
         return False
+    import httpx
+
     from agentcc.services.gateway_client import GatewayClientError
 
     try:
         client.revoke_key(resolved_id)
-        return True
-    except (GatewayClientError, OSError, ValueError, TypeError, RuntimeError) as exc:
-        if getattr(exc, "status_code", None) == 404:
-            return True
-        logger.warning(
-            "sandbox_ephemeral_key_revoke_failed",
-            run_id=str(run_id),
-            key_id=resolved_id,
-            error_type=type(exc).__name__,
-        )
-        return False
+    except (
+        GatewayClientError,
+        httpx.HTTPError,
+        OSError,
+        ValueError,
+        TypeError,
+        RuntimeError,
+    ) as exc:
+        if getattr(exc, "status_code", None) != 404:
+            logger.warning(
+                "sandbox_ephemeral_key_revoke_failed",
+                run_id=run_id,
+                key_id=resolved_id,
+                error_type=type(exc).__name__,
+            )
+            return False
+    _forget_key_id(run_id)
+    return True

@@ -352,7 +352,7 @@ class JWTAuthMiddleware:
         except INFRASTRUCTURE_ERRORS as exc:
             logger.error("websocket_auth_unavailable", error_type=type(exc).__name__)
             return _AUTH_UNAVAILABLE
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any other failure signs no one in
             logger.warning("websocket_auth_failed", error_type=type(exc).__name__)
             return None
         finally:

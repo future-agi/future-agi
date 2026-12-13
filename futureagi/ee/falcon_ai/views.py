@@ -723,8 +723,11 @@ class FalconFileDownloadView(APIView):
                     obj.close()
                     if hasattr(obj, "release_conn"):
                         obj.release_conn()
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as error:  # noqa: BLE001 - close is best effort
+                    logger.warning(
+                        "falcon_file_download_close_failed",
+                        error_type=type(error).__name__,
+                    )
 
         safe_content_type = (
             falcon_file.content_type
