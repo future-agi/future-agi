@@ -1090,11 +1090,20 @@ class TestRecordingSpeakerTracks:
             cuts[s3_key.rsplit("_", 2)[-2]] = ffargs
             return f"https://media/{s3_key}"
 
+        async def fake_merge(call_id, provider_key, updates, **_kwargs):
+            bucket = call.provider_call_data.setdefault(provider_key, {})
+            bucket.update(updates)
+            return True
+
         with (
             patch(
                 "simulate.models.test_execution.CallExecution.objects.aget",
                 new=AsyncMock(return_value=call),
             ),
+            patch(
+                "simulate.repositories.call_execution.CallExecutionRepository.merge_provider_call_data",
+                new=AsyncMock(side_effect=fake_merge),
+            ) as mock_merge,
             patch.object(livekit_service, "_create_api", return_value=AsyncMock()),
             patch(
                 "ee.voice.services.livekit.recording.poll_egress_completion",
@@ -1109,6 +1118,7 @@ class TestRecordingSpeakerTracks:
             result = asyncio.run(
                 livekit_service.extract_and_persist_recordings("call-1")
             )
+            mock_merge.assert_awaited_once()
 
         assert cuts["customer"] == ["-filter_complex", "pan=mono|c0=c0"]
         assert cuts["assistant"] == ["-filter_complex", "pan=mono|c0=c1"]

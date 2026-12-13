@@ -1777,9 +1777,31 @@ def _apply_payload(
 
     provider_data = payload.get("provider_call_data")
     if provider_data is not None:
-        existing = call_execution.provider_call_data or {}
+        existing = dict(call_execution.provider_call_data or {})
+        existing_lk = existing.get("livekit")
+        bound_workflow_id = (
+            existing_lk.get("workflow_id")
+            if isinstance(existing_lk, dict)
+            else None
+        )
         if provider_data and set(provider_data.keys()).issubset(SupportedProviders):
-            existing.update(provider_data)
+            for provider_key, provider_val in provider_data.items():
+                if provider_key == "livekit" and isinstance(provider_val, dict):
+                    sanitized_lk = {
+                        k: v for k, v in provider_val.items() if k != "workflow_id"
+                    }
+                    if bound_workflow_id:
+                        sanitized_lk["workflow_id"] = bound_workflow_id
+                    existing["livekit"] = sanitized_lk
+                else:
+                    existing[provider_key] = provider_val
+        elif isinstance(provider_data, dict):
+            sanitized_lk = {
+                k: v for k, v in provider_data.items() if k != "workflow_id"
+            }
+            if bound_workflow_id:
+                sanitized_lk["workflow_id"] = bound_workflow_id
+            existing["livekit"] = sanitized_lk
         else:
             existing["livekit"] = provider_data
         call_execution.provider_call_data = existing
