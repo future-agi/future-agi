@@ -67,6 +67,7 @@ class TestRealSignupInviteAndNotificationConsoleFallback:
             password="unused-invite-password",
             name="Grace Hopper",
             organization=organization,
+            invited_by=user,
             is_active=False,
         )
 
