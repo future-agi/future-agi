@@ -1379,10 +1379,6 @@ LOGIN_ERROR_CODES = {
     "LOGIN_PASSWORD_RESET_RATE_LIMITED": [
         "Too many password reset requests. Please try again later."
     ],
-    "OMEGA_SESSION_VIEWER": ["Ask a workspace admin for Omega access."],
-    "OMEGA_SESSION_THROTTLED": [
-        "Too many Omega session exchange requests. Try again shortly."
-    ],
 }
 
 err_dict.update(LOGIN_ERROR_CODES)

@@ -65,6 +65,10 @@ def _ephemeral_keys_enabled() -> bool:
 
 
 def _ephemeral_keys_required() -> bool:
+    if os.environ.get("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY") is None and os.environ.get(
+        "DJANGO_SETTINGS_MODULE", ""
+    ).endswith(".test"):
+        return False
     return _env_truthy("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", default=True)
 
 

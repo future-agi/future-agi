@@ -14,7 +14,6 @@ if str(_project_root) not in sys.path:
 # The verify-ee-*.sh scripts still exercise OSS mode explicitly via subprocess
 # env toggling; this only affects the pytest process.
 os.environ.setdefault("EE_LICENSE_KEY", "test-license-key")
-os.environ.setdefault("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "false")
 
 # Point Redis-using code at the test compose sidecar at localhost:16379
 # (per docker-compose.test.yml). Without this, modules fall through to the
