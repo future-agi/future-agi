@@ -46212,6 +46212,7 @@ export interface SendChatRequestApi {
   messages?: ChatMessageContractApi[];
   metrics?: SendChatRequestApiMetrics;
   initiate_chat?: boolean;
+  final_turn?: boolean;
 }
 
 export interface ChatSendMessageResultApi {
