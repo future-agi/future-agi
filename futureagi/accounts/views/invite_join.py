@@ -94,6 +94,10 @@ class InviteJoinAPIView(APIView):
     Only the person's own signed-in session may join: not an API key, a
     connected app, a session support started for them, or a session scoped
     to a SAML organization.
+
+    A resend refreshes the same offer, so by design a link from an earlier
+    email for that offer stays valid while the link lasts and the offer is
+    pending.
     """
 
     permission_classes = [

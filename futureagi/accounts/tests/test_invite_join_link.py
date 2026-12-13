@@ -292,6 +292,32 @@ def test_a_cancelled_invite_is_refused(user, invited):
     assert membership.is_active is False
 
 
+@pytest.mark.parametrize("accepted_elsewhere", [False, True])
+def test_an_offer_that_is_not_pending_is_refused(user, invited, accepted_elsewhere):
+    """A link for an offer that is not pending, one marked Expired or one
+    another account accepted, is refused on reading and on joining."""
+    _, _, membership, invite = invited
+    token = _token(invite, user)
+    if accepted_elsewhere:
+        someone = _another_account("someone-else@futureagi.com")
+        expected_status, expected_accepted_by = InviteStatus.ACCEPTED, someone.pk
+    else:
+        expected_status, expected_accepted_by = InviteStatus.EXPIRED, None
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        status=expected_status, accepted_by_id=expected_accepted_by
+    )
+    client = sign_in(user)
+
+    _assert_refused(client.get(_url(invite, token)))
+    _assert_refused(client.post(_url(invite, token)))
+
+    invite.refresh_from_db()
+    membership.refresh_from_db()
+    assert invite.status == expected_status
+    assert invite.accepted_by_id == expected_accepted_by
+    assert membership.is_active is False
+
+
 def test_the_link_joins_once(user, invited):
     _, _, _, invite = invited
     link = _url(invite, _token(invite, user))
