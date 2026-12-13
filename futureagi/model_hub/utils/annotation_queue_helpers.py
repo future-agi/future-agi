@@ -1427,16 +1427,25 @@ class CollectorSourceCache:
                 or strict_scope
             )
 
-        pinned_ids_to_verify = {
-            str(pid)
-            for item in item_list
-            if (pid := getattr(item, "project_id", None)) and _needs_scope_check(item)
-        }
-        live_projects: dict[str, Any] = (
-            _fetch_live_projects_by_id(pinned_ids_to_verify)
-            if pinned_ids_to_verify
-            else {}
-        )
+        live_projects: dict[str, Any] = {}
+        uncached_pinned_ids: set[str] = set()
+        for item in item_list:
+            pid = getattr(item, "project_id", None)
+            if not pid or not _needs_scope_check(item):
+                continue
+            pid_str = str(pid)
+            if pid_str in live_projects:
+                continue
+            fields_cache = getattr(getattr(item, "_state", None), "fields_cache", None)
+            if isinstance(fields_cache, dict) and "project" in fields_cache:
+                cached = fields_cache["project"]
+                if cached is not None and not getattr(cached, "deleted", False):
+                    live_projects[pid_str] = cached
+            else:
+                uncached_pinned_ids.add(pid_str)
+        missing_pinned_ids = uncached_pinned_ids - set(live_projects)
+        if missing_pinned_ids:
+            live_projects.update(_fetch_live_projects_by_id(missing_pinned_ids))
         scoped_items = [
             item
             for item in item_list

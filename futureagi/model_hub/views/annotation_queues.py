@@ -1905,10 +1905,25 @@ def _eval_metrics_for_queue_items(
     live_projects: dict[object, object] = {}
     workspaces_by_id: dict[object, object] = {}
     if pinned_project_ids:
-        live_project_rows = Project.no_workspace_objects.filter(
-            id__in=pinned_project_ids, deleted=False
-        ).select_related("workspace")
-        live_projects = {project.id: project for project in live_project_rows}
+        uncached_project_ids: set[object] = set()
+        for item in items:
+            pid = item.project_id
+            if pid not in pinned_project_ids or pid in live_projects:
+                continue
+            fields_cache = getattr(getattr(item, "_state", None), "fields_cache", None)
+            if isinstance(fields_cache, dict) and "project" in fields_cache:
+                cached = fields_cache["project"]
+                if cached is not None and not getattr(cached, "deleted", False):
+                    live_projects[pid] = cached
+            else:
+                uncached_project_ids.add(pid)
+        missing_project_ids = uncached_project_ids - set(live_projects)
+        if missing_project_ids:
+            live_project_rows = Project.no_workspace_objects.filter(
+                id__in=missing_project_ids, deleted=False
+            ).select_related("workspace")
+            for project in live_project_rows:
+                live_projects[project.id] = project
         if workspace is not None:
             workspaces_by_id[workspace.pk] = workspace
         missing_ws_ids = {
@@ -3825,6 +3840,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "workspace",
                 "reviewed_by",
                 "project",
+                "project__workspace",
                 "dataset_row",
                 "prototype_run",
                 "call_execution__test_execution__run_test__organization",
@@ -4189,6 +4205,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "workspace",
                 "reviewed_by",
                 "project",
+                "project__workspace",
                 "dataset_row",
                 "prototype_run",
                 "call_execution__test_execution__run_test__organization",
