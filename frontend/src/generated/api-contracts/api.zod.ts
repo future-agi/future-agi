@@ -99495,7 +99495,7 @@ export const simulateApiHarnessJobsCreateBodyArtifactsRetentionDaysMax = 3650;
 
 export const simulateApiHarnessJobsCreateBodyArtifactsAllowBundleDownloadDefault =
   false;
-export const simulateApiHarnessJobsCreateBodyArtifactsMaxArtifactBytesDefault = 1073741824;
+export const simulateApiHarnessJobsCreateBodyArtifactsMaxArtifactBytesDefault = 5368709120;
 export const simulateApiHarnessJobsCreateBodyArtifactsMaxArtifactBytesMin = 0;
 
 export const simulateApiHarnessJobsCreateBodyPlatformRunIdMax = 255;
@@ -100123,7 +100123,7 @@ export const simulateApiHarnessJobsPreflightBodyArtifactsRetentionDaysMax = 3650
 
 export const simulateApiHarnessJobsPreflightBodyArtifactsAllowBundleDownloadDefault =
   false;
-export const simulateApiHarnessJobsPreflightBodyArtifactsMaxArtifactBytesDefault = 1073741824;
+export const simulateApiHarnessJobsPreflightBodyArtifactsMaxArtifactBytesDefault = 5368709120;
 export const simulateApiHarnessJobsPreflightBodyArtifactsMaxArtifactBytesMin = 0;
 
 export const simulateApiHarnessJobsPreflightBodyPlatformRunIdMax = 255;
