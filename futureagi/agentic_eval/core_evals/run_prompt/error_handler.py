@@ -119,7 +119,7 @@ def litellm_try_except(
     except tuple(LITELLM_EXCEPTION_ERROR_CODES.keys()) as exc:
         token_exchange_error = _vertex_token_exchange_error(exc)
         if token_exchange_error:
-            _logger.error(f"Vertex token exchange failed: {exc.__class__.__name__}")
+            _logger.error("Vertex token exchange failed: %s", exc.__class__.__name__)
             if on_error:
                 on_error(token_exchange_error)
             raise Exception(token_exchange_error) from exc
@@ -134,7 +134,7 @@ def litellm_try_except(
     except Exception as exc:
         token_exchange_error = _vertex_token_exchange_error(exc)
         if token_exchange_error:
-            _logger.error(f"Vertex token exchange failed: {exc.__class__.__name__}")
+            _logger.error("Vertex token exchange failed: %s", exc.__class__.__name__)
             if default:
                 default()
             raise Exception(token_exchange_error) from exc
