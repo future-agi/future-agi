@@ -233,7 +233,7 @@ dependencies = [
 # ee/requirements.txt exports every extra except `dev` (see backend-ci.yml).
 sandbox = [
     "daytona==0.207.0",
-    "e2b==2.37.1",
+    "e2b==2.67.1",
     # Daytona transitively needs httpx-ws (which uses anyio.AsyncContextManagerMixin);
     # keep it constrained so the resolved image can import the synchronous adapter.
     "httpx-ws==0.7.2",

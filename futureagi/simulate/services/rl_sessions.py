@@ -1905,10 +1905,12 @@ def _delete_sandbox(session_id) -> bool:
         ):
             return False
     except SandboxNotFoundError:
-        pass
+        provider.release_slot(session.provider_ref)
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
+    else:
+        provider.release_slot(session.provider_ref)
     RlSession.no_workspace_objects.filter(id=session_id).update(
         sandbox_deleted_at=timezone.now()
     )

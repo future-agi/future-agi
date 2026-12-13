@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir \
     "daytona==0.207.0" \
     "httpx-ws==0.7.2" \
     "urllib3==2.8.0" \
-    "e2b==2.37.1" \
+    "e2b==2.67.1" \
     "claude-agent-sdk==0.2.139" \
     "aiohttp==3.14.5" \
     "yarl==1.25.1" \

@@ -33,6 +33,39 @@ def _by_kind_and_suffix(
     return matches[0]
 
 
+def _code_executor_allowed_callers(docs: list[dict[str, Any]]) -> set[str]:
+    ce_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-code-executor")
+    ce_exprs = ce_np["spec"]["ingress"][0]["from"][0]["podSelector"].get(
+        "matchExpressions", []
+    )
+    for expr in ce_exprs:
+        if (
+            expr.get("key") == "app.kubernetes.io/component"
+            and expr.get("operator") == "In"
+        ):
+            return set(expr.get("values", []))
+    raise AssertionError("code-executor NetworkPolicy missing component In expression")
+
+
+def _rendered_backend_and_worker_components(docs: list[dict[str, Any]]) -> set[str]:
+    components: set[str] = set()
+    for doc in docs:
+        if doc.get("kind") != "Deployment":
+            continue
+        labels = doc["spec"]["template"]["metadata"].get("labels", {})
+        comp = labels.get("app.kubernetes.io/component", "")
+        if comp == "backend" or comp == "worker" or comp.startswith("worker-"):
+            components.add(comp)
+    return components
+
+
+def _container_env(deploy: dict[str, Any]) -> dict[str, str | None]:
+    return {
+        item["name"]: item.get("value")
+        for item in deploy["spec"]["template"]["spec"]["containers"][0].get("env", [])
+    }
+
+
 @unittest.skipIf(shutil.which("helm") is None, "helm binary not installed")
 class HelmLaunchHardeningTests(unittest.TestCase):
     def test_code_executor_network_isolated_by_default(self) -> None:
@@ -45,12 +78,7 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             "networkPolicy.enabled=true",
         )
         deploy = _by_kind_and_suffix(docs, "Deployment", "-code-executor")
-        env = {
-            item["name"]: item.get("value")
-            for item in deploy["spec"]["template"]["spec"]["containers"][0].get(
-                "env", []
-            )
-        }
+        env = _container_env(deploy)
         self.assertEqual(env["CODE_EXECUTOR_ALLOW_NETWORK"], "false")
 
         internal_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-internal")
@@ -66,20 +94,106 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             )
         )
 
-        ce_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-code-executor")
-        ce_exprs = ce_np["spec"]["ingress"][0]["from"][0]["podSelector"].get(
-            "matchExpressions", []
+        allowed = _code_executor_allowed_callers(docs)
+        expected = _rendered_backend_and_worker_components(docs)
+        self.assertEqual(
+            allowed,
+            {"backend", "worker", "worker-exact-aggregation", "worker-sql-workbench"},
         )
+        self.assertEqual(allowed, expected)
+        self.assertNotIn("code-executor", allowed)
+        self.assertNotIn("frontend", allowed)
+
+        # Default allowInternetEgress=false: only DNS egress is permitted.
+        ce_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-code-executor")
+        self.assertEqual(len(ce_np["spec"]["egress"]), 1)
+
+    def test_code_executor_netpol_admits_all_large_profile_workers_and_stays_isolated(
+        self,
+    ) -> None:
+        docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "sizes" / "large.yaml"),
+            "--set",
+            "codeExecutor.enabled=true",
+        )
+        allowed = _code_executor_allowed_callers(docs)
+        rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertEqual(allowed, rendered_callers)
+        self.assertEqual(
+            allowed,
+            {
+                "backend",
+                "worker",
+                "worker-exact-aggregation",
+                "worker-sql-workbench",
+                "worker-default",
+                "worker-tasks-s",
+                "worker-tasks-l",
+                "worker-tasks-xl",
+                "worker-agent-compass",
+            },
+        )
+        self.assertNotIn("code-executor", allowed)
+        self.assertNotIn("frontend", allowed)
+        self.assertNotIn("fi-collector", allowed)
+        self.assertNotIn("agentcc-gateway", allowed)
+
+        # code-executor remains strictly excluded from internal services/datastores
+        # and has DNS-only egress (no path to DB proxy / Postgres / metadata).
+        internal_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-internal")
+        internal_exprs = internal_np["spec"]["ingress"][0]["from"][0][
+            "podSelector"
+        ].get("matchExpressions", [])
         self.assertTrue(
             any(
                 e["key"] == "app.kubernetes.io/component"
-                and e["operator"] == "In"
-                and set(e["values"]) == {"backend", "worker"}
-                for e in ce_exprs
+                and e["operator"] == "NotIn"
+                and "code-executor" in e["values"]
+                for e in internal_exprs
             )
         )
-        # Default allowInternetEgress=false: only DNS egress is permitted.
+        ce_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-code-executor")
         self.assertEqual(len(ce_np["spec"]["egress"]), 1)
+        egress_ports = {p["port"] for p in ce_np["spec"]["egress"][0]["ports"]}
+        self.assertEqual(egress_ports, {53})
+
+    def test_code_executor_netpol_normalizes_custom_queue_slug_and_optional_workers(
+        self,
+    ) -> None:
+        docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "--set",
+            "codeExecutor.enabled=true",
+            "--set",
+            "networkPolicy.enabled=true",
+            "--set",
+            "worker.allQueues.enabled=false",
+            "--set",
+            "worker.exactAggregation.enabled=false",
+            "--set",
+            "worker.queues[0].name=tasks_s",
+            "--set",
+            "worker.queues[1].name=tasks_l",
+            "--set",
+            "worker.queues[2].name=agent_compass",
+        )
+        allowed = _code_executor_allowed_callers(docs)
+        rendered_callers = _rendered_backend_and_worker_components(docs)
+        self.assertEqual(allowed, rendered_callers)
+        self.assertEqual(
+            allowed,
+            {
+                "backend",
+                "worker-sql-workbench",
+                "worker-tasks-s",
+                "worker-tasks-l",
+                "worker-agent-compass",
+            },
+        )
 
     def test_code_executor_internet_egress_opt_in_blocks_private_ranges(self) -> None:
         docs = _render(
@@ -93,12 +207,7 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             "networkPolicy.enabled=true",
         )
         deploy = _by_kind_and_suffix(docs, "Deployment", "-code-executor")
-        env = {
-            item["name"]: item.get("value")
-            for item in deploy["spec"]["template"]["spec"]["containers"][0].get(
-                "env", []
-            )
-        }
+        env = _container_env(deploy)
         self.assertEqual(env["CODE_EXECUTOR_ALLOW_NETWORK"], "true")
 
         ce_np = _by_kind_and_suffix(docs, "NetworkPolicy", "-code-executor")
@@ -112,6 +221,27 @@ class HelmLaunchHardeningTests(unittest.TestCase):
             },
             except_cidrs,
         )
+
+    def test_hosted_sandbox_max_concurrent_wired_in_backend_and_workers(self) -> None:
+        docs = _render("-f", str(CHART / "examples" / "external.yaml"))
+        backend_env = _container_env(
+            _by_kind_and_suffix(docs, "Deployment", "-backend")
+        )
+        worker_env = _container_env(_by_kind_and_suffix(docs, "Deployment", "-worker"))
+        self.assertEqual(backend_env["ALK_HOSTED_SANDBOX_MAX_CONCURRENT"], "80")
+        self.assertEqual(worker_env["ALK_HOSTED_SANDBOX_MAX_CONCURRENT"], "80")
+
+        override_docs = _render(
+            "-f",
+            str(CHART / "examples" / "external.yaml"),
+            "-f",
+            str(CHART / "examples" / "sizes" / "large.yaml"),
+            "--set",
+            "config.hostedSandboxMaxConcurrent=250",
+        )
+        for comp in ("-backend", "-worker", "-worker-tasks-l"):
+            env = _container_env(_by_kind_and_suffix(override_docs, "Deployment", comp))
+            self.assertEqual(env["ALK_HOSTED_SANDBOX_MAX_CONCURRENT"], "250")
 
     def test_frontend_nginx_connection_limits_and_redis_noeviction(self) -> None:
         docs = _render("-f", str(CHART / "examples" / "bundled.yaml"))
