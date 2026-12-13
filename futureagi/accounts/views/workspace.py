@@ -772,7 +772,7 @@ class WorkspaceManagementView(APIView):
         from agentcc.services.gateway_client import GatewayClientError
 
         delete_started_at = timezone.now()
-        confirmed_key_ids = set()
+        confirmed_key_ids: set[object] = set()
         try:
             retire_workspace_keys(workspace, confirmed_ids=confirmed_key_ids)
         except GatewayClientError as e:
