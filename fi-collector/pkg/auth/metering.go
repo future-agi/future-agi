@@ -118,8 +118,13 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 	if hardCapPlans[plan] {
 		allowance, hasAllowance := freeTierAllowances[dimension]
 		if hasAllowance && allowance >= 0 {
-			period := time.Now().UTC().Format("2006-01")
-			usageKey := fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, period)
+			now := time.Now().UTC()
+			var usageKey string
+			if dimension == "observe_ingest_gb" {
+				usageKey = ObserveIngestKey(orgID, now)
+			} else {
+				usageKey = fmt.Sprintf("usage:%s:%s:%s", orgID, dimension, now.Format("2006-01"))
+			}
 
 			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
@@ -168,8 +173,11 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 }
 
 // CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
-// against usage:{org}:observe_ingest_gb:{period} (and total_spend / dimension
-// budget pause flags) for both storage and events tracing modes.
+// against the collector-owned monthly byte counter obsbytes:{org}:{period}
+// (and total_spend / dimension budget pause flags) for both storage and events
+// tracing modes. Keeping raw bytes on a dedicated key avoids colliding with
+// the float GB counter maintained by the billing consumer on
+// usage:{org}:observe_ingest_gb:{period}.
 func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
 	if payloadBytes <= 0 {
 		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
@@ -177,10 +185,12 @@ func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBy
 	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
 }
 
-// ObserveIngestKey returns the monthly Redis byte-counter key read by
-// CheckIngestBytes and incremented by UsageEmitter.
+// ObserveIngestKey returns the collector-owned monthly Redis byte-counter key
+// read by CheckIngestBytes and incremented with INCRBY by UsageEmitter.
+// It is intentionally distinct from usage:{org}:observe_ingest_gb:{period},
+// which the billing consumer updates in floating-point GB with INCRBYFLOAT.
 func ObserveIngestKey(orgID string, at time.Time) string {
-	return fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, at.UTC().Format("2006-01"))
+	return fmt.Sprintf("obsbytes:%s:%s", orgID, at.UTC().Format("2006-01"))
 }
 
 // getCachedPlan returns the org's billing plan from the Redis cache, reading

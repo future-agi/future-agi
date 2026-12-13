@@ -269,33 +269,49 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         latency_ms=latency_ms,
     )
     org_id = getattr(session, "organization_id", None)
-    if org_id:
-        try:
-            from uuid import NAMESPACE_URL, uuid5
+    status_norm = str(status or "").strip().lower()
+    is_failed_call = bool(error_msg) or status_norm in ("error", "failed", "failure")
+    if org_id and not is_failed_call:
+        record_id = record.id
+        workspace_id = str(getattr(session, "workspace_id", "") or "")
 
-            from ee.usage.schemas.event_types import V2BillingEventType
-            from ee.usage.schemas.events import UsageEvent
-            from ee.usage.services.emitter import emit
+        def _emit_after_commit():
+            try:
+                from uuid import NAMESPACE_URL, uuid5
 
-            emit(
-                UsageEvent(
-                    event_id=str(uuid5(NAMESPACE_URL, f"mcp:usage:{record.id}")),
-                    org_id=str(org_id),
-                    event_type=V2BillingEventType.MCP_BYO_CALLS.value,
-                    amount=1,
-                    properties={
-                        "source": "mcp_server",
-                        "tool_name": str(tool_name or ""),
-                        "tool_group": str(tool_group or ""),
-                        "workspace_id": str(getattr(session, "workspace_id", "") or ""),
-                        "status": str(status or ""),
-                    },
+                from ee.usage.schemas.event_types import V2BillingEventType
+                from ee.usage.schemas.events import UsageEvent
+                from ee.usage.services.emitter import emit
+
+                emit(
+                    UsageEvent(
+                        event_id=str(uuid5(NAMESPACE_URL, f"mcp:usage:{record_id}")),
+                        org_id=str(org_id),
+                        event_type=V2BillingEventType.MCP_BYO_CALLS.value,
+                        amount=1,
+                        properties={
+                            "source": "mcp_server",
+                            "tool_name": str(tool_name or ""),
+                            "tool_group": str(tool_group or ""),
+                            "workspace_id": workspace_id,
+                            "status": str(status or ""),
+                        },
+                    )
                 )
-            )
-        except ImportError:
-            pass
-        except Exception:  # noqa: BLE001 - metering emission must never break MCP tool calls
-            logger.debug("mcp_usage_event_emit_failed", exc_info=True)
+            except ImportError:
+                pass
+            except Exception:  # noqa: BLE001 - metering emission must never break MCP tool calls
+                logger.debug("mcp_usage_event_emit_failed", exc_info=True)
+
+        try:
+            from django.db import transaction
+
+            if transaction.get_connection().in_atomic_block:
+                transaction.on_commit(_emit_after_commit)
+            else:
+                _emit_after_commit()
+        except Exception:  # noqa: BLE001 - fallback when DB connection is unavailable/mocked
+            _emit_after_commit()
 
 
 def update_session_counters(session, is_error: bool):
