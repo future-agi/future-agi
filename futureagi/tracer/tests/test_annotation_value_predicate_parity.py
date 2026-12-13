@@ -122,19 +122,20 @@ NUMBER_CASES = [
     ("in", [0, 1], {"match", "fallback"}),
     ("not_in", [0, 1], {"other", "changed"}),
 ]
-# For votes, a JSON boolean is a vote as the Scores API writes it: the
-# "wrong_bool" payload {"value": false} reads as down, like the stored "down".
+# For votes, a JSON boolean or the number 0 or 1 is a vote as the Scores API
+# writes it: the "wrong_bool" payload {"value": false} and the "precedence"
+# payload {"value": 0} read as down, like the stored "down".
 VOTE_CASES = [
     ("boolean", "equals", True, {"match", "fallback"}),
-    ("boolean", "not_equals", True, {"other", "changed", "wrong_bool"}),
-    ("boolean", "equals", False, {"other", "changed", "wrong_bool"}),
+    ("boolean", "not_equals", True, {"other", "changed", "wrong_bool", "precedence"}),
+    ("boolean", "equals", False, {"other", "changed", "wrong_bool", "precedence"}),
     ("thumbs", "in", ["Thumbs Up"], {"match", "fallback"}),
-    ("thumbs", "not_in", ["up"], {"other", "changed", "wrong_bool"}),
+    ("thumbs", "not_in", ["up"], {"other", "changed", "wrong_bool", "precedence"}),
     (
         "thumbs",
         "in",
         ["up", "down"],
-        {"match", "fallback", "other", "changed", "wrong_bool"},
+        {"match", "fallback", "other", "changed", "wrong_bool", "precedence"},
     ),
     ("thumbs", "not_in", ["up", "down"], set()),
 ]

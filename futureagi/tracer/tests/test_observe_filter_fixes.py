@@ -201,6 +201,7 @@ def test_v2_environment_and_release_filters_read_otel_attributes():
     )
     assert "attrs_string['service.version']" in rel_sql
     assert "resource_attrs.`service.version`" in rel_sql
+    assert "toString(resource_attrs.`service.version`.:Date)" in rel_sql
     assert "toString(release)" not in rel_sql
     assert "release != ''" not in rel_sql
     assert "r1" in rel_params.values()

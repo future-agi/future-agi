@@ -1,17 +1,17 @@
 """Environment and release on real ClickHouse, read from the OTEL attributes.
 
-The span writers derive a span's environment and release from its own
+The span writers stored a span's environment and release from its own
 attributes first and its resource's attributes second, trimmed, first
-non-blank value wins (``extract_environment`` / ``extract_release``). The
-Observe span list filter and the public metrics group-by read the same values
-straight from ``attrs_string`` and ``resource_attrs``, through the latest-state
-collapse that packs those columns into the winner tuple. These cases run that
-SQL on ClickHouse, including a value only the resource carries.
+non-blank value wins. The Observe span list filter and the public metrics
+group-by now read the same values straight from ``attrs_string`` and
+``resource_attrs``, through the latest-state collapse that packs those columns
+into the winner tuple. These cases run that SQL on ClickHouse, including
+values only the resource carries and a date-shaped resource value.
 """
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -42,8 +42,8 @@ def _root_span(project_id, minute, *, span_attributes=None, resource_attributes=
     """One root span of its own trace, in the shape ``adapter.adapt()`` reads."""
     start = _NOW + timedelta(minutes=minute)
     return {
-        "id": f"envrel-{uuid.uuid4().hex}",
-        "trace_id": f"envrel-trace-{uuid.uuid4().hex}",
+        "id": str(uuid.uuid4()),
+        "trace_id": str(uuid.uuid4()),
         "project_id": str(project_id),
         "parent_span_id": None,
         "name": "environment-release",
@@ -60,14 +60,32 @@ def _root_span(project_id, minute, *, span_attributes=None, resource_attributes=
     }
 
 
-def _minted_spans(project_id, tag):
-    """Four spans whose environment and release the writers would derive as:
+def _values(tag):
+    """The minted values for one test; the date is date-shaped and per test."""
+    day = date(2001, 1, 1) + timedelta(days=int(tag, 16) % 9000)
+    return {
+        "res": f"res-{tag}",
+        "span": f"span-{tag}",
+        "pad": f"pad-{tag}",
+        "renv": f"renv-{tag}",
+        "rel": f"rel-{tag}",
+        "srel": f"srel-{tag}",
+        "prel": f"prel-{tag}",
+        "date": day.isoformat(),
+    }
 
-    resource-only   environment ``res-<tag>``, release ``rel-<tag>``
-    span-over-res   environment ``span-<tag>`` (the span's key beats the
-                    resource's ``res-<tag>``), release ``''``
-    padded          environment ``pad-<tag>`` (stored with spaces), release ``''``
-    unset           environment ``default``, release ``''``
+
+def _minted_spans(project_id, v):
+    """Five spans whose environment and release read as:
+
+    1 resource-only     environment ``res``, release ``rel``
+    2 span-over-res     environment ``span`` and release ``srel`` (the span's
+                        keys beat the resource's ``res`` and ``rel``)
+    3 padded            environment ``pad`` and release ``prel``, both stored
+                        with spaces
+    4 resource keys     environment ``renv`` from the resource's bare
+                        ``environment`` key, release ``date`` (date-shaped)
+    5 unset             environment ``default``, release ``''``
     """
     return [
         _root_span(
@@ -75,23 +93,49 @@ def _minted_spans(project_id, tag):
             1,
             resource_attributes={
                 "service.name": "envrel",
-                "deployment.environment": f"res-{tag}",
-                "service.version": f"rel-{tag}",
+                "deployment.environment": v["res"],
+                "service.version": v["rel"],
             },
         ),
         _root_span(
             project_id,
             2,
-            span_attributes={"langfuse.environment": f"span-{tag}"},
-            resource_attributes={"deployment.environment": f"res-{tag}"},
+            span_attributes={"langfuse.environment": v["span"], "release": v["srel"]},
+            resource_attributes={
+                "deployment.environment": v["res"],
+                "service.version": v["rel"],
+            },
         ),
         _root_span(
             project_id,
             3,
-            span_attributes={"deployment.environment.name": f"  pad-{tag}  "},
+            span_attributes={
+                "deployment.environment.name": f"  {v['pad']}  ",
+                "langfuse.release": f"  {v['prel']}  ",
+            },
         ),
-        _root_span(project_id, 4),
+        _root_span(
+            project_id,
+            4,
+            resource_attributes={
+                "environment": v["renv"],
+                "service.version": v["date"],
+            },
+        ),
+        _root_span(project_id, 5),
     ]
+
+
+def _stored_resource_types(ch, spans):
+    """What ClickHouse stored for each seeded resource, for failure messages."""
+    try:
+        return ch._client.execute(
+            "SELECT id, JSONAllPathsWithTypes(resource_attrs) FROM spans "
+            "WHERE id IN %(ids)s",
+            {"ids": tuple(span["id"] for span in spans)},
+        )
+    except Exception as exc:  # the message must not hide the real failure
+        return f"stored types unavailable: {exc!r}"
 
 
 def _total_rows(body) -> int:
@@ -102,19 +146,24 @@ def _total_rows(body) -> int:
 
 
 @pytest.mark.parametrize(
-    ("column", "value_prefix"),
+    ("column", "value_name"),
     [
         ("environment", "res"),
         ("environment", "span"),
         ("environment", "pad"),
+        ("environment", "renv"),
         ("release", "rel"),
+        ("release", "srel"),
+        ("release", "prel"),
+        ("release", "date"),
     ],
 )
 def test_observe_span_list_filters_environment_and_release_from_attributes(
-    ch_schema, auth_client, seeded_corpus, ch_routes_on, column, value_prefix
+    ch_schema, auth_client, seeded_corpus, ch_routes_on, column, value_name
 ):
-    tag = uuid.uuid4().hex[:10]
-    seed_ch_spans(_minted_spans(seeded_corpus.project.id, tag))
+    values = _values(uuid.uuid4().hex[:10])
+    spans = _minted_spans(seeded_corpus.project.id, values)
+    seed_ch_spans(spans)
     filters = [
         {
             "column_id": column,
@@ -122,7 +171,7 @@ def test_observe_span_list_filters_environment_and_release_from_attributes(
                 "col_type": "SYSTEM_METRIC",
                 "filter_type": "text",
                 "filter_op": "equals",
-                "filter_value": f"{value_prefix}-{tag}",
+                "filter_value": values[value_name],
             },
         },
         _WINDOW_FILTER,
@@ -139,9 +188,9 @@ def test_observe_span_list_filters_environment_and_release_from_attributes(
     )
 
     assert resp.status_code == 200, getattr(resp, "content", resp)
-    # Exactly one minted span carries each value. ``res-<tag>`` also sits on
-    # the second span's resource, where the span's own key wins.
-    assert _total_rows(resp.data) == 1
+    # Exactly one minted span reads as each value. ``res`` and ``rel`` also sit
+    # on the second span's resource, where the span's own keys win.
+    assert _total_rows(resp.data) == 1, _stored_resource_types(ch_schema, spans)
 
 
 @pytest.mark.parametrize(
@@ -149,17 +198,18 @@ def test_observe_span_list_filters_environment_and_release_from_attributes(
     [
         (
             "environment",
-            {"res-{tag}": 1, "span-{tag}": 1, "pad-{tag}": 1, "default": 1},
+            {"res": 1, "span": 1, "pad": 1, "renv": 1, "default": 1},
         ),
-        ("release", {"rel-{tag}": 1, None: 3}),
+        ("release", {"rel": 1, "srel": 1, "prel": 1, "date": 1, None: 1}),
     ],
 )
 def test_public_metrics_groups_environment_and_release_from_attributes(
     ch_schema, group_by, expected
 ):
-    tag = uuid.uuid4().hex[:10]
+    values = _values(uuid.uuid4().hex[:10])
     project = SimpleNamespace(id=uuid.uuid4())
-    seed_ch_spans(_minted_spans(project.id, tag))
+    spans = _minted_spans(project.id, values)
+    seed_ch_spans(spans)
 
     page = metrics_query(
         project,
@@ -175,8 +225,9 @@ def test_public_metrics_groups_environment_and_release_from_attributes(
         series["group"]: sum(point["span_count"] for point in series["points"])
         for series in page.data
     }
-    assert counts == {
-        (key.format(tag=tag) if key is not None else None): count
+    want = {
+        values.get(key, key) if key is not None else None: count
         for key, count in expected.items()
     }
+    assert counts == want, _stored_resource_types(ch_schema, spans)
     assert page.has_more is False

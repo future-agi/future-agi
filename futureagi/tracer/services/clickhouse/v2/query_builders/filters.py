@@ -421,8 +421,9 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     # Environment and release are read from the span's and the resource's OTEL
     # attributes, so these filters work on every install's spans table. The
     # first non-blank value wins, trimmed: the span's attributes in key order,
-    # then the resource's in the same order (extract_environment and
-    # extract_release in v2/adapter.py read them the same way).
+    # then the resource's in the same order, as the span writers did when they
+    # stored the two columns (extract_environment and extract_release in
+    # v2/adapter.py keep that rule).
     _ENVIRONMENT_KEYS = (
         "langfuse.environment",
         "deployment.environment.name",
@@ -440,8 +441,14 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 f"mapContains(attrs_string, '{key}') AND {value} != '', {value}"
             )
         for key in keys:
-            value = f"trimBoth(ifNull(resource_attrs.`{key}`.:String, ''))"
-            arms.append(f"{value} != '', {value}")
+            path = f"resource_attrs.`{key}`"
+            # The resource's JSON may store a date-shaped string such as
+            # '2025-01-15' typed as a Date; read that type as text too.
+            for value in (
+                f"trimBoth(ifNull({path}.:String, ''))",
+                f"ifNull(toString({path}.:Date), '')",
+            ):
+                arms.append(f"{value} != '', {value}")
         return "multiIf(" + ", ".join(arms) + f", '{default}')"
 
     @classmethod
