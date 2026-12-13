@@ -152,7 +152,9 @@ test(
     const longTenant = `${"long-tenant-value-".repeat(5)}${suffix}`;
     const longPreview = `${longTenant.slice(0, PREVIEW_LIMIT - 1)}…`;
     // Newest first, the table's default -started_at order.
-    const tenantColumnText = [longPreview, "globex", "-", "acme"];
+    // A row without the property shows the gateway's missing-value mark, an em dash
+    // (columns/formatMetadataValue.js EMPTY_TEXT = utils/formatters.js EMPTY).
+    const tenantColumnText = [longPreview, "globex", "—", "acme"];
     const storageKey = `${STORAGE_PREFIX}:${owner.userId}:${owner.organizationId}:requests`;
 
     const declared = await owner.api.post<{ result: CustomProperty }>(
