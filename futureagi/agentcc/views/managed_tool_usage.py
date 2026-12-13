@@ -6,12 +6,14 @@ person's token gets 403, no credential 401, and a workspace of another org
 404. The settings write also needs the host assertion of EE's signed-in admin.
 """
 
+from rest_framework import serializers
 from rest_framework.response import Response
 
 from agentcc.services import ee_host_assertion as assertion
 from agentcc.services import managed_tool_usage as usage
 from agentcc.services import mcp_service_provisioning as provisioning
 from agentcc.views.mcp_service_provisioning import _error, _ok, _ServiceView
+from tfc.utils.api_contracts import validated_request
 
 
 def _workspace(request):
@@ -51,6 +53,11 @@ class ManagedToolUsageView(_ServiceView):
         return _ok({"results": page.rows, "next_cursor": page.next_cursor})
 
 
+class ManagedToolSettingsUpdateRequestSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField(required=False)
+    workspace_override = serializers.BooleanField(required=False, allow_null=True)
+
+
 class ManagedToolSettingsView(_ServiceView):
     """GET managed-tools/settings/?workspace=, and PUT, the admin's write.
 
@@ -68,6 +75,10 @@ class ManagedToolSettingsView(_ServiceView):
             return _error(exc)
         return _ok(usage.settings_for(request.auth.organization, workspace))
 
+    @validated_request(
+        ManagedToolSettingsUpdateRequestSerializer,
+        strict_request_validation=False,
+    )
     def put(self, request):
         try:
             workspace = _workspace(request)

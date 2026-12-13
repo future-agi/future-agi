@@ -19,7 +19,7 @@ const result = (data) => {
   return data.result;
 };
 const REVISIONS_API = Object.freeze({
-  list: () => uncontractedApiPath("/agentcc/mcp/revisions/"),
+  list: () => apiPath("/agentcc/mcp/revisions/"),
   decide: (id, action) =>
     uncontractedApiPath("/agentcc/mcp/revisions/{id}/{action}/", { id, action }),
 });

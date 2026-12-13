@@ -8,6 +8,7 @@ own API keys are refused, and the routes sit behind the same fail-closed
 provisioning boundary as the rest of EE's API.
 """
 
+from rest_framework import serializers
 from rest_framework.response import Response
 
 try:
@@ -25,6 +26,7 @@ from agentcc.views.mcp_service_provisioning import (
     _ServiceView,
     enforce_body_size_limit,
 )
+from tfc.utils.api_contracts import validated_request
 
 
 def _refusal(exc: grants.GrantError) -> Response:
@@ -35,9 +37,33 @@ def _refusal(exc: grants.GrantError) -> Response:
     )
 
 
+class DeploymentGrantCreateRequestSerializer(serializers.Serializer):
+    deployment = serializers.CharField()
+    revision = serializers.IntegerField(required=False, allow_null=True)
+    spend_cap_micros = serializers.IntegerField(required=False, allow_null=True)
+    ttl_seconds = serializers.IntegerField(required=False, allow_null=True)
+    workspace = serializers.CharField(required=False, allow_null=True)
+    gateway_scopes = serializers.ListField(
+        child=serializers.CharField(), required=False
+    )
+
+
+class AdoptParentKeyRequestSerializer(serializers.Serializer):
+    pass
+
+
+class AdoptParentKeyResponseSerializer(serializers.Serializer):
+    agent_key_id = serializers.CharField()
+    owner = serializers.CharField()
+
+
 class DeploymentGrantsView(_ServiceView):
     """POST mints (the key, once); GET lists the parent's grants."""
 
+    @validated_request(
+        DeploymentGrantCreateRequestSerializer,
+        strict_request_validation=False,
+    )
     def post(self, request, parent_id):
         enforce_body_size_limit(request)
         # A person starts it: EE forwards the host assertion of its signed-in Owner or
@@ -126,6 +152,11 @@ class AdoptParentKeyView(_AdminView):
     agent key that has none, so EE's grants can be made from it. Audited,
     value-free."""
 
+    @validated_request(
+        AdoptParentKeyRequestSerializer,
+        responses={200: AdoptParentKeyResponseSerializer},
+        strict_request_validation=False,
+    )
     def post(self, request, parent_id):
         try:
             key = grants.adopt_parent(request.organization, parent_id, request.user)
