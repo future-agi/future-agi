@@ -100433,6 +100433,11 @@ export type simulateRunTestsRerunTestExecutionsCreateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsRerunTestExecutionsCreateResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsRerunTestExecutionsCreateResponse500 = {
   data: ErrorResponseApi;
   status: 500;
@@ -100440,7 +100445,7 @@ export type simulateRunTestsRerunTestExecutionsCreateResponse500 = {
 
 export type simulateRunTestsRerunTestExecutionsCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsRerunTestExecutionsCreateResponseSuccess =
@@ -100450,6 +100455,7 @@ export type simulateRunTestsRerunTestExecutionsCreateResponseSuccess =
 export type simulateRunTestsRerunTestExecutionsCreateResponseError = (
   | simulateRunTestsRerunTestExecutionsCreateResponse400
   | simulateRunTestsRerunTestExecutionsCreateResponse404
+  | simulateRunTestsRerunTestExecutionsCreateResponse409
   | simulateRunTestsRerunTestExecutionsCreateResponse500
   | simulateRunTestsRerunTestExecutionsCreateResponseDefault
 ) & {
