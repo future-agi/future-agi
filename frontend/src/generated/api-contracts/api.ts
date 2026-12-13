@@ -117755,6 +117755,11 @@ export type tracerProjectDeleteResponse400 = {
   status: 400;
 };
 
+export type tracerProjectDeleteResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
 export type tracerProjectDeleteResponse404 = {
   data: ApiErrorResponseApi;
   status: 404;
@@ -117767,7 +117772,7 @@ export type tracerProjectDeleteResponse503 = {
 
 export type tracerProjectDeleteResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 204 | 400 | 404 | 503>;
+  status: Exclude<HTTPStatusCodes, 204 | 400 | 403 | 404 | 503>;
 };
 
 export type tracerProjectDeleteResponseSuccess =
@@ -117776,6 +117781,7 @@ export type tracerProjectDeleteResponseSuccess =
   };
 export type tracerProjectDeleteResponseError = (
   | tracerProjectDeleteResponse400
+  | tracerProjectDeleteResponse403
   | tracerProjectDeleteResponse404
   | tracerProjectDeleteResponse503
   | tracerProjectDeleteResponseDefault
