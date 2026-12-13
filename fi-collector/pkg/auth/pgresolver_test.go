@@ -26,6 +26,25 @@ import (
 // project's name and the unique constraint on its agent, and omits foreign
 // keys to tables the statements do not read.
 const routingSchema = `
+CREATE TABLE accounts_user (
+	id uuid PRIMARY KEY,
+	email varchar(255) NOT NULL,
+	name varchar(255) NOT NULL,
+	is_active boolean NOT NULL,
+	organization_id uuid NULL,
+	created_at timestamptz NOT NULL
+);
+
+CREATE TABLE accounts_organization_membership (
+	id uuid PRIMARY KEY,
+	user_id uuid NOT NULL,
+	organization_id uuid NOT NULL,
+	role varchar(50) NOT NULL,
+	is_active boolean NOT NULL,
+	deleted boolean NOT NULL,
+	created_at timestamptz NOT NULL
+);
+
 CREATE TABLE accounts_workspace (
 	id uuid PRIMARY KEY,
 	name varchar(255) NOT NULL,

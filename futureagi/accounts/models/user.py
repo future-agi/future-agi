@@ -652,13 +652,14 @@ class OrgApiKey(BaseModel):
                 kwargs["update_fields"] = update_fields
             elif len(args) > 3:
                 args = (*args[:3], update_fields, *args[4:])
-        writes_expiry = (
-            "expires_at" not in self.get_deferred_fields()
+        revocation_fields = frozenset({"expires_at", "enabled", "deleted"})
+        writes_revocation = (
+            bool(revocation_fields - self.get_deferred_fields())
             if update_fields is None
-            else "expires_at" in update_fields
+            else bool(revocation_fields & update_fields)
         )
         super().save(*args, **kwargs)
-        if writes_expiry:
+        if writes_revocation:
             # A detached instance can force-update an existing row while its
             # pre-save _state.adding is True. Invalidate creates too: a caller
             # may already have cached a negative lookup for that credential.

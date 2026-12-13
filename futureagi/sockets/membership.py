@@ -63,6 +63,10 @@ def close_sockets_for_membership(user_id, organization_id=None) -> None:
     except Exception as exc:  # noqa: BLE001 - membership changes must not fail on this
         logger.warning("socket_membership_notify_failed", error_type=type(exc).__name__)
 
+    from accounts.key_cache import schedule_user_key_revocations
+
+    schedule_user_key_revocations(user_id, organization_id=organization_id)
+
 
 def _notify_user_sockets(user_id: str, organization_id: str | None) -> None:
     try:

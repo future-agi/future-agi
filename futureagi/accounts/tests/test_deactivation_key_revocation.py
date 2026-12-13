@@ -1,0 +1,210 @@
+"""User deactivation and org membership removal publish collector key revocations."""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+
+import pytest
+import redis as redis_lib
+from django.conf import settings
+from django.db import transaction
+from rest_framework import status
+
+from accounts.key_cache import FI_AUTH_REVOKE_CHANNEL
+from accounts.models.organization import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import OrgApiKey, User
+from accounts.models.workspace import Workspace, WorkspaceMembership
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
+
+pytestmark = [pytest.mark.integration, pytest.mark.django_db(transaction=True)]
+
+
+def _hash_pair(api_key: str, secret_key: str) -> str:
+    return hashlib.sha256(f"{api_key}:{secret_key}".encode()).hexdigest()
+
+
+def _drain_channel(pubsub) -> list[str]:
+    received: list[str] = []
+    for _ in range(10):
+        msg = pubsub.get_message(timeout=0.15)
+        if msg is None:
+            break
+        if msg.get("type") == "message":
+            received.append(msg["data"])
+    return received
+
+
+def test_deactivate_user_api_publishes_key_revocation_to_redis(
+    auth_client, organization, workspace
+):
+    target = User.objects.create_user(
+        email=f"deact-{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword123!",
+        name="Target User",
+        organization=organization,
+        is_active=True,
+    )
+    OrganizationMembership.objects.create(
+        user=target,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.objects.create(
+        user=target,
+        workspace=workspace,
+        role=OrganizationRoles.MEMBER,
+        is_active=True,
+    )
+    target_key = OrgApiKey.objects.create(
+        name="target-key",
+        organization=organization,
+        workspace=workspace,
+        user=target,
+        type="user",
+        enabled=True,
+    )
+
+    client = redis_lib.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    pubsub = client.pubsub()
+    pubsub.subscribe(FI_AUTH_REVOKE_CHANNEL)
+    pubsub.get_message(timeout=2.0)
+
+    try:
+        resp = auth_client.post(
+            "/accounts/user/deactivate/",
+            {"user_id": str(target.id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        received = _drain_channel(pubsub)
+        expected = _hash_pair(target_key.api_key, target_key.secret_key)
+        assert expected in received
+    finally:
+        pubsub.close()
+        client.close()
+
+
+def test_multi_org_deactivation_revokes_only_target_org_keys(
+    auth_client, organization, workspace, user
+):
+    other_org = Organization.objects.create(name=f"OtherOrg-{uuid.uuid4().hex[:8]}")
+    other_ws = Workspace.objects.create(
+        name="Default",
+        organization=other_org,
+        created_by=user,
+        is_default=True,
+        is_active=True,
+    )
+    target = User.objects.create_user(
+        email=f"multiorg-{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword123!",
+        name="Multi Org User",
+        organization=organization,
+        is_active=True,
+    )
+    OrganizationMembership.objects.create(
+        user=target,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    OrganizationMembership.objects.create(
+        user=target,
+        organization=other_org,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+        is_active=True,
+    )
+    WorkspaceMembership.objects.create(
+        user=target,
+        workspace=workspace,
+        role=OrganizationRoles.MEMBER,
+        is_active=True,
+    )
+    key_org_a = OrgApiKey.objects.create(
+        name="key-a",
+        organization=organization,
+        workspace=workspace,
+        user=target,
+        type="user",
+        enabled=True,
+    )
+    key_org_b = OrgApiKey.objects.create(
+        name="key-b",
+        organization=other_org,
+        workspace=other_ws,
+        user=target,
+        type="user",
+        enabled=True,
+    )
+
+    client = redis_lib.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    pubsub = client.pubsub()
+    pubsub.subscribe(FI_AUTH_REVOKE_CHANNEL)
+    pubsub.get_message(timeout=2.0)
+
+    try:
+        resp = auth_client.post(
+            "/accounts/user/deactivate/",
+            {"user_id": str(target.id)},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+
+        received = _drain_channel(pubsub)
+        assert _hash_pair(key_org_a.api_key, key_org_a.secret_key) in received
+        assert _hash_pair(key_org_b.api_key, key_org_b.secret_key) not in received
+    finally:
+        pubsub.close()
+        client.close()
+
+
+def test_user_deactivate_account_publishes_after_commit_and_not_on_rollback(
+    organization, workspace
+):
+    target = User.objects.create_user(
+        email=f"rollback-{uuid.uuid4().hex[:8]}@example.com",
+        password="StrongPassword123!",
+        name="Rollback User",
+        organization=organization,
+        is_active=True,
+    )
+    target_key = OrgApiKey.objects.create(
+        name="rollback-key",
+        organization=organization,
+        workspace=workspace,
+        user=target,
+        type="user",
+        enabled=True,
+    )
+
+    client = redis_lib.Redis.from_url(settings.REDIS_URL, decode_responses=True)
+    pubsub = client.pubsub()
+    pubsub.subscribe(FI_AUTH_REVOKE_CHANNEL)
+    pubsub.get_message(timeout=2.0)
+
+    try:
+        try:
+            with transaction.atomic():
+                target.deactivate_account(organization.id)
+                assert _drain_channel(pubsub) == []
+                raise RuntimeError("force rollback")
+        except RuntimeError:
+            pass
+        assert _drain_channel(pubsub) == []
+
+        target.refresh_from_db()
+        assert target.is_active is True
+        target.deactivate_account(organization.id)
+        received = _drain_channel(pubsub)
+        assert _hash_pair(target_key.api_key, target_key.secret_key) in received
+    finally:
+        pubsub.close()
+        client.close()

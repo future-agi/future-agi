@@ -1,16 +1,64 @@
 """Invalidate OrgApiKey snapshots without coupling model saves to API views."""
 
+from __future__ import annotations
+
 import hashlib
+from collections.abc import Iterable
+from functools import partial
 from typing import Any
 
 import redis
 import structlog
 from django.conf import settings
+from django.db import transaction
 from redis.backoff import NoBackoff
 from redis.retry import Retry
 
 logger = structlog.get_logger(__name__)
 FI_AUTH_REVOKE_CHANNEL = "fi:auth:revoke"
+
+
+def _revocation_redis_client():
+    limits: dict[str, Any] = {
+        "socket_connect_timeout": getattr(
+            settings, "REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS", 1.0
+        ),
+        "socket_timeout": getattr(settings, "REDIS_CACHE_SOCKET_TIMEOUT_SECONDS", 1.0),
+        "retry": Retry(NoBackoff(), 0),
+    }
+    client = redis.Redis.from_url(
+        getattr(settings, "REDIS_URL", "redis://localhost:6379/0"),
+        decode_responses=True,
+        **limits,
+    )
+    # Options in the URL query (?socket_timeout=...) replace keyword
+    # arguments when redis-py parses the URL; apply the limits after that.
+    client.connection_pool.connection_kwargs.update(limits)
+    return client
+
+
+def publish_key_revocations(pairs: Iterable[tuple[str, str]]) -> int:
+    """Evict credential pairs from collector authentication caches over one
+    bounded Redis connection. Best effort; never raises into the caller."""
+    cache_keys = list(
+        dict.fromkeys(
+            hashlib.sha256(f"{api_key}:{secret_key}".encode()).hexdigest()
+            for api_key, secret_key in pairs
+            if api_key and secret_key
+        )
+    )
+    if not cache_keys:
+        return 0
+    try:
+        with _revocation_redis_client() as conn:
+            pipe = conn.pipeline(transaction=False)
+            for cache_key in cache_keys:
+                pipe.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
+            pipe.execute()
+        return len(cache_keys)
+    except Exception:
+        logger.warning("fi_auth_revoke_publish_failed", exc_info=True)
+        return 0
 
 
 def publish_key_revocation(api_key: str, secret_key: str) -> None:
@@ -21,26 +69,76 @@ def publish_key_revocation(api_key: str, secret_key: str) -> None:
     same socket timeouts as the Django Redis cache: an unresponsive Redis
     delays the caller by at most those timeouts instead of indefinitely.
     """
+    publish_key_revocations([(api_key, secret_key)])
+
+
+def publish_user_key_revocations(
+    user_id: Any, *, organization_id: Any = None, using: str = "default"
+) -> int:
+    """Evict all collector-cached API keys belonging to ``user_id`` (optionally
+    scoped to ``organization_id``), plus the organization system key when
+    ``user_id`` is that organization's founding user."""
+    if user_id is None:
+        return 0
     try:
-        cache_key = hashlib.sha256(f"{api_key}:{secret_key}".encode()).hexdigest()
-        limits: dict[str, Any] = {
-            "socket_connect_timeout": getattr(
-                settings, "REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS", 1.0
-            ),
-            "socket_timeout": getattr(
-                settings, "REDIS_CACHE_SOCKET_TIMEOUT_SECONDS", 1.0
-            ),
-            "retry": Retry(NoBackoff(), 0),
-        }
-        client = redis.Redis.from_url(
-            getattr(settings, "REDIS_URL", "redis://localhost:6379/0"),
-            decode_responses=True,
-            **limits,
+        from accounts.models.user import OrgApiKey, User
+
+        qs = OrgApiKey.no_workspace_objects.using(using).filter(
+            user_id=user_id, deleted=False
         )
-        # Options in the URL query (?socket_timeout=...) replace keyword
-        # arguments when redis-py parses the URL; apply the limits after that.
-        client.connection_pool.connection_kwargs.update(limits)
-        with client as conn:
-            conn.publish(FI_AUTH_REVOKE_CHANNEL, cache_key)
+        if organization_id is not None:
+            qs = qs.filter(organization_id=organization_id)
+        pairs: list[tuple[str, str]] = list(qs.values_list("api_key", "secret_key"))
+
+        founder_org_id = organization_id
+        if founder_org_id is None:
+            founder_org_id = (
+                User.objects.using(using)
+                .filter(pk=user_id)
+                .values_list("organization_id", flat=True)
+                .first()
+            )
+        if founder_org_id is not None:
+            earliest_user_id = (
+                User.objects.using(using)
+                .filter(organization_id=founder_org_id)
+                .order_by("created_at", "pk")
+                .values_list("pk", flat=True)
+                .first()
+            )
+            if earliest_user_id is not None and str(earliest_user_id) == str(user_id):
+                pairs.extend(
+                    OrgApiKey.no_workspace_objects.using(using)
+                    .filter(
+                        organization_id=founder_org_id,
+                        type="system",
+                        deleted=False,
+                    )
+                    .values_list("api_key", "secret_key")
+                )
     except Exception:
-        logger.warning("fi_auth_revoke_publish_failed", exc_info=True)
+        logger.warning("fi_auth_user_key_lookup_failed", exc_info=True)
+        return 0
+    return publish_key_revocations(pairs)
+
+
+def schedule_user_key_revocations(
+    user_id: Any, *, organization_id: Any = None, using: str = "default"
+) -> None:
+    """Publish collector key revocations for ``user_id`` once the current DB
+    transaction commits, so collectors never refill from uncommitted state."""
+    if user_id is None:
+        return
+    try:
+        transaction.on_commit(
+            partial(
+                publish_user_key_revocations,
+                user_id,
+                organization_id=organization_id,
+                using=using,
+            ),
+            using=using,
+            robust=True,
+        )
+    except Exception:
+        logger.warning("fi_auth_user_key_schedule_failed", exc_info=True)
