@@ -54,6 +54,17 @@ if [[ "${E2E_STACK:-distributed}" == error-feed ]]; then
     -f "$ROOT/e2e/stack/docker-compose.error-feed-e2e.yml" -p futureagi-th8613-e2e)
 fi
 
+# The one Skills cohort that runs with PostHog on (e2e/README.md, "PostHog
+# feature flags"): its frontend gets a test PostHog key and a same-origin
+# /ingest/ route to the posthog-flags mock. Every other leg and cohort, and
+# Standalone, keeps PostHog off. CI sets SKILLS_COHORT in the job's env, so
+# `up` and every later command here pick the same files.
+POSTHOG_COHORT=campaign-installation-only
+if [[ "${E2E_STACK:-distributed}" == distributed && "${SKILLS_COHORT:-}" == "$POSTHOG_COHORT" ]]; then
+  COMPOSE+=(-f "$ROOT/e2e/stack/docker-compose.posthog-e2e.yml")
+  SERVICES+=(posthog-flags)
+fi
+
 # Telemetry registration from an E2E stack always goes to loopback, whatever
 # the caller's shell exports (Compose prefers exported values over the env file).
 export FUTURE_AGI_TELEMETRY_DISABLED=true
