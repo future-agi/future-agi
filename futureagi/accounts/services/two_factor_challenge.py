@@ -25,6 +25,7 @@ def hashed_user_id(user_id) -> str:
         :16
     ]
 
+
 CHALLENGE_TTL = getattr(settings, "TWO_FACTOR_CHALLENGE_TTL", 300)
 MAX_ATTEMPTS = 5
 
