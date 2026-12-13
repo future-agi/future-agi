@@ -1641,8 +1641,9 @@ class AgentccGatewayViewSet(ViewSet):
             if reason:
                 return self._gm.bad_request(reason)
             # This route stores the config as sent, so a partner credential
-            # in it would be saved and versioned in plain text.
-            if contains_plaintext_guardrail_secret(guardrail_config):
+            # in it would be saved and versioned in plain text. The config is
+            # one check's, so none of its keys is read as a check name.
+            if contains_plaintext_guardrail_secret(guardrail_config, section=False):
                 return self._gm.bad_request(GUARDRAIL_PLAINTEXT_SECRET_REFUSED)
 
             @_validate_guardrail_edit

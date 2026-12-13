@@ -162,3 +162,90 @@ def test_update_config_saves_secret_detection_check_unmasked(push, auth_client, 
         organization=user.organization, is_active=True, deleted=False
     )
     assert saved.guardrails["checks"]["secret-detection"]["enabled"] is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("key", PARTNER_KEYS)
+def test_a_checks_key_inside_a_check_config_is_not_a_check_names_map(key):
+    # Only the section's own checks map is keyed by check name. A "checks"
+    # dict inside one check's config is an ordinary setting.
+    for config in (
+        {"enabled": False, "action": "log", "checks": {key: DUMMY}},
+        {"enabled": False, "config": {"checks": {key: DUMMY}}},
+    ):
+        section = {"checks": {"lakera-guard": config}}
+        assert contains_plaintext_guardrail_secret(section)
+        assert contains_plaintext_guardrail_secret(config, section=False)
+        assert DUMMY not in str(mask_guardrail_secrets(section))
+    masked = mask_guardrail_secrets(
+        {"checks": {"lakera-guard": {"enabled": False, "checks": {key: DUMMY}}}}
+    )
+    assert masked["checks"]["lakera-guard"]["checks"][key] == ENCRYPTED_SENTINEL
+    assert masked["checks"]["lakera-guard"]["enabled"] is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("key", PARTNER_KEYS)
+def test_a_plain_value_in_the_checks_map_is_read_as_a_credential(key):
+    # A check's entry is a dict; a plain value under a credential name there
+    # is a misplaced credential.
+    section = {"checks": {key: DUMMY, "secret-detection": SECRET_DETECTION}}
+    assert contains_plaintext_guardrail_secret(section)
+    masked = mask_guardrail_secrets(section)
+    assert masked["checks"][key] == ENCRYPTED_SENTINEL
+    assert masked["checks"]["secret-detection"] == SECRET_DETECTION
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+@pytest.mark.parametrize("key", PARTNER_KEYS)
+@pytest.mark.parametrize("under_config", [False, True])
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_update_guardrail_refuses_credential_under_a_nested_checks_map(
+    push, auth_client, user, key, under_config
+):
+    _start(user)
+    config = {"enabled": False, "action": "log"}
+    if under_config:
+        config["config"] = {"checks": {key: DUMMY}}
+    else:
+        config["checks"] = {key: DUMMY}
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-guardrail/",
+        {"name": "lakera-guard", "config": config},
+        format="json",
+    )
+    assert response.status_code == 400, response.json()
+    assert DUMMY not in str(response.json())
+    push.assert_not_called()
+    assert _versions(user) == [(1, True)]
+    assert DUMMY not in _stored_text(user)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+def test_config_read_masks_credential_under_a_nested_checks_map(auth_client, user):
+    # A row saved before the refusal existed still reads back masked.
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={
+            "checks": {
+                "lakera-guard": {
+                    "enabled": False,
+                    "action": "log",
+                    "checks": {"api_key": DUMMY},
+                    "config": {"checks": {"token": DUMMY}},
+                },
+                "secret-detection": SECRET_DETECTION,
+            }
+        },
+    )
+    read = auth_client.get("/agentcc/gateways/default/config/")
+    assert read.status_code == 200, read.json()
+    body = str(read.json())
+    assert DUMMY not in body
+    assert ENCRYPTED_SENTINEL in body

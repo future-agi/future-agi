@@ -977,37 +977,61 @@ def _is_plaintext_secret_value(value: object) -> bool:
     return True
 
 
-def _holds_check_names(key: object, item: object) -> bool:
-    # A checks map is keyed by check name (secret-detection, for one), not by
-    # setting, so its keys are never read as credential names.
-    return key == "checks" and isinstance(item, dict)
+def _check_names_below(key: object, item: object, root: bool) -> bool:
+    # The guardrails section's own checks map is keyed by check name
+    # (secret-detection, for one), not by setting. Only that map, at the
+    # section root, is exempt: a "checks" key inside a check's config is an
+    # ordinary setting, and its keys are read as setting names.
+    return root and key == "checks" and isinstance(item, dict)
 
 
-def contains_plaintext_guardrail_secret(node: object, *, names: bool = False) -> bool:
-    """Return True if ``node`` contains any non-sentinel plaintext secret value."""
+def _is_check_name(names: bool, item: object) -> bool:
+    # In the section's checks map a key names a check only when it holds a
+    # check's config (a dict). A plain value under a secret-named key there
+    # is a misplaced credential, read like any other.
+    return names and isinstance(item, dict)
+
+
+def _contains_plaintext(node: object, *, root: bool, names: bool) -> bool:
     if isinstance(node, dict):
         for key, item in node.items():
             if (
-                not names
+                not _is_check_name(names, item)
                 and _is_guardrail_secret_key(key)
                 and _is_plaintext_secret_value(item)
             ):
                 return True
-            if contains_plaintext_guardrail_secret(
-                item, names=_holds_check_names(key, item)
+            if _contains_plaintext(
+                item, root=False, names=_check_names_below(key, item, root)
             ):
                 return True
         return False
     if isinstance(node, list):
-        return any(contains_plaintext_guardrail_secret(item) for item in node)
+        return any(_contains_plaintext(item, root=False, names=False) for item in node)
     return False
 
 
-def _mask_guardrail_node(node: object, *, names: bool = False) -> object:
+def contains_plaintext_guardrail_secret(node: object, *, section: bool = True) -> bool:
+    """Return True if ``node`` contains any non-sentinel plaintext secret value.
+
+    ``node`` is the whole guardrails section unless ``section`` is False (one
+    check's config, as update-guardrail receives it), in which case no key is
+    read as a check name.
+    """
+    return _contains_plaintext(node, root=section, names=False)
+
+
+def _mask_guardrail_node(
+    node: object, *, root: bool = False, names: bool = False
+) -> object:
     if isinstance(node, dict):
         masked: dict[object, object] = {}
         for key, item in node.items():
-            if not names and _is_guardrail_secret_key(key) and _has_secret_value(item):
+            if (
+                not _is_check_name(names, item)
+                and _is_guardrail_secret_key(key)
+                and _has_secret_value(item)
+            ):
                 if isinstance(item, dict):
                     masked[key] = {
                         k: (ENCRYPTED_SENTINEL if _has_secret_value(v) else v)
@@ -1017,7 +1041,7 @@ def _mask_guardrail_node(node: object, *, names: bool = False) -> object:
                     masked[key] = ENCRYPTED_SENTINEL
             else:
                 masked[key] = _mask_guardrail_node(
-                    item, names=_holds_check_names(key, item)
+                    item, names=_check_names_below(key, item, root)
                 )
         return masked
     if isinstance(node, list):
@@ -1029,7 +1053,7 @@ def mask_guardrail_secrets(guardrails: object) -> object:
     """Recursively mask sensitive guardrail credentials at every depth."""
     if not isinstance(guardrails, dict):
         return guardrails
-    return _mask_guardrail_node(copy.deepcopy(guardrails))
+    return _mask_guardrail_node(copy.deepcopy(guardrails), root=True)
 
 
 def scrub_existing_guardrail_secrets(
