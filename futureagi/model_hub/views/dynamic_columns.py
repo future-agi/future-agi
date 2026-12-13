@@ -571,6 +571,15 @@ class AddVectorDBColumnView(APIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
 
+            secret_ref = config.get("api_key")
+            try:
+                uuid.UUID(str(secret_ref))
+            except (ValueError, TypeError, AttributeError):
+                return self._gm.bad_request("Invalid vector database secret reference.")
+            scoped_secret = scoped_secrets(dataset).filter(id=secret_ref).first()
+            if not scoped_secret:
+                return self._gm.bad_request("Invalid vector database secret reference.")
+
             new_column = Column.objects.create(
                 name=new_column_name,
                 data_type=DataTypeChoices.ARRAY.value,
@@ -586,7 +595,7 @@ class AddVectorDBColumnView(APIView):
                     "index_name": config.get("index_name"),
                     "top_k": config.get("top_k", 1),
                     "namespace": config.get("namespace"),
-                    "api_key": config.get("api_key"),
+                    "api_key": str(scoped_secret.id),
                     "embedding_config": config.get("embedding_config"),
                     "column_id": str(column_id),
                     "concurrency": concurrency,
@@ -1959,6 +1968,18 @@ class ConditionalColumnView(APIView):
             )
 
 
+def _sanitize_operation_metadata(operation_column: Column):
+    """Omit secret/credential keys from operation-config responses."""
+    metadata = operation_column.metadata
+    if (
+        operation_column.source == SourceChoices.VECTOR_DB.value
+        and isinstance(metadata, dict)
+        and "api_key" in metadata
+    ):
+        return {k: v for k, v in metadata.items() if k != "api_key"}
+    return metadata
+
+
 class GetOperationConfigView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1986,7 +2007,7 @@ class GetOperationConfigView(APIView):
             return self._gm.success_response(
                 {
                     "column_id": str(operation_column.id),
-                    "metadata": operation_column.metadata,
+                    "metadata": _sanitize_operation_metadata(operation_column),
                 }
             )
 
@@ -2145,9 +2166,8 @@ class RerunOperationView(APIView):
                             "namespace": metadata.get(
                                 "namespace", effective_metadata.get("namespace")
                             ),
-                            "api_key": metadata.get(
-                                "api_key", effective_metadata.get("api_key")
-                            ),
+                            "api_key": metadata.get("api_key")
+                            or effective_metadata.get("api_key"),
                             "embedding_config": metadata.get(
                                 "embedding_config",
                                 effective_metadata.get("embedding_config"),
