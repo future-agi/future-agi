@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -678,4 +678,326 @@ def test_list_spans_non_observe_fails_closed_503_on_evidence_unavailable(
         format="json",
     )
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert RECORDING_URL not in _blob(resp.data)
+
+
+# --- 5. Round-2 hardening: update pre-gate & Postgres-only sibling marks -------
+
+
+def test_patch_withheld_span_refuses_trace_reparenting_and_metadata_wipe(
+    auth_client, organization, workspace, monkeypatch
+):
+    withheld_call = linked_call(organization, workspace, NO_RECORDINGS)
+    project = Project.objects.create(
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        name=f"proj-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+    )
+    withheld_trace = Trace.objects.create(project=project, name="t-withheld")
+    clean_trace = Trace.objects.create(project=project, name="t-clean")
+    meta_trace = Trace.objects.create(project=project, name="t-meta-link")
+
+    w_span = ObservationSpan.objects.create(
+        trace=withheld_trace,
+        project=project,
+        observation_type="llm",
+        name="withheld-span",
+        **_span_payload_fields(),
+    )
+    m_span = ObservationSpan.objects.create(
+        trace=meta_trace,
+        project=project,
+        observation_type="llm",
+        name="meta-linked-span",
+        **_span_payload_fields(
+            metadata={
+                "fi.simulator.call_execution_id": str(withheld_call.id),
+                "recording": RECORDING_URL,
+            }
+        ),
+    )
+
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        _evidence_execute(
+            {
+                str(withheld_trace.id): [(linked_attributes(withheld_call.id), {})],
+                str(clean_trace.id): [({"plain": "span"}, {})],
+                str(meta_trace.id): [({"plain": "span"}, {})],
+            }
+        ),
+    )
+
+    reparent_resp = auth_client.patch(
+        f"/tracer/observation-span/{w_span.id}/",
+        {"trace": str(clean_trace.id)},
+        format="json",
+    )
+    assert reparent_resp.status_code == status.HTTP_400_BAD_REQUEST, reparent_resp.data
+    assert RECORDING_URL not in _blob(reparent_resp.data)
+    w_span.refresh_from_db()
+    assert w_span.trace_id == withheld_trace.id
+
+    wipe_resp = auth_client.patch(
+        f"/tracer/observation-span/{m_span.id}/",
+        {"metadata": {}},
+        format="json",
+    )
+    assert wipe_resp.status_code == status.HTTP_400_BAD_REQUEST, wipe_resp.data
+    assert RECORDING_URL not in _blob(wipe_resp.data)
+    m_span.refresh_from_db()
+    assert m_span.metadata["fi.simulator.call_execution_id"] == str(withheld_call.id)
+
+
+def test_patch_span_does_not_commit_write_on_503(
+    auth_client, organization, workspace, monkeypatch
+):
+    _run(organization, workspace, NO_RECORDINGS, calls=0)
+    project = Project.objects.create(
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        name=f"proj-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+    )
+    trace = Trace.objects.create(project=project, name="t-503")
+    span = ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        observation_type="llm",
+        name="original-name",
+        **_span_payload_fields(),
+    )
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("clickhouse down")
+
+    monkeypatch.setattr(simulation_recordings, "evidence_execute", _boom)
+
+    resp = auth_client.patch(
+        f"/tracer/observation-span/{span.id}/",
+        {"name": "mutated-name"},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.data
+    assert RECORDING_URL not in _blob(resp.data)
+    span.refresh_from_db()
+    assert span.name == "original-name"
+
+
+def test_retrieve_loading_unmarked_child_withholds_when_pg_only_sibling_is_marked(
+    auth_client, organization, workspace, eval_template, monkeypatch
+):
+    unkept_run, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
+    project = Project.objects.create(
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        name=f"proj-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="experiment",
+    )
+    eval_cfg = _make_eval_config(project, eval_template)
+    version = ProjectVersion.objects.create(
+        project=project,
+        name="Run 1",
+        version="v1",
+        eval_tags=[
+            {
+                "custom_eval_config_id": str(eval_cfg.id),
+                "value": "llm",
+                "type": "OBSERVATION_SPAN_TYPE",
+            }
+        ],
+    )
+    trace = Trace.objects.create(
+        project=project,
+        project_version=version,
+        name="sibling-mark-trace",
+    )
+    parent = ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        project_version=version,
+        observation_type="chain",
+        name="parent",
+        **_span_payload_fields(),
+    )
+    unmarked_child = ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        project_version=version,
+        parent_span_id=str(parent.id),
+        observation_type="llm",
+        name="unmarked-child",
+        **_span_payload_fields(),
+    )
+    ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        project_version=version,
+        parent_span_id=str(parent.id),
+        observation_type="llm",
+        name="pg-only-marked-sibling",
+        **_span_payload_fields(
+            resource_attrs=_marked({}, {RUN_TEST_ID_KEY: unkept_run.id})
+        ),
+    )
+    EvalLogger.objects.create(
+        observation_span=unmarked_child,
+        trace=trace,
+        custom_eval_config=eval_cfg,
+        output_float=1.0,
+        eval_explanation=f"Sibling audio {RECORDING_URL}",
+    )
+
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        _evidence_execute({str(trace.id): [({"note": "unmarked"}, {})]}),
+    )
+
+    resp = auth_client.get(
+        "/tracer/observation-span/retrieve_loading/",
+        {"observation_span_id": str(unmarked_child.id)},
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert RECORDING_URL not in _blob(resp.data)
+    assert OTHER_URL not in _blob(resp.data)
+
+
+def test_patch_unmarked_parent_withholds_when_pg_only_child_is_marked(
+    auth_client, organization, workspace, monkeypatch
+):
+    unkept_run, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
+    project = Project.objects.create(
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        name=f"proj-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+    )
+    trace = Trace.objects.create(project=project, name="patch-pg-child-trace")
+    parent = ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        observation_type="chain",
+        name="parent",
+        **_span_payload_fields(),
+    )
+    ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        parent_span_id=str(parent.id),
+        observation_type="llm",
+        name="pg-only-marked-child",
+        **_span_payload_fields(
+            resource_attrs=_marked({}, {RUN_TEST_ID_KEY: unkept_run.id})
+        ),
+    )
+
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        _evidence_execute({str(trace.id): [({"note": "unmarked"}, {})]}),
+    )
+
+    resp = auth_client.patch(
+        f"/tracer/observation-span/{parent.id}/",
+        {"name": "parent-renamed"},
+        format="json",
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert resp.data["name"] == "parent-renamed"
+    assert RECORDING_URL not in _blob(resp.data)
+    assert OTHER_URL not in _blob(resp.data)
+
+
+def test_postgres_span_list_single_row_page_withholds_when_off_page_pg_only_child_is_marked(
+    auth_client, organization, workspace, monkeypatch
+):
+    unkept_run, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
+    project = Project.objects.create(
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        name=f"proj-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+    )
+    trace = Trace.objects.create(project=project, name="list-off-page-child-trace")
+    now = datetime.now(UTC)
+    parent = ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        observation_type="chain",
+        name="parent-on-page",
+        start_time=now,
+        **_span_payload_fields(),
+    )
+    ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        parent_span_id=str(parent.id),
+        observation_type="llm",
+        name="marked-child-off-page",
+        start_time=now - timedelta(seconds=5),
+        **_span_payload_fields(
+            resource_attrs=_marked({}, {RUN_TEST_ID_KEY: unkept_run.id})
+        ),
+    )
+
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        _evidence_execute({str(trace.id): [({"note": "unmarked"}, {})]}),
+    )
+
+    resp = auth_client.get(
+        "/tracer/observation-span/",
+        {"project_id": str(project.id), "page_number": 0, "page_size": 1},
+    )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    rows = resp.data.get("results") if isinstance(resp.data, dict) else resp.data
+    assert [str(r["id"]) for r in rows] == [str(parent.id)]
+    assert RECORDING_URL not in _blob(rows[0])
+    assert OTHER_URL not in _blob(rows[0])
+
+
+def test_postgres_span_list_fails_closed_503_when_pg_sibling_row_cap_exceeded(
+    auth_client, organization, workspace, monkeypatch
+):
+    project = Project.objects.create(
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        name=f"proj-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        workspace=workspace,
+        trace_type="observe",
+    )
+    trace = Trace.objects.create(project=project, name="cap-trace")
+    now = datetime.now(UTC)
+    ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        observation_type="chain",
+        name="span-1",
+        start_time=now,
+        **_span_payload_fields(),
+    )
+    ObservationSpan.objects.create(
+        trace=trace,
+        project=project,
+        observation_type="llm",
+        name="span-2",
+        start_time=now - timedelta(seconds=5),
+        **_span_payload_fields(),
+    )
+    monkeypatch.setattr(span_views, "_PG_TRACE_SPAN_MARKS_ROW_CAP", 1)
+
+    resp = auth_client.get(
+        "/tracer/observation-span/",
+        {"project_id": str(project.id), "page_number": 0, "page_size": 1},
+    )
+    assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.data
     assert RECORDING_URL not in _blob(resp.data)
