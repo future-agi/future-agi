@@ -125,6 +125,11 @@ export const launchBodyOf = (body, check) => ({
     requested: check.requested,
     credits_estimate: check.credits_estimate ?? null,
     ...(check.priced_by_use?.length ? { answers: check.answers } : {}),
+    // One of the run's own evals can be edited between check and launch, so the
+    // server takes the launch only with the digests the check gave.
+    ...(body.questions?.some((one) => one.configured_eval?.eval_config_id)
+      ? { fingerprints: check.questions.map((one) => one.fingerprint) }
+      : {}),
   },
   launch_key: check.launchKey,
 });

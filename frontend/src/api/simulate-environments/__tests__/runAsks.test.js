@@ -91,4 +91,28 @@ describe("launchBodyOf", () => {
       }).accepted,
     ).toEqual({ requested: 4, credits_estimate: null, answers: 3 });
   });
+
+  // The server refuses a launch of one of the run's own evals unless it gets
+  // back each question's digest from the check.
+  it("returns the check's digests for one of the run's own evals", () => {
+    const own = {
+      ...body,
+      questions: [{ configured_eval: { name: "Tone", eval_config_id: "c1" } }],
+    };
+    expect(
+      launchBodyOf(own, { ...check, questions: [{ fingerprint: "f1" }] })
+        .accepted,
+    ).toEqual({ requested: 4, credits_estimate: 0.5, fingerprints: ["f1"] });
+  });
+
+  it("sends no digests for a platform eval", () => {
+    const platform = {
+      ...body,
+      questions: [{ configured_eval: { name: "Tone" } }],
+    };
+    expect(
+      launchBodyOf(platform, { ...check, questions: [{ fingerprint: "f1" }] })
+        .accepted,
+    ).toEqual({ requested: 4, credits_estimate: 0.5 });
+  });
 });
