@@ -971,7 +971,9 @@ def test_view_permission_alone_lets_a_viewer_list_prompt_templates(
     viewer = _role_user(organization, "viewer", workspace)
 
     if AgentccPromptTemplate._meta.db_table in connection.introspection.table_names():
-        response = _call_prompt_templates("get", "list", viewer, organization, workspace)
+        response = _call_prompt_templates(
+            "get", "list", viewer, organization, workspace
+        )
     else:
         with patch.object(
             AgentccPromptTemplateViewSet,
