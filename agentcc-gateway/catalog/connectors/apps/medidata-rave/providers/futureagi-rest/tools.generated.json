@@ -1,0 +1,662 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.mdsol.com/",
+    "sha256": "76f4d9365ad552dac7e20ecb0fe937322129346155910d360e3e4864b55622fc"
+  },
+  "tools": [
+    {
+      "name": "list_rave_studies",
+      "title": "List Medidata Rave rave studies",
+      "description": "Retrieve a paginated list of rave studies from Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rave studies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rave_study",
+      "title": "Get Medidata Rave rave study",
+      "description": "Fetch full details for one Medidata Rave rave study by study_oid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata Rave rave study identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_rave_studies",
+      "title": "Search Medidata Rave rave studies",
+      "description": "Search and filter Medidata Rave rave studies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for rave studies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_trial_subjects",
+      "title": "List Medidata Rave trial subjects",
+      "description": "Retrieve a paginated list of trial subjects from Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/Subjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum trial subjects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_trial_subject",
+      "title": "Get Medidata Rave trial subject",
+      "description": "Fetch full details for one Medidata Rave trial subject by subject_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/Subjects/{subject_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "subject_key": {
+            "type": "string",
+            "description": "Medidata Rave trial subject identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "subject_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_trial_subject",
+      "title": "Create Medidata Rave trial subject",
+      "description": "Create a new trial subject record in Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/RaveWebServices/studies/{study_oid}/Subjects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "site_number": {
+            "type": "string",
+            "description": "Investigator site ID"
+          },
+          "subject_name": {
+            "type": "string",
+            "description": "De-identified screening ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "site_number",
+          "subject_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_trial_subject",
+      "title": "Update Medidata Rave trial subject",
+      "description": "Update fields on an existing Medidata Rave trial subject.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/RaveWebServices/studies/{study_oid}/Subjects/{subject_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "subject_key": {
+            "type": "string",
+            "description": "Medidata Rave trial subject identifier"
+          },
+          "site_number": {
+            "type": "string",
+            "description": "Investigator site ID"
+          },
+          "subject_name": {
+            "type": "string",
+            "description": "De-identified screening ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "subject_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crf_datasets",
+      "title": "List Medidata Rave crf datasets",
+      "description": "Retrieve a paginated list of crf datasets from Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/datasets/regular"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crf datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crf_dataset",
+      "title": "Get Medidata Rave crf dataset",
+      "description": "Fetch full details for one Medidata Rave crf dataset by dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/datasets/regular/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Medidata Rave crf dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_crf_datasets",
+      "title": "Search Medidata Rave crf datasets",
+      "description": "Search and filter Medidata Rave crf datasets by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/datasets/regular/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for crf datasets"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_site_queries",
+      "title": "List Medidata Rave site queries",
+      "description": "Retrieve a paginated list of site queries from Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum site queries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_site_query",
+      "title": "Get Medidata Rave site query",
+      "description": "Fetch full details for one Medidata Rave site query by query_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Medidata Rave site query identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_site_query",
+      "title": "Create Medidata Rave site query",
+      "description": "Create a new site query record in Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/RaveWebServices/studies/{study_oid}/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "subject_key": {
+            "type": "string",
+            "description": "Trial subject key"
+          },
+          "query_text": {
+            "type": "string",
+            "description": "Data monitoring discrepancy text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "subject_key",
+          "query_text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_site_query",
+      "title": "Update Medidata Rave site query",
+      "description": "Update fields on an existing Medidata Rave site query.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/RaveWebServices/studies/{study_oid}/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Medidata Rave site query identifier"
+          },
+          "subject_key": {
+            "type": "string",
+            "description": "Trial subject key"
+          },
+          "query_text": {
+            "type": "string",
+            "description": "Data monitoring discrepancy text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_site_query",
+      "title": "Delete Medidata Rave site query",
+      "description": "Permanently delete a site query from Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/RaveWebServices/studies/{study_oid}/queries/{query_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "query_id": {
+            "type": "string",
+            "description": "Medidata Rave site query identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid",
+          "query_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_odm_clinical_data",
+      "title": "Import CDISC ODM eCRF payload",
+      "description": "Post validated CDISC ODM XML lab or ePRO records into Medidata Rave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/RaveWebServices/webservice.aspx/PostODMClinicalData"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "odm_xml": {
+            "type": "string",
+            "description": "CDISC ODM 1.3 clinical XML document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "odm_xml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_audit_subcat",
+      "title": "Download Rave clinical audit trail",
+      "description": "Fetch 21 CFR Part 11 field-level audit events for a study interval.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/RaveWebServices/studies/{study_oid}/datasets/odmaudit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_oid": {
+            "type": "string",
+            "description": "Medidata study OID"
+          },
+          "start_id": {
+            "type": "integer",
+            "description": "Starting audit cursor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mdsol.com",
+        "required": [
+          "study_oid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

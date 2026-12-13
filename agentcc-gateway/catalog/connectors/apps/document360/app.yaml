@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "document360"
+version: "1.0.0"
+name: "Document360"
+description: "Enterprise self-service knowledge base portal with versioned categories and docs."
+vendor:
+  name: "Kovai.co"
+  domains:
+    - "document360.com"
+    - "document360.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "knowledge-base"
+  - "documentation"
+  - "help-center"
+tags:
+  - "document360"
+  - "kb"
+  - "articles"
+  - "docs"
+docsUrl: "https://apidocs.document360.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.document360.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

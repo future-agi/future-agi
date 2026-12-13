@@ -124,6 +124,24 @@ def _lookup_org_byok_key(
                 )
                 continue
             return key_val.strip()
+
+        from model_hub.services.gateway_provider_keys import (
+            lookup_gateway_provider_credential,
+        )
+
+        gw_plain_key, _gw_cfg = lookup_gateway_provider_credential(
+            organization_id, provider, workspace_id=workspace_id
+        )
+        if isinstance(gw_plain_key, str) and gw_plain_key.strip():
+            try:
+                refuse_platform_values(gw_plain_key)
+                return gw_plain_key.strip()
+            except ValueError as exc:
+                logger.debug(
+                    "synthetic_gateway_byok_key_rejected",
+                    provider=provider,
+                    error_type=type(exc).__name__,
+                )
     except (
         DatabaseError,
         ImproperlyConfigured,

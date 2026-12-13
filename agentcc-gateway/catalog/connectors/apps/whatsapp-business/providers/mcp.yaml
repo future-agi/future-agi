@@ -1,0 +1,61 @@
+# WhatsApp Business's hosted MCP server with OAuth from its own authorization server, which
+# registers clients dynamically. Meta's server is in beta with a gradual rollout. It needs a Meta developer account with admin access to the business. The scopes are the ones the
+# server advertises. EE reads a pre-registered client from its environment and
+# cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: whatsapp-business
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.facebook.com/whatsapp_business_tools
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://www.facebook.com/v27.0/dialog/oauth
+    tokenUrl: https://graph.facebook.com/v27.0/oauth/access_token
+    scopes: [business_management, whatsapp_business_management, whatsapp_business_messaging]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+    clientGroup: whatsapp-business-mcp
+  help: "Sign in with a Meta account that can manage the WhatsApp business."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp.md
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp.md
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://developers.facebook.com/documentation/mcp/whatsapp-business-tools-mcp.md
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://www.facebook.com/.well-known/oauth-authorization-server/whatsapp_business_tools
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://www.facebook.com/.well-known/oauth-authorization-server/whatsapp_business_tools
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.facebook.com/.well-known/oauth-protected-resource/whatsapp_business_tools
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://www.facebook.com/.well-known/oauth-authorization-server/whatsapp_business_tools
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://www.facebook.com/.well-known/oauth-authorization-server/whatsapp_business_tools
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude }

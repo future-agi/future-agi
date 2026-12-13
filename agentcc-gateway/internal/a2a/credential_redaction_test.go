@@ -25,7 +25,7 @@ func TestFailedTaskMessageOmitsProviderCredential(t *testing.T) {
 	shapedKey := "sk-proj-" + strings.Repeat("Vb5", 12)
 	models.AddConfigSecrets(configKey)
 
-	executor := func(ctx context.Context, caller Caller, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	executor := func(ctx context.Context, authHeader string, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 		return nil, &models.APIError{Status: 401, Code: "provider_authentication_error", Message: "invalid key " + configKey + " or " + shapedKey}
 	}
 	s := NewServer(CardConfig{Name: "test"}, NewRegistry(nil), WithChatCompletionExecutor(executor))
@@ -34,9 +34,9 @@ func TestFailedTaskMessageOmitsProviderCredential(t *testing.T) {
 	task := &Task{ID: "task-redaction", Status: TaskStatus{State: TaskStatusWorking}}
 	s.tasks.Store(task)
 	params := MessageSendParams{Metadata: json.RawMessage(`{"model":"gpt-4o"}`)}
-	s.runMessageSendWithPipeline(context.Background(), Caller{}, task, "hello", params)
+	s.runMessageSendWithPipeline(context.Background(), "", task, "hello", params)
 
-	stored, ok := s.tasks.Get(task.ID)
+	stored, ok := s.tasks.GetForOrg(task.ID, "")
 	if !ok {
 		t.Fatal("task was not stored")
 	}
@@ -86,9 +86,9 @@ func TestEngineFailedTaskMessageOmitsKeyShapedToken(t *testing.T) {
 
 	task := &Task{ID: "task-engine-redaction", Status: TaskStatus{State: TaskStatusWorking}}
 	s.tasks.Store(task)
-	s.runMessageSendWithPipeline(context.Background(), Caller{}, task, "hello", MessageSendParams{Metadata: json.RawMessage(`{"model":"engine-model"}`)})
+	s.runMessageSendWithPipeline(context.Background(), "", task, "hello", MessageSendParams{Metadata: json.RawMessage(`{"model":"engine-model"}`)})
 
-	stored, ok := s.tasks.Get(task.ID)
+	stored, ok := s.tasks.GetForOrg(task.ID, "")
 	if !ok {
 		t.Fatal("task was not stored")
 	}

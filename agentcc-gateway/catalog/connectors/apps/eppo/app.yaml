@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "eppo"
+version: "1.0.0"
+name: "Eppo"
+description: "Warehouse-native experimentation, CUPED variance reduction, and contextual bandits."
+vendor:
+  name: "Eppo"
+  domains:
+    - "geteppo.com"
+    - "eppo.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "experimentation"
+  - "warehouse-native"
+  - "bandits"
+tags:
+  - "eppo"
+  - "ab-testing"
+  - "cuped"
+  - "bandits"
+docsUrl: "https://docs.geteppo.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.geteppo.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

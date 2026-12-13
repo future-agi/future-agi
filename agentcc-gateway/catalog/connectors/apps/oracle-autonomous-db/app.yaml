@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "oracle-autonomous-db"
+version: "1.0.0"
+name: "Oracle Autonomous Database"
+description: "Automate Oracle Autonomous Transaction Processing and Data Warehouse databases, clones, and wallets."
+vendor:
+  name: "Oracle"
+  domains:
+    - "oracle.com"
+    - "oraclecloud.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "relational-db"
+  - "enterprise-db"
+  - "databases"
+tags:
+  - "oracle"
+  - "adb"
+  - "atp"
+  - "adw"
+docsUrl: "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.oracle.com/en-us/iaas/Content/Database/home.htm"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

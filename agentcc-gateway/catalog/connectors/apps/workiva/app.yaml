@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "workiva"
+version: "1.0.0"
+name: "Workiva"
+description: "Connected cloud platform for SEC 10-K/Q XBRL reporting, CSRD ESG disclosures, and SOX controls."
+vendor:
+  name: "Workiva"
+  domains:
+    - "workiva.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "regulatory-reporting"
+  - "esg"
+  - "audit"
+tags:
+  - "workiva"
+  - "sec-reporting"
+  - "csrd"
+  - "xbrl"
+  - "sox"
+docsUrl: "https://developers.workiva.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.workiva.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

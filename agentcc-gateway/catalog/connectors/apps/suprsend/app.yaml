@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "suprsend"
+version: "1.0.0"
+name: "SuprSend"
+description: "Notification orchestration platform managing user preferences, digests, and multi-channel routing."
+vendor:
+  name: "SuprSend"
+  domains:
+    - "suprsend.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "notification-infra"
+  - "omnichannel"
+  - "messaging"
+tags:
+  - "notifications"
+  - "preferences"
+  - "digests"
+  - "inbox"
+docsUrl: "https://docs.suprsend.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.suprsend.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

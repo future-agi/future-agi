@@ -98,7 +98,7 @@ export default function BlankGridColumns({ columns, setColumns, roles }) {
                   setColumns((current) => current.filter((_, i) => i !== index))
                 }
               >
-                <Iconify icon="mdi:close" width={16} />
+                <Iconify icon="solar:close-circle-linear" width={16} />
               </IconButton>
             </Box>
           );
@@ -106,7 +106,7 @@ export default function BlankGridColumns({ columns, setColumns, roles }) {
       </Box>
       <Button
         size="small"
-        startIcon={<Iconify icon="mdi:plus" width={16} />}
+        startIcon={<Iconify icon="solar:add-linear" width={16} />}
         onClick={() =>
           setColumns((current) => [
             ...current,

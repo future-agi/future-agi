@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "codesignal"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/codesignal/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "CodeSignal API key"
+      help: "API credential from your CodeSignal developer settings."
+      helpUrl: "https://docs.codesignal.com"
+  verify:
+    tool: "list_cs_assessments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.codesignal.com"
+    format: "openapi-3"
+    sha256: "f1be1ab24f56f7b14eee82c77ad1fa64d29c9c66b9fe7b512b656e090a899840"
+    licence: "Vendor API specification at codesignal.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.codesignal.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

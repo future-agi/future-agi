@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "odoo-erp"
+version: "1.0.0"
+name: "Odoo ERP"
+description: "Modular open-source ERP suite covering double-entry accounting, purchasing, invoicing, and stock."
+vendor:
+  name: "Odoo"
+  domains:
+    - "odoo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "open-source"
+tags:
+  - "odoo"
+  - "account-move"
+  - "purchase"
+  - "inventory"
+docsUrl: "https://www.odoo.com/documentation/18.0/developer/reference/external_api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.odoo.com/documentation/18.0/developer/reference/external_api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

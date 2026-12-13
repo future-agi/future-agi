@@ -51,6 +51,17 @@ func (s *SSEWriter) WriteChunk(chunk models.StreamChunk) error {
 	return nil
 }
 
+// WriteKeepAlive writes an SSE comment frame (: keep-alive) and flushes to keep
+// idle long-running streams (e.g. reasoning or slow tool turns) alive across
+// intermediate proxies and load balancers.
+func (s *SSEWriter) WriteKeepAlive() error {
+	if _, err := fmt.Fprint(s.w, ": keep-alive\n\n"); err != nil {
+		return fmt.Errorf("writing keep-alive: %w", err)
+	}
+	s.flusher.Flush()
+	return nil
+}
+
 // WriteDone writes the [DONE] sentinel and flushes.
 func (s *SSEWriter) WriteDone() error {
 	if _, err := fmt.Fprint(s.w, "data: [DONE]\n\n"); err != nil {
@@ -69,13 +80,20 @@ func (s *SSEWriter) WriteRaw(data []byte) error {
 	return nil
 }
 
-// WriteError writes an error as an SSE event and flushes.
+// WriteError writes an error as an SSE event and flushes. The message, type,
+// code and metadata are redacted as models.WriteError redacts an error body: a
+// provider's stream error is a struct literal that never passed a
+// constructor, its code is built from the upstream's own error type or
+// status, and any of that text can echo the URL the upstream was called with.
+// A value with no credential in it is written as it was.
 func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 	errResp := models.ErrorResponse{
 		Error: models.ErrorDetail{
-			Message: models.RedactForCaller(apiErr.Message),
-			Type:    apiErr.Type,
-			Code:    apiErr.Code,
+			Message: models.RedactCredentials(apiErr.Message),
+			Type:    models.RedactCredentials(apiErr.Type),
+			Code:    models.RedactCredentials(apiErr.Code),
+			// Omitted when nil, so an error with none is as it was.
+			Metadata: models.RedactErrorMetadata(apiErr.Metadata),
 		},
 	}
 	data, err := json.Marshal(errResp)
@@ -94,37 +112,25 @@ func (s *SSEWriter) WriteError(apiErr *models.APIError) error {
 // the blank line that ends it included, so a relay that writes Raw forwards
 // the stream unchanged.
 type Event struct {
-	Raw      []byte
-	Name     string // the event: field, empty when the event has none
-	bomBytes int    // stream-initial BOM kept in Raw, not part of a field
+	Raw  []byte
+	Name string // the event: field, empty when the event has none
 }
 
 // Data is the event's data: lines, joined by newlines. It is read from Raw on
-// demand, since a relay looks inside only the few events it acts on. It is
-// nil when there is no data field, and non-nil for an empty data field.
+// demand, since a relay looks inside only the few events it acts on.
 func (e Event) Data() []byte {
 	var data []byte
-	for raw := e.Raw[e.bomBytes:]; len(raw) > 0; {
-		field := raw
-		if i := bytes.IndexAny(raw, "\r\n"); i >= 0 {
-			field = raw[:i]
-			if raw[i] == '\r' && i+1 < len(raw) && raw[i+1] == '\n' {
-				i++
-			}
-			raw = raw[i+1:]
-		} else {
-			raw = nil
-		}
-		name, value, _ := bytes.Cut(field, []byte(":"))
-		if !bytes.Equal(name, []byte("data")) {
+	hasData := false
+	for _, line := range bytes.SplitAfter(e.Raw, []byte("\n")) {
+		field := bytes.TrimRight(line, "\r\n")
+		if !bytes.HasPrefix(field, []byte("data:")) {
 			continue
 		}
-		if data == nil {
-			data = []byte{}
-		} else {
+		if hasData {
 			data = append(data, '\n')
 		}
-		data = append(data, bytes.TrimPrefix(value, []byte(" "))...)
+		data = append(data, fieldValue(field, "data:")...)
+		hasData = true
 	}
 	return data
 }
@@ -142,16 +148,12 @@ var ErrEventTooLarge = errors.New("stream event larger than 32 MiB")
 // boundaries to act on one event — read usage from it, hold back the last one
 // — without parsing or rewriting the others.
 type EventReader struct {
-	r       *bufio.Reader
-	atStart bool
-	// afterCR says the last line ended in a CR that was the last byte read.
-	// A LF that follows belongs to that line break.
-	afterCR bool
+	r *bufio.Reader
 }
 
 // NewEventReader reads events from r.
 func NewEventReader(r io.Reader) *EventReader {
-	return &EventReader{r: bufio.NewReader(r), atStart: true}
+	return &EventReader{r: bufio.NewReader(r)}
 }
 
 // Next returns the next event. When the stream ends, the event holds whatever
@@ -161,20 +163,18 @@ func NewEventReader(r io.Reader) *EventReader {
 func (er *EventReader) Next() (Event, error) {
 	var ev Event
 	hasField := false
+	lineStart := 0
 	for {
-		lineStart, err := er.readLine(&ev.Raw)
+		fragment, err := er.r.ReadSlice('\n')
+		ev.Raw = append(ev.Raw, fragment...)
 		if len(ev.Raw) > MaxEventBytes {
 			return ev, ErrEventTooLarge
 		}
-		field := bytes.TrimRight(ev.Raw[lineStart:], "\r\n")
-		if er.atStart {
-			er.atStart = false
-			const bom = "\xef\xbb\xbf"
-			if bytes.HasPrefix(field, []byte(bom)) {
-				ev.bomBytes = len(bom)
-				field = field[ev.bomBytes:]
-			}
+		if err == bufio.ErrBufferFull {
+			continue // the line goes on
 		}
+		field := bytes.TrimRight(ev.Raw[lineStart:], "\r\n")
+		lineStart = len(ev.Raw)
 		switch {
 		case len(field) == 0:
 			// A blank line ends an event; blank lines before one stay in its Raw.
@@ -190,54 +190,6 @@ func (er *EventReader) Next() (Event, error) {
 		if err != nil {
 			return ev, err
 		}
-	}
-}
-
-// readLine appends the next line, line break included, to raw, and returns
-// where the line starts in raw. A line breaks at LF, CRLF or a lone CR, as
-// the SSE spec allows. A CR ends its line at once: waiting for the next byte
-// to see whether it is a LF would hold back an event that has already ended.
-func (er *EventReader) readLine(raw *[]byte) (int, error) {
-	if er.afterCR {
-		er.afterCR = false
-		next, err := er.r.Peek(1)
-		if err != nil {
-			return len(*raw), err
-		}
-		if next[0] == '\n' {
-			*raw = append(*raw, '\n')
-			er.r.Discard(1)
-		}
-	}
-	start := len(*raw)
-	for {
-		if er.r.Buffered() == 0 {
-			if _, err := er.r.Peek(1); err != nil {
-				return start, err
-			}
-		}
-		buf, _ := er.r.Peek(er.r.Buffered())
-		i := bytes.IndexAny(buf, "\r\n")
-		if i < 0 {
-			*raw = append(*raw, buf...)
-			er.r.Discard(len(buf))
-			if len(*raw) > MaxEventBytes {
-				return start, ErrEventTooLarge
-			}
-			continue // the line goes on
-		}
-		end := i + 1
-		if buf[i] == '\r' {
-			switch {
-			case end < len(buf) && buf[end] == '\n':
-				end++
-			case end == len(buf):
-				er.afterCR = true
-			}
-		}
-		*raw = append(*raw, buf[:end]...)
-		er.r.Discard(end)
-		return start, nil
 	}
 }
 

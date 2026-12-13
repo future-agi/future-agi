@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "appian"
+version: "1.0.0"
+name: "Appian"
+description: "Enterprise process automation combining BPM, Data Fabric records, and AI skills."
+vendor:
+  name: "Appian"
+  domains:
+    - "appian.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bpm"
+  - "process-automation"
+  - "low-code"
+tags:
+  - "appian"
+  - "data-fabric"
+  - "bpm"
+  - "case-management"
+docsUrl: "https://docs.appian.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.appian.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

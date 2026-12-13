@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://academy.useinsider.com/docs/api-overview",
+    "sha256": "fea098f6f36061322e5e03abeb8b8eaa0c7ad479390ca9de4cacf3396101c8f4"
+  },
+  "tools": [
+    {
+      "name": "list_insider_users",
+      "title": "List Insider insider users",
+      "description": "Retrieve a paginated list of insider users from Insider.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/user/v1/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum insider users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insider_user",
+      "title": "Get Insider insider user",
+      "description": "Fetch full details for one Insider insider user by uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/user/v1/profiles/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "Insider insider user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_insider_user",
+      "title": "Create Insider insider user",
+      "description": "Create a new insider user record in Insider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/user/v1/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identifiers": {
+            "type": "object",
+            "description": "Email, phone, or UUID map"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Profile attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "identifiers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_insider_user",
+      "title": "Update Insider insider user",
+      "description": "Update fields on an existing Insider insider user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/user/v1/profiles/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "Insider insider user identifier"
+          },
+          "identifiers": {
+            "type": "object",
+            "description": "Email, phone, or UUID map"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Profile attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_insider_user",
+      "title": "Delete Insider insider user",
+      "description": "Permanently delete a insider user from Insider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/user/v1/profiles/{uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uuid": {
+            "type": "string",
+            "description": "Insider insider user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_architect_journeys",
+      "title": "List Insider architect journeys",
+      "description": "Retrieve a paginated list of architect journeys from Insider.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/architect/v1/journeys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum architect journeys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_architect_journey",
+      "title": "Get Insider architect journey",
+      "description": "Fetch full details for one Insider architect journey by journey_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/architect/v1/journeys/{journey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "journey_id": {
+            "type": "string",
+            "description": "Insider architect journey identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "journey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_architect_journey",
+      "title": "Create Insider architect journey",
+      "description": "Create a new architect journey record in Insider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/architect/v1/journeys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Architect journey title"
+          },
+          "channel_mix": {
+            "type": "array",
+            "description": "Enabled channels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_architect_journey",
+      "title": "Update Insider architect journey",
+      "description": "Update fields on an existing Insider architect journey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/architect/v1/journeys/{journey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "journey_id": {
+            "type": "string",
+            "description": "Insider architect journey identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Architect journey title"
+          },
+          "channel_mix": {
+            "type": "array",
+            "description": "Enabled channels",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "journey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_webpush_campaigns",
+      "title": "List Insider webpush campaigns",
+      "description": "Retrieve a paginated list of webpush campaigns from Insider.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/webpush/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum webpush campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_webpush_campaign",
+      "title": "Get Insider webpush campaign",
+      "description": "Fetch full details for one Insider webpush campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/webpush/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Insider webpush campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_webpush_campaign",
+      "title": "Create Insider webpush campaign",
+      "description": "Create a new webpush campaign record in Insider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/webpush/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Push notification headline"
+          },
+          "body": {
+            "type": "string",
+            "description": "Notification message"
+          },
+          "url": {
+            "type": "string",
+            "description": "Click destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "title",
+          "body",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_webpush_campaign",
+      "title": "Delete Insider webpush campaign",
+      "description": "Permanently delete a webpush campaign from Insider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/webpush/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Insider webpush campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_promo_vouchers",
+      "title": "List Insider promo vouchers",
+      "description": "Retrieve a paginated list of promo vouchers from Insider.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/coupon/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum promo vouchers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_promo_voucher",
+      "title": "Get Insider promo voucher",
+      "description": "Fetch full details for one Insider promo voucher by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/coupon/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Insider promo voucher identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_promo_voucher",
+      "title": "Create Insider promo voucher",
+      "description": "Create a new promo voucher record in Insider.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/coupon/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Voucher pool title"
+          },
+          "codes": {
+            "type": "array",
+            "description": "Coupon code list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "name",
+          "codes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_promo_voucher",
+      "title": "Update Insider promo voucher",
+      "description": "Update fields on an existing Insider promo voucher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/coupon/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Insider promo voucher identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Voucher pool title"
+          },
+          "codes": {
+            "type": "array",
+            "description": "Coupon code list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upsert_insider_user_data",
+      "title": "Upsert Insider unified profile",
+      "description": "Sync customer attributes and purchase events into Insider UCD.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/user/v1/upsert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "description": "User attribute and event batches",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "users"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_insider_product_recs",
+      "title": "Get Insider AI recommendations",
+      "description": "Fetch Smart Recommender product cards for a shopper and placement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/recommendation/v2/get"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Shopper ID"
+          },
+          "strategy": {
+            "type": "string",
+            "description": "Recommendation algorithm"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://unification.useinsider.com",
+        "required": [
+          "user_id",
+          "strategy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

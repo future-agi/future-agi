@@ -1,0 +1,51 @@
+# beehiiv's hosted MCP server with MCP OAuth. An unauthenticated request to
+# the URL answers 401 with a WWW-Authenticate resource_metadata pointer to
+# the protected-resource metadata, which names https://mcp.beehiiv.com as
+# the authorization server and lists the scopes read, write, openid, email.
+# That server's metadata advertises a registration endpoint at /register, so
+# clients register dynamically (DCR); no pre-registered client is needed.
+# It supports PKCE S256 only, the authorization_code and refresh_token
+# grants, and token endpoint auth methods client_secret_basic,
+# client_secret_post and none. Vendor page: "Claude will redirect you to
+# beehiiv's oAuth page. Sign in with your beehiiv account to grant access."
+# (https://www.beehiiv.com/features/mcp/getting-started, fetched 2026-11-21;
+# page sha256 d6b066d5b4d0f8d536f71eddee42a3c905ba27aaf380562d6d2e365610150990,
+# the page is dynamic so the hash is not stable across fetches, and it is
+# bot-protected so it needs a browser User-Agent). Authorization-server
+# metadata response body sha256
+# d570b1573931ec50ba1f04a7a225c9eaa5188f7199bbbc39153c5b5f43c5e5b7.
+# MCP access must also be enabled in the beehiiv workspace settings.
+schema: "connector-manifest/v1#provider"
+app: beehiiv
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.beehiiv.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.beehiiv.com/features/mcp/getting-started
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.beehiiv.com/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://www.beehiiv.com/features/mcp/getting-started
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.beehiiv.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

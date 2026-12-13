@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "contentstack"
+version: "1.0.0"
+name: "Contentstack"
+description: "Enterprise composable headless CMS managing multi-region stacks, entries, workflows, and releases."
+vendor:
+  name: "Contentstack"
+  domains:
+    - "contentstack.com"
+    - "contentstack.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "enterprise-cms"
+  - "headless-cms"
+  - "dxp"
+tags:
+  - "composable-dxp"
+  - "stacks"
+  - "releases"
+  - "localization"
+docsUrl: "https://www.contentstack.com/docs/developers/apis/content-management-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.contentstack.com/docs/developers/apis/content-management-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

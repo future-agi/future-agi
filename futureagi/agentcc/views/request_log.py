@@ -173,6 +173,12 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         for key, values in tag_values.items():
             queryset = queryset.filter(_metadata_matches_any(key, values))
 
+        account_pool_ids = _parse_csv(params.get("account_pool_id"))
+        if account_pool_ids:
+            queryset = queryset.filter(
+                _metadata_matches_any("account_pool_id", account_pool_ids)
+            )
+
         if self._status_codes is not None:
             queryset = queryset.filter(status_code__in=self._status_codes)
 

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "netskope"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/netskope/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Netskope-Api-Token"
+      secret: true
+      label: "Netskope SSE API key"
+      help: "API credential from your Netskope SSE developer settings."
+      helpUrl: "https://docs.netskope.com/en/rest-api-v2-overview-312207/"
+  verify:
+    tool: "list_netskope_dlp_alerts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.netskope.com/en/rest-api-v2-overview-312207/"
+    format: "openapi-3"
+    sha256: "76d6dbd4b65318402ab631f70f04e1c7c9f18ca5da0255058e7d64b534a3a94a"
+    licence: "Vendor API specification at netskope.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.netskope.com/en/rest-api-v2-overview-312207/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

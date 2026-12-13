@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "expensify"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/expensify/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Expensify-Partner-Secret"
+      secret: true
+      label: "Expensify API key"
+      help: "API credential from your Expensify developer settings."
+      helpUrl: "https://integrations.expensify.com/Integration-Server/doc/"
+  verify:
+    tool: "list_exp_reports"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://integrations.expensify.com/Integration-Server/doc/"
+    format: "openapi-3"
+    sha256: "c5c13ac2bb3c1c83e6268af755b877117b994368db1f7b84838625231604299e"
+    licence: "Vendor API specification at expensify.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://integrations.expensify.com/Integration-Server/doc/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

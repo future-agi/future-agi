@@ -1,5 +1,16 @@
 /* eslint-disable react/prop-types */
-import { Box, useMediaQuery, useTheme } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Checkbox,
+  IconButton,
+  Tooltip,
+  Typography,
+  useMediaQuery,
+  useTheme,
+} from "@mui/material";
+import { formatDistanceToNow, parseISO } from "date-fns";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -84,6 +95,11 @@ import {
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
+import {
+  formatTraceTimestampParts,
+  getDisplayTimeZone,
+} from "src/utils/format-time";
+import { formatLatency } from "./formatters";
 import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
@@ -93,6 +109,254 @@ import {
 } from "./Renderers/SkillsCell";
 
 const AgentPanel = React.lazy(() => import("src/sections/skills/runtime/AgentPanel"));
+
+export const TRACE_CARD_ROW_HEIGHT = 108;
+
+function resolveCardStatusColor(status) {
+  const normalized = String(status || "").toLowerCase();
+  if (normalized === "error" || normalized === "failed") return "error.main";
+  if (normalized === "ok" || normalized === "success") return "success.main";
+  return "text.secondary";
+}
+
+function formatCardTimestamp(value) {
+  if (!value) return null;
+  try {
+    const date = typeof value === "string" ? parseISO(value) : new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    const { day, clock } = formatTraceTimestampParts(
+      date,
+      getDisplayTimeZone(),
+    );
+    return {
+      iso: typeof value === "string" ? value : date.toISOString(),
+      relative: formatDistanceToNow(date, { addSuffix: true }),
+      full: `${day} ${clock}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+const TracePhoneCard = React.memo(function TracePhoneCard({
+  data,
+  node,
+  api,
+  context,
+  openTrace,
+  onSelectionChanged,
+}) {
+  const [selected, setSelected] = useState(() =>
+    Boolean(node?.isSelected?.()),
+  );
+
+  useEffect(() => {
+    setSelected(Boolean(node?.isSelected?.()));
+    if (!node?.addEventListener) return undefined;
+    const syncSelection = () => setSelected(Boolean(node.isSelected?.()));
+    node.addEventListener("rowSelected", syncSelection);
+    return () => node.removeEventListener?.("rowSelected", syncSelection);
+  }, [node]);
+
+  if (!data) return null;
+
+  const traceName =
+    data.trace_name || data.operation_name || data.trace_id || "Untitled trace";
+  const statusLabel = data.status || "-";
+  const statusColor = resolveCardStatusColor(data.status);
+  const stamp = formatCardTimestamp(data.start_time);
+  const canBookmark = context?.canBookmark !== false;
+
+  const handleOpen = () => {
+    if (typeof openTrace === "function") {
+      openTrace(data);
+    }
+  };
+
+  const handleSelectToggle = (event) => {
+    event.stopPropagation();
+    const next = !selected;
+    setSelected(next);
+    node?.setSelected?.(next);
+    if (typeof onSelectionChanged === "function") {
+      onSelectionChanged({ api });
+    }
+  };
+
+  return (
+    <Box
+      data-testid="trace-card"
+      onClick={handleOpen}
+      sx={{
+        width: "100%",
+        maxWidth: "100%",
+        minWidth: 0,
+        height: "100%",
+        overflow: "hidden",
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        px: 1.5,
+        py: 1,
+        borderBottom: "1px solid",
+        borderColor: "divider",
+        bgcolor: "background.paper",
+        cursor: "pointer",
+      }}
+    >
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "flex-start",
+          gap: 1,
+          minWidth: 0,
+          width: "100%",
+        }}
+      >
+        <Checkbox
+          size="small"
+          checked={selected}
+          onClick={(event) => event.stopPropagation()}
+          onChange={handleSelectToggle}
+          inputProps={{ "aria-label": `Select trace ${traceName}` }}
+          sx={{ p: 0.25, mt: -0.25, flexShrink: 0 }}
+        />
+        <ButtonBase
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            handleOpen();
+          }}
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            textAlign: "left",
+            justifyContent: "flex-start",
+            alignItems: "flex-start",
+            borderRadius: 0.5,
+          }}
+        >
+          <Box
+            component="span"
+            sx={{
+              fontSize: 13,
+              fontWeight: 500,
+              lineHeight: 1.35,
+              color: "text.primary",
+              overflowWrap: "anywhere",
+              whiteSpace: "normal",
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 2,
+              overflow: "hidden",
+            }}
+          >
+            {traceName}
+          </Box>
+        </ButtonBase>
+        <Box
+          data-testid="trace-card-status"
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 0.5,
+            flexShrink: 0,
+            whiteSpace: "nowrap",
+            fontSize: 12,
+            fontWeight: 500,
+            color: statusColor,
+          }}
+        >
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{
+              width: 6,
+              height: 6,
+              borderRadius: "50%",
+              bgcolor: "currentColor",
+              flexShrink: 0,
+            }}
+          />
+          {statusLabel}
+        </Box>
+        <IconButton
+          size="small"
+          aria-label="Bookmark trace"
+          disabled={!canBookmark}
+          onClick={(event) => event.stopPropagation()}
+          sx={{ p: 0.25, flexShrink: 0 }}
+        >
+          <Box
+            component="span"
+            aria-hidden="true"
+            sx={{ fontSize: 14, lineHeight: 1 }}
+          >
+            ☆
+          </Box>
+        </IconButton>
+      </Box>
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 1,
+          minWidth: 0,
+          pl: 3.5,
+        }}
+      >
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 1.25,
+            minWidth: 0,
+            overflow: "hidden",
+            color: "text.secondary",
+            fontSize: 12,
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          {data.latency != null && (
+            <Typography component="span" variant="caption" color="text.secondary">
+              {formatLatency(data.latency)}
+            </Typography>
+          )}
+          {data.total_tokens != null && (
+            <Typography component="span" variant="caption" color="text.secondary">
+              {`${data.total_tokens} total`}
+            </Typography>
+          )}
+          {data.cost != null && (
+            <Typography component="span" variant="caption" color="text.secondary">
+              {`$${data.cost}`}
+            </Typography>
+          )}
+        </Box>
+        {stamp && (
+          <Tooltip title={stamp.full} arrow placement="top">
+            <Typography
+              component="time"
+              dateTime={stamp.iso}
+              tabIndex={0}
+              variant="caption"
+              color="text.secondary"
+              onClick={(event) => event.stopPropagation()}
+              sx={{
+                flexShrink: 0,
+                whiteSpace: "nowrap",
+              }}
+            >
+              {stamp.relative}
+            </Typography>
+          </Tooltip>
+        )}
+      </Box>
+    </Box>
+  );
+});
 
 const traceRowIdentity = (row) => {
   const id = row?.trace_id || row?.id;
@@ -155,6 +419,9 @@ const TraceGrid = React.forwardRef(
   ) => {
     const theme = useTheme();
     const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
+    const [phoneCardsEnabled, setPhoneCardsEnabled] = useState(true);
+    const [loadedRowCount, setLoadedRowCount] = useState(0);
+    const showPhoneCards = isPhone && phoneCardsEnabled;
     const gridThemeParams = useMemo(
       () => ({
         columnBorder: false,
@@ -785,6 +1052,7 @@ const TraceGrid = React.forwardRef(
               }
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              setLoadedRowCount(rows.length);
               setContinuationNotice(null);
 
               // Collect all loaded trace rows for prev/next navigation
@@ -1120,6 +1388,36 @@ const TraceGrid = React.forwardRef(
       [filters, removeEvalFocus, setEvalFocus, setTraceDetailDrawerOpen],
     );
 
+    const handleOpenPhoneTrace = useCallback(
+      (row) => {
+        const traceId = row?.trace_id;
+        if (!traceId) return;
+        removeEvalFocus();
+        setTraceDetailDrawerOpen({
+          traceId,
+          ...(row.project_id ? { projectId: row.project_id } : {}),
+          filters,
+        });
+      },
+      [filters, removeEvalFocus, setTraceDetailDrawerOpen],
+    );
+
+    const fullWidthCellRendererParams = useMemo(
+      () =>
+        showPhoneCards
+          ? {
+              openTrace: handleOpenPhoneTrace,
+              onSelectionChanged,
+            }
+          : undefined,
+      [showPhoneCards, handleOpenPhoneTrace, onSelectionChanged],
+    );
+
+    const isFullWidthRow = useMemo(
+      () => (showPhoneCards ? ({ rowNode }) => Boolean(rowNode?.data) : undefined),
+      [showPhoneCards],
+    );
+
     const shouldDisable = useMemo(() => {
       return (
         openReplaySessionDrawer?.[REPLAY_MODULES.TRACES] &&
@@ -1139,10 +1437,38 @@ const TraceGrid = React.forwardRef(
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
           flexDirection: "column",
+          ...(showPhoneCards && {
+            "& .ag-pinned-left-cols-container": {
+              visibility: "hidden",
+              pointerEvents: "none",
+            },
+          }),
         }}
         className={cellHeight && cellHeight !== "Short" ? "cell-wrap" : ""}
       >
-        {readMessage && !isQueryError && (
+        {isPhone && (
+          <Box
+            sx={{
+              display: "flex",
+              justifyContent: "flex-end",
+              px: 1,
+              py: 0.5,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+            }}
+          >
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              aria-pressed={showPhoneCards}
+              onClick={() => setPhoneCardsEnabled((prev) => !prev)}
+            >
+              Trace cards
+            </Button>
+          </Box>
+        )}
+                {readMessage && !isQueryError && (
           <Box
             role="status"
             sx={{
@@ -1189,12 +1515,25 @@ const TraceGrid = React.forwardRef(
         <AgGridReact
           key={`trace-grid-${pageSize}`}
           style={{ flex: 1, minHeight: 0 }}
+          containerStyle={
+            showPhoneCards && loadedRowCount > 0
+              ? { height: loadedRowCount * TRACE_CARD_ROW_HEIGHT + 33 }
+              : undefined
+          }
           className={`clean-data-table ${continuationNotice ? "ag-grid-cursor-paused" : ""} ${shouldDisable ? "ag-grid-disabled" : ""}`}
           theme={agTheme}
           animateRows={false}
-          headerHeight={32}
+          headerHeight={showPhoneCards ? 0 : 32}
           ref={gridRef}
-          rowHeight={userTraceRowHeightMapping[cellHeight]?.height ?? 40}
+          rowHeight={
+            showPhoneCards
+              ? TRACE_CARD_ROW_HEIGHT
+              : (userTraceRowHeightMapping[cellHeight]?.height ?? 40)
+          }
+          suppressHorizontalScroll={showPhoneCards || undefined}
+          isFullWidthRow={isFullWidthRow}
+          fullWidthCellRenderer={showPhoneCards ? TracePhoneCard : undefined}
+          fullWidthCellRendererParams={fullWidthCellRendererParams}
           columnDefs={columnDefs}
           defaultColDef={defaultColDef}
           context={gridContext}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "alexishr"
+version: "1.0.0"
+name: "AlexisHR"
+description: "Nordic people ops HRIS managing employments, leave requests, and salary logs."
+vendor:
+  name: "AlexisHR"
+  domains:
+    - "alexishr.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hris"
+  - "people-ops"
+  - "european-hr"
+tags:
+  - "alexishr"
+  - "employments"
+  - "leaves"
+  - "hris"
+docsUrl: "https://docs.alexishr.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.alexishr.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

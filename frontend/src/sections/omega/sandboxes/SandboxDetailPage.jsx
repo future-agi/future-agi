@@ -1,0 +1,352 @@
+import React, { useRef, useState } from "react";
+import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Tab from "@mui/material/Tab";
+import Tabs from "@mui/material/Tabs";
+import Typography from "@mui/material/Typography";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
+
+import { OMEGA_STATE } from "src/sections/omega/shared";
+
+import { useSandbox, useSandboxList } from "./api/queries";
+import CopyIdButton from "./components/CopyIdButton";
+import RelativeTime from "./components/RelativeTime";
+import SandboxErrorState from "./components/SandboxErrorState";
+import SandboxPageFrame from "./components/SandboxPageFrame";
+import { QuietTag, RuntimeChip, StateChip } from "./components/SandboxStatus";
+import SessionGate, { LoadingRows } from "./components/SessionGate";
+import StatePanel from "./components/StatePanel";
+import ActivityTab from "./detail/ActivityTab";
+import DetailActions from "./detail/DetailActions";
+import FilesTab from "./detail/FilesTab";
+import OverviewTab from "./detail/OverviewTab";
+import RunTab from "./detail/RunTab";
+import SnapshotsTab from "./detail/SnapshotsTab";
+import {
+  SANDBOX_TABS,
+  isSandboxId,
+  sandboxPath,
+  sandboxesPath,
+} from "./lib/links";
+import { isSandboxesOff, SANDBOXES_UNAVAILABLE } from "./lib/offerCopy";
+import useNow from "./lib/useNow";
+
+const LIVE_TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "files", label: "Files" },
+  { key: "run", label: "Run" },
+  { key: "snapshots", label: "Snapshots" },
+  { key: "activity", label: "Activity" },
+];
+
+const DESTROYED_TABS = [
+  { key: "overview", label: "Overview" },
+  { key: "activity", label: "Activity" },
+];
+
+const BACK = { href: sandboxesPath(), label: "Sandboxes" };
+
+const ROUTE_REFUSALS = new Set(["route_not_in_manifest", "path_refused"]);
+const isRouteRefusal = (error) =>
+  error?.state === OMEGA_STATE.REFUSED &&
+  (ROUTE_REFUSALS.has(error.code) || ROUTE_REFUSALS.has(error.reason));
+
+class SandboxDetailErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, retryCount: 0 };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  handleRetry = () => {
+    this.setState((prev) => ({
+      hasError: false,
+      retryCount: prev.retryCount + 1,
+    }));
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <SandboxPageFrame
+          title="Sandbox"
+          back={BACK}
+          testId="omega-tab-sandbox-detail"
+        >
+          <StatePanel
+            testId="sandbox-detail-error-boundary"
+            title="Something went wrong displaying this sandbox"
+            description="An unexpected error interrupted this view. Try again to reload it."
+            action={
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={this.handleRetry}
+                data-testid="sandbox-detail-boundary-retry"
+              >
+                Try again
+              </Button>
+            }
+          />
+        </SandboxPageFrame>
+      );
+    }
+    return (
+      <React.Fragment key={this.state.retryCount}>
+        {this.props.children}
+      </React.Fragment>
+    );
+  }
+}
+
+SandboxDetailErrorBoundary.propTypes = {
+  resetKey: PropTypes.string,
+  children: PropTypes.node,
+};
+
+function DetailBody({ id, tab }) {
+  const navigate = useNavigate();
+  const query = useSandbox(id);
+  const caps = useSandboxList().data?.caps;
+  const now = useNow();
+  const leavingRef = useRef(false);
+  const [leaving, setLeaving] = useState(false);
+  const handleLeaving = (next) => {
+    leavingRef.current = Boolean(next);
+    setLeaving(Boolean(next));
+  };
+  const sandbox = query.data;
+  const current = tab || "overview";
+
+  if (query.fetchStatus === "paused" && !sandbox) {
+    return (
+      <SandboxPageFrame
+        title="Sandbox"
+        back={BACK}
+        testId="omega-tab-sandbox-detail"
+      >
+        <StatePanel
+          testId="sandbox-detail-paused"
+          title="Waiting for connection"
+          description="You appear to be offline. This sandbox will load once your connection returns."
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={() => query.refetch()}
+              data-testid="sandbox-detail-paused-retry"
+            >
+              Try again
+            </Button>
+          }
+        />
+      </SandboxPageFrame>
+    );
+  }
+
+  if (query.isLoading) {
+    return (
+      <SandboxPageFrame
+        title="Sandbox"
+        back={BACK}
+        testId="omega-tab-sandbox-detail"
+      >
+        <LoadingRows />
+      </SandboxPageFrame>
+    );
+  }
+  if (!sandbox) {
+    // On deployment-off, EE's unavailableSandboxCaps returns settings.canEdit=false
+    // unconditionally (even for Owners). Leave canEdit undefined so the viewer's
+    // FA Owner/Admin role decides deployment-admin vs workspace-admin guidance.
+    const deploymentOffCaps =
+      caps?.createRefusal?.code === SANDBOXES_UNAVAILABLE &&
+      (!caps.createRefusal.field || caps.createRefusal.field === "deployment");
+    const detailCanEdit =
+      (isSandboxesOff(query.error) || deploymentOffCaps) &&
+      caps?.settings?.canEdit === false
+        ? undefined
+        : caps
+          ? Boolean(caps.settings?.canEdit)
+          : undefined;
+    return (
+      <SandboxPageFrame
+        title="Sandbox"
+        back={BACK}
+        testId="omega-tab-sandbox-detail"
+      >
+        <SandboxErrorState
+          error={
+            isRouteRefusal(query.error)
+              ? { state: OMEGA_STATE.NOT_FOUND }
+              : query.error
+          }
+          canEdit={detailCanEdit}
+          onRetry={() => query.refetch()}
+        />
+      </SandboxPageFrame>
+    );
+  }
+
+  const destroyed = sandbox.state === "destroyed";
+  const tabs = destroyed ? DESTROYED_TABS : LIVE_TABS;
+  if (
+    destroyed &&
+    !leaving &&
+    !leavingRef.current &&
+    !DESTROYED_TABS.some((item) => item.key === current)
+  ) {
+    return <Navigate to={sandboxPath(sandbox.id, "activity")} replace />;
+  }
+  const activeTab = tabs.some((item) => item.key === current)
+    ? current
+    : "overview";
+
+  const panels = {
+    overview: <OverviewTab sandbox={sandbox} caps={caps} />,
+    files: <FilesTab sandbox={sandbox} />,
+    run: <RunTab sandbox={sandbox} />,
+    snapshots: <SnapshotsTab sandbox={sandbox} />,
+    activity: <ActivityTab sandbox={sandbox} />,
+  };
+
+  return (
+    <SandboxPageFrame
+      testId="omega-tab-sandbox-detail"
+      title={sandbox.name}
+      documentTitle={`${sandbox.name} · Sandboxes`}
+      back={BACK}
+      meta={
+        <>
+          <StateChip state={sandbox.state} pausedAt={sandbox.pausedAt} />
+          <RuntimeChip provider={sandbox.provider} />
+          {sandbox.origin === "agent_run" && (
+            <QuietTag>
+              {sandbox.readOnly ? "Agent run · read-only" : "Agent run"}
+            </QuietTag>
+          )}
+          {sandbox.origin === "restored" && <QuietTag>Restored</QuietTag>}
+          <Box
+            component="span"
+            sx={{ display: "inline-flex", alignItems: "center", gap: 0.25 }}
+          >
+            <Typography
+              typography="s2"
+              color="text.secondary"
+              sx={{ fontFamily: "monospace", overflowWrap: "anywhere" }}
+              data-testid="sandbox-id"
+            >
+              {sandbox.id}
+            </Typography>
+            <CopyIdButton value={sandbox.id} />
+          </Box>
+          <Typography
+            typography="s2"
+            color="text.secondary"
+            data-testid="sandbox-times"
+          >
+            <RelativeTime
+              prefix="Created "
+              iso={sandbox.createdAt}
+              now={now}
+              testId="sandbox-created"
+              focusable
+            />
+            {sandbox.updatedAt && (
+              <>
+                {" · "}
+                <RelativeTime
+                  prefix="Updated "
+                  iso={sandbox.updatedAt}
+                  now={now}
+                  testId="sandbox-updated"
+                  focusable
+                />
+              </>
+            )}
+          </Typography>
+        </>
+      }
+      action={<DetailActions sandbox={sandbox} onLeaving={handleLeaving} />}
+    >
+      <Box sx={{ borderBottom: "1px solid", borderColor: "divider", mb: 2 }}>
+        <Tabs
+          value={activeTab}
+          onChange={(_, value) => navigate(sandboxPath(sandbox.id, value))}
+          variant="scrollable"
+          scrollButtons={false}
+          aria-label="Sandbox sections"
+        >
+          {tabs.map(({ key, label }) => (
+            <Tab
+              key={key}
+              value={key}
+              label={label}
+              data-testid={`tab-${key}`}
+              disableRipple
+            />
+          ))}
+        </Tabs>
+      </Box>
+      <Box
+        role="tabpanel"
+        data-testid={`panel-${activeTab}`}
+        sx={{ minWidth: 0 }}
+      >
+        {panels[activeTab]}
+      </Box>
+    </SandboxPageFrame>
+  );
+}
+
+DetailBody.propTypes = {
+  id: PropTypes.string.isRequired,
+  tab: PropTypes.string,
+};
+
+export default function SandboxDetailPage() {
+  const { id, tab } = useParams();
+  if (isSandboxId(id) && tab && !SANDBOX_TABS.includes(tab)) {
+    return <Navigate to={sandboxPath(id)} replace />;
+  }
+  if (!isSandboxId(id)) {
+    return (
+      <SandboxPageFrame
+        title="Sandbox"
+        back={BACK}
+        testId="omega-tab-sandbox-detail"
+      >
+        <SandboxErrorState error={{ state: OMEGA_STATE.NOT_FOUND }} />
+      </SandboxPageFrame>
+    );
+  }
+  return (
+    <SessionGate
+      fallbackFrame={(node) => (
+        <SandboxPageFrame
+          title="Sandbox"
+          back={BACK}
+          testId="omega-tab-sandbox-detail"
+        >
+          {node}
+        </SandboxPageFrame>
+      )}
+    >
+      <SandboxDetailErrorBoundary resetKey={id}>
+        <DetailBody key={id} id={id} tab={tab} />
+      </SandboxDetailErrorBoundary>
+    </SessionGate>
+  );
+}

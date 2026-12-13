@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "bloomreach"
+version: "1.0.0"
+name: "Bloomreach Engagement"
+description: "Commerce marketing automation and CDP powering real-time scenarios, recommendations, and web layers."
+vendor:
+  name: "Bloomreach"
+  domains:
+    - "bloomreach.com"
+    - "exponea.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "commerce-marketing"
+  - "cdp"
+  - "personalization"
+tags:
+  - "exponea"
+  - "scenarios"
+  - "personalization"
+  - "ecommerce"
+docsUrl: "https://documentation.bloomreach.com/engagement/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.bloomreach.com/engagement/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

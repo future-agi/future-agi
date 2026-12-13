@@ -1,0 +1,669 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.meltano.com",
+    "sha256": "94e4d6fc92896ac53ded0a48fc438431decf1ec012af93774010bae3f6d2a7f9"
+  },
+  "tools": [
+    {
+      "name": "list_singer_taps",
+      "title": "List Meltano singer taps",
+      "description": "Retrieve a paginated list of singer taps from Meltano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/extractors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum singer taps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_singer_tap",
+      "title": "Get Meltano singer tap",
+      "description": "Fetch full details for one Meltano singer tap by singer_tap_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/extractors/{singer_tap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singer_tap_id": {
+            "type": "string",
+            "description": "Meltano singer tap identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "singer_tap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_singer_tap",
+      "title": "Create Meltano singer tap",
+      "description": "Create a new singer tap record in Meltano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/extractors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Extractor plugin name"
+          },
+          "variant": {
+            "type": "string",
+            "description": "Meltano Hub variant"
+          },
+          "config": {
+            "type": "object",
+            "description": "Tap configuration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "name",
+          "variant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_singer_tap",
+      "title": "Update Meltano singer tap",
+      "description": "Update fields on an existing Meltano singer tap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/extractors/{singer_tap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singer_tap_id": {
+            "type": "string",
+            "description": "Meltano singer tap identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Extractor plugin name"
+          },
+          "variant": {
+            "type": "string",
+            "description": "Meltano Hub variant"
+          },
+          "config": {
+            "type": "object",
+            "description": "Tap configuration"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "singer_tap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_singer_tap",
+      "title": "Delete Meltano singer tap",
+      "description": "Permanently delete a singer tap from Meltano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/extractors/{singer_tap_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singer_tap_id": {
+            "type": "string",
+            "description": "Meltano singer tap identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "singer_tap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_singer_targets",
+      "title": "List Meltano singer targets",
+      "description": "Retrieve a paginated list of singer targets from Meltano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/loaders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum singer targets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_singer_target",
+      "title": "Get Meltano singer target",
+      "description": "Fetch full details for one Meltano singer target by singer_target_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/loaders/{singer_target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singer_target_id": {
+            "type": "string",
+            "description": "Meltano singer target identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "singer_target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_singer_target",
+      "title": "Create Meltano singer target",
+      "description": "Create a new singer target record in Meltano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/loaders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Loader plugin name"
+          },
+          "variant": {
+            "type": "string",
+            "description": "Meltano Hub variant"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "name",
+          "variant"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_singer_target",
+      "title": "Update Meltano singer target",
+      "description": "Update fields on an existing Meltano singer target.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/loaders/{singer_target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "singer_target_id": {
+            "type": "string",
+            "description": "Meltano singer target identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Loader plugin name"
+          },
+          "variant": {
+            "type": "string",
+            "description": "Meltano Hub variant"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "singer_target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_elt_schedules",
+      "title": "List Meltano elt schedules",
+      "description": "Retrieve a paginated list of elt schedules from Meltano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum elt schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_elt_schedule",
+      "title": "Get Meltano elt schedule",
+      "description": "Fetch full details for one Meltano elt schedule by elt_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/schedules/{elt_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "elt_schedule_id": {
+            "type": "string",
+            "description": "Meltano elt schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "elt_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_elt_schedule",
+      "title": "Create Meltano elt schedule",
+      "description": "Create a new elt schedule record in Meltano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "job": {
+            "type": "string",
+            "description": "Meltano job name"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Cron interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "name",
+          "job",
+          "interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_elt_schedule",
+      "title": "Update Meltano elt schedule",
+      "description": "Update fields on an existing Meltano elt schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/schedules/{elt_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "elt_schedule_id": {
+            "type": "string",
+            "description": "Meltano elt schedule identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Schedule name"
+          },
+          "job": {
+            "type": "string",
+            "description": "Meltano job name"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Cron interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "elt_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_state_bookmarks",
+      "title": "List Meltano state bookmarks",
+      "description": "Retrieve a paginated list of state bookmarks from Meltano.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum state bookmarks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_state_bookmark",
+      "title": "Get Meltano state bookmark",
+      "description": "Fetch full details for one Meltano state bookmark by state_bookmark_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/state/{state_bookmark_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state_bookmark_id": {
+            "type": "string",
+            "description": "Meltano state bookmark identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "state_bookmark_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_state_bookmark",
+      "title": "Create Meltano state bookmark",
+      "description": "Create a new state bookmark record in Meltano.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "state_id": {
+            "type": "string",
+            "description": "State backend key"
+          },
+          "singer_state": {
+            "type": "object",
+            "description": "Replication bookmark JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "state_id",
+          "singer_state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invoke_meltano_elt",
+      "title": "Invoke Meltano ELT run",
+      "description": "Execute a Singer tap-to-target ELT pipeline run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/runs/elt"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "extractor": {
+            "type": "string",
+            "description": "Extractor name"
+          },
+          "loader": {
+            "type": "string",
+            "description": "Loader name"
+          },
+          "full_refresh": {
+            "type": "boolean",
+            "description": "Ignore prior bookmark state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "extractor",
+          "loader"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "discover_tap_catalog",
+      "title": "Discover Singer tap catalog",
+      "description": "Fetch the available stream catalog and schemas for an extractor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/extractors/{tap_id}/discover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tap_id": {
+            "type": "string",
+            "description": "Extractor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.meltano.com",
+        "required": [
+          "tap_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

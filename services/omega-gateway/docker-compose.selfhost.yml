@@ -19,6 +19,7 @@ name: futureagi-omega-gateway
 services:
   redis:
     image: redis:7-alpine
+    user: redis
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     read_only: true
     cap_drop: [ALL]

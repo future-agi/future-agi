@@ -57,7 +57,7 @@ const VersionMenuSelect = ({
           <CircularProgress size={10} sx={{ color: "text.disabled" }} />
         ) : (
           <Iconify
-            icon="eva:chevron-down-fill"
+            icon="solar:alt-arrow-down-linear"
             width={14}
             sx={{ color: "text.secondary" }}
           />

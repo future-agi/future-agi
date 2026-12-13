@@ -11,6 +11,9 @@ Pattern:
 """
 
 # Config (no temporalio)
+import importlib.util
+
+from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES, get_ee_cloud_schedules
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.demo_seeding import DEMO_SEEDING_SCHEDULES
@@ -23,6 +26,7 @@ from tfc.temporal.schedules.enterprise_heartbeat import (
 from tfc.temporal.schedules.integrations import INTEGRATION_SCHEDULES
 from tfc.temporal.schedules.marketplace import MARKETPLACE_SCHEDULES
 from tfc.temporal.schedules.model_hub import MODEL_HUB_SCHEDULES
+from tfc.temporal.schedules.omega_hub import HUB_SCHEDULES
 from tfc.temporal.schedules.outbox_cdc import OUTBOX_CDC_SCHEDULES
 from tfc.temporal.schedules.retention import RETENTION_SCHEDULES
 from tfc.temporal.schedules.saml import SAML_SCHEDULES
@@ -38,6 +42,7 @@ ALL_SCHEDULES = [
     *SIMULATE_SCHEDULES,
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
+    *AGENTCC_MANAGED_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *RETENTION_SCHEDULES,
     *DEPLOYMENT_TELEMETRY_SCHEDULES,
@@ -46,6 +51,11 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
+    *(
+        HUB_SCHEDULES
+        if importlib.util.find_spec("omega_rollout.hub_gate") is not None
+        else []
+    ),
 ]
 
 
@@ -105,6 +115,7 @@ __all__ = [
     "SIMULATE_SCHEDULES",
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
+    "AGENTCC_MANAGED_SCHEDULES",
     "get_ee_cloud_schedules",
     "get_all_schedules",
     "MARKETPLACE_SCHEDULES",

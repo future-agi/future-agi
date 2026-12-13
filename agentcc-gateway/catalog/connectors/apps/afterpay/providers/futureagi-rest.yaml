@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "afterpay"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/afterpay/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Afterpay API key"
+      help: "API credential from your Afterpay developer settings."
+      helpUrl: "https://developers.afterpay.com/afterpay-online/reference/introduction"
+  verify:
+    tool: "list_afterpay_checkouts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.afterpay.com/afterpay-online/reference/introduction"
+    format: "openapi-3"
+    sha256: "15744dcbe62cb2fac4e9c78c08a4a30980e8f11e8a83865352ba719d1a316207"
+    licence: "Vendor API specification at afterpay.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.afterpay.com/afterpay-online/reference/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

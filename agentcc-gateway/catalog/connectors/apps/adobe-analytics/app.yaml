@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-analytics"
+version: "1.0.0"
+name: "Adobe Analytics"
+description: "Enterprise omnichannel digital analytics for report suites, segments, and CJA."
+vendor:
+  name: "Adobe"
+  domains:
+    - "adobe.com"
+    - "adobe.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "enterprise-analytics"
+  - "web-analytics"
+  - "attribution"
+tags:
+  - "adobe"
+  - "report-suites"
+  - "segments"
+  - "metrics"
+docsUrl: "https://developer.adobe.com/analytics-apis/docs/2.0"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.adobe.com/analytics-apis/docs/2.0"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

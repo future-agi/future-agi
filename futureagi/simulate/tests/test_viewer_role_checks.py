@@ -90,6 +90,7 @@ VIEWER_REFUSALS = [
         "prepare environment source uploads",
     ),
     ("post", f"{JOBS}{ID}/cancel/", "cancel a build"),
+    ("post", f"{JOBS}{ID}/build-questions/{OTHER}/secret/", "answer a build question"),
     ("post", f"{JOBS}{ID}/conversation/messages/", "send messages to the builder"),
     ("patch", ENVIRONMENT, "edit an environment"),
     ("delete", ENVIRONMENT, "delete an environment"),

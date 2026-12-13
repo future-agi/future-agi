@@ -39,7 +39,7 @@ export const PROMPT_CONFIG_TYPES = [
   {
     label: "Endpoint",
     value: PROMPT_CONFIG_TYPE.HTTP,
-    iconify: "mdi:api",
+    iconify: "solar:programming-linear",
     description: "We call your endpoint per row.",
     group: "your_side",
   },

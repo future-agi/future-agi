@@ -43,7 +43,7 @@ const UnsavedRowsBanner = ({
       }}
     >
       <Iconify
-        icon="mdi:alert-outline"
+        icon="solar:danger-triangle-linear"
         width={16}
         sx={{ color: "warning.dark", flexShrink: 0 }}
       />

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "astronomer-astro"
+version: "1.0.0"
+name: "Astronomer Astro"
+description: "Managed Apache Airflow platform for cloud DAG deployments and worker clusters."
+vendor:
+  name: "Astronomer"
+  domains:
+    - "astronomer.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-orchestration"
+  - "airflow"
+  - "data-pipelines"
+tags:
+  - "astronomer"
+  - "airflow"
+  - "dags"
+  - "etl"
+docsUrl: "https://www.astronomer.io/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.astronomer.io/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

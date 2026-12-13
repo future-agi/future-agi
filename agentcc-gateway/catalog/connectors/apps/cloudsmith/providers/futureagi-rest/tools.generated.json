@@ -1,0 +1,864 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.cloudsmith.io/reference/introduction",
+    "sha256": "0f7853429417a07dc3e4cf4cb5ebf411e5db6da9f03555cb32459abf1af5006a"
+  },
+  "tools": [
+    {
+      "name": "list_csmith_repos",
+      "title": "List Cloudsmith csmith repos",
+      "description": "Retrieve a paginated list of csmith repos from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Cloudsmith namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum csmith repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_csmith_repo",
+      "title": "Get Cloudsmith csmith repo",
+      "description": "Fetch full details for one Cloudsmith csmith repo by repo_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/repos/{owner}/{repo_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Cloudsmith namespace"
+          },
+          "repo_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_csmith_repo",
+      "title": "Create Cloudsmith csmith repo",
+      "description": "Create a new csmith repo record in Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/repos/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Cloudsmith namespace"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "repository_type_str": {
+            "type": "string",
+            "description": "Private or Public"
+          },
+          "storage_region": {
+            "type": "string",
+            "description": "Storage region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "name",
+          "repository_type_str"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_csmith_repo",
+      "title": "Update Cloudsmith csmith repo",
+      "description": "Update fields on an existing Cloudsmith csmith repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/repos/{owner}/{repo_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Cloudsmith namespace"
+          },
+          "repo_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith repo identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "repository_type_str": {
+            "type": "string",
+            "description": "Private or Public"
+          },
+          "storage_region": {
+            "type": "string",
+            "description": "Storage region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_csmith_repo",
+      "title": "Delete Cloudsmith csmith repo",
+      "description": "Permanently delete a csmith repo from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/repos/{owner}/{repo_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Cloudsmith namespace"
+          },
+          "repo_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_csmith_packages",
+      "title": "List Cloudsmith csmith packages",
+      "description": "Retrieve a paginated list of csmith packages from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/packages/{owner}/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum csmith packages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_csmith_package",
+      "title": "Get Cloudsmith csmith package",
+      "description": "Fetch full details for one Cloudsmith csmith package by pkg_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/packages/{owner}/{repo}/{pkg_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "pkg_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith package identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "pkg_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_csmith_package",
+      "title": "Delete Cloudsmith csmith package",
+      "description": "Permanently delete a csmith package from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/packages/{owner}/{repo}/{pkg_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "pkg_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith package identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "pkg_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_csmith_entitlements",
+      "title": "List Cloudsmith csmith entitlements",
+      "description": "Retrieve a paginated list of csmith entitlements from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entitlements/{owner}/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum csmith entitlements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_csmith_entitlement",
+      "title": "Get Cloudsmith csmith entitlement",
+      "description": "Fetch full details for one Cloudsmith csmith entitlement by token_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/entitlements/{owner}/{repo}/{token_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "token_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith entitlement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "token_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_csmith_entitlement",
+      "title": "Create Cloudsmith csmith entitlement",
+      "description": "Create a new csmith entitlement record in Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/entitlements/{owner}/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer entitlement token name"
+          },
+          "limit_bandwidth": {
+            "type": "integer",
+            "description": "Bandwidth quota bytes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_csmith_entitlement",
+      "title": "Update Cloudsmith csmith entitlement",
+      "description": "Update fields on an existing Cloudsmith csmith entitlement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/entitlements/{owner}/{repo}/{token_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "token_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith entitlement identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer entitlement token name"
+          },
+          "limit_bandwidth": {
+            "type": "integer",
+            "description": "Bandwidth quota bytes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "token_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_csmith_entitlement",
+      "title": "Delete Cloudsmith csmith entitlement",
+      "description": "Permanently delete a csmith entitlement from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/entitlements/{owner}/{repo}/{token_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "token_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith entitlement identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "token_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_csmith_webhooks",
+      "title": "List Cloudsmith csmith webhooks",
+      "description": "Retrieve a paginated list of csmith webhooks from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{owner}/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum csmith webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_csmith_webhook",
+      "title": "Get Cloudsmith csmith webhook",
+      "description": "Fetch full details for one Cloudsmith csmith webhook by webhook_slug.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{owner}/{repo}/{webhook_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "webhook_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "webhook_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_csmith_webhook",
+      "title": "Create Cloudsmith csmith webhook",
+      "description": "Create a new csmith webhook record in Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks/{owner}/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "target_url": {
+            "type": "string",
+            "description": "Webhook target URL"
+          },
+          "events": {
+            "type": "array",
+            "description": "package.synced or package.deleted",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "target_url",
+          "events"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_csmith_webhook",
+      "title": "Delete Cloudsmith csmith webhook",
+      "description": "Permanently delete a csmith webhook from Cloudsmith.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/webhooks/{owner}/{repo}/{webhook_slug}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "webhook_slug": {
+            "type": "string",
+            "description": "Cloudsmith csmith webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "webhook_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "copy_csmith_package",
+      "title": "Promote Cloudsmith package",
+      "description": "Copy a verified package artifact from staging to a production repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/packages/{owner}/{repo}/{pkg_slug}/copy/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Source repo"
+          },
+          "pkg_slug": {
+            "type": "string",
+            "description": "Package slug"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Target repo slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "pkg_slug",
+          "destination"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "tag_csmith_package",
+      "title": "Update Cloudsmith package tags",
+      "description": "Add or replace release channel tags (e.g. latest, stable) on a package.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/packages/{owner}/{repo}/{pkg_slug}/tag/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "pkg_slug": {
+            "type": "string",
+            "description": "Package slug"
+          },
+          "action": {
+            "type": "string",
+            "description": "add or remove"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Tag strings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.cloudsmith.io",
+        "required": [
+          "owner",
+          "repo",
+          "pkg_slug",
+          "action",
+          "tags"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

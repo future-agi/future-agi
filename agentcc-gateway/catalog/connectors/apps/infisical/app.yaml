@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "infisical"
+version: "1.0.0"
+name: "Infisical"
+description: "Open-source secret management, internal PKI, and KMS platform for engineering teams."
+vendor:
+  name: "Infisical"
+  domains:
+    - "infisical.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "secrets"
+  - "kms"
+  - "security"
+tags:
+  - "infisical"
+  - "open-source"
+  - "pki"
+  - "machine-identity"
+docsUrl: "https://infisical.com/docs/api-reference/overview/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://infisical.com/docs/api-reference/overview/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

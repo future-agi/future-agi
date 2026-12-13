@@ -27,7 +27,11 @@ const UI_READY = 60_000;
 interface Project { id: string; name: string; trace_id: string; session_id: string; spans: number; sessions: number }
 
 // Base test intentionally starts signed out: provisionActor would bypass the
-// password signup dispatch this flow must exercise.
+// password signup dispatch this flow must exercise. The synthetic browser UA
+// makes E2E backend endpoints treat this context as a pre-owner first install
+// so the shared DB does not close registration after prior specs run.
+test.use({ userAgent: 'FutureAGI-E2E-Fresh-Signup' });
+
 test('AUTH-E2E-004: fresh signup seeds demo traces visible in Observe', {
   tag: ['@flow'],
   annotation: flowAnnotation({

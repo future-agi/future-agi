@@ -157,6 +157,13 @@ export const annotationQueueEndpoints = {
         id,
       },
     ),
+  // Pairwise actions are mounted by the same DRF item router. Build from its
+  // contracted, parameter-encoded base until the schema snapshot is refreshed.
+  addPairs: (queueId) => `${annotationQueueEndpoints.items(queueId)}add-pairs/`,
+  submitPairwise: (queueId, id) =>
+    `${annotationQueueEndpoints.itemDetail(queueId, id)}pairwise/submit/`,
+  pairwiseResults: (queueId) =>
+    `${annotationQueueEndpoints.items(queueId)}pairwise-results/`,
   completeItem: (queueId, id) =>
     apiPath("/model-hub/annotation-queues/{queue_id}/items/{id}/complete/", {
       queue_id: queueId,
@@ -227,6 +234,7 @@ export const annotationQueueKeys = {
   progress: (queueId) => ["annotation-queues", "progress", queueId],
   analytics: (queueId) => ["annotation-queues", "analytics", queueId],
   agreement: (queueId) => ["annotation-queues", "agreement", queueId],
+  pairwiseResults: (queueId) => ["annotation-queues", "pairwise-results", queueId],
 };
 
 // ---------------------------------------------------------------------------
@@ -338,6 +346,7 @@ export const useHardDeleteAnnotationQueue = () => {
 export const useRestoreAnnotationQueue = () => {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: (id) => axios.post(annotationQueueEndpoints.restore(id), {}),
     onSuccess: () => {
       enqueueSnackbar("Queue restored. Rule cadence reset.", {
@@ -345,8 +354,11 @@ export const useRestoreAnnotationQueue = () => {
       });
       queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
     },
-    onError: () => {
-      enqueueSnackbar("Failed to restore queue", { variant: "error" });
+    onError: (error) => {
+      enqueueSnackbar(
+        getSafeActionErrorMessage(error, "Failed to restore queue"),
+        { variant: "error" },
+      );
     },
   });
 };
@@ -563,8 +575,44 @@ export const postAddQueueItems = async ({
   items,
   selection,
   project_id,
+  maxItems,
 }) => {
   const endpoint = annotationQueueEndpoints.addItems(queueId);
+  // Observe deliberately submits a single bounded page, not the general
+  // queue flow's automatic continuation through the whole matching set.
+  if (maxItems !== undefined) {
+    if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 1000) {
+      throw new Error("Choose a queue selection limit between 1 and 1000.");
+    }
+    if (selection) {
+      const response = await postFilterAddPage(
+        endpoint,
+        { ...selection, max_items: maxItems },
+        ADD_QUEUE_ITEMS_TIMEOUT_MS,
+      );
+      const result = responseAddResult(response);
+      // On the first page total_matching counts resolved IDs before queue
+      // skips (plus any lookahead match). A cursor alone only proves that
+      // there is more to scan, not that we found maxItems matches.
+      const matched =
+        result.total_matching ?? (result.added ?? 0) + (result.duplicates ?? 0);
+      const limited = result.has_more === true && matched >= maxItems;
+      return {
+        ...response,
+        data: {
+          ...response.data,
+          result: {
+            ...result,
+            limited,
+            incompleteScan: result.has_more === true && !limited,
+          },
+        },
+      };
+    }
+    if (items?.length > maxItems) {
+      throw new Error(`Select no more than ${maxItems.toLocaleString()} items.`);
+    }
+  }
   const payload = selection
     ? { selection }
     : { items, ...(project_id ? { project_id } : {}) };
@@ -1158,6 +1206,58 @@ export const useSubmitAnnotations = () => {
   });
 };
 
+export const useAddQueuePairs = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ queueId, pairs }) =>
+      axios.post(annotationQueueEndpoints.addPairs(queueId), { pairs }),
+    onSuccess: (_, { queueId }) => {
+      queryClient.invalidateQueries({ queryKey: queueItemKeys.all(queueId) });
+      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
+      queryClient.invalidateQueries({ queryKey: annotateKeys.nextItem(queueId) });
+    },
+  });
+};
+
+export const usePairwiseResults = (queueId, options = {}) =>
+  useQuery({
+    queryKey: annotationQueueKeys.pairwiseResults(queueId),
+    queryFn: () => axios.get(annotationQueueEndpoints.pairwiseResults(queueId)),
+    select: (d) => extractData(d),
+    enabled: !!queueId,
+    staleTime: 0,
+    ...options,
+  });
+
+export const useSubmitPairwise = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ queueId, itemId, choice, comment }) =>
+      axios.post(annotationQueueEndpoints.submitPairwise(queueId, itemId), {
+        choice,
+        comment,
+      }),
+    onSuccess: (_, variables) => {
+      invalidateAnnotateItem(queryClient, variables.queueId, variables.itemId);
+      queryClient.invalidateQueries({
+        queryKey: queueItemKeys.all(variables.queueId),
+      });
+      // Includes progress, detail and pairwise results, since submit also
+      // completes the item (or moves it into review) on the server.
+      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
+      queryClient.invalidateQueries({
+        queryKey: annotateKeys.nextItem(variables.queueId),
+      });
+    },
+    onError: (error) => {
+      enqueueSnackbar(
+        extractErrorMessage(error, "Failed to submit pairwise vote"),
+        { variant: "error" },
+      );
+    },
+  });
+};
+
 export const useCompleteItem = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1645,6 +1745,43 @@ export const useDeleteAutomationRule = () => {
   });
 };
 
+// Shared by the project and queue-tab Run paths: refresh whatever a
+// successful inline run wrote to (Develop dataset rows/summaries, or the
+// destination queue).
+export function invalidateAutomationRuleDestination(client, rule) {
+  if (!rule) return;
+  if (rule.destination === "dataset" && rule.dataset) {
+    // Develop reuses inactive cached pages unless explicitly invalidated. Match
+    // prefixes so every page/filter and summary scope refreshes on return.
+    const keys = [
+      ...[
+        "dataset-detail",
+        "dataset-detail-average",
+        "get-dataset-detail",
+        "evals-summary",
+        "annotation-summary",
+        "prompt-summary",
+      ].map((key) => [key, rule.dataset]),
+      ["datasets", "list"],
+      ["datasets", "query"],
+      ["develop", "dataset-list"],
+      ["develop", "dataset-name-list"],
+    ];
+    keys.forEach((queryKey) => client.invalidateQueries({ queryKey }));
+    client.invalidateQueries({
+      queryKey: ["datasets", "details"],
+      predicate: ({ queryKey }) => queryKey[4] === rule.dataset,
+    });
+  } else if (rule.destination !== "dataset" && rule.queue) {
+    [
+      annotationQueueKeys.all,
+      queueItemKeys.all(rule.queue),
+      automationRuleKeys.all(rule.queue),
+      annotateKeys.nextItem(rule.queue),
+    ].forEach((queryKey) => client.invalidateQueries({ queryKey }));
+  }
+}
+
 export const useEvaluateRule = () => {
   const queryClient = useQueryClient();
   return useMutation({
@@ -1675,6 +1812,7 @@ export const useEvaluateRule = () => {
             `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`,
             { variant: "success" },
           );
+          invalidateAutomationRuleDestination(queryClient, variables.rule);
         }
       }
       queryClient.invalidateQueries({

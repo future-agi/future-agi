@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.nuix.com/",
+    "sha256": "cbdc76e3b2d6592e67684badc94d74393bf611bda58994821fb8e0902c247302"
+  },
+  "tools": [
+    {
+      "name": "list_nuix_cases",
+      "title": "List Nuix Discover nuix cases",
+      "description": "Retrieve a paginated list of nuix cases from Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Archived"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuix cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuix_case",
+      "title": "Get Nuix Discover nuix case",
+      "description": "Fetch full details for one Nuix Discover nuix case by nuix_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/cases/{nuix_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Archived"
+          },
+          "nuix_case_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nuix_case",
+      "title": "Create Nuix Discover nuix case",
+      "description": "Create a new nuix case record in Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/discover/api/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Archived"
+          },
+          "name": {
+            "type": "string",
+            "description": "Discovery case name"
+          },
+          "matter_code": {
+            "type": "string",
+            "description": "Legal matter code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "name",
+          "matter_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nuix_case",
+      "title": "Delete Nuix Discover nuix case",
+      "description": "Permanently delete a nuix case from Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/discover/api/v1/cases/{nuix_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Archived"
+          },
+          "nuix_case_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix case identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nuix_holds",
+      "title": "List Nuix Discover nuix holds",
+      "description": "Retrieve a paginated list of nuix holds from Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/legal-holds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Released"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuix holds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuix_hold",
+      "title": "Get Nuix Discover nuix hold",
+      "description": "Fetch full details for one Nuix Discover nuix hold by nuix_hold_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/legal-holds/{nuix_hold_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Released"
+          },
+          "nuix_hold_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix hold identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_hold_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nuix_hold",
+      "title": "Create Nuix Discover nuix hold",
+      "description": "Create a new nuix hold record in Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/discover/api/v1/legal-holds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Released"
+          },
+          "name": {
+            "type": "string",
+            "description": "Preservation hold title"
+          },
+          "custodian_ids": {
+            "type": "array",
+            "description": "Preserved custodian IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "name",
+          "custodian_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nuix_hold",
+      "title": "Update Nuix Discover nuix hold",
+      "description": "Update fields on an existing Nuix Discover nuix hold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/discover/api/v1/legal-holds/{nuix_hold_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Active/Released"
+          },
+          "nuix_hold_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix hold identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Preservation hold title"
+          },
+          "custodian_ids": {
+            "type": "array",
+            "description": "Preserved custodian IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_hold_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nuix_custodians",
+      "title": "List Nuix Discover nuix custodians",
+      "description": "Retrieve a paginated list of nuix custodians from Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/custodians"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "on_hold": {
+            "type": "boolean",
+            "description": "Filter active holds"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuix custodians per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuix_custodian",
+      "title": "Get Nuix Discover nuix custodian",
+      "description": "Fetch full details for one Nuix Discover nuix custodian by nuix_custodian_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/custodians/{nuix_custodian_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "on_hold": {
+            "type": "boolean",
+            "description": "Filter active holds"
+          },
+          "nuix_custodian_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix custodian identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_custodian_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nuix_custodian",
+      "title": "Create Nuix Discover nuix custodian",
+      "description": "Create a new nuix custodian record in Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/discover/api/v1/custodians"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "on_hold": {
+            "type": "boolean",
+            "description": "Filter active holds"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Custodian full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Custodian email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "full_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nuix_custodian",
+      "title": "Update Nuix Discover nuix custodian",
+      "description": "Update fields on an existing Nuix Discover nuix custodian.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/discover/api/v1/custodians/{nuix_custodian_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "on_hold": {
+            "type": "boolean",
+            "description": "Filter active holds"
+          },
+          "nuix_custodian_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix custodian identifier"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Custodian full name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Custodian email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_custodian_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nuix_productions",
+      "title": "List Nuix Discover nuix productions",
+      "description": "Retrieve a paginated list of nuix productions from Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/productions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Staged/Produced"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nuix productions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nuix_production",
+      "title": "Get Nuix Discover nuix production",
+      "description": "Fetch full details for one Nuix Discover nuix production by nuix_production_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/discover/api/v1/productions/{nuix_production_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Staged/Produced"
+          },
+          "nuix_production_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix production identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_production_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nuix_production",
+      "title": "Create Nuix Discover nuix production",
+      "description": "Create a new nuix production record in Nuix Discover.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/discover/api/v1/productions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Staged/Produced"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "Case UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bates production title"
+          },
+          "bates_prefix": {
+            "type": "string",
+            "description": "Bates prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "case_id",
+          "name",
+          "bates_prefix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nuix_production",
+      "title": "Update Nuix Discover nuix production",
+      "description": "Update fields on an existing Nuix Discover nuix production.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/discover/api/v1/productions/{nuix_production_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Staged/Produced"
+          },
+          "nuix_production_id": {
+            "type": "string",
+            "description": "Nuix Discover nuix production identifier"
+          },
+          "case_id": {
+            "type": "string",
+            "description": "Case UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bates production title"
+          },
+          "bates_prefix": {
+            "type": "string",
+            "description": "Bates prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "nuix_production_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_nuix_lucene_search",
+      "title": "Search Nuix Discover Evidence",
+      "description": "Run full-text and metadata Lucene query across ingested case evidence.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/discover/api/v1/cases/{case_id}/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "Nuix case UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Lucene search expression"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "case_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "release_nuix_hold",
+      "title": "Release Nuix Legal Hold",
+      "description": "Release preservation notice for custodians upon litigation closure.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/discover/api/v1/legal-holds/{hold_id}/release"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hold_id": {
+            "type": "string",
+            "description": "Hold UUID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Release justification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nuix.com",
+        "required": [
+          "hold_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

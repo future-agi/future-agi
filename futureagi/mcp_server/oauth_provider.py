@@ -25,7 +25,6 @@ from mcp.server.auth.provider import (
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from pydantic import AnyUrl
 
 from mcp_server.oauth_utils import is_allowed_redirect_uri
 

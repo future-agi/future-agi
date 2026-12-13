@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "remotion-lambda"
+version: "1.0.0"
+name: "Remotion"
+description: "Render React-based programmatic videos, stills, and distributed Lambda chunks with Remotion."
+vendor:
+  name: "Remotion"
+  domains:
+    - "remotion.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "video"
+  - "react-video"
+  - "rendering"
+tags:
+  - "remotion"
+  - "lambda"
+  - "compositions"
+  - "programmatic"
+docsUrl: "https://www.remotion.dev/docs/lambda"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.remotion.dev/docs/lambda"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "nmi-payments"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/nmi-payments/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "NMI Payment Gateway API key"
+      help: "API credential from your NMI Payment Gateway developer settings."
+      helpUrl: "https://secure.nmi.com/merchants/resources/integration/integration_portal.php"
+  verify:
+    tool: "list_nmi_vault_records"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://secure.nmi.com/merchants/resources/integration/integration_portal.php"
+    format: "openapi-3"
+    sha256: "2b90621dc6374dd761b412caf359fb47ff135b46e4c546e0974594338f7f2097"
+    licence: "Vendor API specification at nmi.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://secure.nmi.com/merchants/resources/integration/integration_portal.php"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "yousign"
+version: "1.0.0"
+name: "Yousign"
+description: "European eIDAS-certified Trust Service Provider for Simple, Advanced, and Qualified e-signatures."
+vendor:
+  name: "Yousign"
+  domains:
+    - "yousign.com"
+    - "yousign.app"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "esignature"
+  - "europe"
+  - "eidas"
+tags:
+  - "yousign"
+  - "qes"
+  - "aes"
+  - "france"
+  - "eidas"
+docsUrl: "https://developers.yousign.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.yousign.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

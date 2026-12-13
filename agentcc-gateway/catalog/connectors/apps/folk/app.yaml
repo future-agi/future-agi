@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: folk
+version: 1.0.0
+name: folk
+description: "Contacts, companies, groups and notes in a folk CRM workspace."
+vendor:
+  name: folk
+  domains: [folk.app]
+eeCategory: data
+group: other
+categories: [data, crm]
+tags: [crm, contacts]
+docsUrl: https://developer.folk.app/mcp/connect
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.folk.app/mcp/connect
+    fetchedAt: 2026-11-19

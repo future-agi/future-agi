@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "greynoise"
+version: "1.0.0"
+name: "GreyNoise Intelligence"
+description: "Internet background noise intelligence distinguishing mass scanners from targeted attackers."
+vendor:
+  name: "GreyNoise"
+  domains:
+    - "greynoise.io"
+eeCategory: "research"
+group: "other"
+categories:
+  - "threat-intel"
+  - "security"
+  - "network"
+tags:
+  - "greynoise"
+  - "scanners"
+  - "benign-noise"
+  - "gnql"
+docsUrl: "https://docs.greynoise.io/reference/get_v3-community-ip"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.greynoise.io/reference/get_v3-community-ip"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

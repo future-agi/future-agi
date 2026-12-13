@@ -1,0 +1,22 @@
+schema: "connector-manifest/v1#app"
+id: shippo
+version: 1.0.0
+name: Shippo
+description: "Compare carrier rates, buy shipping labels, track packages and validate addresses."
+vendor:
+  name: Shippo
+  domains: [goshippo.com, shippo.com]
+eeCategory: data
+group: other
+categories: [data, shipping]
+tags: [shipping, labels, tracking]
+docsUrl: https://docs.goshippo.com/guides/mcp-server
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.goshippo.com/guides/mcp-server
+    fetchedAt: 2026-11-19
+  - fact: description
+    url: https://docs.goshippo.com/guides/mcp-server
+    fetchedAt: 2026-11-19

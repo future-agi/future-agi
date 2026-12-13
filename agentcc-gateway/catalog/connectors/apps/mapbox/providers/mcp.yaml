@@ -1,0 +1,52 @@
+# Mapbox's hosted MCP server with MCP OAuth. Its authorization server
+# (https://mcp.mapbox.com/.well-known/oauth-authorization-server, fetched
+# 2026-11-21; response body sha256
+# c52a8bd07db8d0082ee1303c689db28d716f5b25742f136eb3ae580bd4eb5d1d)
+# advertises a registration endpoint on api.mapbox.com, so clients register
+# dynamically (DCR); there is no pre-registered client. It supports PKCE S256
+# only, the authorization_code and refresh_token grants, and the token auth
+# methods client_secret_post, client_secret_basic and none. Scopes advertised
+# are styles:tiles, styles:read, fonts:read, datasets:read, tokens:read,
+# user-feedback:read and user-feedback:write; the registration endpoint URL
+# itself carries that scope list as a query string.
+# Docs evidence (https://docs.mapbox.com/location-ai/mcp-servers/mcp-server/,
+# fetched 2026-11-21; page sha256
+# de8e31b2dcd93095c65fcdbea14f3d24c179d7ea304aff2218b699751c6280f9): the page
+# gives the hosted endpoint https://mcp.mapbox.com/mcp and says clients
+# "will be prompted to complete an OAuth authentication flow through your
+# browser". Protected-resource metadata is at
+# https://mcp.mapbox.com/.well-known/oauth-protected-resource/mcp.
+schema: "connector-manifest/v1#provider"
+app: mapbox
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.mapbox.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.mapbox.com/location-ai/mcp-servers/mcp-server/
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.mapbox.com/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.mapbox.com/location-ai/mcp-servers/mcp-server/
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://mcp.mapbox.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

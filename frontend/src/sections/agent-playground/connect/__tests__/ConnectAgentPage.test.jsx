@@ -39,6 +39,7 @@ vi.mock("src/api/integrations", () => ({
   integrationKeys: { all: ["integrations"] },
   useStartGitHubInstall: () => ({ mutate: mockStartInstall }),
   useGitHubConnection: (...args) => mockGitHubConnection(...args),
+  useGitHubInstallRequest: () => ({ data: null }),
   useSourceRepositories: (...args) => mockRepositories(...args),
   useSourceBranches: (...args) => mockBranches(...args),
 }));
@@ -148,7 +149,7 @@ describe("ConnectAgentPage", () => {
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 4" }),
+      screen.getByRole("tab", { name: "Other ways 5" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();
@@ -591,7 +592,7 @@ describe("ConnectAgentPage", () => {
     );
 
     expect(
-      await screen.findByRole("button", { name: "Continue" }),
+      await screen.findByRole("button", { name: /^Continue/ }, { timeout: 5000 }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Find agents" })).toBeNull();
     await waitFor(() =>

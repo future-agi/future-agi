@@ -6,6 +6,7 @@ import ShareDialog from "./ShareDialog";
 
 const mocks = vi.hoisted(() => ({
   useGetSharedLinks: vi.fn(),
+  useGetSharedLinkDetail: vi.fn(),
   useCreateSharedLink: vi.fn(),
   useUpdateSharedLink: vi.fn(),
   useAddSharedLinkAccess: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock("notistack", () => ({
 
 vi.mock("src/api/shared-links", () => ({
   useGetSharedLinks: mocks.useGetSharedLinks,
+  useGetSharedLinkDetail: mocks.useGetSharedLinkDetail,
   useCreateSharedLink: mocks.useCreateSharedLink,
   useUpdateSharedLink: mocks.useUpdateSharedLink,
   useAddSharedLinkAccess: mocks.useAddSharedLinkAccess,
@@ -53,6 +55,12 @@ describe("ShareDialog", () => {
       isLoading: false,
       isError: false,
       refetch: vi.fn().mockResolvedValue({ data: [], isSuccess: true }),
+    });
+    mocks.useGetSharedLinkDetail.mockReturnValue({
+      data: null,
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
     });
     mocks.useCreateSharedLink.mockReturnValue({
       mutate: createMutate,
@@ -100,6 +108,14 @@ describe("ShareDialog", () => {
     );
     expect(screen.getByText(/\/shared\/created-token/)).toBeInTheDocument();
 
+    addAccessMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.({
+        data: {
+          result: [{ id: "access-created", email: "viewer@example.com" }],
+        },
+      });
+    });
+
     const user = userEvent.setup();
     await user.type(
       screen.getByPlaceholderText("name@email.com"),
@@ -107,10 +123,16 @@ describe("ShareDialog", () => {
     );
     await user.click(screen.getByRole("button", { name: "Invite" }));
 
-    expect(addAccessMutate).toHaveBeenCalledWith({
-      linkId: "link-created",
-      emails: ["viewer@example.com"],
-    });
+    expect(addAccessMutate).toHaveBeenCalledWith(
+      {
+        linkId: "link-created",
+        emails: ["viewer@example.com"],
+      },
+      expect.objectContaining({
+        onSuccess: expect.any(Function),
+        onError: expect.any(Function),
+      }),
+    );
     expect(screen.getByText("People with access (1)")).toBeInTheDocument();
     expect(screen.getByText("viewer@example.com")).toBeInTheDocument();
   });
@@ -197,23 +219,28 @@ describe("ShareDialog", () => {
   });
 
   it("removes server access through the active shared link id", async () => {
-    mocks.useGetSharedLinks.mockReturnValue({
-      data: [
+    const activeLink = {
+      id: "link-active",
+      token: "active-token",
+      access_type: "restricted",
+      is_active: true,
+      access_list: [
         {
-          id: "link-active",
-          token: "active-token",
-          access_type: "restricted",
-          is_active: true,
-          access_list: [
-            {
-              id: "access-viewer",
-              email: "viewer@example.com",
-            },
-          ],
+          id: "access-viewer",
+          email: "viewer@example.com",
         },
       ],
+    };
+    mocks.useGetSharedLinks.mockReturnValue({
+      data: [activeLink],
       isLoading: false,
       isError: false,
+    });
+    mocks.useGetSharedLinkDetail.mockReturnValue({
+      data: activeLink,
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
     });
 
     renderDialog();
@@ -225,9 +252,15 @@ describe("ShareDialog", () => {
       }),
     );
 
-    expect(removeAccessMutate).toHaveBeenCalledWith({
-      linkId: "link-active",
-      accessId: "access-viewer",
-    });
+    expect(removeAccessMutate).toHaveBeenCalledWith(
+      {
+        linkId: "link-active",
+        accessId: "access-viewer",
+      },
+      expect.objectContaining({
+        onSuccess: expect.any(Function),
+        onError: expect.any(Function),
+      }),
+    );
   });
 });

@@ -76,6 +76,16 @@ def harness_public_base_url(settings):
 
 
 @pytest.fixture(autouse=True)
+def hosted_runner_configured(settings):
+    """Configured sandbox and simulator-model credentials, as hosted run-plan
+    preflight expects; tests of unconfigured runners override them explicitly."""
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.DAYTONA_API_KEY = "test-daytona-key"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-test"
+    settings.SIMULATOR_LLM_API_KEY = "test-simulator-key"
+
+
+@pytest.fixture(autouse=True)
 def set_workspace_context_fixture(request):
     """Ensure workspace context is set for each test via thread-local storage.
 

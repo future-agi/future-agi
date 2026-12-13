@@ -57,6 +57,11 @@ from simulate.services.harness_credentials import (
     agent_version_secret_ref,
     infer_credential_purpose,
 )
+from simulate.services.phone_telephony import (
+    E164_PATTERN,
+    PHONE_DESTINATION_NOT_ALLOWED,
+    dial_destination_error,
+)
 from simulate.services.url_gym import (
     validate_website_auth_secret_ref,
     validate_website_source,
@@ -84,6 +89,17 @@ _LOOPBACK_ENDPOINT_RE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\]):\d+")
 _RELATIVE_PATH = r"(?!/)(?!.*(^|/)\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"
 SUBFOLDER_PATTERN = rf"^{_RELATIVE_PATH}$"
 BLANK_OR_SUBFOLDER_PATTERN = rf"^(?:{_RELATIVE_PATH})?$"
+_FILE_PATH = re.compile(SUBFOLDER_PATTERN)
+MAX_PATH_LENGTH = 512
+
+
+def source_entry(value: object) -> str:
+    """The entry file a source names, a relative path, or blank when it is not one."""
+    entry = value.strip() if isinstance(value, str) else ""
+    if len(entry) > MAX_PATH_LENGTH or not _FILE_PATH.fullmatch(entry):
+        return ""
+    return entry
+
 
 # An agent's own chat reply deadline in the harness job's agent config, as `voice_call_timeout_seconds` is for voice.
 CHAT_CALL_TIMEOUT_KEY = "chat_call_timeout_seconds"
@@ -336,6 +352,13 @@ class HarnessSourceSerializer(serializers.Serializer):
         allow_null=True,
         allow_blank=True,
     )
+    entry = serializers.RegexField(
+        BLANK_OR_SUBFOLDER_PATTERN,
+        max_length=512,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
     archive_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     bundle_artifact_id = serializers.UUIDField(required=False, allow_null=True)
     endpoint = serializers.URLField(required=False, allow_null=True)
@@ -441,6 +464,19 @@ HOSTED_AGENT = "hosted_agent"
 MCP_CLIENT = "mcp_client"
 HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
 HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
+_HOSTED_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+
+
+def is_valid_hosted_agent_model(value: object) -> bool:
+    """Accept curated hosted models and self-hosted gateway/BYOK model IDs."""
+    if not isinstance(value, str):
+        return False
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    return cleaned in HOSTED_AGENT_MODELS or bool(
+        _HOSTED_AGENT_MODEL_RE.fullmatch(cleaned)
+    )
 
 
 def names_agent_version(agent, metadata) -> bool:
@@ -453,7 +489,6 @@ def names_agent_version(agent, metadata) -> bool:
 
 
 # Mirrors the SDK's own E.164 rule so a malformed number is refused at admission.
-E164_PATTERN = re.compile(r"^\+[1-9]\d{6,14}$")
 _E164 = E164_PATTERN
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 
@@ -484,7 +519,12 @@ class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
         error = phone_number_error(value)
         if error:
             raise serializers.ValidationError(error)
-        return value.strip()
+        cleaned = value.strip()
+        if destination_error := dial_destination_error(cleaned):
+            raise serializers.ValidationError(
+                destination_error, code=PHONE_DESTINATION_NOT_ALLOWED
+            )
+        return cleaned
 
 
 def _declared_tools(value: Any) -> bool:
@@ -506,6 +546,8 @@ class HarnessAgentSerializer(serializers.Serializer):
             "vapi",
             "retell",
             "retell_chat",
+            "http",
+            "chat_endpoint",
             "phone",
             "auto",
             HOSTED_AGENT,
@@ -704,6 +746,19 @@ class HarnessAgentSerializer(serializers.Serializer):
                 if error := phone_number_error(config.get("phone_number")):
                     raise serializers.ValidationError({"config": error})
             return attrs
+        if connector in {"http", "chat_endpoint"}:
+            if mode is not None and mode != "connect_only":
+                raise serializers.ValidationError(
+                    {"mode": "HTTP chat endpoint targets support connect_only only"}
+                )
+            endpoint_url = str(
+                config.get("url") or config.get("endpoint_url") or ""
+            ).strip()
+            if not endpoint_url.startswith(("http://", "https://")):
+                raise serializers.ValidationError(
+                    {"config": "url must be an http:// or https:// endpoint"}
+                )
+            return attrs
         if mode and provider_connector not in {"vapi", "retell", "phone"}:
             raise serializers.ValidationError(
                 {"mode": "provider mode is supported only for Vapi, Retell, and phone"}
@@ -791,9 +846,9 @@ class HarnessAgentSerializer(serializers.Serializer):
                     "config": f"a hosted agent's config is exactly {', '.join(HOSTED_AGENT_CONFIG)}"
                 }
             )
-        if config["model"] not in HOSTED_AGENT_MODELS:
+        if not is_valid_hosted_agent_model(config["model"]):
             raise serializers.ValidationError(
-                {"config": f"model must be one of {', '.join(HOSTED_AGENT_MODELS)}"}
+                {"config": "model must be a valid non-empty model identifier"}
             )
         if len(config["instructions"]) > TARGET_SYSTEM_PROMPT_MAX_CHARS:
             raise serializers.ValidationError(
@@ -896,6 +951,14 @@ CREDENTIAL_VALUE_MAX_CHARS = 65_536
 class HarnessJobCreateSerializer(serializers.Serializer):
     test_focus = serializers.CharField(required=False, max_length=4000)
     source_selection = HarnessDesignSourceSelectionSerializer(required=False)
+    hold_until_checked = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "When the connected agent version named in metadata.agent_version_id is"
+            " still being checked, store the build and start it once the check"
+            " passes, instead of refusing it with version_not_ready."
+        ),
+    )
     # Create refuses a job whose connector has no credentials; preflight reports them as
     # unmet requirements instead, so the readiness panel can tell the user what to add.
     reject_missing_credentials = True
@@ -1464,7 +1527,7 @@ class HarnessDesignCreateSerializer(HarnessJobCreateSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        del fields["agent"], fields["source_selection"]
+        del fields["agent"], fields["source_selection"], fields["hold_until_checked"]
         return fields
 
     def validate(self, attrs):
@@ -1619,6 +1682,10 @@ class HarnessRunWarningSerializer(serializers.Serializer):
         required=False,
         help_text="Every scenario the warning is about, when it names scenarios.",
     )
+    details = serializers.DictField(
+        required=False,
+        help_text="Optional structured warning metadata such as documentation paths.",
+    )
 
 
 class HarnessCapabilityExcludedSerializer(serializers.Serializer):
@@ -1766,6 +1833,11 @@ class HarnessPreflightSerializer(HarnessJobCreateSerializer):
         write_only=True,
         help_text="Target-provider values to verify live; used for this check only.",
     )
+
+    def get_fields(self):
+        fields = super().get_fields()
+        del fields["hold_until_checked"]
+        return fields
 
 
 class HarnessPreflightEvidenceSerializer(serializers.Serializer):
@@ -2165,6 +2237,7 @@ class HarnessScenarioAmendSerializer(serializers.Serializer):
 
 SCENARIO_AMEND_CODES = (
     "applied",
+    "unchanged",
     "fault_invalid",
     "needs_rework",
     "not_editable",
@@ -2197,7 +2270,8 @@ class HarnessScenarioAmendReceiptSerializer(serializers.Serializer):
     why = serializers.CharField()
     code = serializers.ChoiceField(
         choices=SCENARIO_AMEND_CODES,
-        help_text="applied (also when queued); fault_invalid: the test world cannot apply the test condition; "
+        help_text="applied (also when queued); unchanged: the field already had that value (outcome applied); "
+        "fault_invalid: the test world cannot apply the test condition; "
         "needs_rework: the change needs a re-proof; not_editable; scenario_unknown; unknown_change; edit_invalid: "
         "the edited scenario fails its checks; not_saved: the edit could not be written, nothing changed.",
     )

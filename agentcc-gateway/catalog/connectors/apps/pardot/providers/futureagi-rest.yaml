@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "pardot"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/pardot/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Account Engagement (Pardot) API key"
+      help: "API credential from your Account Engagement (Pardot) developer settings."
+      helpUrl: "https://developer.salesforce.com/docs/marketing/pardot/overview"
+  verify:
+    tool: "list_pardot_prospects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.salesforce.com/docs/marketing/pardot/overview"
+    format: "openapi-3"
+    sha256: "cb79941b4d9b2a96e7db5fd0d36f0f9a887cdacf666b7c667c0207dd5eb442ad"
+    licence: "Vendor API specification at pardot.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.salesforce.com/docs/marketing/pardot/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

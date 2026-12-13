@@ -1,0 +1,630 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://codefresh.io/docs/integrations/codefresh-api/",
+    "sha256": "ad83d82bbced3fe1672c9a947edc976c0434783eba805f25aa6f7a176c50979c"
+  },
+  "tools": [
+    {
+      "name": "list_cfresh_pipelines",
+      "title": "List Codefresh cfresh pipelines",
+      "description": "Retrieve a paginated list of cfresh pipelines from Codefresh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfresh pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfresh_pipeline",
+      "title": "Get Codefresh cfresh pipeline",
+      "description": "Fetch full details for one Codefresh cfresh pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Codefresh cfresh pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cfresh_pipeline",
+      "title": "Create Codefresh cfresh pipeline",
+      "description": "Create a new cfresh pipeline record in Codefresh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Pipeline name and project"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Stages and steps spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cfresh_pipeline",
+      "title": "Update Codefresh cfresh pipeline",
+      "description": "Update fields on an existing Codefresh cfresh pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Codefresh cfresh pipeline identifier"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Pipeline name and project"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Stages and steps spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cfresh_pipeline",
+      "title": "Delete Codefresh cfresh pipeline",
+      "description": "Permanently delete a cfresh pipeline from Codefresh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Codefresh cfresh pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cfresh_builds",
+      "title": "List Codefresh cfresh builds",
+      "description": "Retrieve a paginated list of cfresh builds from Codefresh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfresh builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfresh_build",
+      "title": "Get Codefresh cfresh build",
+      "description": "Fetch full details for one Codefresh cfresh build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Codefresh cfresh build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cfresh_build",
+      "title": "Delete Codefresh cfresh build",
+      "description": "Permanently delete a cfresh build from Codefresh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Codefresh cfresh build identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cfresh_contexts",
+      "title": "List Codefresh cfresh contexts",
+      "description": "Retrieve a paginated list of cfresh contexts from Codefresh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contexts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfresh contexts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfresh_context",
+      "title": "Get Codefresh cfresh context",
+      "description": "Fetch full details for one Codefresh cfresh context by context_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/contexts/{context_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "context_name": {
+            "type": "string",
+            "description": "Codefresh cfresh context identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "context_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cfresh_context",
+      "title": "Create Codefresh cfresh context",
+      "description": "Create a new cfresh context record in Codefresh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/contexts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Context name"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Secret or registry credentials"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cfresh_context",
+      "title": "Delete Codefresh cfresh context",
+      "description": "Permanently delete a cfresh context from Codefresh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/contexts/{context_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "context_name": {
+            "type": "string",
+            "description": "Codefresh cfresh context identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "context_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cfresh_helm_repos",
+      "title": "List Codefresh cfresh helm repos",
+      "description": "Retrieve a paginated list of cfresh helm repos from Codefresh.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/helm/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cfresh helm repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cfresh_helm_repo",
+      "title": "Get Codefresh cfresh helm repo",
+      "description": "Fetch full details for one Codefresh cfresh helm repo by repo_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/helm/repos/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "Codefresh cfresh helm repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cfresh_helm_repo",
+      "title": "Create Codefresh cfresh helm repo",
+      "description": "Create a new cfresh helm repo record in Codefresh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/helm/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Helm chart repo name"
+          },
+          "url": {
+            "type": "string",
+            "description": "Chart museum URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "name",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cfresh_helm_repo",
+      "title": "Delete Codefresh cfresh helm repo",
+      "description": "Permanently delete a cfresh helm repo from Codefresh.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/helm/repos/{repo_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_name": {
+            "type": "string",
+            "description": "Codefresh cfresh helm repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "repo_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_cfresh_pipeline",
+      "title": "Run Codefresh CI/CD pipeline",
+      "description": "Trigger a Codefresh pipeline execution with custom branch and variables.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/pipelines/run/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Runtime env vars"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_cfresh_workflow",
+      "title": "Approve Codefresh pending build",
+      "description": "Approve a paused deployment gate in a Codefresh workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/workflow/{build_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "build_id": {
+            "type": "string",
+            "description": "Workflow build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://g.codefresh.io",
+        "required": [
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

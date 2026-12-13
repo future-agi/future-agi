@@ -3,10 +3,14 @@ package tenant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -35,26 +39,188 @@ func (s *SpendSummary) CurrentAt(now time.Time) bool {
 	}
 }
 
-// OrgSpendSummary holds aggregated spend for a single org.
+// OrgSpendSummary holds aggregated spend for a single org, under the keys the
+// gateway's budget levels count by: PerKey by the key's name, PerUser by the
+// request's user and the key's owner (each once per request).
 type OrgSpendSummary struct {
 	TotalSpend float64            `json:"total_spend"`
 	PerKey     map[string]float64 `json:"per_key"`
 	PerUser    map[string]float64 `json:"per_user"`
 	PerModel   map[string]float64 `json:"per_model"`
+	// PerTeam and PerTag are by team name and by tag key (<name>:<value>),
+	// as the org's team and tag budgets name them. A control plane that
+	// predates them sends neither: those levels then start from zero.
+	PerTeam map[string]float64 `json:"per_team"`
+	PerTag  map[string]float64 `json:"per_tag"`
 }
+
+// SpendSyncStatusError is a spend summary the control plane answered with a
+// status other than 200. Body is the start of its response body: it is in
+// Error() for callers that show it, but a log line that must stay value-free
+// names StatusCode only.
+type SpendSyncStatusError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *SpendSyncStatusError) Error() string {
+	return fmt.Sprintf("spend sync: status %d: %s", e.StatusCode, e.Body)
+}
+
+// SpendSummaryMaxBytes bounds one spend summary response (one page).
+const SpendSummaryMaxBytes = 10 << 20
+
+// SpendSummaryPageSize is the page size the gateway asks the control plane
+// for (orgs per page).
+const SpendSummaryPageSize = 500
+
+// spendSummaryMaxPages bounds a paged read, so a control plane that never
+// ends its cursor chain cannot hold the read forever.
+const spendSummaryMaxPages = 10000
+
+// SpendSummaryPageTimeout bounds the read of one spend summary page, request
+// and body. Each page has its own, so a large install read in pages is not
+// held to one 30 s read. A var so tests can shorten it.
+var SpendSummaryPageTimeout = 30 * time.Second
+
+// ErrSpendSummaryTooLarge is a spend summary response (one page) over
+// SpendSummaryMaxBytes: a control plane that does not page and an install
+// too large for one response, or a page too large.
+var ErrSpendSummaryTooLarge = errors.New("spend sync: summary larger than the 10 MiB bound of one response")
 
 // SyncSpendFromControlPlane fetches the current-period spend summary
 // from the Django backend so the gateway can seed its budget counters.
+//
+// Paging contract (OME-1159): the gateway asks
+// GET /agentcc/spend-summary/?period=<p>&page_size=<n>, then, while the answer's
+// result.next_cursor is a non-empty string, the same with &cursor=<it>. A
+// paging control plane returns at most n orgs a page, each org on exactly one
+// page, and every page with the same period and period_start; the last page
+// answers next_cursor "" (or leaves it out). A control plane that does not
+// page ignores page_size and cursor and answers the whole summary without
+// next_cursor: that is one page, read as before. Each page has its own
+// SpendSummaryPageTimeout and SpendSummaryMaxBytes bound; a page over the
+// bound is ErrSpendSummaryTooLarge. An answer that breaks the contract (an
+// org on two pages, a cursor seen before, a page of another period, too many
+// pages) is refused as a bad response: never seeded in part.
+//
+// Fallback: a control plane without paging that rejects unknown query fields
+// (as after a control-plane rollback) answers the first request 400 for
+// page_size. On a 400 to the first request of a read (no cursor sent yet),
+// and on nothing else, the read asks once more without page_size or cursor:
+// the request from before paging, under the same one-response bounds. When
+// that answer is read, it is the whole summary (an answer with a next cursor
+// is refused), and the gateway asks that control plane unpaged from then on,
+// until restart, with one WARN. A 400 to a later page is a bad response.
 func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period string) (*SpendSummary, error) {
 	if baseURL == "" {
 		return nil, nil
 	}
+	if _, unpaged := spendSummaryUnpaged.Load(baseURL); unpaged {
+		summary, err := fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period)
+		if err != nil {
+			return nil, err
+		}
+		slog.Info("spend sync completed", "orgs", len(summary.Orgs), "period", summary.Period)
+		return summary, nil
+	}
 
-	endpoint := baseURL + "/agentcc/spend-summary/?period=" + period
+	var summary *SpendSummary
+	seen := map[string]bool{}
+	cursor := ""
+	for pages := 1; ; pages++ {
+		page, next, err := fetchSpendSummaryPage(ctx, baseURL, adminToken, period, cursor, true)
+		if pages == 1 && refusesPaging(err) {
+			if page, err = fetchUnpagedSpendSummary(ctx, baseURL, adminToken, period); err != nil {
+				return nil, err
+			}
+			if _, known := spendSummaryUnpaged.LoadOrStore(baseURL, true); !known {
+				slog.Warn("spend summary: control plane does not page (400 to page_size); using the unpaged summary until restart")
+			}
+			next = ""
+		}
+		if err != nil {
+			return nil, err
+		}
+		if summary == nil {
+			summary = page
+			if summary.Orgs == nil {
+				summary.Orgs = map[string]OrgSpendSummary{}
+			}
+		} else {
+			if page.Period != summary.Period || page.PeriodStart != summary.PeriodStart {
+				return nil, fmt.Errorf("spend sync: parsing response: page %d is of another period than the first", pages)
+			}
+			for orgID, orgSpend := range page.Orgs {
+				if _, dup := summary.Orgs[orgID]; dup {
+					return nil, fmt.Errorf("spend sync: parsing response: an organization is on more than one page")
+				}
+				summary.Orgs[orgID] = orgSpend
+			}
+		}
+		if next == "" {
+			break
+		}
+		if seen[next] {
+			return nil, fmt.Errorf("spend sync: parsing response: the page cursor repeats")
+		}
+		if pages >= spendSummaryMaxPages {
+			return nil, fmt.Errorf("spend sync: parsing response: more than %d pages", spendSummaryMaxPages)
+		}
+		seen[next] = true
+		cursor = next
+	}
+
+	slog.Info("spend sync completed", "orgs", len(summary.Orgs), "period", summary.Period)
+	return summary, nil
+}
+
+// spendSummaryUnpaged holds the control planes (by base URL) that answered
+// the paged request 400 and the unpaged one with the summary: until restart,
+// they are asked unpaged only.
+var spendSummaryUnpaged sync.Map
+
+// refusesPaging is a 400 answer: on the first request of a read, a control
+// plane that does not take page_size.
+func refusesPaging(err error) bool {
+	var statusErr *SpendSyncStatusError
+	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest
+}
+
+// fetchUnpagedSpendSummary reads the whole spend summary in one request
+// without page_size or cursor, under one page's bounds. An answer that names
+// a next page is refused: a summary read in part is never seeded.
+func fetchUnpagedSpendSummary(ctx context.Context, baseURL, adminToken, period string) (*SpendSummary, error) {
+	summary, next, err := fetchSpendSummaryPage(ctx, baseURL, adminToken, period, "", false)
+	if err != nil {
+		return nil, err
+	}
+	if next != "" {
+		return nil, fmt.Errorf("spend sync: parsing response: an unpaged summary names a next page")
+	}
+	return summary, nil
+}
+
+// fetchSpendSummaryPage reads one page of the spend summary under its own
+// timeout, and returns it with the cursor of the next page ("" when last).
+// Unless paged, it asks without page_size or cursor.
+func fetchSpendSummaryPage(ctx context.Context, baseURL, adminToken, period, cursor string, paged bool) (*SpendSummary, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, SpendSummaryPageTimeout)
+	defer cancel()
+
+	q := url.Values{}
+	q.Set("period", period)
+	if paged {
+		q.Set("page_size", strconv.Itoa(SpendSummaryPageSize))
+	}
+	if paged && cursor != "" {
+		q.Set("cursor", cursor)
+	}
+	endpoint := baseURL + "/agentcc/spend-summary/?" + q.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, fmt.Errorf("building spend sync request: %w", err)
+		return nil, "", fmt.Errorf("building spend sync request: %w", err)
 	}
 	if adminToken != "" {
 		req.Header.Set("Authorization", "Bearer "+adminToken)
@@ -62,29 +228,60 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("spend sync: control plane unreachable: %w", err)
+		return nil, "", fmt.Errorf("spend sync: control plane unreachable: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("spend sync: status %d: %s", resp.StatusCode, body)
+		return nil, "", &SpendSyncStatusError{StatusCode: resp.StatusCode, Body: string(body)}
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, SpendSummaryMaxBytes+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("spend sync: reading response: %w", err)
+	}
+	if len(body) > SpendSummaryMaxBytes {
+		return nil, "", ErrSpendSummaryTooLarge
 	}
 
 	var envelope struct {
-		Status bool         `json:"status"`
-		Result SpendSummary `json:"result"`
+		Status bool `json:"status"`
+		Result struct {
+			SpendSummary
+			NextCursor string `json:"next_cursor"`
+		} `json:"result"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&envelope); err != nil {
-		return nil, fmt.Errorf("spend sync: parsing response: %w", err)
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil, "", fmt.Errorf("spend sync: parsing response: %w", err)
 	}
 	if !envelope.Status {
-		return nil, fmt.Errorf("spend sync: response status=false")
+		return nil, "", fmt.Errorf("spend sync: response status=false")
 	}
-
-	slog.Info("spend sync completed", "orgs", len(envelope.Result.Orgs), "period", envelope.Result.Period)
-	return &envelope.Result, nil
+	return &envelope.Result.SpendSummary, envelope.Result.NextCursor, nil
 }
+
+// syncClock is the periodic sync's source of time. Production uses the real
+// clock; the key-sync bound test (key_sync_bound_test.go) drives a virtual one,
+// so it measures the bound without sleeping 60 s.
+type syncClock interface {
+	NewTicker(d time.Duration) (ticks <-chan time.Time, stop func())
+	After(d time.Duration) <-chan time.Time
+	// IterationDone is called when one periodic iteration has finished.
+	IterationDone()
+}
+
+type realSyncClock struct{}
+
+func (realSyncClock) NewTicker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+func (realSyncClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (realSyncClock) IterationDone()                         {}
+
+// periodicClock is read once when a periodic sync starts.
+var periodicClock syncClock = realSyncClock{}
 
 // StartPeriodicSync runs SyncFromControlPlane (and optionally key sync)
 // on a timer. It blocks until ctx is cancelled — call it in a goroutine.
@@ -104,6 +301,9 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 	if interval <= 0 || baseURL == "" {
 		return
 	}
+	if keyStore != nil {
+		keyStore.SetDelegationSyncInterval(interval)
+	}
 	if loaded == nil {
 		loaded = &syncLoaded{}
 		loaded.orgs.Store(true)
@@ -112,8 +312,9 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 	orgs := periodicFailures{loaded: &loaded.orgs}
 	keys := periodicFailures{loaded: &loaded.keys}
 
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	clock := periodicClock
+	ticks, stopTicker := clock.NewTicker(interval)
+	defer stopTicker()
 
 	slog.Info("periodic control plane sync started", "interval", interval.String())
 
@@ -122,7 +323,35 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 		case <-ctx.Done():
 			slog.Info("periodic control plane sync stopped")
 			return
-		case <-ticker.C:
+		case <-ticks:
+			// Membership/revocation must not wait behind org-config latency or
+			// inherit an already expired org-fetch deadline.
+			if keyStore != nil {
+				// A failed fetch is tried again shortly (keySyncRetryDelay),
+				// not only at the next tick: a revocation reaches this
+				// replica only through this sync, so a tick lost to a
+				// timeout would leave a revoked key accepted for another
+				// whole interval (config.KeySyncContractMaxMS). Every failed
+				// attempt is logged as before.
+				for attempt := 0; ; attempt++ {
+					err := syncKeysOnce(ctx, baseURL, adminToken, keyStore)
+					if err == nil {
+						keys.succeeded()
+						break
+					}
+					keys.failed(ctx, "periodic key sync failed", err)
+					if attempt >= keySyncRetries || ctx.Err() != nil {
+						break
+					}
+					select {
+					case <-clock.After(keySyncRetryDelay(interval)):
+					case <-ctx.Done():
+					}
+					if ctx.Err() != nil {
+						break
+					}
+				}
+			}
 			syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			if err := SyncFromControlPlane(syncCtx, baseURL, adminToken, store); err != nil {
 				orgs.failed(ctx, "periodic sync failed", err)
@@ -130,16 +359,25 @@ func runPeriodicSync(ctx context.Context, interval time.Duration, baseURL, admin
 				orgs.succeeded()
 				slog.Debug("periodic sync completed", "orgs", store.Count())
 			}
-			if keyStore != nil {
-				if err := auth.SyncKeysFromControlPlane(syncCtx, baseURL, adminToken, keyStore); err != nil {
-					keys.failed(ctx, "periodic key sync failed", err)
-				} else {
-					keys.succeeded()
-				}
-			}
 			cancel()
+			clock.IterationDone()
 		}
 	}
+}
+
+// keySyncRetries is how many times a failed periodic key fetch is tried again
+// within its tick. The wait before it is a twelfth of the interval (5 s at the
+// 60 s bound): 60 s + a 15 s fetch timeout + 5 s + the retry's own fetch stays
+// inside config.KeySyncContractMaxMS (90 s) for one failed fetch.
+const keySyncRetries = 1
+
+func keySyncRetryDelay(interval time.Duration) time.Duration { return interval / 12 }
+
+// syncKeysOnce is one key fetch with its own 15 s timeout.
+func syncKeysOnce(ctx context.Context, baseURL, adminToken string, keyStore *auth.KeyStore) error {
+	syncCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	return auth.SyncKeysFromControlPlane(syncCtx, baseURL, adminToken, keyStore)
 }
 
 // syncLoaded records which halves of the control plane sync have loaded. The

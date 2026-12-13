@@ -536,17 +536,24 @@ def _pushed_guardrails(client, organization):
     return payload["guardrails"]
 
 
-def _assert_settings_kept_and_checks_replaced(organization, client):
+def _assert_settings_kept_and_checks_replaced(
+    organization, client, *, expected_rules=None
+):
     config = _active_config(organization)
     guardrails = config.guardrails
     assert {key: guardrails[key] for key in PIPELINE_SETTINGS} == PIPELINE_SETTINGS
     assert isinstance(guardrails["checks"], list)
     assert [check["name"] for check in guardrails["checks"]] == ["pii-detector"]
-    assert "rules" not in guardrails
+    if expected_rules is None:
+        assert "rules" not in guardrails
+        expected_wire_checks = {"pii-detection"}
+    else:
+        assert guardrails["rules"] == expected_rules
+        expected_wire_checks = {"pii-detection"} | {r["name"] for r in expected_rules}
     wire = _pushed_guardrails(client, organization)
     _assert_canonical(wire, True, "sequential")
     assert wire["timeout_ms"] == 1500
-    assert set(wire["checks"]) == {"pii-detection"}
+    assert set(wire["checks"]) == expected_wire_checks
 
 
 @pytest.mark.integration
@@ -591,7 +598,11 @@ def test_manual_policy_sync_keeps_pipeline_settings(client, auth_client, user):
     response = auth_client.post("/agentcc/guardrail-policies/sync/")
     assert response.status_code == 200, response.json()
     assert response.json()["result"]["gateway_synced"] is True
-    _assert_settings_kept_and_checks_replaced(user.organization, client)
+    _assert_settings_kept_and_checks_replaced(
+        user.organization,
+        client,
+        expected_rules=[{"name": "keyword-blocklist", "action": "block"}],
+    )
 
 
 @pytest.mark.integration
@@ -618,20 +629,39 @@ def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client,
 
 @pytest.mark.integration
 @pytest.mark.parametrize(
-    "saved,expected",
+    "saved,expected,expect_empty_wire_checks",
     [
-        ({"checks": SETTINGS_CHECKS}, {"checks": {}}),
-        ({"enabled": False, "checks": []}, {"checks": {}}),
+        # Direct (non-policy) org-wide checks and rules are preserved across sync.
+        ({"checks": SETTINGS_CHECKS}, {"checks": SETTINGS_CHECKS}, False),
+        (
+            {
+                "checks": {
+                    "keyword-blocklist": {
+                        "enabled": True,
+                        "action": "block",
+                        "_policy": "removed-policy",
+                    }
+                }
+            },
+            {"checks": {}},
+            True,
+        ),
+        ({"enabled": False, "checks": []}, {"checks": {}}, True),
         (
             {"rules": [{"name": "keyword-blocklist", "action": "block"}]},
-            {"checks": {}},
+            {
+                "rules": [{"name": "keyword-blocklist", "action": "block"}],
+                "checks": {},
+            },
+            False,
         ),
         (
             {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
-            {**PIPELINE_SETTINGS, "checks": {}},
+            {**PIPELINE_SETTINGS, "checks": SETTINGS_CHECKS},
+            False,
         ),
-        # Only pipeline settings survive: other saved keys are rebuilt from the
-        # policies, as before, so nothing skips the checks it was saved under.
+        # Only pipeline settings, direct org-wide checks, and org-wide rules
+        # survive: inline key policies and unknown keys are stripped.
         (
             {
                 **PIPELINE_SETTINGS,
@@ -639,11 +669,12 @@ def test_manual_sync_keeps_legacy_settings_with_empty_rules(client, auth_client,
                 "key_policies": [{"id": "inline", "checks": {}}],
             },
             {**PIPELINE_SETTINGS, "checks": {}},
+            True,
         ),
     ],
 )
 def test_sync_without_global_policies_stores_the_empty_checks_shape(
-    user, saved, expected
+    user, saved, expected, expect_empty_wire_checks
 ):
     AgentccOrgConfig.no_workspace_objects.create(
         organization=user.organization,
@@ -655,7 +686,10 @@ def test_sync_without_global_policies_stores_the_empty_checks_shape(
     assert synced.guardrails == expected
     assert _active_config(user.organization).guardrails == expected
     wire = _build_payload(str(user.organization_id), synced)["guardrails"]
-    assert wire["checks"] == {}
+    if expect_empty_wire_checks:
+        assert wire["checks"] == {}
+    else:
+        assert wire["checks"] != {}
     assert wire.get("timeout_ms") == expected.get("timeout_ms")
 
 

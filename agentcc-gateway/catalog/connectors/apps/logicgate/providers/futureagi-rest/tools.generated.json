@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.logicgate.com/",
+    "sha256": "1e882a1fd7a7e432a3e71625f233be75f72b2f97f47f3cc964d67d4304e910f4"
+  },
+  "tools": [
+    {
+      "name": "list_lg_records",
+      "title": "List LogicGate Risk Cloud lg records",
+      "description": "Retrieve a paginated list of lg records from LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lg records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lg_record",
+      "title": "Get LogicGate Risk Cloud lg record",
+      "description": "Fetch full details for one LogicGate Risk Cloud lg record by lg_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/records/{lg_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lg_record_id": {
+            "type": "string",
+            "description": "LogicGate Risk Cloud lg record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "lg_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lg_records",
+      "title": "Search LogicGate Risk Cloud lg records",
+      "description": "Search and filter LogicGate Risk Cloud lg records by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/records/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for lg records"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lg_record",
+      "title": "Create LogicGate Risk Cloud lg record",
+      "description": "Create a new lg record record in LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Risk Cloud workflow UUID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Record attribute values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "workflow_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lg_record",
+      "title": "Update LogicGate Risk Cloud lg record",
+      "description": "Update fields on an existing LogicGate Risk Cloud lg record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/records/{lg_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lg_record_id": {
+            "type": "string",
+            "description": "LogicGate Risk Cloud lg record identifier"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Risk Cloud workflow UUID"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Record attribute values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "lg_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lg_workflows",
+      "title": "List LogicGate Risk Cloud lg workflows",
+      "description": "Retrieve a paginated list of lg workflows from LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workflows"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lg workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lg_workflow",
+      "title": "Get LogicGate Risk Cloud lg workflow",
+      "description": "Fetch full details for one LogicGate Risk Cloud lg workflow by lg_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{lg_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workflows"
+          },
+          "lg_workflow_id": {
+            "type": "string",
+            "description": "LogicGate Risk Cloud lg workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "lg_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lg_workflows",
+      "title": "Search LogicGate Risk Cloud lg workflows",
+      "description": "Search and filter LogicGate Risk Cloud lg workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active workflows"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lg workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lg_risk_scenarios",
+      "title": "List LogicGate Risk Cloud lg risk scenarios",
+      "description": "Retrieve a paginated list of lg risk scenarios from LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/quantify/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Cyber/Regulatory/Operational"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lg risk scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lg_risk_scenario",
+      "title": "Get LogicGate Risk Cloud lg risk scenario",
+      "description": "Fetch full details for one LogicGate Risk Cloud lg risk scenario by lg_risk_scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/quantify/scenarios/{lg_risk_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Cyber/Regulatory/Operational"
+          },
+          "lg_risk_scenario_id": {
+            "type": "string",
+            "description": "LogicGate Risk Cloud lg risk scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "lg_risk_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lg_risk_scenario",
+      "title": "Create LogicGate Risk Cloud lg risk scenario",
+      "description": "Create a new lg risk scenario record in LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/quantify/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Cyber/Regulatory/Operational"
+          },
+          "name": {
+            "type": "string",
+            "description": "FAIR cyber risk scenario"
+          },
+          "loss_event_freq": {
+            "type": "number",
+            "description": "Annual frequency estimate"
+          },
+          "loss_magnitude_usd": {
+            "type": "number",
+            "description": "Impact USD estimate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "name",
+          "loss_event_freq",
+          "loss_magnitude_usd"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lg_risk_scenario",
+      "title": "Delete LogicGate Risk Cloud lg risk scenario",
+      "description": "Permanently delete a lg risk scenario from LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/quantify/scenarios/{lg_risk_scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Cyber/Regulatory/Operational"
+          },
+          "lg_risk_scenario_id": {
+            "type": "string",
+            "description": "LogicGate Risk Cloud lg risk scenario identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "lg_risk_scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lg_action_items",
+      "title": "List LogicGate Risk Cloud lg action items",
+      "description": "Retrieve a paginated list of lg action items from LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lg action items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lg_action_item",
+      "title": "Get LogicGate Risk Cloud lg action item",
+      "description": "Fetch full details for one LogicGate Risk Cloud lg action item by lg_action_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks/{lg_action_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed"
+          },
+          "lg_action_item_id": {
+            "type": "string",
+            "description": "LogicGate Risk Cloud lg action item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "lg_action_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lg_action_item",
+      "title": "Create LogicGate Risk Cloud lg action item",
+      "description": "Create a new lg action item record in LogicGate Risk Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Linked record UUID"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Owner user UUID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "ISO due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "record_id",
+          "assignee_id",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lg_action_item",
+      "title": "Update LogicGate Risk Cloud lg action item",
+      "description": "Update fields on an existing LogicGate Risk Cloud lg action item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tasks/{lg_action_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Completed"
+          },
+          "lg_action_item_id": {
+            "type": "string",
+            "description": "LogicGate Risk Cloud lg action item identifier"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Linked record UUID"
+          },
+          "assignee_id": {
+            "type": "string",
+            "description": "Owner user UUID"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "ISO due date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "lg_action_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "advance_lg_record_step",
+      "title": "Advance LogicGate Workflow Step",
+      "description": "Transition a Risk Cloud record to the next GRC governance stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/records/{record_id}/transition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Record UUID"
+          },
+          "step_id": {
+            "type": "string",
+            "description": "Target step UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "record_id",
+          "step_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_lg_fair_sim",
+      "title": "Run LogicGate Risk Quantification",
+      "description": "Compute annualized loss exposure (ALE) distribution for a FAIR scenario.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/quantify/scenarios/{scenario_id}/simulate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scenario_id": {
+            "type": "string",
+            "description": "Scenario UUID"
+          },
+          "iterations": {
+            "type": "integer",
+            "description": "Monte Carlo trials"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.logicgate.com",
+        "required": [
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

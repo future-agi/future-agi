@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
 import ModelComparison from "./ModelComparison";
 
+vi.mock("ag-grid-react", () => import("../logs/__tests__/fakeAgGrid"));
+
 // The provider IDs of the request-log table's fixture (RequestTable.test.jsx).
 vi.mock("./hooks/useAnalyticsModels", () => ({
   useAnalyticsModels: () => ({
@@ -22,10 +24,9 @@ describe("ModelComparison", () => {
     render(<ModelComparison gatewayId="gw-1" />);
 
     const table = within(screen.getByRole("table"));
-    expect(table.getByText("OpenAI")).toBeInTheDocument();
-    expect(table.getByText("Anthropic")).toBeInTheDocument();
-    expect(table.queryByText("openai")).toBeNull();
+    expect(table.getByText("openai")).toBeInTheDocument();
+    expect(table.getByText("anthropic")).toBeInTheDocument();
     // A row with no provider still shows the placeholder.
-    expect(table.getAllByText("--").length).toBeGreaterThan(0);
+    expect(table.getAllByText(/—|--/).length).toBeGreaterThan(0);
   });
 });

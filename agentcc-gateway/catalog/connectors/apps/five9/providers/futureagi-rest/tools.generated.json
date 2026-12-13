@@ -1,0 +1,668 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://webapps.five9.com/assets/files/for_customers/documentation/apis/",
+    "sha256": "d09daa7d31bb130bbd93f2e4e71e6ec995fb5812c2e8c5708ab8639f6fceb9bf"
+  },
+  "tools": [
+    {
+      "name": "list_cc_campaigns",
+      "title": "List Five9 cc campaigns",
+      "description": "Retrieve a paginated list of cc campaigns from Five9.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_campaign",
+      "title": "Get Five9 cc campaign",
+      "description": "Fetch full details for one Five9 cc campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Five9 cc campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_campaign",
+      "title": "Create Five9 cc campaign",
+      "description": "Create a new cc campaign record in Five9.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stratus/v1/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Contact center campaign name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "Inbound or Outbound"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "name",
+          "mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cc_campaign",
+      "title": "Update Five9 cc campaign",
+      "description": "Update fields on an existing Five9 cc campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/stratus/v1/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Five9 cc campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Contact center campaign name"
+          },
+          "mode": {
+            "type": "string",
+            "description": "Inbound or Outbound"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agent_skills",
+      "title": "List Five9 agent skills",
+      "description": "Retrieve a paginated list of agent skills from Five9.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/skills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agent skills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agent_skill",
+      "title": "Get Five9 agent skill",
+      "description": "Fetch full details for one Five9 agent skill by skill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/skills/{skill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "Five9 agent skill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agent_skill",
+      "title": "Create Five9 agent skill",
+      "description": "Create a new agent skill record in Five9.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stratus/v1/skills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Skill routing queue name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Skill description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_agent_skill",
+      "title": "Update Five9 agent skill",
+      "description": "Update fields on an existing Five9 agent skill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/stratus/v1/skills/{skill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "Five9 agent skill identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Skill routing queue name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Skill description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agent_skill",
+      "title": "Delete Five9 agent skill",
+      "description": "Permanently delete a agent skill from Five9.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/stratus/v1/skills/{skill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "Five9 agent skill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "skill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cc_dispositions",
+      "title": "List Five9 cc dispositions",
+      "description": "Retrieve a paginated list of cc dispositions from Five9.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/dispositions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cc dispositions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cc_disposition",
+      "title": "Get Five9 cc disposition",
+      "description": "Fetch full details for one Five9 cc disposition by disposition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/dispositions/{disposition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disposition_id": {
+            "type": "string",
+            "description": "Five9 cc disposition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "disposition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cc_disposition",
+      "title": "Create Five9 cc disposition",
+      "description": "Create a new cc disposition record in Five9.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stratus/v1/dispositions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Call wrap disposition"
+          },
+          "type": {
+            "type": "string",
+            "description": "FinalDisp or RedialNumber"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cc_disposition",
+      "title": "Delete Five9 cc disposition",
+      "description": "Permanently delete a cc disposition from Five9.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/stratus/v1/dispositions/{disposition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "disposition_id": {
+            "type": "string",
+            "description": "Five9 cc disposition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "disposition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_call_lists",
+      "title": "List Five9 call lists",
+      "description": "Retrieve a paginated list of call lists from Five9.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum call lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_call_list",
+      "title": "Get Five9 call list",
+      "description": "Fetch full details for one Five9 call list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Five9 call list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_call_list",
+      "title": "Create Five9 call list",
+      "description": "Create a new call list record in Five9.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stratus/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Outbound dialer list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_call_list",
+      "title": "Update Five9 call list",
+      "description": "Update fields on an existing Five9 call list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/stratus/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Five9 call list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Outbound dialer list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_five9_campaign",
+      "title": "Start or stop Five9 campaign",
+      "description": "Start or stop a Five9 inbound or outbound contact center campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/stratus/v1/campaigns/{campaign_id}/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "action": {
+            "type": "string",
+            "description": "start or stop"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com",
+        "required": [
+          "campaign_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_five9_agent_states",
+      "title": "Get Five9 live agent states",
+      "description": "Retrieve real-time Ready, On-Call, and Not-Ready states for contact center agents.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/stratus/v1/supervisors/agents/states"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skill_id": {
+            "type": "string",
+            "description": "Optional skill filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.five9.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

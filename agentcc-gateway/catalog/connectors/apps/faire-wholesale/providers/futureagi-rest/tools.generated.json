@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://faire.github.io/external-api-v2-docs/",
+    "sha256": "23b2ac59c6b1b45d123b2a604a38b1e07155dc6b8a0baa70daedb39707b2abf6"
+  },
+  "tools": [
+    {
+      "name": "list_faire_products",
+      "title": "List Faire faire products",
+      "description": "Retrieve a paginated list of faire products from Faire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum faire products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_faire_product",
+      "title": "Get Faire faire product",
+      "description": "Fetch full details for one Faire faire product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Faire faire product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_faire_product",
+      "title": "Create Faire faire product",
+      "description": "Create a new faire product record in Faire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/external-api/v2/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Wholesale product name"
+          },
+          "short_description": {
+            "type": "string",
+            "description": "Merchandising blurb"
+          },
+          "variants": {
+            "type": "array",
+            "description": "Wholesale/retail price variants",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "name",
+          "variants"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_faire_product",
+      "title": "Update Faire faire product",
+      "description": "Update fields on an existing Faire faire product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/external-api/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Faire faire product identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Wholesale product name"
+          },
+          "short_description": {
+            "type": "string",
+            "description": "Merchandising blurb"
+          },
+          "variants": {
+            "type": "array",
+            "description": "Wholesale/retail price variants",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_faire_product",
+      "title": "Delete Faire faire product",
+      "description": "Permanently delete a faire product from Faire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/external-api/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Faire faire product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_faire_orders",
+      "title": "List Faire faire orders",
+      "description": "Retrieve a paginated list of faire orders from Faire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum faire orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_faire_order",
+      "title": "Get Faire faire order",
+      "description": "Fetch full details for one Faire faire order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Faire faire order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_faire_orders",
+      "title": "Search Faire faire orders",
+      "description": "Search and filter Faire faire orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/orders/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for faire orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_faire_order",
+      "title": "Update Faire faire order",
+      "description": "Update fields on an existing Faire faire order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/external-api/v2/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Faire faire order identifier"
+          },
+          "state": {
+            "type": "string",
+            "description": "NEW, PROCESSING, or IN_TRANSIT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_faire_shipments",
+      "title": "List Faire faire shipments",
+      "description": "Retrieve a paginated list of faire shipments from Faire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/orders/{order_id}/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Faire order id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum faire shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_faire_shipment",
+      "title": "Get Faire faire shipment",
+      "description": "Fetch full details for one Faire faire shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/orders/{order_id}/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Faire order id parameter"
+          },
+          "shipment_id": {
+            "type": "string",
+            "description": "Faire faire shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id",
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_faire_shipment",
+      "title": "Create Faire faire shipment",
+      "description": "Create a new faire shipment record in Faire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/external-api/v2/orders/{order_id}/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Faire order id parameter"
+          },
+          "carrier": {
+            "type": "string",
+            "description": "Shipping carrier"
+          },
+          "tracking_code": {
+            "type": "string",
+            "description": "Tracking number"
+          },
+          "maker_cost_cents": {
+            "type": "integer",
+            "description": "Shipping cost cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id",
+          "carrier",
+          "tracking_code",
+          "maker_cost_cents"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_faire_shipment",
+      "title": "Delete Faire faire shipment",
+      "description": "Permanently delete a faire shipment from Faire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/external-api/v2/orders/{order_id}/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Faire order id parameter"
+          },
+          "shipment_id": {
+            "type": "string",
+            "description": "Faire faire shipment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id",
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_faire_collections",
+      "title": "List Faire faire collections",
+      "description": "Retrieve a paginated list of faire collections from Faire.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum faire collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_faire_collection",
+      "title": "Get Faire faire collection",
+      "description": "Fetch full details for one Faire faire collection by collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external-api/v2/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Faire faire collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_faire_collection",
+      "title": "Create Faire faire collection",
+      "description": "Create a new faire collection record in Faire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/external-api/v2/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Seasonal lookbook collection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_faire_collection",
+      "title": "Update Faire faire collection",
+      "description": "Update fields on an existing Faire faire collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/external-api/v2/collections/{collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "description": "Faire faire collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Seasonal lookbook collection"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_faire_wholesale_order",
+      "title": "Accept Faire wholesale order",
+      "description": "Confirm brand acceptance of an incoming boutique wholesale order on Faire.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/external-api/v2/orders/{order_id}/processing"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Faire order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "backorder_faire_order_items",
+      "title": "Backorder Faire wholesale line items",
+      "description": "Mark out-of-stock wholesale line items backordered with expected ship date.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/external-api/v2/orders/{order_id}/items/availability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "availabilities": {
+            "type": "object",
+            "description": "Item availability map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.faire.com",
+        "required": [
+          "order_id",
+          "availabilities"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

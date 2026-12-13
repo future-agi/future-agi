@@ -45,6 +45,7 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DashboardSkillValuePicker, {
   FilterValuePickerFrame,
 } from "./DashboardSkillValuePicker";
@@ -122,13 +123,17 @@ import {
 
 import {
   DEFAULT_DECIMALS,
+  DISTRIBUTION_CHART_TYPE,
+  buildDistributionQueryConfig,
   escapeHtml,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
   getAutoDecimals,
+  getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
+  isDistributionQuery,
   getPlottedChartSeries,
   getChartTimeWindow,
   getTableBucketPlan,
@@ -291,6 +296,12 @@ const CHART_TYPES = [
     label: "Metric",
     value: "metric",
     icon: "solar:hashtag-linear",
+    group: "other",
+  },
+  {
+    label: "Distribution",
+    value: "distribution",
+    icon: "solar:chart-2-linear",
     group: "other",
   },
 ];
@@ -1942,11 +1953,13 @@ function AggregationPicker({
   onChange,
   extraOptions,
   allowedAggregations,
+  disabled = false,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [showPercentiles, setShowPercentiles] = useState(false);
 
   const handleOpen = (e) => {
+    if (disabled) return;
     setAnchorEl(e.currentTarget);
     setShowPercentiles(false);
   };
@@ -1988,10 +2001,15 @@ function AggregationPicker({
         label={current?.label || value}
         size="small"
         variant="outlined"
-        onClick={handleOpen}
-        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-        onDelete={handleOpen}
-        sx={{ mt: 1, cursor: "pointer" }}
+        disabled={disabled}
+        onClick={disabled ? undefined : handleOpen}
+        deleteIcon={
+          disabled ? undefined : (
+            <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+          )
+        }
+        onDelete={disabled ? undefined : handleOpen}
+        sx={{ mt: 1, cursor: disabled ? "default" : "pointer" }}
       />
       <Popper
         open={open}
@@ -2124,6 +2142,7 @@ AggregationPicker.propTypes = {
     }),
   ),
   allowedAggregations: PropTypes.arrayOf(PropTypes.string),
+  disabled: PropTypes.bool,
 };
 
 const inferFilterValueStorageType = (value, configuredType) => {
@@ -3218,7 +3237,13 @@ function WidgetEditorBody() {
         setTimePreset(initialTime.timePreset);
         setCustomDateRange(initialTime.customDateRange);
         setGranularity(qc.granularity || "day");
-        setChartType(cc.chartType || cc.chart_type || "line");
+        // A distribution query only charts as a distribution, whatever chart
+        // type was saved beside it.
+        setChartType(
+          isDistributionQuery(qc)
+            ? DISTRIBUTION_CHART_TYPE
+            : cc.chartType || cc.chart_type || "line",
+        );
         // Restore axis config if saved
         const savedAxis = cc.axis_config;
         if (savedAxis) {
@@ -3467,9 +3492,16 @@ function WidgetEditorBody() {
     return base;
   };
 
+  // Other chart types send no query_mode at all, so their queries (and cached
+  // results) are unchanged.
+  const isDistributionChart = chartType === DISTRIBUTION_CHART_TYPE;
+  const distributionConfigError = isDistributionChart
+    ? getDistributionConfigError(metrics, breakdowns)
+    : null;
+
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
-    return {
+    const queryConfig = {
       project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
@@ -3482,6 +3514,9 @@ function WidgetEditorBody() {
         .filter((b) => b.id)
         .map((b) => buildBreakdownPayload(b)),
     };
+    return isDistributionChart
+      ? buildDistributionQueryConfig(queryConfig)
+      : queryConfig;
   }, [
     widgetProjectIds,
     timePreset,
@@ -3490,11 +3525,13 @@ function WidgetEditorBody() {
     metrics,
     filters,
     breakdowns,
+    isDistributionChart,
   ]);
 
   const previewQueryConfig = buildQueryConfig();
   // A query the editor must not preview or save: skill filters apply only to
-  // trace metrics, and an incomplete custom range sends no time_range.
+  // trace metrics, an incomplete custom range sends no time_range, and a
+  // distribution the backend would refuse is explained instead of sent.
   const skillFilterOnUnsupportedMetric = metrics.some(
     (m) =>
       !supportsDashboardSkillFilter(m) &&
@@ -3508,6 +3545,8 @@ function WidgetEditorBody() {
       "Choose a metric that supports the skill filter, or remove the filter.";
   } else if (metrics.length > 0 && !previewQueryConfig.time_range) {
     previewBlocker = "Select a valid custom date range.";
+  } else if (distributionConfigError) {
+    previewBlocker = distributionConfigError;
   }
   const canPreview = metrics.length > 0 && previewBlocker == null;
   const previewQuerySignature = JSON.stringify(previewQueryConfig);
@@ -4175,8 +4214,11 @@ function WidgetEditorBody() {
   const previewResult = activeExactPreview?.result;
   const { renderableMetrics: previewRenderableMetrics, series: previewSeries } =
     useMemo(
-      () => getDashboardMetricSeriesState(previewResult?.metrics),
-      [previewResult?.metrics],
+      () =>
+        getDashboardMetricSeriesState(previewResult?.metrics, {
+          distribution: isDistributionChart,
+        }),
+      [previewResult?.metrics, isDistributionChart],
     );
 
   // Current selection as stable keys for persistence; null = all visible.
@@ -4246,9 +4288,15 @@ function WidgetEditorBody() {
   const isMetricCard = chartType === "metric";
   const isLineChart = apexType === "line";
 
+  // A distribution always counts (see buildDistributionQueryConfig), whatever
+  // aggregation the metric keeps for other chart types.
   const aggColumnLabel = useMemo(
-    () => getAggColumnLabel(metrics, ALL_AGGREGATIONS),
-    [metrics],
+    () =>
+      getAggColumnLabel(
+        isDistributionChart ? [{ aggregation: "count" }] : metrics,
+        ALL_AGGREGATIONS,
+      ),
+    [metrics, isDistributionChart],
   );
 
   // Filtered series for chart — respects checkbox visibility, preserving original colors
@@ -5205,6 +5253,14 @@ function WidgetEditorBody() {
               disabled={previewBlocker != null}
               onClick={() => {
                 setMoreMenuAnchor(null);
+                // As with Save, a distribution the backend would refuse is
+                // explained instead of sent.
+                if (distributionConfigError) {
+                  enqueueSnackbar(distributionConfigError, {
+                    variant: "warning",
+                  });
+                  return;
+                }
                 const source = dashboard?.widgets?.find(
                   (w) => w.id === widgetId,
                 );
@@ -5231,6 +5287,11 @@ function WidgetEditorBody() {
                     enqueueSnackbar("Widget duplicated", {
                       variant: "success",
                     });
+                  })
+                  .catch(() => {
+                    enqueueSnackbar("Failed to duplicate widget", {
+                      variant: "error",
+                    });
                   });
               }}
             >
@@ -5248,8 +5309,11 @@ function WidgetEditorBody() {
               const header = [
                 "Metric",
                 aggColumnLabel,
+                // Distribution columns are score ranges, not dates.
                 ...(previewSeries[0]?.data || []).map((pt) =>
-                  format(new Date(pt.x), "yyyy-MM-dd"),
+                  isDistributionChart
+                    ? pt.x
+                    : format(new Date(pt.x), "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5286,8 +5350,11 @@ function WidgetEditorBody() {
               const header = [
                 "Metric",
                 aggColumnLabel,
+                // Distribution columns are score ranges, not dates.
                 ...(previewSeries[0]?.data || []).map((pt) =>
-                  format(new Date(pt.x), "yyyy-MM-dd"),
+                  isDistributionChart
+                    ? pt.x
+                    : format(new Date(pt.x), "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5475,20 +5542,40 @@ function WidgetEditorBody() {
 
             <Box sx={{ flex: 1, minWidth: 0 }} />
 
-            {/* Granularity dropdown */}
-            <FormControl size="small" sx={{ minWidth: 80 }}>
-              <Select
-                value={granularity}
-                onChange={(e) => setGranularity(e.target.value)}
-                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
-              >
-                {allowedGranularities.map((g) => (
-                  <MenuItem key={g.value} value={g.value}>
-                    {g.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+            {/* Granularity dropdown. A distribution is one histogram over the
+                whole range, so it has no granularity to pick. */}
+            <CustomTooltip
+              show={isDistributionChart}
+              size="small"
+              title="A score distribution covers the whole time range, so it has no granularity"
+              placement="bottom"
+            >
+              {/* The tooltip listens on a wrapper, not on the disabled select
+                  itself. Inline-flex keeps the wrapper the select's own size,
+                  so the row is unchanged when no tooltip is shown. */}
+              <Box component="span" sx={{ display: "inline-flex" }}>
+                <FormControl
+                  size="small"
+                  sx={{ minWidth: 80 }}
+                  disabled={isDistributionChart}
+                >
+                  <Select
+                    value={granularity}
+                    onChange={(e) => setGranularity(e.target.value)}
+                    sx={{
+                      fontSize: "12px",
+                      "& .MuiSelect-select": { py: 0.7 },
+                    }}
+                  >
+                    {allowedGranularities.map((g) => (
+                      <MenuItem key={g.value} value={g.value}>
+                        {g.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Box>
+            </CustomTooltip>
 
             {/* Chart type dropdown */}
             <FormControl size="small" sx={{ minWidth: 120 }}>
@@ -6241,6 +6328,18 @@ function WidgetEditorBody() {
                         baseFormatConfig={leftAxisFormatConfig}
                         fallbackDecimals={autoDecimals}
                       />
+                    ) : isDistributionChart ? (
+                      <WidgetScoreDistribution
+                        series={previewSeries[0]}
+                        unscoredCount={
+                          previewRenderableMetrics[0]?.metric?.unscored_count
+                        }
+                        color={getSeriesColor(
+                          previewSeries[0]?.name,
+                          seriesColorMap,
+                          palette,
+                        )}
+                      />
                     ) : outOfRangeWarning ? (
                       <Box
                         sx={{
@@ -6680,14 +6779,16 @@ function WidgetEditorBody() {
                                   zIndex: 2,
                                 }}
                               >
-                                {format(
-                                  new Date(pt.x),
-                                  granularity === "minute"
-                                    ? "HH:mm"
-                                    : granularity === "hour"
-                                      ? "MMM d HH:mm"
-                                      : "MMM d",
-                                )}
+                                {isDistributionChart
+                                  ? pt.x
+                                  : format(
+                                      new Date(pt.x),
+                                      granularity === "minute"
+                                        ? "HH:mm"
+                                        : granularity === "hour"
+                                          ? "MMM d HH:mm"
+                                          : "MMM d",
+                                    )}
                               </th>
                             ))}
                           </tr>
@@ -7087,10 +7188,11 @@ function WidgetEditorBody() {
                         </IconButton>
                       </Stack>
                       <AggregationPicker
-                        value={m.aggregation}
+                        value={isDistributionChart ? "count" : m.aggregation}
                         onChange={(val) =>
                           handleUpdateMetricAggregation(i, val)
                         }
+                        disabled={isDistributionChart}
                         allowedAggregations={m.allowedAggregations}
                         extraOptions={
                           m.source === "datasets" ||
@@ -8145,7 +8247,7 @@ function WidgetEditorBody() {
 
             {rightTab === 1 && (
               <Box sx={{ p: 2, overflow: "auto" }}>
-                {isPie || isTable || isMetricCard ? (
+                {isPie || isTable || isMetricCard || isDistributionChart ? (
                   <Typography
                     variant="body2"
                     color="text.secondary"
@@ -8155,7 +8257,9 @@ function WidgetEditorBody() {
                       ? "Pie charts do not have axis settings"
                       : isTable
                         ? "Table view does not have axis settings"
-                        : "Metric cards do not have axis settings"}
+                        : isDistributionChart
+                          ? "Distribution charts do not have axis settings"
+                          : "Metric cards do not have axis settings"}
                   </Typography>
                 ) : (
                   <>

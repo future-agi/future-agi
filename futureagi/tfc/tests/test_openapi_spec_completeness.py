@@ -15,10 +15,15 @@ SWAGGER_PATH = REPO_ROOT / "api_contracts" / "openapi" / "swagger.json"
 # Views explicitly omitted from drf-yasg output (e.g. swagger_schema = None).
 _KNOWN_UNLISTED_ROUTED_PATHS = frozenset(
     {
+        "/accounts/organization/audit-logs/",
         "/tracer/charts/",
         "/tracer/charts/{}/",
         "/tracer/trace-annotation/",
         "/tracer/trace-annotation/{}/",
+        "/usage/v2/retention/",
+        "/usage/v2/retention/preview/",
+        "/usage/v2/retention/update/",
+        "/webhooks/ops/stats/",
     }
 )
 

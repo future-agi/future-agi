@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sirion"
+version: "1.0.0"
+name: "Sirion AI CLM"
+description: "AI enterprise CLM specializing in post-signature obligations, SLAs, and invoice audits."
+vendor:
+  name: "Sirion"
+  domains:
+    - "sirion.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "legal-ai"
+  - "enterprise"
+tags:
+  - "sirion"
+  - "post-signature"
+  - "sla-tracking"
+  - "obligations"
+docsUrl: "https://developer.sirion.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.sirion.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

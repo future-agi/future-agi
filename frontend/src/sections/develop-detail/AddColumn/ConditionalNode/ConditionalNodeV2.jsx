@@ -255,7 +255,7 @@ const CodeBranchLocked = ({ onClose }) => (
         Edit Conditional Node
       </Typography>
       <IconButton aria-label="Close panel" onClick={onClose} size="small">
-        <Iconify icon="mingcute:close-line" />
+        <Iconify icon="solar:close-circle-linear" />
       </IconButton>
     </Box>
     <Typography role="status" typography="s1" color="text.primary">

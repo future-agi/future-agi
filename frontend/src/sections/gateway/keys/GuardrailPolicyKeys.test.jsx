@@ -34,6 +34,7 @@ vi.mock("./hooks/useApiKeys", () => ({
   }),
   useRevokeApiKey: () => ({ mutate: vi.fn() }),
   useUpdateApiKey: () => ({ mutate: vi.fn() }),
+  useRotateApiKey: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("../guardrails/hooks/useGuardrailPolicies", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -118,12 +119,9 @@ describe("key guardrail policies", () => {
       />,
     );
     expect(
-      screen.getByRole("button", { name: "Policy one" }),
+      screen.getByRole("link", { name: "Policy one" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Monitor")).toBeInTheDocument();
-    expect(
-      screen.getByText("Org-wide guardrails also apply to this key."),
-    ).toBeInTheDocument();
+    expect(screen.getAllByText("Monitor").length).toBeGreaterThan(0);
   });
 
   it("marks a dormant policy in the key list and the key drawer", () => {

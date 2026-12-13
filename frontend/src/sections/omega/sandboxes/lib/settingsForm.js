@@ -235,6 +235,28 @@ export function settingsCanOffer(view, field) {
   return false;
 }
 
+/**
+ * Effective upper bound for the workspace running-sandboxes limit.
+ * When the deployment clamps `caps.maxActiveSandboxes` below the workspace/operator setting
+ * (for example hosted ceilings), Settings validates and displays that effective ceiling
+ * instead of advertising a larger `operator.maxActivePerWorkspace` that has no effect.
+ */
+export function effectiveMaxActiveCeiling(view) {
+  const opMax = view?.operator?.maxActivePerWorkspace;
+  const effective = view?.caps?.maxActiveSandboxes;
+  const stored = view?.settings?.maxActive;
+  const clampedByDeployment =
+    Number.isInteger(effective) &&
+    effective >= 1 &&
+    Number.isInteger(opMax) &&
+    effective < opMax &&
+    (stored == null || effective < stored);
+  return {
+    maxActiveCeiling: clampedByDeployment ? Math.min(opMax, effective) : opMax,
+    clampedByDeployment,
+  };
+}
+
 export function settingsFormFrom(view) {
   const { settings = {}, operator, caps } = view;
   const sizeIds = ids(sizeChoices(view));
@@ -267,7 +289,9 @@ export function settingsFormFrom(view) {
       defaults,
     ),
     allowNetwork: operator.allowNetwork && settings.allowNetwork !== false,
-    maxActive: String(settings.maxActive ?? operator.maxActivePerWorkspace),
+    maxActive: String(
+      settings.maxActive ?? effectiveMaxActiveCeiling(view).maxActiveCeiling,
+    ),
     idleTtlSeconds: settings.idleTtlSeconds ?? operator.idleTtlSeconds,
   };
 }
@@ -324,7 +348,6 @@ export function templateFitNote(view, template, sizes) {
 
 /** -> { field: message }; empty when the form can be saved. */
 export function validateSettings(form, view) {
-  const { operator } = view;
   const errors = {};
   const sizeIds = ids(sizeChoices(view));
   // Only sizes this deployment can run count: a kept size offers nothing.
@@ -369,13 +392,10 @@ export function validateSettings(form, view) {
       }
     }
   }
+  const { maxActiveCeiling } = effectiveMaxActiveCeiling(view);
   const max = Number(form.maxActive);
-  if (
-    !Number.isInteger(max) ||
-    max < 1 ||
-    max > operator.maxActivePerWorkspace
-  ) {
-    errors.maxActive = `A whole number from 1 to ${operator.maxActivePerWorkspace}`;
+  if (!Number.isInteger(max) || max < 1 || max > maxActiveCeiling) {
+    errors.maxActive = `A whole number from 1 to ${maxActiveCeiling}`;
   }
   return errors;
 }
@@ -444,8 +464,15 @@ export function buildSettingsPayload(form, view) {
     body.images = form.images;
   }
   if (operator.allowNetwork && !form.allowNetwork) body.allowNetwork = false;
+  const { maxActiveCeiling, clampedByDeployment } =
+    effectiveMaxActiveCeiling(view);
   const max = Number(form.maxActive);
-  if (max !== operator.maxActivePerWorkspace) body.maxActive = max;
+  if (
+    max !== operator.maxActivePerWorkspace &&
+    !(clampedByDeployment && max === maxActiveCeiling && settings.maxActive === undefined)
+  ) {
+    body.maxActive = max;
+  }
   if (form.idleTtlSeconds !== operator.idleTtlSeconds)
     body.idleTtlSeconds = form.idleTtlSeconds;
   return body;

@@ -1,5 +1,6 @@
 """Ledger-owned hooks keep supplied values out of exceptions and push logs."""
 
+import importlib
 from unittest.mock import patch
 
 import httpx
@@ -7,17 +8,57 @@ import pytest
 
 from agentcc.services.gateway_client import GatewayClientError
 
-wallet = pytest.importorskip("agentcc.tests.test_managed_credits_diagnostics")
-
 pytestmark = pytest.mark.integration
 
-ledger = wallet.ledger
-other_org = wallet.other_org
-gateway = wallet.gateway
-supplied = wallet.supplied
-diagnostics = wallet.diagnostics
-_absent = wallet._absent
-_records_without_values = wallet._records_without_values
+
+def _load_wallet_module():
+    try:
+        return importlib.import_module("agentcc.tests.test_managed_credits_diagnostics")
+    except ImportError:
+        return None
+
+
+def _skip_missing_wallet():
+    pytest.importorskip("agentcc.tests.test_managed_credits_diagnostics")
+
+
+_wallet = _load_wallet_module()
+if _wallet is None:
+
+    @pytest.fixture
+    def ledger():
+        _skip_missing_wallet()
+
+    @pytest.fixture
+    def other_org():
+        _skip_missing_wallet()
+
+    @pytest.fixture
+    def gateway():
+        _skip_missing_wallet()
+
+    @pytest.fixture
+    def supplied():
+        _skip_missing_wallet()
+
+    @pytest.fixture
+    def diagnostics():
+        _skip_missing_wallet()
+
+    def _absent(*args, **kwargs):
+        _skip_missing_wallet()
+
+    def _records_without_values(*args, **kwargs):
+        _skip_missing_wallet()
+
+else:
+    ledger = _wallet.ledger
+    other_org = _wallet.other_org
+    gateway = _wallet.gateway
+    supplied = _wallet.supplied
+    diagnostics = _wallet.diagnostics
+    _absent = _wallet._absent
+    _records_without_values = _wallet._records_without_values
 
 
 def test_topup_conflict_exception_is_value_free(

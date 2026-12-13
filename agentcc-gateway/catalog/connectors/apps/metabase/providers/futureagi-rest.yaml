@@ -1,0 +1,72 @@
+schema: "connector-manifest/v1#provider"
+app: "metabase"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/metabase/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "Metabase API credential"
+      help: "Credential from your Metabase developer dashboard."
+      helpUrl: "https://www.metabase.com/docs/latest/api-documentation"
+    - in: "header"
+      name: "X-Metabase-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "metabaseapp.com"
+        - "metabase.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-workspace.metabaseapp.com"
+      label: "Metabase workspace URL"
+      help: "Your Metabase Cloud workspace URL, e.g. https://your-workspace.metabaseapp.com."
+      helpUrl: "https://www.metabase.com/docs/latest/api-documentation"
+  verify:
+    tool: "list_databases"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.metabase.com/docs/latest/api-documentation"
+    format: "openapi-3"
+    sha256: "2f35be130369a45b8b0ba870d2528636a4e85d4dcd7790ecf8fb3877457800f4"
+    licence: "Vendor API specification at metabase.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.metabase.com/docs/latest/api-documentation"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

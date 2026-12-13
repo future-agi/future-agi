@@ -76,7 +76,7 @@ func TestOrgReloadRealtimeFailOpenRecoveryEndsTheSession(t *testing.T) {
 	f := newRebuildFactory("", "1", 1)
 	store := tenant.NewStore()
 	cfg := reloadActionConfig("1", "block")
-	cfg.Guardrails.FailOpen = true
+	cfg.Guardrails.FailOpen = kpBoolPtr(true)
 	store.Set("org", cfg)
 	p := NewPlugin(nil, nil, f.build, nil, store)
 	fastRebuilds(p, 3, time.Hour)
@@ -175,7 +175,7 @@ func TestOrgReloadRealtimeDigestCoversSettingsAndThresholds(t *testing.T) {
 		name   string
 		change func(cfg *tenant.OrgConfig)
 	}{
-		{"fail_open", func(cfg *tenant.OrgConfig) { cfg.Guardrails.FailOpen = true }},
+		{"fail_open", func(cfg *tenant.OrgConfig) { cfg.Guardrails.FailOpen = kpBoolPtr(true) }},
 		{"timeout_ms", func(cfg *tenant.OrgConfig) { cfg.Guardrails.TimeoutMs = 250 }},
 		{"an org check's threshold", func(cfg *tenant.OrgConfig) {
 			cfg.Guardrails.Checks["alpha"].ConfidenceThreshold = 0.5
@@ -216,7 +216,7 @@ func TestOrgReloadRealtimeDigestCoversSettingsAndThresholds(t *testing.T) {
 			t.Fatalf("bind: %+v", err)
 		}
 
-		store.Set("org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{FailOpen: true, TimeoutMs: 250}})
+		store.Set("org", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{FailOpen: kpBoolPtr(true), TimeoutMs: 250}})
 		p.InvalidateDynamicCache("org")
 		if err := bound.Current(); err != nil {
 			t.Fatalf("settings no binding reads ended the session: %v", err)
