@@ -27,9 +27,16 @@ const TIMES = '×';
 // assist.py PROMPTS["revise"] opens with this sentence; the fixture tells the revise call by it.
 const REVISE_PROMPT = 'Propose a minimal revision of this Agent Skills text bundle';
 const DESCRIPTION = 'Use when reporting a synthetic parcel status for the revise-from-failures flow.';
-// Only the proposal's description carries this sentence, so only the proposal arm of a check sees it.
-const MARKER = 'Report the latest carrier scan, not the order state.';
+// Each arm's description ends with a sentence of its own. The runner's system message lists the
+// description (runner.py build_task_messages), so a fixture rule tells the arms apart by it:
+// production v1, the saved draft (also the proposal's base draft) and the proposal.
+const PRODUCTION_MARKER = 'Published copy, read the carrier summary.';
+const DRAFT_MARKER = 'Read the order record for the status.';
+const PROPOSAL_MARKER = 'Report the latest carrier scan, not the order state.';
+type ArmName = 'production' | 'draft' | 'proposal';
+const ARMS: [ArmName, string][] = [['production', PRODUCTION_MARKER], ['draft', DRAFT_MARKER], ['proposal', PROPOSAL_MARKER]];
 const BODY = 'Synthetic policy only. Report the parcel status as JSON with a status field.\n';
+const ADDED_LINE = 'Use the latest carrier scan as the status.';
 const REASON = 'The failing answers came from the order state; the revision tells the skill to report the latest carrier scan.';
 const QUESTION = 'Which carrier scan events should count as the final status?';
 // The sixth saved case passes in the source run; the other eleven fail.
@@ -77,32 +84,34 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
     steps: [
       'connect the workspace model and seed, through the API the UI calls, a production skill, the author\'s draft of it and twelve approved test cases',
       'sign in through the sign-in page, open the skill\'s Tests tab and run a repeated answer check of all twelve test cases against production',
-      'see the run need changes, with 72 graded attempts, then choose Revise from failures',
+      'see the run need changes, with 72 graded attempts, wait until every variant cell shows 3/3 completed, then choose Revise from failures',
       'in the editor\'s Revise from failures panel see only the eleven failing test cases, ten of them chosen and the eleventh disabled under "Choose 1 to 10"',
       'untick one chosen case and tick the eleventh: the unticked case is now the disabled one',
       'choose the workspace model and cost stop, preview the outbound data, authorize it and generate the proposal',
-      'review the proposal\'s SKILL.md diff, its open question and its reason',
+      'review the proposal\'s SKILL.md diff (saved and proposed columns, the removed and added description lines), its open question and its reason',
       'run the proposal check as a repeated answer check against the base draft, read its counts and open its results',
       'save the proposal as the draft, then find the failing run and the proposal check in the Tests tab history',
     ],
     backendChecks: [
-      'the source run tested the saved draft against production v1 as a reviewed run: 72 attempts, the draft answer failing on 11 cases and passing on 1 (API and PG model_hub_hubskilltestattempt)',
-      'the revise preview API refuses 11 failing cases and refuses a case that passed in the run, and creates no proposal row',
+      'the source run tested the saved draft against production v1 as a reviewed run: 72 attempts, the draft answer failing on 11 cases and passing on 1, each attempt holding its own arm\'s and case\'s scripted answer (API and PG model_hub_hubskilltestattempt)',
+      'the revise preview and create APIs each refuse 11 failing cases and a case that passed in the run, and no proposal row is created',
       'the one outbound assist request in the fixture ledger carries exactly the ten chosen failures with their failed checks and the draft\'s answers, the saved draft files, and no expected answer',
       'the proposal row (PG model_hub_hubskillassistproposal) records kind revise, the source run, the ten chosen case ids and their source groups, and its one assist model call',
-      'the proposal check is a diagnostic run of the proposal against its base draft, linked to the proposal, with all ten cases improved (API and PG model_hub_hubskilltestrun)',
+      'the proposal check is a diagnostic run of the proposal against its base draft, linked to the proposal, with all ten cases improved and each attempt holding its own arm\'s and case\'s scripted answer (API, PG model_hub_hubskilltestrun and model_hub_hubskilltestattempt)',
       'saving writes the proposal files as the next draft revision with an application receipt naming the author; no version is published and production stays on v1',
       'every model call in PG model_hub_hubskillmodelcall matches the fixture ledger, all 133 answered 200',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
-  // Ceiling: 15 UI_READY stages + the sign-in stage (2 UI_READY) + 2 RUN_SETTLED + ASSIST_SETTLED + 60 s setup.
-  test.setTimeout(17 * UI_READY + 2 * RUN_SETTLED.timeout + ASSIST_SETTLED.timeout + 60_000);
+  // Ceiling: 16 UI_READY stages + the sign-in stage (2 UI_READY) + 2 RUN_SETTLED + ASSIST_SETTLED + 60 s setup.
+  test.setTimeout(18 * UI_READY + 2 * RUN_SETTLED.timeout + ASSIST_SETTLED.timeout + 60_000);
   let id = '';
   const name = `e2e-revise-${testInfo.workerIndex}-${Date.now().toString(36)}`;
   const skillMd = (description: string, body: string) => `---\nname: ${name}\ndescription: ${description}\n---\n${body}`;
-  const original: SkillFile[] = [{ path: 'SKILL.md', content: skillMd(DESCRIPTION, BODY) }];
-  const revised: SkillFile[] = [{ path: 'SKILL.md', content: skillMd(`${DESCRIPTION} ${MARKER}`, `${BODY}Use the latest carrier scan as the status.\n`) }];
+  const published: SkillFile[] = [{ path: 'SKILL.md', content: skillMd(`${DESCRIPTION} ${PRODUCTION_MARKER}`, BODY) }];
+  const original: SkillFile[] = [{ path: 'SKILL.md', content: skillMd(`${DESCRIPTION} ${DRAFT_MARKER}`, BODY) }];
+  // The proposal replaces the draft's sentence with its own and adds one line to the body.
+  const revised: SkillFile[] = [{ path: 'SKILL.md', content: skillMd(`${DESCRIPTION} ${PROPOSAL_MARKER}`, `${BODY}${ADDED_LINE}\n`) }];
   const cases: SavedCase[] = Array.from({ length: 12 }, (_, index): SavedCase => {
     const n = String(index + 1).padStart(2, '0');
     return { id: randomUUID(), title: `Parcel ${n}`, source_group_id: randomUUID(),
@@ -114,16 +123,18 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
   });
   const failingIds = cases.filter((_, index) => index !== PASSING).map(row => row.id);
   const caseOf = (caseId: string) => cases.find(row => row.id === caseId)!;
-  const answer = (status: string) => JSON.stringify({ status });
+  // Every scripted answer names its arm and case, e.g. {"id":"draft-03","status":"in_transit"} (keys in sorted
+  // order); the check reads only /status. Production and the draft fail every case but the sixth; the proposal passes all.
+  const answer = (arm: ArmName, caseId: string) => {
+    const index = cases.findIndex(row => row.id === caseId);
+    return JSON.stringify({ id: `${arm}-${String(index + 1).padStart(2, '0')}`, status: arm === 'proposal' || index === PASSING ? 'delivered' : 'in_transit' });
+  };
   const reply = (content: string): NonNullable<FixtureRule['response']> => ({ message: { role: 'assistant', content }, finish_reason: 'stop' });
   const fake = new SkillsFixtures();
   await fake.register([
-    ...cases.flatMap((row, index): FixtureRule[] => [
-      // The saved draft, production v1 and the proposal's base draft all read the original description.
-      { match: { request: row.prompt, turn: 0, system_not: MARKER }, response: reply(answer(index === PASSING ? 'delivered' : 'in_transit')) },
-      // Only the proposal arm of the check reads the revised description.
-      { match: { request: row.prompt, turn: 0, system_text: MARKER }, response: reply(answer('delivered')) },
-    ]),
+    // One rule per case and arm: only that arm's description carries its marker.
+    ...cases.flatMap(row => ARMS.map(([arm, marker]): FixtureRule =>
+      ({ match: { request: row.prompt, turn: 0, system_text: marker }, response: reply(answer(arm, row.id)) }))),
     { match: { request: name, turn: 0, system_text: REVISE_PROMPT },
       response: reply(JSON.stringify({ files: revised, reason: REASON, missing_information: [QUESTION] })) },
   ]);
@@ -139,8 +150,9 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
   try {
     await fake.connect(actor.api);
     // PushRequest, DraftSaveRequest and SaveSuiteRequest: prerequisites only, through the endpoints the UI calls.
+    // Production v1 reads its own description; the author's draft of it reads the draft's.
     const seed = (await actor.api.post<Envelope<{ skill: { id: string }; version: Version }>>(`${SKILLS}publish/`, {
-      files: original, labels: ['production'], expected_release_revision: 0,
+      files: published, labels: ['production'], expected_release_revision: 0,
     })).result;
     id = seed.skill.id;
     const draft = (await actor.api.put<Envelope<Draft>>(`${SKILLS}${id}/draft/`, { revision: 0, base_version: 1, files: original })).result;
@@ -200,9 +212,11 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
       .toEqual(Object.fromEntries(cases.map((row, index) => [row.id, Array(3).fill(index === PASSING ? 'pass' : 'fail')])));
     const attempts = await probe.pg<{ case_id: string; variant: string; answer: string; answer_verdict: string; routing_verdict: string }>(
       'SELECT case_id::text AS case_id, variant, answer, answer_verdict, routing_verdict FROM model_hub_hubskilltestattempt WHERE run_id = $1', [sourceRunId]);
+    // The candidate is the saved draft: each arm answered each case three times with its own scripted answer.
+    const sourceArms: [string, ArmName][] = [['candidate', 'draft'], ['production', 'production']];
     expect(attempts.map(row => [row.case_id, row.variant, row.answer, row.answer_verdict, row.routing_verdict].join('|')).sort())
-      .toEqual(cases.flatMap((row, index) => ['candidate', 'production'].flatMap(variant => Array.from({ length: 3 }, () => [row.id, variant,
-        answer(index === PASSING ? 'delivered' : 'in_transit'), index === PASSING ? 'pass' : 'fail', 'not_applicable'].join('|')))).sort());
+      .toEqual(cases.flatMap((row, index) => sourceArms.flatMap(([variant, arm]) => Array.from({ length: 3 }, () => [row.id, variant,
+        answer(arm, row.id), index === PASSING ? 'pass' : 'fail', 'not_applicable'].join('|')))).sort());
     expect(await probe.pg('SELECT validity, validity_reasons, candidate_digest, assist_proposal_id FROM model_hub_hubskilltestrun WHERE job_id = $1', [sourceRunId]))
       .toEqual([{ validity: 'reviewed', validity_reasons: [], candidate_digest: skillDigest(original), assist_proposal_id: null }]);
 
@@ -211,6 +225,12 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
       await expect(page.getByText(`72 of 72 attempts finished ${DOT} 72 graded ${DOT} 72 answered ${DOT} 0 errors ${DOT} 0 incomplete ${DOT} 0 not started`, { exact: true })).toBeVisible();
       await expect(page.getByText(`0 improved ${DOT} 0 regressed or mixed ${DOT} 12 unchanged ${DOT} 0 unmatched`, { exact: true })).toBeVisible();
       await expect(page.getByRole('row', { name: /^Inspect / })).toHaveCount(12);
+    }, { timeout: UI_READY });
+
+    await test.step('Wait until every variant cell shows all three attempts completed', async () => {
+      // TestRunResults.jsx VariantCell: 12 test cases × the draft and production columns = 24 cells.
+      const comparisons = page.getByRole('table', { name: 'Test case comparisons', exact: true });
+      await expect(comparisons.getByText('3/3 completed', { exact: true })).toHaveCount(cases.length * 2, { timeout: UI_READY });
     }, { timeout: UI_READY });
 
     let preselected: string[] = [];
@@ -239,14 +259,26 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
       await expect(box(eleventh)).toBeDisabled();
     }, { timeout: UI_READY });
 
-    // The same refusals on the server, through the preview endpoint the panel calls (no job, no model call).
+    // The same refusals on the server, through the preview endpoint the panel calls and the create endpoint (no job, no model call).
     const current = await read<Draft>(`${SKILLS}${id}/draft/`);
     const previewBody = (caseIds: string[]) => ({ kind: 'revise', model: { model_id: 'gpt-4o-mini', temperature: 0, max_output_tokens: 4096 },
       max_estimated_cost_usd: '1', revision: current.revision, expected_digest: skillDigest(current.files), source_run_id: sourceRunId, case_ids: caseIds });
-    const overCap = await actor.api.request('post', `${SKILLS}${id}/assist/preview/`, { data: previewBody([...preselected, eleventh]) });
-    expect([overCap.status, JSON.stringify(overCap.body).includes('Select at most 10 failing examples.')]).toEqual([400, true]);
-    const passed = await actor.api.request('post', `${SKILLS}${id}/assist/preview/`, { data: previewBody([cases[PASSING].id]) });
-    expect([passed.status, JSON.stringify(passed.body).includes('Select examples whose tested draft failed in this run.')]).toEqual([400, true]);
+    // The create endpoint takes the same inputs plus its review fields (CreateAssistRequest extends AssistInput)
+    // and refuses both selections before it checks the review. A refused selection has no preview to take a
+    // fingerprint from, so the review carries a well-formed placeholder.
+    const placeholder = '0'.repeat(64);
+    const createBody = (caseIds: string[]) => ({ ...previewBody(caseIds), expected_input_fingerprint: placeholder,
+      acknowledge_provider_processing: true, outbound_review: { fingerprint: placeholder, false_positive_secret_findings: [] } });
+    const refusals: [string, string[], string][] = [
+      ['over the cap', [...preselected, eleventh], 'Select at most 10 failing examples.'],
+      ['a passing case', [cases[PASSING].id], 'Select examples whose tested draft failed in this run.'],
+    ];
+    for (const [label, caseIds, message] of refusals) {
+      const previewed = await actor.api.request('post', `${SKILLS}${id}/assist/preview/`, { data: previewBody(caseIds) });
+      expect([label, 'preview', previewed.status, JSON.stringify(previewed.body).includes(message)]).toEqual([label, 'preview', 400, true]);
+      const created = await actor.api.request('post', `${SKILLS}${id}/assist/`, { data: createBody(caseIds), headers: { 'Idempotency-Key': randomUUID() } });
+      expect([label, 'create', created.status, JSON.stringify(created.body).includes(message)]).toEqual([label, 'create', 400, true]);
+    }
     expect(await probe.pg('SELECT job_id FROM model_hub_hubskillassistproposal WHERE skill_id = $1', [id])).toEqual([]);
 
     const [dropped] = preselected;
@@ -304,6 +336,15 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
       await expect(page.getByText(`Private ${DOT} saved draft r${base}`, { exact: true })).toBeVisible();
       await expect(page.getByText(`Suggested from failing examples, not verified. The ${REVISE_CASE_LIMIT} selected test cases are now marked as used in assistance, so checks on them are diagnostic only.`, { exact: true })).toBeVisible();
       await expect(page.getByText(`SKILL.md ${DOT} modified`, { exact: true })).toBeVisible();
+      // AssistProposal.jsx FileDiffs titles the sides; TextDiff.jsx labels each line cell by side, line number and status.
+      const changes = page.getByRole('table', { name: 'File changes', exact: true });
+      await expect(changes.getByRole('columnheader')).toHaveText(['Saved draft', 'Proposed draft']);
+      await expect(changes.getByRole('cell', { name: 'Before line 3, removed', exact: true }).locator('code')).toHaveText(`description: ${DESCRIPTION} ${DRAFT_MARKER}`);
+      await expect(changes.getByRole('cell', { name: 'After line 3, added', exact: true }).locator('code')).toHaveText(`description: ${DESCRIPTION} ${PROPOSAL_MARKER}`);
+      await expect(changes.getByRole('cell', { name: 'After line 6, added', exact: true }).locator('code')).toHaveText(ADDED_LINE);
+      // Nothing else changed: one removed line, two added.
+      await expect(changes.getByRole('cell', { name: /, removed$/ })).toHaveCount(1);
+      await expect(changes.getByRole('cell', { name: /, added$/ })).toHaveCount(2);
       await expect(page.getByText('Missing facts to resolve', { exact: true })).toBeVisible();
       await expect(page.getByText(QUESTION, { exact: true })).toBeVisible();
       await expect(page.getByText(REASON, { exact: true })).toBeVisible();
@@ -349,6 +390,13 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
       decision: { improved_cases: 10, regressed_cases: 0, unchanged_cases: 0, unmatched_cases: 0 }, delta_percentage_points: null });
     expect(await probe.pg('SELECT assist_proposal_id::text AS proposal_id, validity, validity_reasons, candidate_digest FROM model_hub_hubskilltestrun WHERE job_id = $1', [checkRunId]))
       .toEqual([{ proposal_id: proposalId, validity: 'diagnostic', validity_reasons: ['assistance_exposure', 'diagnostic_requested', 'known_answer_keys'], candidate_digest: skillDigest(revised) }]);
+    // The candidate is the proposal and the base is the saved draft: each answered each chosen case three times with its own answer.
+    const checkAttempts = await probe.pg<{ case_id: string; variant: string; answer: string; answer_verdict: string }>(
+      'SELECT case_id::text AS case_id, variant, answer, answer_verdict FROM model_hub_hubskilltestattempt WHERE run_id = $1', [checkRunId]);
+    const checkArms: [string, ArmName, string][] = [['candidate', 'proposal', 'pass'], ['base', 'draft', 'fail']];
+    expect(checkAttempts.map(row => [row.case_id, row.variant, row.answer, row.answer_verdict].join('|')).sort())
+      .toEqual(chosen.flatMap(caseId => checkArms.flatMap(([variant, arm, verdict]) => Array.from({ length: 3 }, () =>
+        [caseId, variant, answer(arm, caseId), verdict].join('|')))).sort());
 
     await test.step('Read the proposal check: every chosen case improved against the base draft', async () => {
       await expect(page.getByText(`Proposal compared with base draft r${base}`, { exact: true })).toBeVisible();
@@ -406,7 +454,7 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
     expect([payload.name, payload.files]).toEqual([name, original]);
     expect(payload.failures.map(row => row.id).sort()).toEqual([...chosen].sort());
     for (const row of payload.failures) {
-      expect(row).toMatchObject({ prompt: caseOf(row.id).prompt, answer: answer('in_transit'),
+      expect(row).toMatchObject({ prompt: caseOf(row.id).prompt, answer: answer('draft', row.id),
         observed: { routing_verdict: 'not_applicable', delivery_verdict: 'not_graded', answer_verdict: 'fail' } });
       expect(row.failed_checks.map(item => [item.check_id, item.kind, item.verdict])).toEqual([[caseOf(row.id).checks[0].id, 'json_equals', 'fail']]);
     }
@@ -426,9 +474,6 @@ test('SKILLS-E2E-155: revise a skill from up to ten failing test cases, check th
       await expect(history.getByRole('row')).toHaveCount(3);
     }, { timeout: UI_READY });
   } finally {
-    if (testInfo.status !== testInfo.expectedStatus) {
-      await testInfo.attach('revise-from-failures-failure', { body: await page.screenshot(), contentType: 'image/png' });
-    }
     await fake.dispose();
   }
 });
