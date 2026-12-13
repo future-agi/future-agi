@@ -230,6 +230,59 @@ def test_deleted_report_payload_is_purged_too(observe_project, cutoff):
     expired(run)
 
 
+def test_retired_legacy_run_is_not_retired_again(
+    observe_project, cutoff, django_capture_on_commit_callbacks, no_external_evidence
+):
+    _, run, unit = report(
+        observe_project, cutoff + timedelta(days=10), legacy=True, unit="users"
+    )
+    unit.metrics = {"source_created_at": (cutoff - timedelta(days=1)).isoformat()}
+    unit.save(update_fields=["metrics"])
+    with django_capture_on_commit_callbacks(execute=True):
+        assert retention.expire_analysis_data(
+            organization_id=observe_project.organization_id, cutoff=cutoff
+        ) == {"instant_eval_runs": 0, "insight_runs": 1}
+    expired(run)
+    deleted_at = run.deleted_at
+    # The kept units of a deleted run no longer select it for the backfill.
+    with django_capture_on_commit_callbacks(execute=True):
+        assert retention.expire_analysis_data(
+            organization_id=observe_project.organization_id, cutoff=cutoff
+        ) == {"instant_eval_runs": 0, "insight_runs": 0}
+    run.refresh_from_db()
+    assert run.deleted_at == deleted_at
+    assert InsightUnit.objects.filter(run=run).count() == 1
+    assert no_external_evidence == [str(run.id)]
+
+
+def test_span_copy_retirement_skips_already_deleted_tasks(
+    observe_project, cutoff, monkeypatch, django_capture_on_commit_callbacks
+):
+    paused = []
+    monkeypatch.setattr(
+        "tracer.services.project_deletion._pause_eval_task_workflows", paused.extend
+    )
+    task, run, _ = instant(
+        observe_project, cutoff + timedelta(days=1), unit="spans", row_id="span-1"
+    )
+    sources = [("span-1", uuid.uuid4())]
+    with django_capture_on_commit_callbacks(execute=True):
+        retention.retire_instant_tasks_for_spans(observe_project, sources)
+    assert paused == [str(task.id)]
+    task = EvalTask._base_manager.get(pk=task.id)
+    run.refresh_from_db()
+    assert task.deleted and run.cancelled_at is not None
+    first = (task.deleted_at, run.cancelled_at, run.answers_version)
+    # A repeat delete of the same spans leaves the retired task untouched.
+    with django_capture_on_commit_callbacks(execute=True):
+        retention.retire_instant_tasks_for_spans(observe_project, sources)
+    task = EvalTask._base_manager.get(pk=task.id)
+    run.refresh_from_db()
+    assert (task.deleted_at, run.cancelled_at, run.answers_version) == first
+    assert paused == [str(task.id)]
+    assert InstantEvalRow.objects.filter(task=task).count() == 1
+
+
 def test_taxonomy_and_comparison_descendants_expire_but_rediscovery_survives(
     observe_project, cutoff
 ):

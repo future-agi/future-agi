@@ -393,7 +393,9 @@ def retire_instant_tasks_for_spans(
         copied |= Q(row_id__in=span_ids, trace_id__in=(str(trace_id), trace_id.hex))
 
     task_ids = (
-        InstantEvalRow.objects.filter(copied, task__project_id=project.pk, unit="spans")
+        InstantEvalRow.objects.filter(
+            copied, task__project_id=project.pk, task__deleted=False, unit="spans"
+        )
         .order_by("task_id")
         .values_list("task_id", flat=True)
         .distinct()
@@ -454,8 +456,10 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
                     )
                 )
             )
+            # Units stay after a run is marked deleted, so they select only a
+            # live run; a deleted run is still picked up by its payload.
             .filter(
-                Q(has_units=True)
+                Q(has_units=True, deleted=False)
                 | ~Q(result={})
                 | Q(settings__has_key="taxonomy")
                 | Q(progress__has_key="recent")
