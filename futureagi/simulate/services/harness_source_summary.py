@@ -4,8 +4,13 @@ import json
 import re
 from typing import Any
 
+import structlog
+
 from simulate.models import HarnessSourceReview
-from simulate.services.harness_versioning import drafts
+from simulate.services.harness_versioning import archives, drafts
+from simulate.services.hosted_harness import HostedHarnessError
+
+logger = structlog.get_logger(__name__)
 
 
 def resolve_legacy_filenames(rows, scope):
@@ -118,12 +123,31 @@ def manifest_of(files) -> dict[str, Any]:
     return manifest if isinstance(manifest, dict) else {}
 
 
+def _safe_environment_files(environment, version) -> dict[str, bytes]:
+    """Read an environment version's files for source summary, returning ``{}``
+    when the underlying archive object is missing from storage."""
+    if version is None:
+        return {}
+    try:
+        return drafts.piece_files(environment, "environment", version)
+    except HostedHarnessError as exc:
+        if exc.code != "version_archive_missing":
+            raise
+        logger.warning(
+            "harness_source_summary_archive_missing",
+            environment_id=str(environment.id),
+            archive_object_key=getattr(version, "archive_object_key", ""),
+            fallback_object_key=archives.own_authoring_key(environment),
+        )
+        return {}
+
+
 def source_summary(environment, *, reviewer_scope=None) -> dict[str, Any]:
     head = environment.__class__.no_workspace_objects.select_related(
         "environment_version", "suite_version"
     ).get(id=environment.id)
     version = drafts.fresh_draft(head, "environment") or head.environment_version
-    files = drafts.piece_files(head, "environment", version) if version else {}
+    files = _safe_environment_files(head, version)
     try:
         manifest = json.loads(files.get("sources/manifest.json", b"{}").decode())
     except (UnicodeDecodeError, ValueError):
@@ -162,10 +186,8 @@ def source_summary(environment, *, reviewer_scope=None) -> dict[str, Any]:
         return result
     sealed_digests = digests
     if result["draft"]:
-        sealed = drafts.piece_files(head, "environment", head.environment_version)
-        sealed_digests = json.loads(sealed.get("sources/manifest.json", b"{}")).get(
-            "source_snapshot_digests", {}
-        )
+        sealed = _safe_environment_files(head, head.environment_version)
+        sealed_digests = manifest_of(sealed).get("source_snapshot_digests") or {}
     reviews = (
         HarnessSourceReview.objects.filter(
             **reviewer_scope,

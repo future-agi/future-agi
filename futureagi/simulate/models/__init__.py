@@ -3,7 +3,12 @@ from .agent_definition import (
     AgentEpochConstraint,
     ProviderCredentials,
 )
-from .agent_fix import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from .agent_fix import (
+    AgentFixCandidate,
+    AgentFixEvalTopUp,
+    AgentFixIssueJob,
+    AgentFixRun,
+)
 from .agent_optimiser import AgentOptimiser
 from .agent_optimiser_run import AgentOptimiserRun
 from .agent_prompt_optimiser_run import AgentPromptOptimiserRun
@@ -25,7 +30,12 @@ from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
-from .evidence_import import EvidenceImport, EvidenceImportCase, HarnessScenarioLabel
+from .evidence_import import (
+    EvidenceImport,
+    EvidenceImportCase,
+    EvidenceReproduceRun,
+    HarnessScenarioLabel,
+)
 from .harness_benchmark import (
     BenchmarkAccessStatus,
     BenchmarkImportStatus,
@@ -106,15 +116,18 @@ from .test_execution import (
     TestExecution,
 )
 from .trial_item_result import TrialItemResult
+from .url_gym import HarnessUrlGymBuild
 
 __all__ = [
     "SimulateAsk",
     "SimulateEvalResult",
     "AgentFixCandidate",
+    "AgentFixEvalTopUp",
     "AgentFixIssueJob",
     "AgentFixRun",
     "EvidenceImport",
     "EvidenceImportCase",
+    "EvidenceReproduceRun",
     "HarnessScenarioLabel",
     "Scenarios",
     "AgentDefinition",
@@ -168,6 +181,7 @@ __all__ = [
     "HarnessSuiteVersion",
     "HarnessTaskSplit",
     "HarnessTaskSplitChoice",
+    "HarnessUrlGymBuild",
     "TaskSplit",
     "PromptTrial",
     "SimulatorAgent",

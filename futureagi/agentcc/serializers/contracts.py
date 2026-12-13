@@ -446,7 +446,7 @@ class GatewayNamedConfigRequestSerializer(serializers.Serializer):
 
 
 class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
-    prompt = serializers.CharField()
+    prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
 
@@ -481,6 +481,8 @@ class GatewayMCPServerRemoveRequestSerializer(serializers.Serializer):
 
 
 class GatewayMCPGuardrailsUpdateRequestSerializer(serializers.Serializer):
+    """MCP guardrail settings. NUL and non-UTF-8 text is refused."""
+
     config = serializers.DictField(child=JsonValueField())
 
 

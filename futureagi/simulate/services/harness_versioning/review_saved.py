@@ -32,16 +32,15 @@ def review_summary(changes: list[SavedChange]) -> str:
 
 
 def member_names(key: str, content: Any) -> set[str]:
-    """Every name a suite member answers to, normalised: its scenario key, its own name and its folder. A rename
-    keeps the key under a new name and folder, and a suffixed key (`late-refund-2`) keeps the name and folder it was
-    given (`late_refund`), so the key alone never names it the way a reviewed change does."""
+    """Every name a suite member answers to, normalised: its own name and its folder. A rename keeps the scenario key
+    under a new name and folder, and a suffixed key (`late-refund-2`) keeps the name and folder it was given
+    (`late_refund`), so the key alone never names it the way a reviewed change does."""
     from simulate.services.harness_starting_records import scenario_token
 
     fields = content if isinstance(content, Mapping) else {}
     return {
         token
         for token in (
-            scenario_token(key),
             scenario_token(fields.get("name")),
             scenario_token(fields.get("folder")),
         )
@@ -51,21 +50,34 @@ def member_names(key: str, content: Any) -> set[str]:
 
 def touched_members(touched: set[str], members: list[tuple[str, Any]]) -> set[str]:
     """The member keys a reviewed change reaches, from the normalised names it gives (``touched``, folder names as
-    the review reads them): every member that answers to one of them. A name more than one member answers to
-    reaches all of them."""
-    return {key for key, content in members if member_names(key, content) & touched}
+    the review reads them): every member whose name or folder is one of them. A name more than one member answers
+    to reaches all of them. The scenario key is only a fallback, for a name no member answers to by name or folder
+    (a key kept after a rename must not reach a later scenario that took the old name)."""
+    from simulate.services.harness_starting_records import scenario_token
+
+    named = {key: member_names(key, content) for key, content in members}
+    answered = {token for names in named.values() for token in names} & touched
+    found = {key for key, names in named.items() if names & touched}
+    unanswered = touched - answered
+    return found | {key for key, _ in members if scenario_token(key) in unanswered}
 
 
 def carry_untouched_proofs(
     parent: Any, version: Any, suite_version: Any, reviewed: list[SavedChange]
 ) -> None:
     """Scenarios no accepted change touched keep the proofs they had against the environment version this one came
-    from. A change that may touch every scenario (a rule, a contract field, a world file) carries nothing; a change
-    naming a scenario no member of the suite answers to (one only in an open draft) drops no carried proof.
+    from. A graded change that may touch every scenario (a rule, a contract field, a world file) carries nothing; a
+    graded change naming a scenario no member of the suite answers to (one only in an open draft) drops no carried
+    proof. A change no check reads (graded false: an actor share alone, a scenario rename alone) touches nothing, as
+    the warnings read it, so every proof it does not name is carried.
     """
     from simulate.models import HarnessSuiteValidation
 
-    accepted = [one for one in reviewed if one["decision"] == "accepted"]
+    accepted = [
+        one
+        for one in reviewed
+        if one["decision"] == "accepted" and one.get("graded", True)
+    ]
     if (
         parent is None
         or suite_version is None
@@ -81,7 +93,7 @@ def carry_untouched_proofs(
     from simulate.services.harness_versioning.versions import suite_cases
 
     # A change names a scenario by its folder; a proof by the member's key, the one `record_proofs` stores it under.
-    # Each touched folder is read as every member answering to it (its key, name or folder), so a renamed or
+    # Each touched folder is read as every member answering to it (its name or folder, else its key), so a renamed or
     # suffixed-key scenario loses its proof too. A touched name nothing here answers to (a scenario only in an open
     # suite draft, or one rejected) owns no carried proof, so it drops nothing.
     touched = {
@@ -91,9 +103,11 @@ def carry_untouched_proofs(
         if (token := scenario_token(key))
     }
     members = [(key, content) for key, _, content in suite_cases(suite_version)]
-    dropped = touched | {
-        scenario_token(key) for key in touched_members(touched, members)
-    }
+    # A touched name that is no member's key still drops a proof stored under that name, as a proof for a case the
+    # suite no longer lists must not outlive a change to it.
+    member_keys = {scenario_token(key) for key, _ in members}
+    reached = {scenario_token(key) for key in touched_members(touched, members)}
+    dropped = reached | (touched - member_keys)
     kept = {
         key: proof
         for key, proof in earlier.proofs.items()

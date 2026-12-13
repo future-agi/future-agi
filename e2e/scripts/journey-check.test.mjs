@@ -1,13 +1,17 @@
-// journey-check, driven as the CLI on throwaway git repositories: a base commit, then the change
+// journey-check, driven on throwaway git repositories: a base commit, then the change
 // under test (committed, staged or left untracked), then `journey-check --base <base>`.
-import { test } from "node:test";
+// Most cases call runJourneyCheck in-process over a cloned base repo to avoid ~150 cold
+// Node+TypeScript startups; dedicated CLI tests still exercise the script entrypoint via spawnSync.
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  cpSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
   rmSync,
+  realpathSync,
   renameSync,
   readFileSync,
   symlinkSync,
@@ -15,6 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { runJourneyCheck } from "./journey-check.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./journey-check.mjs", import.meta.url));
 
@@ -76,29 +81,83 @@ function move(root, from, to) {
   renameSync(path.join(root, from), path.join(root, to));
 }
 
+const templates = new Map();
+after(() => {
+  for (const tpl of templates.values()) {
+    rmSync(tpl.dir, { recursive: true, force: true });
+  }
+  templates.clear();
+});
+
+function getTemplate(name, files) {
+  let tpl = templates.get(name);
+  if (!tpl) {
+    const dir = mkdtempSync(path.join(tmpdir(), `journey-tpl-${name}-`));
+    git(dir, "init", "-q", "-b", "dev");
+    git(dir, "config", "user.email", "t@example.com");
+    git(dir, "config", "user.name", "t");
+    git(dir, "config", "core.fsync", "none");
+    git(dir, "config", "gc.auto", "0");
+    write(dir, files);
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "base");
+    tpl = { dir, sha: git(dir, "rev-parse", "HEAD") };
+    templates.set(name, tpl);
+  }
+  return tpl;
+}
+
 // base: files of the base commit (LIB is always there). change: makes the change in the root;
 // commit: "commit" (default), "stage", or "none" (left untracked).
-function run({ base = {}, change, commit = "commit", gitConfig = [] }) {
+function run({
+  base = {},
+  change,
+  commit = "commit",
+  gitConfig = [],
+  template = "lib1",
+  cli = false,
+  args = null,
+}) {
+  const tpl =
+    template === "lib2"
+      ? getTemplate("lib2", { ...LIB, ...LIB2 })
+      : getTemplate("lib1", LIB);
   const root = mkdtempSync(path.join(tmpdir(), "journey-"));
+  const realRoot = realpathSync(root);
   try {
-    git(root, "init", "-q", "-b", "dev");
-    git(root, "config", "user.email", "t@example.com");
-    git(root, "config", "user.name", "t");
-    for (const [k, v] of gitConfig) git(root, "config", k, v);
-    write(root, { ...LIB, ...base });
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "base");
-    const baseSha = git(root, "rev-parse", "HEAD");
-    change(root);
-    if (commit !== "none") git(root, "add", "-A");
-    if (commit === "commit") git(root, "commit", "-q", "-m", "change");
-    const r = spawnSync(process.execPath, [SCRIPT, "--base", baseSha], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    cpSync(tpl.dir, realRoot, { recursive: true });
+    for (const [k, v] of gitConfig) git(realRoot, "config", k, v);
+    let baseSha = tpl.sha;
+    if (Object.keys(base).length > 0) {
+      write(realRoot, base);
+      git(realRoot, "add", "-A");
+      git(realRoot, "commit", "-q", "--allow-empty", "-m", "base-extra");
+      baseSha = git(realRoot, "rev-parse", "HEAD");
+    }
+    change(realRoot);
+    if (commit !== "none") git(realRoot, "add", "-A");
+    if (commit === "commit") git(realRoot, "commit", "-q", "-m", "change");
+    const cliArgs = args ?? ["--base", baseSha];
+    const r = cli
+      ? (() => {
+          const spawned = spawnSync(
+            process.execPath,
+            [SCRIPT, ...cliArgs],
+            {
+              cwd: realRoot,
+              encoding: "utf8",
+            },
+          );
+          return {
+            code: spawned.status,
+            stdout: spawned.stdout,
+            stderr: spawned.stderr,
+          };
+        })()
+      : runJourneyCheck(cliArgs, realRoot);
     const lines = r.stdout.split("\n");
     return {
-      code: r.status,
+      code: r.code,
       found: lines
         .filter((l) => l.startsWith("FOUND"))
         .map((l) => l.replace(/\s+/g, " ")),
@@ -113,6 +172,34 @@ function run({ base = {}, change, commit = "commit", gitConfig = [] }) {
 const add = (files) => (root) => write(root, files);
 const has = (r, rule, where) =>
   r.found.some((l) => l.includes(` ${rule} `) && (!where || l.includes(where)));
+
+test("CLI entrypoint exits 0 on a clean journey, 1 on a finding, and 2 on bad options", () => {
+  const pass = run({
+    cli: true,
+    change: add({
+      "e2e/flows/a/cli-ok.spec.ts": HEAD + signed("A-E2E-000", CLICK),
+    }),
+  });
+  assert.equal(pass.code, 0, pass.out);
+  assert.deepEqual(pass.found, [], pass.out);
+  const fail = run({
+    cli: true,
+    change: add({
+      "e2e/flows/a/cli-fail.spec.ts":
+        HEAD + signed("A-E2E-000", "await page.goto('/dashboard/skills');"),
+    }),
+  });
+  assert.equal(fail.code, 1, fail.out);
+  assert.ok(has(fail, "goto", "cli-fail.spec.ts:5"), fail.out);
+  const badOpt = run({
+    cli: true,
+    commit: "none",
+    change: () => {},
+    args: ["--bogus"],
+  });
+  assert.equal(badOpt.code, 2, badOpt.out);
+  assert.match(badOpt.out, /unknown option --bogus/);
+});
 
 test("a new test that signs in through the page and clicks through passes", () => {
   const r = run({
@@ -508,7 +595,7 @@ export async function signIn(page: Page) { await page.goto(LOGIN); }
 `,
 };
 const run2 = (opts) =>
-  run({ ...opts, base: { ...LIB2, ...(opts.base ?? {}) } });
+  run({ ...opts, template: "lib2", base: opts.base ?? {} });
 const only = (r, rule, where) => {
   assert.equal(r.found.length, 1, r.out);
   assert.ok(has(r, rule, where), r.out);

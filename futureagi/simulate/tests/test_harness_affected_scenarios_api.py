@@ -13,6 +13,7 @@ from simulate.serializers.harness_environment import (
 )
 from simulate.services import harness_readiness
 from simulate.services.harness_readiness import selection
+from simulate.services.harness_tool_reach import blocked_tools
 from simulate.tests.test_harness_affected_scenarios import (
     LOOKUP_KEYS,
     REFUND_KEYS,
@@ -213,7 +214,12 @@ def _redirected(environment):
     """E2: the environment version after the refund tool is pointed at the test world."""
     version = environment.environment_version
     documents = dict(version.documents)
-    documents["contract"] = {}
+    documents["contract"] = {
+        "tools": [{"name": "issue_refund"}],
+        "tool_entrypoints": [
+            {"tool": "issue_refund", "mode": "service", "service": "tools-api"}
+        ],
+    }
     return HarnessEnvironmentVersion.no_workspace_objects.create(
         job=environment,
         organization_id=version.organization_id,
@@ -260,15 +266,17 @@ class TestDoneWhen:
         assert before["selection"]["blocked"] == 4
 
         e2 = _redirected(environment)
+        e2_pairing = harness_readiness.resolve_pairing(
+            environment, environment_version_id=e2.id
+        )
         _certify(
             environment,
             storage,
-            pairing=harness_readiness.resolve_pairing(
-                environment, environment_version_id=e2.id
-            ),
+            pairing=e2_pairing,
         )
         # A validation of the new pairing certifies it and proves its cases.
         _proved_on(environment, e2)
+        assert blocked_tools(environment, e2_pairing) == []
         after = _get(auth_client, environment.id, environment_version_id=e2.id).json()
 
         routing = _rows(after)["tool_routing"]

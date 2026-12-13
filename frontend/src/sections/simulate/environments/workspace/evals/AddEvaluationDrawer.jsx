@@ -170,13 +170,14 @@ export default function AddEvaluationDrawer({
     [configs],
   );
 
-  // Grading is asynchronous; the counts are all there is to show right now.
+  // Grading is asynchronous: the add refreshes the run, which polls until it finishes.
   const grade = async (name) => {
     const counts = await gradeRun.mutateAsync({ id: envId, executionId, name });
-    enqueueSnackbar(
-      `${gradingCountsSentence(counts || {})} Reload this run to see the new verdicts.`,
-      { variant: "success" },
-    );
+    const updates =
+      counts?.queued > 0 ? " This run updates when grading finishes." : "";
+    enqueueSnackbar(`${gradingCountsSentence(counts || {})}${updates}`, {
+      variant: "success",
+    });
   };
 
   // The picker keeps its config step open when this rejects, so a refused add
