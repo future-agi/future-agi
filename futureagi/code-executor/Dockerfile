@@ -8,7 +8,12 @@
 #      rows of other runs in this container are not visible
 #   3. rlimits: address space, CPU time, open files, and file size for Python
 #   4. A wall-clock time limit
-# There is no seccomp filter, and a run shares the container's network (-N).
+# There is no seccomp filter. With CODE_EXECUTOR_ALLOW_NETWORK off (the
+# default) each run gets a new, empty network namespace. On, a run shares the
+# container's network (-N), and server.py first loads the nftables table
+# inet codeexec, without which it does not start: the jail's uid then reaches
+# public IPv4 addresses on CODE_EXECUTOR_EGRESS_PORTS and DNS on one resolver
+# only, never loopback or IPv6.
 #
 # System packages, the nsjail build and the sandbox Python libs live in
 # Dockerfile.base, published as futureagi/code-executor-base by
@@ -33,10 +38,12 @@ EXPOSE 8060
 
 # Runs as root (https://docs.futureagi.com/docs/self-hosting/images#users):
 # nsjail needs it, with `privileged: true`, to
-# create the namespaces and cgroups of each jail. server.py runs nsjail with
+# create the namespaces and cgroups of each jail, and to load the nftables
+# table when CODE_EXECUTOR_ALLOW_NETWORK is on. server.py runs nsjail with
 # command-line flags, not config/python.cfg, so evaluated code runs inside
-# the jail as uid 0 with every capability dropped, without a seccomp filter,
-# and on the container's network (-N).
+# the jail as uid 65534 (CODE_EXECUTOR_JAIL_UID) with every capability
+# dropped and without a seccomp filter, with no network unless
+# CODE_EXECUTOR_ALLOW_NETWORK is on (see above).
 # hadolint ignore=DL3002
 USER root
 STOPSIGNAL SIGTERM

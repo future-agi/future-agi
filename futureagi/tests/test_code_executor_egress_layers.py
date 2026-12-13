@@ -1,0 +1,841 @@
+"""The code executor's network layers with CODE_EXECUTOR_ALLOW_NETWORK.
+
+Kernel: the nftables table inet codeexec the server loads at start, without
+which it does not start. In process: each run's guard, which resolves before
+it connects and lets a run reach public IPv4 addresses only. Neither nft nor a
+real connection runs here: subprocess.run is replaced while the server loads,
+the guard's helpers are called directly (install=False installs nothing in
+this process), and a run that installs the guard is a child process whose
+connects stop in an audit hook before any packet is sent.
+"""
+
+import contextlib
+import importlib.util
+import ipaddress
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import types
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SERVER = ROOT / "futureagi" / "code-executor" / "server.py"
+DNS_IP = "10.96.0.10"
+# Pod and service CIDRs outside the default blocked set, and one inside it.
+POD_CIDRS = ("11.0.0.0/16", "34.118.224.0/20")
+NESTED_CIDR = "10.244.0.0/16"
+PUBLIC = "93.184.215.14"
+DENIED = "network destination not allowed"
+DISABLED = "Outbound network access is disabled in code evaluation"
+
+
+def _falcon_stub():
+    # server.py imports falcon at module level; the backend venv lacks it.
+    falcon = types.ModuleType("falcon")
+
+    class App:
+        def add_route(self, *args):
+            pass
+
+    falcon.App = App
+    falcon.HTTP_503 = "503 Service Unavailable"
+    return falcon
+
+
+def load_executor(env=None, run=None):
+    """server.py loaded with `env` over a clean network setting, and with
+    subprocess.run replaced by `run` while it loads."""
+    values = {
+        "CODE_EXECUTOR_ALLOW_NETWORK": "",
+        "CODE_EXECUTOR_EGRESS_PORTS": "",
+        "CODE_EXECUTOR_DNS_IP": "",
+        "CODE_EXECUTOR_BLOCKED_CIDRS": "",
+        **(env or {}),
+    }
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mock.patch.dict(sys.modules, {"falcon": _falcon_stub()}))
+        stack.enter_context(mock.patch.dict(os.environ, values))
+        if run is not None:
+            stack.enter_context(mock.patch.object(subprocess, "run", run))
+        spec = importlib.util.spec_from_file_location("egress_layers_executor", SERVER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture()
+def executor():
+    return load_executor()
+
+
+# --- Kernel: the nftables table ---------------------------------------------
+
+
+def chain_rules(ruleset):
+    """The rules of chain out, in order, without its hook line."""
+    lines = [line.strip() for line in ruleset.splitlines()]
+    start = lines.index("chain out {") + 2
+    return lines[start : lines.index("}", start)]
+
+
+def set_elements(ruleset):
+    """The networks of set blocked4."""
+    [line] = [
+        line.strip()
+        for line in ruleset.splitlines()
+        if line.strip().startswith("elements = {")
+    ]
+    inner = line[len("elements = {") :].rstrip("}").strip()
+    return [ipaddress.ip_network(item.strip()) for item in inner.split(",")]
+
+
+ORIGINAL_DESTINATION = re.compile(
+    r"meta l4proto (udp|tcp) ct original ip daddr (\S+) ct original proto-dst (\d+)"
+)
+
+
+def _matches(condition, ip, blocked, *, uid, proto, dport, original):
+    if not condition:
+        return True
+    if found := re.fullmatch(r"meta skuid != (\d+)", condition):
+        return uid != int(found[1])
+    if found := ORIGINAL_DESTINATION.fullmatch(condition):
+        return proto == found[1] and original == (found[2], int(found[3]))
+    if condition == 'oifname "lo"':
+        return ip.is_loopback
+    if condition == "meta nfproto ipv6":
+        return ip.version == 6
+    if condition == "ip daddr @blocked4":
+        return ip.version == 4 and any(ip in network for network in blocked)
+    if found := re.fullmatch(r"tcp dport \{ ([\d, ]+) \}", condition):
+        return proto == "tcp" and dport in {int(p) for p in found[1].split(",")}
+    raise AssertionError(f"no reading for the rule condition {condition!r}")
+
+
+def verdict(ruleset, *, uid, proto, daddr, dport, original=None):
+    """What chain out does with one packet, first matching rule first.
+    `original` is the connection's original (address, port) when NAT changed
+    it before the hook; by default the packet's own."""
+    ip = ipaddress.ip_address(daddr)
+    blocked = set_elements(ruleset)
+    original = original or (str(ip), dport)
+    for rule in chain_rules(ruleset):
+        condition, _, action = rule.rpartition(" ")
+        if _matches(
+            condition,
+            ip,
+            blocked,
+            uid=uid,
+            proto=proto,
+            dport=dport,
+            original=original,
+        ):
+            return action
+    return "accept"  # the chain's policy
+
+
+def test_the_ruleset_text_holds_every_rule_in_order(executor):
+    ruleset = executor._nftables_ruleset(
+        65534, DNS_IP, (*POD_CIDRS, NESTED_CIDR, "fd00:10::/64"), (80, 443)
+    )
+    # Loading it again replaces the table.
+    assert ruleset.startswith(
+        "table inet codeexec\ndelete table inet codeexec\ntable inet codeexec {\n"
+    )
+    assert chain_rules(ruleset) == [
+        "meta skuid != 65534 accept",
+        f"meta l4proto udp ct original ip daddr {DNS_IP} ct original proto-dst 53"
+        " accept",
+        f"meta l4proto tcp ct original ip daddr {DNS_IP} ct original proto-dst 53"
+        " accept",
+        'oifname "lo" drop',
+        "meta nfproto ipv6 drop",
+        "ip daddr @blocked4 drop",
+        "tcp dport { 80, 443 } accept",
+        "drop",
+    ]
+    assert "type filter hook output priority 0; policy accept;" in ruleset
+
+
+def test_the_blocked_set_holds_each_range_and_the_cluster_cidrs(executor):
+    ruleset = executor._nftables_ruleset(
+        65534, DNS_IP, (*POD_CIDRS, NESTED_CIDR, "fd00:10::/64"), (80, 443)
+    )
+    elements = set_elements(ruleset)
+    for cidr in (*executor.BLOCKED_IPV4_NETWORKS, *POD_CIDRS):
+        assert ipaddress.ip_network(cidr) in elements, cidr
+    # Inside 10.0.0.0/8, so left out: interval set elements must not overlap.
+    assert ipaddress.ip_network(NESTED_CIDR) not in elements
+    for network in elements:
+        assert network.version == 4
+        assert not any(
+            other != network and network.overlaps(other) for other in elements
+        )
+    # The design's blocked IPv4 set, address by address.
+    for address in (
+        "0.0.0.0",
+        "127.0.0.1",
+        "10.1.2.3",
+        "172.16.0.1",
+        "192.168.1.1",
+        "100.64.0.1",
+        "100.100.100.200",
+        "169.254.169.254",
+        "192.0.0.9",
+        "198.18.0.1",
+        "224.0.0.1",
+        "240.0.0.1",
+        "255.255.255.255",
+        "168.63.129.16",
+        "10.244.3.4",
+        "34.118.224.5",
+    ):
+        ip = ipaddress.ip_address(address)
+        assert any(ip in network for network in elements), address
+    assert not any(ipaddress.ip_address(PUBLIC) in network for network in elements)
+
+
+def test_the_ruleset_opens_only_the_configured_ports(executor):
+    ruleset = executor._nftables_ruleset(65534, DNS_IP, (), (8443,))
+    port_rules = [rule for rule in chain_rules(ruleset) if rule.startswith("tcp dport")]
+    assert port_rules == ["tcp dport { 8443 } accept"]
+    jail = {"uid": 65534, "proto": "tcp", "daddr": PUBLIC}
+    assert verdict(ruleset, dport=8443, **jail) == "accept"
+    assert verdict(ruleset, dport=443, **jail) == "drop"
+    assert verdict(ruleset, dport=80, **jail) == "drop"
+
+
+@pytest.mark.parametrize(
+    ("proto", "daddr", "dport", "expected"),
+    [
+        ("tcp", PUBLIC, 443, "accept"),
+        ("tcp", PUBLIC, 80, "accept"),
+        ("tcp", PUBLIC, 22, "drop"),
+        ("udp", PUBLIC, 443, "drop"),
+        ("udp", DNS_IP, 53, "accept"),
+        ("tcp", DNS_IP, 53, "accept"),
+        ("udp", "8.8.8.8", 53, "drop"),
+        ("tcp", "127.0.0.1", 8060, "drop"),
+        ("tcp", "169.254.169.254", 80, "drop"),
+        ("tcp", "100.100.100.200", 80, "drop"),
+        ("tcp", "168.63.129.16", 80, "drop"),
+        ("tcp", "10.96.0.1", 443, "drop"),
+        ("tcp", "34.118.224.5", 443, "drop"),
+        ("tcp", "2606:4700:4700::1111", 443, "drop"),
+        ("tcp", "fd00:ec2::254", 80, "drop"),
+    ],
+)
+def test_the_jail_uid_reaches_public_ipv4_only(executor, proto, daddr, dport, expected):
+    ruleset = executor._nftables_ruleset(65534, DNS_IP, POD_CIDRS, (80, 443))
+    found = verdict(ruleset, uid=65534, proto=proto, daddr=daddr, dport=dport)
+    assert found == expected
+    # The server's own uid is not filtered.
+    assert verdict(ruleset, uid=0, proto=proto, daddr=daddr, dport=dport) == "accept"
+
+
+def test_a_loopback_resolver_is_reached_on_port_53_only(executor):
+    """Docker's embedded DNS answers on 127.0.0.11: its port 53 stays open
+    and every other loopback destination stays dropped."""
+    ruleset = executor._nftables_ruleset(65534, "127.0.0.11", (), (80, 443))
+    rules = chain_rules(ruleset)
+    loopback_drop = rules.index('oifname "lo" drop')
+    for proto in ("udp", "tcp"):
+        rule = (
+            f"meta l4proto {proto} ct original ip daddr 127.0.0.11 "
+            "ct original proto-dst 53 accept"
+        )
+        assert rules.index(rule) < loopback_drop
+    jail = {"uid": 65534}
+    for proto in ("udp", "tcp"):
+        found = verdict(ruleset, proto=proto, daddr="127.0.0.11", dport=53, **jail)
+        assert found == "accept", proto
+        # Docker's NAT has already moved port 53 to another port at this hook.
+        found = verdict(
+            ruleset,
+            proto=proto,
+            daddr="127.0.0.11",
+            dport=41853,
+            original=("127.0.0.11", 53),
+            **jail,
+        )
+        assert found == "accept", proto
+    for proto, daddr, dport in (
+        ("tcp", "127.0.0.1", 8060),
+        ("udp", "127.0.0.1", 53),
+        ("tcp", "127.0.0.11", 80),
+        ("udp", "127.0.0.11", 5353),
+    ):
+        found = verdict(ruleset, proto=proto, daddr=daddr, dport=dport, **jail)
+        assert found == "drop", (proto, daddr, dport)
+
+
+def test_the_resolver_comes_from_resolv_conf_unless_set(
+    executor, tmp_path, monkeypatch
+):
+    resolv = tmp_path / "resolv.conf"
+    resolv.write_text(
+        "search svc.cluster.local\nnameserver 10.96.0.10\nnameserver 1.1.1.1\n"
+    )
+    monkeypatch.setattr(executor, "RESOLV_CONF", str(resolv))
+    monkeypatch.delenv("CODE_EXECUTOR_DNS_IP", raising=False)
+    assert executor._dns_ipv4() == "10.96.0.10"
+    monkeypatch.setenv("CODE_EXECUTOR_DNS_IP", "172.20.0.10")
+    assert executor._dns_ipv4() == "172.20.0.10"
+    monkeypatch.setenv("CODE_EXECUTOR_DNS_IP", "fd00::a")
+    with pytest.raises(ValueError, match="IPv4"):
+        executor._dns_ipv4()
+
+
+def test_the_cluster_cidrs_come_from_the_environment(executor, monkeypatch):
+    monkeypatch.setenv("CODE_EXECUTOR_BLOCKED_CIDRS", " 10.244.0.0/16, fd00:10::/64 ,")
+    assert executor._blocked_cidrs_setting() == ("10.244.0.0/16", "fd00:10::/64")
+    monkeypatch.setenv("CODE_EXECUTOR_BLOCKED_CIDRS", "10.244.0.0/16,pods")
+    with pytest.raises(ValueError, match="CODE_EXECUTOR_BLOCKED_CIDRS"):
+        executor._blocked_cidrs_setting()
+
+
+NETWORK_ON = {
+    "CODE_EXECUTOR_ALLOW_NETWORK": "1",
+    "CODE_EXECUTOR_DNS_IP": DNS_IP,
+    "CODE_EXECUTOR_BLOCKED_CIDRS": ",".join(POD_CIDRS),
+}
+
+
+def test_network_on_loads_the_table_before_the_server_starts():
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append((list(argv), kwargs.get("input")))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    executor = load_executor(NETWORK_ON, run=run)
+    (apply_argv, ruleset), (list_argv, _) = calls
+    assert apply_argv[1:] == ["-f", "-"]
+    assert list_argv[1:] == ["list", "table", "inet", "codeexec"]
+    uid = executor.NSJAIL_RUN_UID if executor.NSJAIL_AVAILABLE else os.geteuid()
+    assert f"meta skuid != {uid} accept" in ruleset
+    assert f"ct original ip daddr {DNS_IP} ct original proto-dst 53 accept" in ruleset
+    assert all(cidr in ruleset for cidr in POD_CIDRS)
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        mock.Mock(
+            return_value=subprocess.CompletedProcess(
+                ["nft"],
+                1,
+                "",
+                "Error: Could not process rule: Operation not permitted",
+            )
+        ),
+        mock.Mock(side_effect=FileNotFoundError("nft")),
+        mock.Mock(side_effect=subprocess.TimeoutExpired("nft", 30)),
+        # Loaded, but `nft list table` does not find it.
+        mock.Mock(
+            side_effect=[
+                subprocess.CompletedProcess(["nft"], 0, "", ""),
+                subprocess.CompletedProcess(["nft"], 1, "", "No such file"),
+            ]
+        ),
+    ],
+    ids=["nft-fails", "no-nft", "nft-hangs", "not-listed"],
+)
+def test_the_server_does_not_start_when_the_table_cannot_be_loaded(run):
+    with pytest.raises(RuntimeError, match="table inet codeexec could not be loaded"):
+        load_executor(NETWORK_ON, run=run)
+
+
+def test_the_server_does_not_start_without_an_ipv4_resolver():
+    run = mock.Mock(side_effect=AssertionError("nft must not run"))
+    with pytest.raises(RuntimeError, match="must be an IPv4 address"):
+        load_executor({**NETWORK_ON, "CODE_EXECUTOR_DNS_IP": "fd00::a"}, run=run)
+    run.assert_not_called()
+
+
+def test_network_off_never_runs_nft():
+    run = mock.Mock(side_effect=AssertionError("nft must not run"))
+    executor = load_executor(run=run)
+    response = types.SimpleNamespace(media=None, status="200 OK")
+    with mock.patch.object(executor.subprocess, "run", run):
+        executor.HealthResource().on_get(None, response)
+    run.assert_not_called()
+    assert response.media["network_guard"] == "off"
+    assert response.media["network_table_loaded"] is False
+    assert response.media["status"] == "ok"
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+def test_health_reports_the_table_with_network_on(executor, monkeypatch, loaded):
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setattr(executor, "_nftables_table_loaded", lambda: loaded)
+    response = types.SimpleNamespace(media=None, status="200 OK")
+    executor.HealthResource().on_get(None, response)
+    assert response.media["network_guard"] == "nftables"
+    assert response.media["network_table_loaded"] is loaded
+    assert response.media["status"] == ("ok" if loaded else "error")
+    assert response.status == ("200 OK" if loaded else executor.falcon.HTTP_503)
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_nsjail_shares_the_pod_network_only_with_network_on(
+    executor, tmp_path, monkeypatch, allow
+):
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", allow)
+    monkeypatch.setattr(executor, "NSJAIL_PATH", "/usr/local/bin/nsjail")
+    cmd = executor._nsjail_command(str(tmp_path), [], ["python", "/sandbox/eval.py"])
+    assert ("-N" in cmd) is allow
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_with_network_on_the_jail_uid_is_the_same_outside_its_namespace(
+    executor, tmp_path, monkeypatch, allow
+):
+    """The table matches the socket owner's uid as the host sees it, so with
+    network on the jail maps its uid and gid to the same numbers outside."""
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", allow)
+    monkeypatch.setattr(executor, "NSJAIL_PATH", "/usr/local/bin/nsjail")
+    cmd = executor._nsjail_command(str(tmp_path), [], ["python", "/sandbox/eval.py"])
+    uid, gid = executor.NSJAIL_RUN_UID, executor.NSJAIL_RUN_GID
+    expected_uid = f"{uid}:{uid}:1" if allow else str(uid)
+    expected_gid = f"{gid}:{gid}:1" if allow else str(gid)
+    assert cmd[cmd.index("-u") + 1] == expected_uid
+    assert cmd[cmd.index("-g") + 1] == expected_gid
+
+
+# --- In process: the Python guard -------------------------------------------
+
+
+def guard(executor, allow=True, dns_ip=DNS_IP, extra=()):
+    """The guard's helpers, as a run would get them, without installing."""
+    namespace = {}
+    exec(executor._PYTHON_NETWORK_GUARD, namespace)
+    return namespace["_network_guard"](
+        allow_public_egress=allow,
+        dns_ip=dns_ip,
+        blocked=[*executor.BLOCKED_IPV4_NETWORKS, *extra],
+        install=False,
+    )
+
+
+def answer(*addresses, port=443):
+    """A getaddrinfo answer holding `addresses`."""
+    infos = []
+    for address in addresses:
+        if ":" in address:
+            infos.append(
+                (socket.AF_INET6, socket.SOCK_STREAM, 6, "", (address, port, 0, 0))
+            )
+        else:
+            infos.append((socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port)))
+    return infos
+
+
+def sock(family=socket.AF_INET, kind=socket.SOCK_STREAM):
+    return types.SimpleNamespace(family=family, type=kind)
+
+
+def test_a_public_answer_is_connected_to(executor):
+    helpers = guard(executor)
+    lookup = helpers["wrap_getaddrinfo"](lambda *args, **kwargs: answer(PUBLIC))
+    [info] = lookup("public.example", 443)
+    assert info[4] == (PUBLIC, 443)
+    helpers["audit_hook"]("socket.connect", (sock(), info[4]))  # no error
+
+
+def test_an_answer_with_the_metadata_address_raises(executor):
+    helpers = guard(executor)
+    lookup = helpers["wrap_getaddrinfo"](
+        lambda *args, **kwargs: answer("169.254.169.254", port=80)
+    )
+    with pytest.raises(PermissionError, match=DENIED):
+        lookup("metadata.example", 80)
+
+
+def test_a_second_answer_is_checked_at_connect(executor):
+    """Rebinding: the first lookup answers a public address, a second one
+    (through a resolver the wrapper does not see) 10.0.0.1. Connecting to
+    that one raises."""
+    helpers = guard(executor)
+    answers = [answer(PUBLIC), answer("10.0.0.1")]
+
+    def resolver(*args, **kwargs):
+        return answers.pop(0)
+
+    [first] = helpers["wrap_getaddrinfo"](resolver)("rebind.example", 443)
+    helpers["audit_hook"]("socket.connect", (sock(), first[4]))
+    [second] = resolver("rebind.example", 443)
+    with pytest.raises(PermissionError, match=DENIED):
+        helpers["audit_hook"]("socket.connect", (sock(), second[4]))
+
+
+def test_a_dual_stack_answer_keeps_its_ipv4_entries(executor):
+    helpers = guard(executor)
+    public_ipv6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
+    kept = helpers["check_answer"](answer(PUBLIC, public_ipv6))
+    assert [info[4][0] for info in kept] == [PUBLIC]
+    for addresses in [(PUBLIC, "::1"), (public_ipv6,), (PUBLIC, "10.0.0.1")]:
+        with pytest.raises(PermissionError, match=DENIED):
+            helpers["check_answer"](answer(*addresses))
+
+
+@pytest.mark.parametrize(
+    ("address", "port"),
+    [
+        ("127.0.0.1", 8060),
+        ("::1", 443),
+        ("100.100.100.200", 80),
+        ("168.63.129.16", 80),
+        ("fd00:ec2::254", 80),
+        ("::ffff:169.254.169.254", 80),
+        ("64:ff9b:1::a9fe:a9fe", 80),
+    ],
+)
+def test_internal_literals_raise(executor, address, port):
+    helpers = guard(executor)
+    assert helpers["ip_class"](address) != "public"
+    if ":" in address:
+        target, family = (address, port, 0, 0), socket.AF_INET6
+    else:
+        target, family = (address, port), socket.AF_INET
+    with pytest.raises(PermissionError, match=DENIED):
+        helpers["audit_hook"]("socket.connect", (sock(family), target))
+    # Given an IPv4 socket, the literal still raises.
+    with pytest.raises(PermissionError, match=DENIED):
+        helpers["audit_hook"]("socket.connect", (sock(), (address, port)))
+    with pytest.raises(PermissionError, match=DENIED):
+        helpers["check_answer"](answer(address, port=port))
+
+
+@pytest.mark.parametrize(
+    ("family", "target"),
+    [
+        (socket.AF_INET, ("example.com", 443)),  # a name, resolved by C code
+        (socket.AF_INET, ("127.1", 80)),
+        (socket.AF_INET, ("093.184.215.14", 443)),
+        (socket.AF_INET, (PUBLIC,)),
+        (socket.AF_INET6, ("2606:4700:4700::1111", 443, 0, 0)),
+        (getattr(socket, "AF_UNIX", 1), "/var/run/docker.sock"),
+    ],
+)
+def test_only_a_literal_public_ipv4_address_is_connected_to(executor, family, target):
+    with pytest.raises(PermissionError, match=DENIED):
+        guard(executor)["audit_hook"]("socket.connect", (sock(family), target))
+
+
+def test_the_cluster_cidrs_are_blocked_too(executor):
+    helpers = guard(executor, extra=POD_CIDRS)
+    with pytest.raises(PermissionError, match=DENIED):
+        helpers["check_answer"](answer("34.118.224.5"))
+    with pytest.raises(PermissionError, match=DENIED):
+        helpers["audit_hook"]("socket.connect", (sock(), ("34.118.224.5", 443)))
+    helpers["check_answer"](answer(PUBLIC))
+
+
+def test_datagrams_go_to_the_resolver_only(executor):
+    hook = guard(executor)["audit_hook"]
+    udp = sock(kind=socket.SOCK_DGRAM)
+    hook("socket.sendto", (udp, (DNS_IP, 53)))
+    hook("socket.connect", (udp, (DNS_IP, 53)))
+    hook("socket.sendmsg", (udp, None))  # connected: its connect was checked
+    for event, target in (
+        ("socket.sendto", ("8.8.8.8", 53)),
+        ("socket.sendto", (DNS_IP, 5353)),
+        ("socket.sendmsg", (PUBLIC, 443)),
+        ("socket.connect", (PUBLIC, 443)),
+    ):
+        with pytest.raises(PermissionError, match=DENIED):
+            hook(event, (udp, target))
+    with pytest.raises(PermissionError, match="binding"):
+        hook("socket.bind", (sock(), ("0.0.0.0", 8080)))
+
+
+def test_a_loopback_resolver_is_reached_on_port_53_only_in_process(executor):
+    hook = guard(executor, dns_ip="127.0.0.11")["audit_hook"]
+    hook("socket.connect", (sock(kind=socket.SOCK_DGRAM), ("127.0.0.11", 53)))
+    hook("socket.connect", (sock(), ("127.0.0.11", 53)))
+    hook("socket.sendto", (sock(kind=socket.SOCK_DGRAM), ("127.0.0.11", 53)))
+    for target in (("127.0.0.1", 8060), ("127.0.0.11", 80), ("127.0.0.1", 53)):
+        with pytest.raises(PermissionError, match=DENIED):
+            hook("socket.connect", (sock(), target))
+
+
+@pytest.mark.parametrize(
+    "event, args",
+    [
+        ("socket.connect", (sock(), (PUBLIC, 443))),
+        ("socket.connect", (sock(), ("127.0.0.1", 8060))),
+        ("socket.bind", (sock(), ("0.0.0.0", 0))),
+        ("socket.sendto", (sock(kind=socket.SOCK_DGRAM), (DNS_IP, 53))),
+        ("socket.sendmsg", (sock(kind=socket.SOCK_DGRAM), None)),
+        ("socket.getaddrinfo", ("example.com", 443, 0, 0, 0)),
+        ("http.client.connect", (None, "example.com", 443)),
+        ("urllib.Request", ("https://example.com/", None, {}, "GET")),
+    ],
+)
+def test_network_off_blocks_every_network_call(executor, event, args):
+    with pytest.raises(PermissionError, match=DISABLED):
+        guard(executor, allow=False, dns_ip=None)["audit_hook"](event, args)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "8.8.8.8",
+        PUBLIC,
+        "0.0.0.0",
+        "0.1.2.3",
+        "10.1.2.3",
+        "100.64.0.1",
+        "100.100.100.200",
+        "100.128.0.1",
+        "127.0.0.1",
+        "168.63.129.16",
+        "169.254.169.254",
+        "172.16.5.4",
+        "172.32.0.1",
+        "192.0.2.1",
+        "192.168.1.1",
+        "198.18.0.1",
+        "198.51.100.7",
+        "203.0.113.9",
+        "224.0.0.1",
+        "239.255.255.250",
+        "240.0.0.1",
+        "255.255.255.255",
+        "::",
+        "::1",
+        "::127.0.0.1",
+        "::ffff:8.8.8.8",
+        "::ffff:169.254.169.254",
+        "::ffff:0:a9fe:a9fe",
+        "64:ff9b::808:808",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b:1::a9fe:a9fe",
+        "100::1",
+        "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+        "2001:db8::1",
+        "2002:808:808::1",
+        "2002:a9fe:a9fe::1",
+        "2606:4700:4700::1111",
+        "fc00::1",
+        "fd00:ec2::254",
+        "fd00:c1::a9fe:a9fe",
+        "fd20:ce::254",
+        "fe80::1",
+        "fec0::1",
+        "ff02::1",
+    ],
+)
+def test_the_classifier_copy_agrees_with_the_backend(executor, address):
+    from tfc.utils.ssrf_guard import classify_ip
+
+    assert guard(executor)["ip_class"](address) == classify_ip(address).value
+
+
+def test_the_script_installs_the_guard_the_setting_asks_for(executor, monkeypatch):
+    script = executor._build_python_script("def evaluate(**kw): return 1", {})
+    assert (
+        "_network_guard(allow_public_egress=False, dns_ip=None, blocked=[])" in script
+    )
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setenv("CODE_EXECUTOR_DNS_IP", DNS_IP)
+    monkeypatch.setenv("CODE_EXECUTOR_BLOCKED_CIDRS", POD_CIDRS[0])
+    script = executor._build_python_script("def evaluate(**kw): return 1", {})
+    blocked = [*executor.BLOCKED_IPV4_NETWORKS, POD_CIDRS[0]]
+    expected = (
+        f"_network_guard(allow_public_egress=True, dns_ip={DNS_IP!r}, "
+        f"blocked={blocked!r})"
+    )
+    assert expected in script
+
+
+# Each step's outcome. A connect the guard lets through stops in the next
+# audit hook ("reached"), before any packet is sent.
+PROBE = """
+import socket, sys
+
+def evaluate(**kwargs):
+    def reached(event, args):
+        if event == "socket.connect":
+            raise ConnectionAbortedError("reached")
+
+    sys.addaudithook(reached)
+    outcomes = []
+
+    def attempt(step):
+        try:
+            step()
+            outcomes.append("no error")
+        except OSError as e:
+            outcomes.append(str(e))
+
+    def connect(address, kind=socket.SOCK_STREAM):
+        s = socket.socket(socket.AF_INET, kind)
+        try:
+            s.connect(address)
+        finally:
+            s.close()
+
+    def send(address):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.sendto(b"x", address)
+        finally:
+            s.close()
+
+    attempt(lambda: connect(("93.184.215.14", 443)))
+    attempt(lambda: socket.create_connection(("169.254.169.254", 80), timeout=1))
+    attempt(lambda: connect(("127.0.0.1", 8060)))
+    attempt(lambda: socket.getaddrinfo("100.100.100.200", 80))
+    attempt(lambda: send(("8.8.8.8", 53)))
+    return {"result": 1.0, "reason": " | ".join(outcomes)}
+"""
+
+
+def test_a_python_run_with_network_on_connects_to_public_ipv4_only(
+    executor, monkeypatch
+):
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setenv("CODE_EXECUTOR_DNS_IP", DNS_IP)
+    result = executor._execute_python_fallback(PROBE, {}, 10)
+    assert result["status"] == "success", result
+    outcomes = result["data"]["reason"].split(" | ")
+    assert outcomes[0] == "reached"
+    for outcome in outcomes[1:]:
+        assert DENIED in outcome, outcomes
+
+
+def test_a_python_run_with_network_off_reaches_nothing(executor):
+    result = executor._execute_python_fallback(PROBE, {}, 10)
+    assert result["status"] == "success", result
+    outcomes = result["data"]["reason"].split(" | ")
+    assert outcomes == [DISABLED] * 5, outcomes
+
+
+# --- In process: the JavaScript guard ---------------------------------------
+
+NODE = shutil.which("node")
+needs_node = pytest.mark.skipif(NODE is None, reason="needs Node.js")
+
+JS_STEPS = """
+const dgram = require('dgram');
+const dns = require('dns');
+const net = require('net');
+const outcomes = {};
+function attempt(name, step) {
+    try {
+        step();
+        outcomes[name] = 'no error';
+    } catch (error) {
+        outcomes[name] = error.message;
+    }
+}
+function lookup(name, host, options) {
+    return new Promise(function (resolve) {
+        try {
+            dns.lookup(host, options, function (error, address) {
+                outcomes[name] = error ? error.message : JSON.stringify(address);
+                resolve();
+            });
+        } catch (error) {
+            outcomes[name] = error.message;
+            resolve();
+        }
+    });
+}
+attempt('loopback', function () { net.connect({ host: '127.0.0.1', port: 8060 }); });
+attempt('ipv6', function () { net.connect(443, '::1'); });
+attempt('metadata', function () { net.createConnection(80, '169.254.169.254'); });
+attempt('alibaba', function () { new net.Socket().connect(80, '100.100.100.200'); });
+attempt('pipe', function () { net.connect('/var/run/docker.sock'); });
+attempt('udp', function () {
+    const socket = dgram.createSocket('udp4');
+    try {
+        socket.send('x', 53, '8.8.8.8');
+    } finally {
+        socket.close();
+    }
+});
+attempt('listen', function () { net.createServer().listen(0); });
+Promise.all([
+    lookup('public', '93.184.215.14', {}),
+    lookup('publicAll', '93.184.215.14', { all: true }),
+    lookup('lookupMetadata', '169.254.169.254', {}),
+    lookup('lookupIpv6', '::1', {}),
+    new Promise(function (resolve) {
+        try {
+            const socket = net.connect({
+                host: 'rebind.example',
+                port: 443,
+                lookup: function (host, options, callback) {
+                    callback(null, '10.0.0.1', 4);
+                },
+            });
+            socket.on('error', function (error) {
+                outcomes.ownLookup = error.message;
+                resolve();
+            });
+        } catch (error) {
+            outcomes.ownLookup = error.message;
+            resolve();
+        }
+    }),
+]).then(function () {
+    console.log(JSON.stringify(outcomes));
+    process.exit(0);
+});
+"""
+
+
+def run_js_steps(executor, tmp_path):
+    script = tmp_path / "steps.js"
+    script.write_text("'use strict';\n" + executor._js_network_guard() + JS_STEPS)
+    proc = subprocess.run(
+        [NODE, str(script)], capture_output=True, text=True, timeout=30, check=True
+    )
+    return json.loads(proc.stdout.strip().splitlines()[-1])
+
+
+@needs_node
+def test_a_javascript_run_with_network_on_connects_to_public_ipv4_only(
+    executor, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setenv("CODE_EXECUTOR_DNS_IP", DNS_IP)
+    outcomes = run_js_steps(executor, tmp_path)
+    for name in (
+        "loopback",
+        "ipv6",
+        "metadata",
+        "alibaba",
+        "pipe",
+        "udp",
+        "lookupMetadata",
+        "lookupIpv6",
+        "ownLookup",
+    ):
+        assert outcomes[name] == DENIED, (name, outcomes)
+    assert "listening" in outcomes["listen"]
+    assert outcomes["public"] == json.dumps(PUBLIC)
+    assert json.loads(outcomes["publicAll"]) == [{"address": PUBLIC, "family": 4}]
+
+
+@needs_node
+def test_a_javascript_run_with_network_off_reaches_nothing(executor, tmp_path):
+    outcomes = run_js_steps(executor, tmp_path)
+    assert set(outcomes.values()) == {DISABLED}, outcomes
+
+
+def test_the_javascript_guard_comes_first_in_the_script(executor):
+    script = executor._build_js_script("function evaluate() { return 1; }", {})
+    assert script.startswith("'use strict';\n(function (config) {")
+    assert '{"allow_public_egress": false, "dns_ip": null, "blocked": []}' in script
+    assert script.index("})({") < script.index("const inputData")

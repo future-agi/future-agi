@@ -484,8 +484,11 @@ services:
   # must not trust one another. Needs privileged: true (Linux namespaces), so
   # not every platform allows it. Enable it with COMPOSE_PROFILES=sandbox in
   # .env: bin/start then routes code evals to code-executor-nsjail (the app's
-  # own `code-executor` name points at its built-in sandbox). nsjail allows
-  # network access, as in the distributed stack.
+  # own `code-executor` name points at its built-in sandbox). Each run gets a
+  # network namespace of its own with no network: CODE_EXECUTOR_ALLOW_NETWORK
+  # is not set here. With it set to true, runs may reach public IPv4 addresses
+  # on TCP 80 and 443 only, never private, loopback, link-local or metadata
+  # addresses, or IPv6.
   code-executor:
     image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
     profiles: ["sandbox"]

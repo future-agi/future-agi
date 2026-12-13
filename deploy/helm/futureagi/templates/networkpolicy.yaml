@@ -99,10 +99,23 @@ spec:
         {{- end }}
 {{- end }}
 {{- if $v.codeExecutor.enabled }}
+{{- $ce := $v.codeExecutor }}
+{{- /* What eval code may never reach (the executor blocks the same set): this
+network, private, shared (CGNAT), loopback, link-local, IETF, benchmarking,
+multicast, reserved and broadcast addresses, Azure's metadata and DNS address,
+and the cluster's IPv4 pod and service CIDRs. An ipBlock holds one address
+family, and IPv6 has no rule at all. */}}
+{{- $blocked := list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.168.0.0/16" "198.18.0.0/15" "224.0.0.0/4" "240.0.0.0/4" "255.255.255.255/32" "168.63.129.16/32" }}
+{{- range $cidr := $v.networkPolicy.clusterCIDRs }}
+{{- if not (contains ":" (toString $cidr)) }}
+{{- $blocked = append $blocked (toString $cidr) }}
+{{- end }}
+{{- end }}
 ---
 # Eval code runs here: every pod of this release may call it (the backend and
-# the workers do), and it may reach DNS and, optionally, the internet, never
-# the cluster's networks or the cloud metadata endpoint.
+# the workers do). It may reach the cluster's DNS pods and, with
+# codeExecutor.allowNetwork, public IPv4 addresses on TCP 80 and 443; never
+# the cluster's networks, private or metadata addresses, or IPv6.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -122,23 +135,34 @@ spec:
         - port: 8060
           protocol: TCP
   egress:
-    - ports:
+    # DNS, to the cluster's DNS pods only (one peer: both selectors match).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ce.dnsSelector.namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $ce.dnsSelector.podLabels | nindent 14 }}
+      ports:
         - port: 53
           protocol: UDP
         - port: 53
           protocol: TCP
-    {{- if $v.codeExecutor.allowInternetEgress }}
+    {{- if $ce.allowNetwork }}
+    # Public IPv4 addresses on HTTP and HTTPS (codeExecutor.allowNetwork).
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
-              - 10.0.0.0/8
-              - 172.16.0.0/12
-              - 192.168.0.0/16
-              - 100.64.0.0/10
-              - 169.254.0.0/16
-              - 127.0.0.0/8
-{{- end }}
+              {{- range ($blocked | uniq) }}
+              - {{ . }}
+              {{- end }}
+      ports:
+        - port: 80
+          protocol: TCP
+        - port: 443
+          protocol: TCP
+    {{- end }}
 {{- end }}
 ---
 # Model serving runs untrusted-input preprocessing: only this release's pods

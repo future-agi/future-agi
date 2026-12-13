@@ -455,14 +455,16 @@ cannot read `/data` (object storage, Temporal's database) or the mounted
 secrets (the gateway config and a Google credentials file), and the
 container's Redis requires a password.
 
-Eval code shares the app container's network namespace. Where the Docker
+Eval code runs in the app container's network namespace with network access
+off: Standalone never sets `CODE_EXECUTOR_ALLOW_NETWORK`. Where the Docker
 host runs Linux 6.7 or later with Landlock enabled, the sandbox lets it open
-TCP connections only to ports 80 and 443 (`CODE_EXECUTOR_EGRESS_PORTS`) and
-listen on no TCP port, which keeps the Temporal dev server on loopback (no
-authentication), Postgres, ClickHouse, Redis, object storage, the API and the
-gateway out of its reach; whatever your network serves on 80 or 443, and UDP,
-stay reachable. On older kernels, which the app's log names at start
-(`docker compose logs app`), an eval can connect to everything the app
+no TCP connection and listen on no TCP port, which keeps the Temporal dev
+server on loopback (no authentication), Postgres, ClickHouse, Redis, object
+storage, the API and the gateway out of its reach; Landlock does not cover
+UDP. (`CODE_EXECUTOR_EGRESS_PORTS`, 80 and 443 by default, are the ports it
+could connect to with network access on.) On older kernels, which the app's
+log names at start (`docker compose logs app`), an eval can connect to
+everything the app
 reaches: the Temporal dev server, Postgres and ClickHouse over the Docker
 network (their passwords are not in the eval's environment; ClickHouse has
 none on installs made before the installer generated `CH_PASSWORD`), and

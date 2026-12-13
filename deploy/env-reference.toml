@@ -2520,10 +2520,28 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Where code evals run. The built-in sandbox runs Python only; JavaScript evals need the `sandbox` profile. Point it at your own executor only if you run one."
 
     [[part.section.row]]
+    keys = ["CODE_EXECUTOR_ALLOW_NETWORK"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "`true` lets code evals connect to public IPv4 addresses on the `CODE_EXECUTOR_EGRESS_PORTS` (80 and 443), each run still in a network namespace of its own. Private, loopback, link-local, reserved and cloud metadata addresses, the ranges in `CODE_EXECUTOR_BLOCKED_CIDRS` and all of IPv6 stay out of reach, and DNS goes only to `CODE_EXECUTOR_DNS_IP`. Off by default: code evals get no network. Read by `code-executor`; Standalone's built-in sandbox always runs with it off, and the compose files do not set it (add it to the `code-executor` service's `environment`, for example in `docker-compose.override.yml`). Helm: `codeExecutor.allowNetwork`, which needs `networkPolicy.clusterCIDRs`. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
+
+    [[part.section.row]]
     keys = ["CODE_EXECUTOR_EGRESS_PORTS"]
     default = "`80,443`"
-    setups = ["S"]
-    text = "TCP ports code evals in the built-in sandbox may connect to, comma-separated; they can listen on none. Landlock enforces it where the Docker host runs Linux 6.7 or later; on older kernels evals reach every port, and the app's log says so at start. A malformed list stops the sandbox. The nsjail sandbox (`sandbox` profile) does not apply it. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
+    setups = ["S", "D", "H"]
+    text = "TCP ports code evals may connect to with `CODE_EXECUTOR_ALLOW_NETWORK` on, comma-separated; they can listen on none. With it off, the default and always in Standalone, they may connect to none. In Standalone's built-in sandbox Landlock enforces this where the Docker host runs Linux 6.7 or later; on older kernels evals reach every port, and the app's log says so at start. A malformed list stops the sandbox. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_BLOCKED_CIDRS"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "More CIDRs code evals may never reach with `CODE_EXECUTOR_ALLOW_NETWORK` on, comma-separated, IPv4 or IPv6: the cluster's pod and service ranges, and any of your own networks that use public addresses. They add to the private, loopback, link-local, reserved and cloud metadata ranges, which are always blocked. Helm sets it from `networkPolicy.clusterCIDRs`."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_DNS_IP"]
+    default = "the first `nameserver` in the container's `/etc/resolv.conf`"
+    setups = ["S", "D", "H"]
+    text = "The only address code evals may send DNS queries (port 53) to with `CODE_EXECUTOR_ALLOW_NETWORK` on, such as the cluster's DNS service on Kubernetes."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_LOCAL_FALLBACK"]

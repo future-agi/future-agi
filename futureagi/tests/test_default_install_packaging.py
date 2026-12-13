@@ -1353,6 +1353,15 @@ def evaluate(ports, **kwargs):
 @pytest.mark.skipif(
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
+def _landlock_alone(executor, monkeypatch) -> None:
+    """Network access on, as these Landlock checks need, and the run's
+    in-process guard left out, so the kernel alone decides what it reaches
+    (the guard would stop the probe's 127.0.0.1 first). Set after loading, so
+    no nftables table is loaded."""
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
+
+
 def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
     """Temporal (7233, no auth), ClickHouse, Postgres and Redis listen next to
     the Standalone sandbox: a run may reach only the listed ports."""
@@ -1360,6 +1369,7 @@ def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
+        _landlock_alone(executor, monkeypatch)
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
     assert result["status"] == "success", result
     assert result["data"]["reason"] == "connected EACCES EACCES"
@@ -1369,6 +1379,7 @@ def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
     executor, monkeypatch
 ) -> None:
     monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", False)
+    _landlock_alone(executor, monkeypatch)
     with _listening() as internal:
         port = internal.getsockname()[1]
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": [port]}, 10)
