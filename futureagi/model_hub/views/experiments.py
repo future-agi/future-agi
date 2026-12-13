@@ -186,6 +186,43 @@ def _scoped_experiment_queryset(request, organization=None):
     )
 
 
+def _scoped_prompt_template_queryset(
+    organization, *, request=None, workspace=None
+):
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    qs = PromptTemplate.objects.filter(
+        organization=organization,
+        deleted=False,
+    )
+    if request is not None:
+        return qs.filter(_request_workspace_filter(request, "workspace"))
+    if workspace is not None:
+        return qs.filter(workspace_filter(workspace, field_name="workspace"))
+    return qs
+
+
+def _scoped_prompt_version_queryset(
+    organization, *, request=None, workspace=None
+):
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    qs = PromptVersion.objects.select_related("original_template").filter(
+        original_template__organization=organization,
+        original_template__deleted=False,
+        deleted=False,
+    )
+    if request is not None:
+        return qs.filter(
+            _request_workspace_filter(request, "original_template__workspace")
+        )
+    if workspace is not None:
+        return qs.filter(
+            workspace_filter(workspace, field_name="original_template__workspace")
+        )
+    return qs
+
+
 def _scoped_dataset_queryset(request, organization=None):
     organization = organization or getattr(request, "organization", None)
     if organization is None:
@@ -4072,12 +4109,10 @@ class ExperimentsTableV2View(APIView):
                         validated_agent_versions[entry["agent_version"]] = gv
                     else:
                         try:
-                            prompt_version = PromptVersion.objects.select_related(
-                                "original_template"
-                            ).get(
-                                id=entry["prompt_version"],
-                                original_template__organization=organization,
-                            )
+                            prompt_version = _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                            ).get(id=entry["prompt_version"])
                         except PromptVersion.DoesNotExist:
                             return self._gm.bad_request(
                                 f"PromptVersion {entry['prompt_version']} not found."
@@ -4204,12 +4239,10 @@ class ExperimentsTableV2View(APIView):
                             entry["prompt_version"]
                         )
                         if not prompt_version:
-                            prompt_version = PromptVersion.objects.select_related(
-                                "original_template"
-                            ).get(
-                                id=entry["prompt_version"],
-                                original_template__organization=organization,
-                            )
+                            prompt_version = _scoped_prompt_version_queryset(
+                                organization,
+                                request=request,
+                            ).get(id=entry["prompt_version"])
                         prompt_template = prompt_version.original_template
 
                     # Resolve voice_input_column for STT
@@ -4387,6 +4420,7 @@ class ExperimentsTableV2View(APIView):
                     data["prompt_config"],
                     organization,
                     workspace=getattr(request, "workspace", None),
+                    request=request,
                 )
 
             # --- Update column_id with change detection ---
@@ -4430,6 +4464,8 @@ class ExperimentsTableV2View(APIView):
                     experiment,
                     data["prompt_config"],
                     organization,
+                    workspace=getattr(request, "workspace", None),
+                    request=request,
                 )
 
                 # Pre-create eval columns for NEW EDTs so the FE can
@@ -4744,6 +4780,7 @@ def _check_config_entries_before_write(
     organization: Any,
     *,
     workspace: Any = None,
+    request: Any = None,
 ) -> None:
     """Check prompt and agent refs before any V2 experiment update write.
 
@@ -4806,17 +4843,25 @@ def _check_config_entries_before_write(
             prompt_template = stored_epc.prompt_template
             prompt_version = stored_epc.prompt_version
         else:
-            prompt_template = PromptTemplate.objects.filter(
-                id=entry["prompt_id"],
-                organization=organization,
-            ).first()
+            effective_workspace = workspace or getattr(
+                experiment.dataset, "workspace", None
+            )
+            prompt_template = _scoped_prompt_template_queryset(
+                organization,
+                request=request,
+                workspace=effective_workspace,
+            ).filter(id=entry["prompt_id"]).first()
             if prompt_template is None:
                 raise ValueError(f"Prompt {entry['prompt_id']} not found.")
             prompt_version_id = entry.get("prompt_version")
             if prompt_version_id:
-                prompt_version = PromptVersion.objects.filter(
+                prompt_version = _scoped_prompt_version_queryset(
+                    organization,
+                    request=request,
+                    workspace=effective_workspace,
+                ).filter(
                     id=prompt_version_id,
-                    original_template__organization=organization,
+                    original_template=prompt_template,
                 ).first()
                 if prompt_version is None:
                     raise ValueError(f"PromptVersion {prompt_version_id} not found.")
@@ -5126,7 +5171,9 @@ def _update_epc_fields(
     epc.save()
 
 
-def _diff_and_update_configs(experiment, new_entries, organization):
+def _diff_and_update_configs(
+    experiment, new_entries, organization, *, workspace=None, request=None
+):
     """Diff old EPC/EAC configs with new entries using ID-based matching.
 
     For each entry in new_entries:
@@ -5285,17 +5332,25 @@ def _diff_and_update_configs(experiment, new_entries, organization):
                     prompt_template = existing_epc.prompt_template
                     prompt_version = existing_epc.prompt_version
                 else:
-                    prompt_template = PromptTemplate.objects.filter(
-                        id=entry["prompt_id"],
-                        organization=organization,
-                    ).first()
+                    effective_workspace = workspace or getattr(
+                        experiment.dataset, "workspace", None
+                    )
+                    prompt_template = _scoped_prompt_template_queryset(
+                        organization,
+                        request=request,
+                        workspace=effective_workspace,
+                    ).filter(id=entry["prompt_id"]).first()
                     if prompt_template is None:
                         raise ValueError(f"Prompt {entry['prompt_id']} not found.")
                     prompt_version_id = entry.get("prompt_version")
                     if prompt_version_id:
-                        prompt_version = PromptVersion.objects.filter(
+                        prompt_version = _scoped_prompt_version_queryset(
+                            organization,
+                            request=request,
+                            workspace=effective_workspace,
+                        ).filter(
                             id=prompt_version_id,
-                            original_template__organization=organization,
+                            original_template=prompt_template,
                         ).first()
                         if prompt_version is None:
                             raise ValueError(
