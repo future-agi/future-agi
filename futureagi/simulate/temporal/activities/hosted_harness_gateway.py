@@ -297,7 +297,10 @@ async def poll_hosted_harness_attempt(
                 poll_initial_seconds=poll_initial,
                 poll_max_seconds=poll_max,
             )
-        retryable = job.state == HostedHarnessJob.State.RETRY_WAIT
+        retryable = job.state in (
+            HostedHarnessJob.State.RETRY_WAIT,
+            HostedHarnessJob.State.QUEUED,
+        )
         return HostedHarnessPollOutput(
             done=not retryable,
             state=job.state,

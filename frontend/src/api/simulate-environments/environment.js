@@ -17,6 +17,10 @@ import { useEnvironmentsStore } from "src/sections/simulate/environments/store/u
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
+  READING_SOURCES_STAGE,
+  APPLYING_SOURCES_STAGE,
+  SOURCE_READ_FAILED_STAGE,
+  SOURCE_NEEDS_REPAIR_STAGE,
   ENV_STATUS,
   PARKED_REFETCH_MS,
 } from "src/sections/simulate/environments/myEnvironments.constants";
@@ -27,6 +31,7 @@ import {
 } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 import { usePrebuiltEnvironments } from "./prebuilt";
 import { keepChat } from "./chatHistory";
+import { automaticRunOutcome } from "./automaticRun";
 import { conversationInFlight } from "./conversationProjection";
 import { environmentVersionsKey, refreshDrafts } from "./versions";
 import { useDesignBuild } from "./designBuild";
@@ -59,6 +64,15 @@ export const SAVE_GRACE_MS = 60000;
 const lastBusyAt = new Map();
 
 export const jobRefetchInterval = (data, now = Date.now()) => {
+  // Sealing an automatic adaptation and recording its run are separate writes.
+  // Keep its Runs tab live through that gap, including after reload.
+  const metadata = data?.job?.metadata;
+  if (
+    metadata?.adaptation?.mode === "run" &&
+    (data?.status?.state || data?.status?.stage) === "completed" &&
+    !automaticRunOutcome(data)
+  )
+    return REFETCH_MS;
   const conversationId = data?.conversation?.conversation_id;
   if (conversationInFlight(data?.conversation)) {
     if (conversationId) lastBusyAt.set(conversationId, now);
@@ -67,10 +81,19 @@ export const jobRefetchInterval = (data, now = Date.now()) => {
   const busyAt = conversationId ? lastBusyAt.get(conversationId) : undefined;
   if (busyAt !== undefined && now - busyAt < SAVE_GRACE_MS) return REFETCH_MS;
   const stage = data?.status?.stage;
+  const sourceState = metadata?.source_review?.state;
+  const sourcesInFlight =
+    sourceState === "reading" ||
+    sourceState === "accepting" ||
+    stage === READING_SOURCES_STAGE ||
+    stage === APPLYING_SOURCES_STAGE;
   if (
     !data?.status?.cancel_requested_at &&
+    !sourcesInFlight &&
     (stage === AWAITING_USER_INPUT_STAGE ||
       stage === ENV_STATUS.NEEDS_INPUT ||
+      stage === SOURCE_READ_FAILED_STAGE ||
+      stage === SOURCE_NEEDS_REPAIR_STAGE ||
       (stage === AWAITING_APPROVAL_STAGE && !data?.job?.metadata?.design))
   )
     return PARKED_REFETCH_MS;
@@ -331,7 +354,7 @@ export function harnessJobToEnvironment(item) {
     status: jobStatus,
     buildStatus: buildStatusFor(status.stage),
     awaitingApproval:
-      status.stage === AWAITING_APPROVAL_STAGE && !job.metadata?.design,
+      jobStatus === ENV_STATUS.AWAITING_APPROVAL && !job.metadata?.design,
     designApproved: job.metadata?.design_review?.status === "approved",
     // The "whose fault" line for a failed build ({domain, stage, code, message},
     // see §7). Null unless the job stage is terminal-failed.

@@ -25,7 +25,6 @@ import ast
 import json
 import math
 import os
-import re
 import uuid
 from collections import defaultdict
 from enum import StrEnum
@@ -36,7 +35,13 @@ from django.conf import settings
 
 from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
+from simulate.models.scenarios import run_test_scenario_scope
 from simulate.services.call_provider import record_hosted_voice_target
+from simulate.services.phone_telephony import E164_PATTERN as _E164
+from simulate.temporal.constants import (
+    HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS,
+    HOSTED_RUNNER_PARENT_SLACK_SECONDS,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -69,6 +74,26 @@ def _fixed_overhead_seconds() -> float:
 def _leased_overhead_seconds() -> float:
     """A leased-room case also pays the room drain's connect timeout."""
     return _fixed_overhead_seconds() + _CONNECT_TIMEOUT_SECONDS
+
+
+# One chat case is a synthetic-user conversation of at most the environment's
+# ``max_turns`` exchanges; this is its share of the run's wall-clock budget.
+_CHAT_CASE_SECONDS = 180.0
+# The kit's own default outer deadline (``TimeoutPolicy.run_seconds``).
+_CHAT_MIN_RUN_SECONDS = 300.0
+
+
+def _chat_run_seconds(case_count: int) -> int:
+    """The chat child's outer run deadline.
+
+    The kit runs a chat spec's cases one after another inside a single
+    ``wait_for(run_seconds)``, so the deadline has to grow with the number of
+    cases. It stays inside the parent activity's fixed chat budget, less the
+    slack the parent keeps for spawning, uploads and finalizing.
+    """
+    ceiling = HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS - HOSTED_RUNNER_PARENT_SLACK_SECONDS
+    wanted = max(_CHAT_MIN_RUN_SECONDS, max(1, case_count) * _CHAT_CASE_SECONDS)
+    return int(min(wanted, ceiling))
 
 
 def _leased_room_run_seconds(case_count: int, max_seconds: float) -> float:
@@ -149,12 +174,6 @@ def _require(value, label: str):
     if value is None or (isinstance(value, str) and not value.strip()):
         raise HostedRunnerBuildError(f"voice runner job missing {label}")
     return value
-
-
-# Duplicated from the SDK's source of truth (agent-learning-kit
-# src/fi/simulate/agent/definition.py:7) so a malformed number is caught here,
-# before any DID is leased, rather than only at SDK hydration.
-_E164 = re.compile(r"^\+[1-9]\d{6,14}$")
 
 
 def _require_e164(value, label: str):
@@ -291,7 +310,7 @@ def build_start_runner_job(
         raise HostedRunnerBuildError("run test has no agent definition")
 
     ordered_ids = [str(sid) for sid in (scenario_ids or test_execution.scenario_ids)]
-    scenarios = _load_scenarios(ordered_ids)
+    scenarios = _load_scenarios(ordered_ids, run_test)
     if not scenarios:
         raise HostedRunnerBuildError("no scenarios available for the runner job")
 
@@ -325,6 +344,18 @@ def build_start_runner_job(
             for call in selected_calls
         }
 
+    # An SDK-started grouped run allocates its calls in the runner's order, as
+    # its manifest lists them, so its cases follow that order, not row order.
+    execution_metadata = test_execution.execution_metadata or {}
+    row_order = (
+        [
+            str(entry["dataset_row_id"])
+            for entry in execution_metadata.get("harness_executions") or []
+        ]
+        if execution_metadata.get("alk_grouped_manifest")
+        else None
+    )
+
     run_id = str(test_execution.id)
 
     if mode in _VOICE_MODES:
@@ -338,6 +369,7 @@ def build_start_runner_job(
             scenarios=scenarios,
             simulator_agent=simulator_agent,
             selected_keys=selected_keys,
+            row_order=row_order,
         )
         # Freeze the identity resolved by this job, not a fresh lookup of a
         # mutable version or credentials at result time. Leave sibling calls
@@ -353,6 +385,9 @@ def build_start_runner_job(
         return job
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
+    dataset = _personas_for_scenarios(
+        scenarios, selected_keys=selected_keys, row_order=row_order
+    )
 
     spec = {
         "schema_version": _SPEC_SCHEMA_VERSION,
@@ -373,8 +408,9 @@ def build_start_runner_job(
         },
         "scenario": {
             "name": run_test.name or "hosted-run",
-            "dataset": _personas_for_scenarios(scenarios, selected_keys=selected_keys),
+            "dataset": dataset,
         },
+        "execution": {"timeout": {"run_seconds": _chat_run_seconds(len(dataset))}},
         "evidence": {"sources": [], "required_capabilities": []},
         "metadata": {
             "run_test_id": str(run_test.id),
@@ -406,10 +442,14 @@ def build_start_runner_job(
     return job
 
 
-def _load_scenarios(scenario_ids: list[str]) -> list[Scenarios]:
+def _load_scenarios(scenario_ids: list[str], run_test) -> list[Scenarios]:
+    """The named scenarios of the run test's organization and workspace, in
+    the given order; any other id is left out."""
     by_id = {
         str(scenario.id): scenario
-        for scenario in Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+        for scenario in Scenarios.objects.filter(
+            run_test_scenario_scope(run_test), id__in=scenario_ids, deleted=False
+        )
     }
     return [by_id[sid] for sid in scenario_ids if sid in by_id]
 
@@ -426,6 +466,7 @@ def _persona_for_scenario(scenario: Scenarios) -> dict[str, Any]:
 def _personas_for_scenarios(
     scenarios: list[Scenarios],
     selected_keys: set[tuple[str, str | None]] | None = None,
+    row_order: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Expand dataset scenarios into one SDK test case per platform row.
 
@@ -438,7 +479,11 @@ def _personas_for_scenarios(
     ``(scenario_id, row_id)`` cases while preserving that canonical order, so a
     partial rerun's job cases line up positionally with the exact rows ALK
     ``/batch`` re-adopts. ``None`` builds every case (a full run).
+
+    ``row_order`` lists row ids in the order ALK ``/batch`` hands back an
+    execution's calls when that is not row order; those rows come first, in it.
     """
+    rank = {row_id: index for index, row_id in enumerate(row_order or [])}
     dataset_ids = [scenario.dataset_id for scenario in scenarios if scenario.dataset_id]
     rows_by_dataset: dict[Any, list[Row]] = defaultdict(list)
     rows = list(Row.objects.filter(dataset_id__in=dataset_ids).order_by("order"))
@@ -465,6 +510,10 @@ def _personas_for_scenarios(
         if not scenario_rows:
             raise HostedRunnerBuildError(
                 f"scenario {scenario.id} has a dataset with no rows"
+            )
+        if rank:
+            scenario_rows = sorted(
+                scenario_rows, key=lambda row: rank.get(str(row.id), len(rank))
             )
         for row in scenario_rows:
             if _selected((str(scenario.id), str(row.id))):
@@ -565,17 +614,42 @@ def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, A
 def _chat_target_credentials(agent_definition):
     """The stored row naming the http chat endpoint and its key, if any.
 
-    Always None for now: no chat-endpoint source exists. ``ProviderCredentials``
-    rows (``agent_version.credentials`` and ``agent_definition.credentials_legacy``)
-    belong to the voice providers (Vapi, Retell, LiveKit), and a LiveKit
-    ``server_url`` may be stored as ``https://``. Reading them here would turn a
-    text agent with a voice row into an http target that sends the voice
-    provider's key to the voice server, so chat jobs use the callable target.
-    A future chat-specific source returns its row here; that one row then
-    supplies both the URL and the customer's key, so the target ref always
-    names the credential that owns the URL.
+    Voice provider rows (Vapi, Retell, LiveKit) are NEVER read here so a text
+    agent cannot accidentally send a voice provider's key to a voice server.
+    Only an explicit HTTP / OpenAI-compatible chat endpoint (``provider="others"``
+    and ``agent_type="text"`` with an ``http://`` or ``https://`` ``websocket_url``)
+    returns a chat target credential object.
     """
-    return None
+    from types import SimpleNamespace
+
+    provider = str(getattr(agent_definition, "provider", "") or "").strip().lower()
+    agent_type = str(getattr(agent_definition, "agent_type", "") or "").strip().lower()
+    if provider != "others" or agent_type != "text":
+        return None
+    endpoint_url = str(getattr(agent_definition, "websocket_url", "") or "").strip()
+    if not endpoint_url.startswith(("http://", "https://")):
+        return None
+
+    cred_row = None
+    latest_version = getattr(agent_definition, "latest_version", None)
+    for candidate in (
+        getattr(latest_version, "credentials", None),
+        getattr(agent_definition, "credentials_legacy", None),
+    ):
+        if candidate is None:
+            continue
+        cand_provider = str(getattr(candidate, "provider", "") or "").strip().lower()
+        if cand_provider in ("others", ""):
+            cred_row = candidate
+            break
+
+    api_key = str(getattr(cred_row, "api_key", "") or "").strip() if cred_row else ""
+    cred_id = getattr(cred_row, "id", None) if cred_row else None
+    return SimpleNamespace(
+        id=cred_id,
+        server_url=endpoint_url,
+        api_key=api_key if cred_id is not None else "",
+    )
 
 
 def _sink_api_url() -> str | None:
@@ -696,6 +770,7 @@ def _build_voice_job(
     scenarios: list[Scenarios],
     simulator_agent=None,
     selected_keys: set[tuple[str, str | None]] | None = None,
+    row_order: list[str] | None = None,
 ) -> dict[str, Any]:
     credentials = _voice_credentials(agent_definition, agent_version)
     provider = _voice_provider(agent_definition, credentials, agent_version)
@@ -704,7 +779,9 @@ def _build_voice_job(
     transport_kind = _voice_transport_kind(
         agent_definition, provider, inbound, agent_version
     )
-    dataset = _personas_for_scenarios(scenarios, selected_keys=selected_keys)
+    dataset = _personas_for_scenarios(
+        scenarios, selected_keys=selected_keys, row_order=row_order
+    )
 
     if (transport_kind in {"sip_inbound", "sip_outbound"}) != (mode == _VOICE_SIP_MODE):
         raise HostedRunnerBuildError(
@@ -1028,6 +1105,13 @@ def _voice_agent_definition(
                 }
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
     elif transport_kind == "sip_outbound":
+        sip_call_to = _require_e164(field("contact_number"), "agent contact_number")
+        from simulate.services.phone_telephony import dial_destination_error
+
+        if destination_error := dial_destination_error(sip_call_to):
+            raise HostedRunnerBuildError(
+                f"voice runner job disallowed agent contact_number: {destination_error}"
+            )
         agent_def["transport"] = {
             "kind": "sip_outbound",
             "sip_trunk_id": _require(
@@ -1036,7 +1120,7 @@ def _voice_agent_definition(
             "sip_number": _require(
                 _voice_setting("PSTN_CALLER_NUMBER"), "PSTN_CALLER_NUMBER"
             ),
-            "sip_call_to": _require(field("contact_number"), "agent contact_number"),
+            "sip_call_to": sip_call_to,
             "participant_identity": "sip-caller-{invocation_id}-{test_case_id}",
             "answer_timeout_seconds": 60,
         }

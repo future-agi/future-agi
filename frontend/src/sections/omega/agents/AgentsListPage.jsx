@@ -1,0 +1,159 @@
+import React, { useMemo } from "react";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import { useNavigate, useSearchParams } from "react-router-dom";
+
+import DeploymentsFrame from "../deployments/components/DeploymentsFrame";
+import { LoadingRows } from "../deployments/components/SessionGate";
+import StatePanel from "../deployments/components/StatePanel";
+import {
+  useHostedAgents,
+  useLocalAgents,
+  useLocalAgentsFrame,
+} from "./api/queries";
+import { NO_OWNER, newestFirst, ownerLabel } from "./lib/format";
+import { newDeploymentPath } from "./lib/links";
+
+import AgentFilters from "./list/AgentFilters";
+import AgentsTable from "./list/AgentsTable";
+import {
+  SourceStatusCard,
+  hostedStatus,
+  localStatus,
+} from "./list/SourceStatus";
+
+const FILTER_KEYS = ["owner", "type", "status"];
+
+export default function AgentsListPage() {
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const owner = params.get("owner") || undefined;
+  const type = params.get("type") || undefined;
+  const status = params.get("status") || undefined;
+  const filters = useMemo(
+    () => ({ owner, type, status }),
+    [owner, type, status],
+  );
+  const filtered = Boolean(owner || type || status);
+
+  useLocalAgentsFrame();
+  const hosted = useHostedAgents(filters);
+  const local = useLocalAgents(filters);
+
+  const agents = useMemo(
+    () =>
+      [
+        ...(hosted.data ?? []).map((agent) => ({
+          ...agent,
+          _source: "hosted",
+        })),
+        ...(local.data ?? []).map((agent) => ({ ...agent, _source: "local" })),
+      ].sort(newestFirst),
+    [hosted.data, local.data],
+  );
+
+  const owners = useMemo(() => {
+    const byDisplay = new Map();
+    agents.forEach((agent) => {
+      const display = agent.owner?.display;
+      if (display && display !== NO_OWNER && !byDisplay.has(display))
+        byDisplay.set(display, ownerLabel(agent.owner));
+    });
+    return [...byDisplay].map(([value, label]) => ({ value, label }));
+  }, [agents]);
+
+  const statuses = [hostedStatus(hosted), localStatus(local)].filter(Boolean);
+  const retry = (source) => (source === "hosted" ? hosted : local).refetch();
+  const failed = statuses.some((entry) => entry.retry);
+  const loading = hosted.isLoading || local.isLoading;
+
+  const setFilter = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next);
+  };
+  const clearFilters = () => {
+    const next = new URLSearchParams(params);
+    FILTER_KEYS.forEach((key) => next.delete(key));
+    setParams(next);
+  };
+
+  const statusCards = (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      {statuses.map((entry) => (
+        <SourceStatusCard
+          key={entry.source}
+          status={entry}
+          onRetry={() => retry(entry.source)}
+        />
+      ))}
+    </Box>
+  );
+
+  let content;
+  if (agents.length === 0 && loading) content = <LoadingRows />;
+  else if (agents.length === 0 && filtered)
+    content = (
+      <>
+        <StatePanel
+          testId="agents-filtered-empty"
+          title="No agents match these filters."
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              color="inherit"
+              onClick={clearFilters}
+            >
+              Clear filters
+            </Button>
+          }
+        />
+        {statusCards}
+      </>
+    );
+  else if (agents.length === 0 && !failed && !loading)
+    content = (
+      <>
+        <StatePanel
+          testId="agents-empty"
+          title="No agents yet."
+          description="Agents appear here when you deploy a project or run one with Omega."
+          action={
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              onClick={() => navigate(newDeploymentPath())}
+            >
+              New deployment
+            </Button>
+          }
+        />
+        {statusCards}
+      </>
+    );
+  else
+    content = (
+      <AgentsTable agents={agents} statuses={statuses} onRetry={retry} />
+    );
+
+  return (
+    <DeploymentsFrame
+      testId="omega-tab-agents"
+      title="Agents"
+      badge={agents.length > 0 ? agents.length : null}
+      description="Every agent in this workspace, hosted and local, with its environments and the last day of runs."
+    >
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <AgentFilters
+          filters={{ owner, type, status }}
+          owners={owners}
+          onChange={setFilter}
+        />
+        {content}
+      </Box>
+    </DeploymentsFrame>
+  );
+}

@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "adobe-acrobat-sign"
+version: "1.0.0"
+name: "Adobe Acrobat Sign"
+description: "Enterprise digital signature platform with qualified seals, workflows, and audit logs."
+vendor:
+  name: "Adobe"
+  domains:
+    - "acrobat.adobe.com"
+    - "adobesign.com"
+    - "adobe.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "esignature"
+  - "contracts"
+  - "enterprise"
+tags:
+  - "adobe-sign"
+  - "eidas"
+  - "agreements"
+  - "mega-sign"
+docsUrl: "https://opensource.adobe.com/acrobat-sign/developer_guide/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://opensource.adobe.com/acrobat-sign/developer_guide/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

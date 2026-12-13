@@ -1,0 +1,666 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://duo.com/docs/adminapi",
+    "sha256": "d524e5914cbef596e3b244b44fa81d49709389c50c3a217bee2e816a1e62f98c"
+  },
+  "tools": [
+    {
+      "name": "list_duo_principals",
+      "title": "List Cisco Duo Security duo principals",
+      "description": "Retrieve a paginated list of duo principals from Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by user status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum duo principals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_duo_principal",
+      "title": "Get Cisco Duo Security duo principal",
+      "description": "Fetch full details for one Cisco Duo Security duo principal by duo_principal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/users/{duo_principal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by user status"
+          },
+          "duo_principal_id": {
+            "type": "string",
+            "description": "Cisco Duo Security duo principal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "duo_principal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_duo_principal",
+      "title": "Create Cisco Duo Security duo principal",
+      "description": "Create a new duo principal record in Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by user status"
+          },
+          "username": {
+            "type": "string",
+            "description": "Duo username"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_duo_principal",
+      "title": "Delete Cisco Duo Security duo principal",
+      "description": "Permanently delete a duo principal from Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/admin/v1/users/{duo_principal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Filter by user status"
+          },
+          "duo_principal_id": {
+            "type": "string",
+            "description": "Cisco Duo Security duo principal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "duo_principal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_duo_phones",
+      "title": "List Cisco Duo Security duo phones",
+      "description": "Retrieve a paginated list of duo phones from Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/phones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Filter by device type"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum duo phones per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_duo_phone",
+      "title": "Get Cisco Duo Security duo phone",
+      "description": "Fetch full details for one Cisco Duo Security duo phone by duo_phone_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/phones/{duo_phone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Filter by device type"
+          },
+          "duo_phone_id": {
+            "type": "string",
+            "description": "Cisco Duo Security duo phone identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "duo_phone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_duo_phone",
+      "title": "Create Cisco Duo Security duo phone",
+      "description": "Create a new duo phone record in Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/v1/phones"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Filter by device type"
+          },
+          "number": {
+            "type": "string",
+            "description": "Phone number E.164"
+          },
+          "platform": {
+            "type": "string",
+            "description": "Mobile OS platform"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_duo_phone",
+      "title": "Delete Cisco Duo Security duo phone",
+      "description": "Permanently delete a duo phone from Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/admin/v1/phones/{duo_phone_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Filter by device type"
+          },
+          "duo_phone_id": {
+            "type": "string",
+            "description": "Cisco Duo Security duo phone identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "duo_phone_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_duo_hw_tokens",
+      "title": "List Cisco Duo Security duo hw tokens",
+      "description": "Retrieve a paginated list of duo hw tokens from Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum duo hw tokens per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_duo_hw_token",
+      "title": "Get Cisco Duo Security duo hw token",
+      "description": "Fetch full details for one Cisco Duo Security duo hw token by duo_hw_token_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/tokens/{duo_hw_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "duo_hw_token_id": {
+            "type": "string",
+            "description": "Cisco Duo Security duo hw token identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "duo_hw_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_duo_hw_token",
+      "title": "Create Cisco Duo Security duo hw token",
+      "description": "Create a new duo hw token record in Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/v1/tokens"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "serial": {
+            "type": "string",
+            "description": "Hardware token serial"
+          },
+          "token_type": {
+            "type": "string",
+            "description": "HOTP or TOTP token type"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "serial",
+          "token_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_duo_hw_token",
+      "title": "Delete Cisco Duo Security duo hw token",
+      "description": "Permanently delete a duo hw token from Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/admin/v1/tokens/{duo_hw_token_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "duo_hw_token_id": {
+            "type": "string",
+            "description": "Cisco Duo Security duo hw token identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "duo_hw_token_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_duo_auth_logs",
+      "title": "List Cisco Duo Security duo auth logs",
+      "description": "Retrieve a paginated list of duo auth logs from Cisco Duo Security.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/logs/authentication"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mintime": {
+            "type": "integer",
+            "description": "Start epoch timestamp"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum duo auth logs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_duo_auth_log",
+      "title": "Get Cisco Duo Security duo auth log",
+      "description": "Fetch full details for one Cisco Duo Security duo auth log by duo_auth_log_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/logs/authentication/{duo_auth_log_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mintime": {
+            "type": "integer",
+            "description": "Start epoch timestamp"
+          },
+          "duo_auth_log_id": {
+            "type": "string",
+            "description": "Cisco Duo Security duo auth log identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "duo_auth_log_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_duo_auth_logs",
+      "title": "Search Cisco Duo Security duo auth logs",
+      "description": "Search and filter Cisco Duo Security duo auth logs by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/logs/authentication/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mintime": {
+            "type": "integer",
+            "description": "Start epoch timestamp"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for duo auth logs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_duo_bypass_codes",
+      "title": "Generate Duo Bypass Codes",
+      "description": "Issue temporary single-use MFA bypass codes for a Duo user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/v1/users/{user_id}/bypass_codes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Duo user ID"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Number of codes"
+          },
+          "valid_secs": {
+            "type": "integer",
+            "description": "Validity duration seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_duo_enrollment",
+      "title": "Send Duo Enrollment Link",
+      "description": "Email an activation enrollment link to a new Duo user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/v1/users/enroll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "description": "Username to enroll"
+          },
+          "email": {
+            "type": "string",
+            "description": "Recipient email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com",
+        "required": [
+          "username",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "inspect_duo_trust_summary",
+      "title": "Inspect Duo Trust Monitor",
+      "description": "Retrieve summary metrics from Duo Trust Monitor anomalies.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/v1/trust_monitor/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mintime": {
+            "type": "integer",
+            "description": "Window start epoch ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.duosecurity.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

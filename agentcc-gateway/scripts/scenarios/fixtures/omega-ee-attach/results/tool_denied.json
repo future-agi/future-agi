@@ -1,0 +1,40 @@
+{
+  "http": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    }
+  },
+  "body": {
+    "jsonrpc": "2.0",
+    "id": 3,
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Tool \"github__create_issue\" was refused: the virtual server access rule (access.rules[0]) blocks it. An Owner or Admin can allow this tool in Gateway > Settings > Deny rules by using Edit or Remove on rule #1 of this virtual server under MCP access rules, or give the caller access to another virtual server that serves this tool in Gateway > MCP > Virtual servers. [tool_denied]"
+        }
+      ],
+      "isError": true,
+      "_meta": {
+        "io.futureagi/error": {
+          "type": "permission_error",
+          "code": "tool_denied",
+          "message": "Tool \"github__create_issue\" was refused: the virtual server access rule (access.rules[0]) blocks it. An Owner or Admin can allow this tool in Gateway > Settings > Deny rules by using Edit or Remove on rule #1 of this virtual server under MCP access rules, or give the caller access to another virtual server that serves this tool in Gateway > MCP > Virtual servers.",
+          "param": null,
+          "metadata": {
+            "rule": "access.rules[0]",
+            "virtual_server": "vs_01K7CN5EEAGENTM0DE00000001"
+          }
+        },
+        "io.futureagi/tool_call": {
+          "tool_call_id": "tc_01K7CN5TC00000000000000007",
+          "executed": false,
+          "billing_mode": "byok",
+          "billed_usd": 0,
+          "latency_ms": 4
+        }
+      }
+    }
+  }
+}

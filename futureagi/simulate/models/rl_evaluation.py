@@ -117,7 +117,7 @@ class RlEvaluation(BaseModel):
         blank=True,
         related_name="source_evaluations",
     )
-    auto_started = models.BooleanField(default=False)
+    auto_started = models.BooleanField(default=False, db_default=False)
     started_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,

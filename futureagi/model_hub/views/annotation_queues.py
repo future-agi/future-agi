@@ -165,7 +165,13 @@ from tfc.utils.api_serializers import (
     ApiTooLargeErrorSerializer,
     EmptyRequestSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
+from tfc.utils.base_viewset import (
+    BaseModelViewSetMixinWithUserOrg,
+    for_request_organization,
+    reads_no_workspace_rows,
+    withholds_workspace_rows,
+    workspace_q,
+)
 from tfc.utils.email import email_helper
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -1487,37 +1493,247 @@ def _item_note_rows(item):
     )
 
 
-def _span_note_rows(span):
-    """Return SpanNotes for the given span.
+def _user_exclusively_in_org(user, organization) -> bool:
+    """True when *user* belongs exclusively to *organization* (no membership
+    in any other organization and no differing legacy ``user.organization_id``).
+
+    Multi-org users persist and clear queue-scoped ``QueueItemNote`` rows
+    without overwriting or deleting the unscoped legacy ``SpanNotes`` mirror
+    keyed on ``(span_id, user)``.
+
+    Every membership row in another organization counts, including removed,
+    inactive and not-yet-accepted ones: ``SpanNotes`` has no organization
+    column, so a user who belongs, or belonged, to any other organization is
+    not mirrored.
+    """
+    user_id = getattr(user, "pk", None)
+    org_id = getattr(organization, "pk", None) or organization
+    if user_id is None or org_id is None:
+        return False
+    user_org_id = getattr(user, "organization_id", None)
+    if user_org_id is not None and str(user_org_id) != str(org_id):
+        return False
+    from accounts.models.organization_membership import OrganizationMembership
+
+    has_other_org = (
+        OrganizationMembership._base_manager.filter(user_id=user_id)
+        .exclude(organization_id=org_id)
+        .exists()
+    )
+    return not has_other_org
+
+
+def _proven_org_span_notes(
+    span_id,
+    organization,
+    *,
+    workspace=None,
+    pinned_project_ids=None,
+):
+    """Return legacy ``SpanNotes`` rows on *span_id* whose tenant ownership can
+    be proven for *organization* (and *workspace* when provided).
+
+    ``SpanNotes`` carries no organization, workspace, or project column and the
+    same ``span_id`` can exist across multiple tenants and projects. A legacy
+    row is returned only when its author has positive membership evidence in
+    *organization* (active membership, legacy primary org, or accepted invite)
+    and has never held a membership in any other organization (failing closed
+    on foreign or multi-org authors). When *workspace* is given, non-admin
+    authors with workspace memberships must be exclusively compatible with
+    *workspace*.
+
+    Legacy notes are shown only when their author belongs, or belonged, to
+    the caller's organization alone: membership rows in other organizations
+    count whether they are active, removed or still waiting on an invite.
+    """
+    org_id = getattr(organization, "pk", None) or organization
+    if not span_id or org_id is None:
+        return SpanNotes.objects.none()
+    if pinned_project_ids is not None and not pinned_project_ids:
+        return SpanNotes.objects.none()
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import (
+        OrganizationMembership,
+        org_admin_q,
+    )
+
+    accepted_invite = OrganizationInvite._base_manager.filter(
+        organization_id=OuterRef("organization_id"),
+        accepted_by_id=OuterRef("user_id"),
+        status=InviteStatus.ACCEPTED,
+        deleted=False,
+    )
+    in_org_membership = Exists(
+        OrganizationMembership.no_workspace_objects.filter(
+            Q(is_active=True)
+            | Q(user__organization_id=org_id)
+            | Q(Exists(accepted_invite)),
+            user_id=OuterRef("created_by_user_id"),
+            organization_id=org_id,
+            deleted=False,
+        )
+    )
+    any_membership = Exists(
+        OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("created_by_user_id"),
+        )
+    )
+    other_org_membership = Exists(
+        OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("created_by_user_id"),
+        ).exclude(organization_id=org_id)
+    )
+    qs = SpanNotes.objects.filter(
+        Q(in_org_membership)
+        | (Q(created_by_user__organization_id=org_id) & ~Q(any_membership)),
+        Q(created_by_user__organization_id__isnull=True)
+        | Q(created_by_user__organization_id=org_id),
+        ~Q(other_org_membership),
+        span_id=span_id,
+    )
+
+    if workspace is not None:
+        from accounts.models.workspace import WorkspaceMembership
+
+        is_org_admin = Exists(
+            OrganizationMembership.no_workspace_objects.filter(
+                org_admin_q(),
+                user_id=OuterRef("created_by_user_id"),
+                organization_id=org_id,
+                is_active=True,
+                deleted=False,
+            )
+        )
+        any_ws_membership = Exists(
+            WorkspaceMembership._base_manager.filter(
+                user_id=OuterRef("created_by_user_id"),
+                workspace__organization_id=org_id,
+            )
+        )
+        if getattr(workspace, "is_default", False):
+            in_target_ws = Exists(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                    workspace__is_default=True,
+                    deleted=False,
+                )
+            )
+            in_other_ws = Exists(
+                WorkspaceMembership._base_manager.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                    workspace__is_default=False,
+                )
+            )
+        else:
+            in_target_ws = Exists(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace_id=workspace.pk,
+                    deleted=False,
+                )
+            )
+            in_other_ws = Exists(
+                WorkspaceMembership._base_manager.filter(
+                    user_id=OuterRef("created_by_user_id"),
+                    workspace__organization_id=org_id,
+                ).exclude(workspace_id=workspace.pk)
+            )
+        qs = qs.filter(
+            Q(is_org_admin)
+            | ~Q(any_ws_membership)
+            | (Q(in_target_ws) & ~Q(in_other_ws))
+        )
+
+    return qs
+
+
+def _other_project_note_author_ids(
+    organization_id,
+    span_id,
+    *,
+    trace_id=None,
+    allowed_project_ids=None,
+):
+    """Annotator IDs who wrote a ``QueueItemNote`` on this span/trace in a
+    project outside *allowed_project_ids*, so their mirrored ``SpanNotes`` row
+    does not surface on another project's copy of the same span ID.
+    """
+    if organization_id is None or not allowed_project_ids:
+        return set()
+    source_q = Q(queue_item__observation_span_id=str(span_id))
+    if trace_id:
+        source_q |= Q(queue_item__trace_id=str(trace_id))
+    other_item_project = Q(queue_item__project_id__isnull=False)
+    other_item_project &= ~Q(queue_item__project_id__in=allowed_project_ids)
+    other_queue_project = Q(
+        queue_item__project_id__isnull=True,
+        queue_item__queue__project_id__isnull=False,
+    )
+    other_queue_project &= ~Q(queue_item__queue__project_id__in=allowed_project_ids)
+    project_q = other_item_project | other_queue_project
+    return set(
+        QueueItemNote.no_workspace_objects.filter(
+            source_q,
+            project_q,
+            organization_id=organization_id,
+            queue_item__organization_id=organization_id,
+            queue_item__deleted=False,
+            deleted=False,
+            annotator_id__isnull=False,
+        ).values_list("annotator_id", flat=True)
+    )
+
+
+def _span_note_rows(span, *, organization=None, workspace=None):
+    """Return proven-tenant SpanNotes for the given span.
 
     *span* is a ``CHSpan`` resolved from CH via
     ``_span_notes_target_for_queue_item`` (or a Django ``ObservationSpan`` on the
     legacy path); both expose a string ``.id`` that the ``SpanNotes.span`` FK
     accepts as a ``span_id=`` filter value.
     """
-    if span is None:
+    if span is None or organization is None:
         return []
     return list(
-        SpanNotes.objects.filter(span_id=span.id)
+        _proven_org_span_notes(span.id, organization, workspace=workspace)
         .select_related("created_by_user")
         .order_by("-created_at")
     )
 
 
 def _item_note_payloads(item, span_notes_target=None, viewer_user_id=None):
-    """Return whole-item notes from queue storage plus legacy span notes.
+    """Return whole-item notes from queue storage plus proven legacy span notes.
 
     When ``viewer_user_id`` is provided, the requester's own SpanNote is
     filtered out — they shouldn't see "their" note in a read-only list
     when the editable field above it is per-queue and empty (the
     SpanNote was written via another queue or the legacy inline endpoint
     and is not associated with this queue). Other annotators' SpanNotes
-    remain visible as cross-queue historical context.
+    remain visible only when their author belongs exclusively to this
+    item's organization (and compatible workspace) and has no queue note
+    on another project's copy of the same span.
     """
     queue_notes = _item_note_rows(item)
     seen_user_ids = {note.annotator_id for note in queue_notes if note.annotator_id}
     payloads = [_serialize_queue_item_note(note) for note in queue_notes]
-    for span_note in _span_note_rows(span_notes_target):
+    reading_org_id = item.queue.organization_id or item.organization_id
+    reading_workspace = item.workspace or item.queue.workspace
+    target_project_id = item.project_id or item.queue.project_id
+    if span_notes_target is not None and target_project_id is not None:
+        seen_user_ids |= _other_project_note_author_ids(
+            reading_org_id,
+            span_notes_target.id,
+            trace_id=item.trace_id,
+            allowed_project_ids=[str(target_project_id)],
+        )
+    for span_note in _span_note_rows(
+        span_notes_target,
+        organization=reading_org_id,
+        workspace=reading_workspace,
+    ):
         if span_note.created_by_user_id in seen_user_ids:
             continue
         if viewer_user_id and span_note.created_by_user_id == viewer_user_id:
@@ -3418,6 +3634,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 auto_assign_items(instance, unassigned)
                 QueueItem.objects.bulk_update(unassigned, ["assigned_to"])
 
+    @swagger_auto_schema(
+        responses={200: QueueStatusResponseSerializer, **ERROR_RESPONSES},
+    )
     def destroy(self, request, *args, **kwargs):
         """Archive a queue (soft delete).
 
@@ -4589,6 +4808,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     "observation_span",
                     span_notes_source_id,
                     organization=request.organization,
+                    workspace=getattr(request, "workspace", None),
+                    project_id=query_params.get("project_id"),
                 )
                 if not span_notes_source:
                     return self._gm.not_found(
@@ -4759,16 +4980,43 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 else span_notes_source_id
             )
             if span_notes_lookup_id:
+                source_pin = pinned_by_type.get(source_type_for_scores)
+                entry_workspace = queue.workspace or getattr(request, "workspace", None)
                 db_notes = list(
-                    SpanNotes.objects.filter(span_id=span_notes_lookup_id)
+                    _proven_org_span_notes(
+                        span_notes_lookup_id,
+                        queue.organization_id,
+                        workspace=entry_workspace,
+                        pinned_project_ids=source_pin,
+                    )
                     .select_related("created_by_user")
                     .order_by("-created_at")
                 )
                 seen_user_ids = {
                     note.annotator_id for note in queue_note_rows if note.annotator_id
                 }
+                item_project_id = item.project_id if item is not None else None
+                entry_project_id = item_project_id or queue.project_id
+                allowed_projects = (
+                    [str(entry_project_id)]
+                    if entry_project_id is not None
+                    else source_pin
+                )
+                item_trace_id = item.trace_id if item is not None else None
+                entry_trace_id = (
+                    source_id_for_scores
+                    if source_type_for_scores == "trace"
+                    else item_trace_id
+                )
+                if allowed_projects:
+                    seen_user_ids |= _other_project_note_author_ids(
+                        queue.organization_id,
+                        span_notes_lookup_id,
+                        trace_id=entry_trace_id,
+                        allowed_project_ids=allowed_projects,
+                    )
                 # SpanNotes is span-level, independent of any queue. We
-                # surface them as read-only context but:
+                # surface proven-tenant notes as read-only context but:
                 #   1. Don't prefill the editable existing_notes box —
                 #      that previously leaked a note written via Queue A
                 #      into every other queue containing the same span.
@@ -5852,7 +6100,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         is_review_mode = is_reviewer and (
             review_status == "pending_review" or review_view
         )
-        if user and is_review_mode:
+        if user and is_review_mode and not include_completed:
             requester_scores = Score.objects.filter(
                 queue_item_id=OuterRef("pk"),
                 annotator=user,
@@ -6234,7 +6482,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     deleted=False,
                 ).update(deleted=True, deleted_at=now, updated_at=now)
 
-        if span_notes_target is not None and item_notes is not None:
+        if (
+            span_notes_target is not None
+            and item_notes is not None
+            and _user_exclusively_in_org(request.user, request.organization)
+        ):
             # `span_notes_target` is a Django ObservationSpan (span-source items)
             # or a CHSpan (trace-source items, root loaded from CH); both expose a
             # string `.id`. SpanNotes.span is a db_constraint=False soft FK, so the
@@ -8502,14 +8754,39 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
     queryset = AutomationRule.objects.all()
     _gm = GeneralMethods()
 
+    def _scoped_queues(self, request):
+        """Queues visible in ``request``'s organization and workspace."""
+        queryset = AnnotationQueue.no_workspace_objects.filter(deleted=False)
+        if (
+            request is None
+            or withholds_workspace_rows(request)
+            or reads_no_workspace_rows(request)
+        ):
+            return queryset.none()
+        queryset = for_request_organization(queryset, request)
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            org = getattr(request, "organization", None)
+            if org is not None and workspace.organization_id != org.pk:
+                return queryset.none()
+            scope_q = workspace_q(workspace, "workspace", AnnotationQueue)
+            queryset = queryset.filter(organization_id=workspace.organization_id)
+            return queryset.filter(scope_q)
+        if not self._no_workspace_read_allowed(request):
+            return queryset.none()
+        org = getattr(request, "organization", None)
+        user = getattr(request, "user", None)
+        if org is not None:
+            if user is None or not user.can_access_organization(org):
+                return queryset.none()
+        return queryset
+
     def _queue_manager_error(self, request, queue_id=None):
-        org = getattr(request, "organization", None) or request.user.organization
+        target_queue_id = queue_id or self.kwargs.get("queue_id")
+        if not target_queue_id:
+            return self._gm.not_found("Queue not found.")
         try:
-            queue = AnnotationQueue.objects.get(
-                pk=queue_id or self.kwargs.get("queue_id"),
-                organization=org,
-                deleted=False,
-            )
+            queue = self._scoped_queues(request).get(pk=target_queue_id)
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found.")
 
@@ -8522,6 +8799,8 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
 
     def get_queryset(self):
         queryset = super().get_queryset().select_related("created_by")
+        request = getattr(self, "request", None)
+        queryset = queryset.filter(queue__in=self._scoped_queues(request))
         queue_id = self.kwargs.get("queue_id")
         if queue_id:
             queryset = queryset.filter(queue_id=queue_id)
@@ -8582,18 +8861,10 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
 
     def perform_create(self, serializer):
         queue_id = self.kwargs.get("queue_id")
-        org = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
-        queue = AnnotationQueue.objects.get(
-            pk=queue_id,
-            organization=org,
-            deleted=False,
-        )
+        queue = self._scoped_queues(self.request).get(pk=queue_id)
         serializer.save(
             queue=queue,
-            organization=org,
+            organization=queue.organization,
             created_by=self.request.user,
         )
 
@@ -8624,13 +8895,11 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         if manager_error:
             return manager_error
 
+        rules = self.get_queryset()
+        if queue_id is not None:
+            rules = rules.filter(queue_id=queue_id)
         try:
-            rule = AutomationRule.objects.get(
-                pk=pk,
-                queue_id=queue_id,
-                organization=request.organization,
-                deleted=False,
-            )
+            rule = rules.get(pk=pk)
         except AutomationRule.DoesNotExist:
             return self._gm.not_found("Rule not found.")
 
@@ -8736,7 +9005,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 error=str(exc),
             )
             return self._gm.internal_server_error_response(
-                f"Failed to schedule rule run: {exc}"
+                "Failed to schedule rule run. Please retry."
             )
 
         return Response(
@@ -8762,13 +9031,11 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         if manager_error:
             return manager_error
 
+        rules = self.get_queryset()
+        if queue_id is not None:
+            rules = rules.filter(queue_id=queue_id)
         try:
-            rule = AutomationRule.objects.get(
-                pk=pk,
-                queue_id=queue_id,
-                organization=request.organization,
-                deleted=False,
-            )
+            rule = rules.get(pk=pk)
         except AutomationRule.DoesNotExist:
             return self._gm.not_found("Rule not found.")
 

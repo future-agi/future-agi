@@ -664,6 +664,19 @@ class TestDevFailureDiagnosticsAndRefusals:
                 "agent_code",
                 "not supported yet",
             ),
+            (
+                {
+                    "code": "authoring_runtime_validation_failed",
+                    "cause": "tool_not_bound",
+                    "domain": "environment",
+                    "message": (
+                        "We couldn't run this agent version in its environment: "
+                        "Every tool call stopped before the world ran it."
+                    ),
+                },
+                "agent_code",
+                "shape the test world can bind",
+            ),
         ]
         for payload, expected_owner, expected_phrase in cases:
             diag = diagnose_build_failure(payload)

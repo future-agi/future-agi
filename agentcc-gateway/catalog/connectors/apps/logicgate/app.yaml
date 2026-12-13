@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "logicgate"
+version: "1.0.0"
+name: "LogicGate Risk Cloud"
+description: "Graph-based GRC and enterprise risk management platform connecting risks, controls, and vendors."
+vendor:
+  name: "LogicGate"
+  domains:
+    - "logicgate.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "grc"
+  - "risk-mgmt"
+  - "compliance"
+tags:
+  - "logicgate"
+  - "risk-cloud"
+  - "erm"
+  - "tprm"
+  - "workflows"
+docsUrl: "https://developer.logicgate.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.logicgate.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

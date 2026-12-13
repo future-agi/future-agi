@@ -36,7 +36,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // Address, key and model as in flows/evals/composite-version-set-default.spec.ts
 // (docker-compose.distributed.yml AGENTCC_INTERNAL_URL / AGENTCC_INTERNAL_API_KEY).
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 const JUDGE_MODEL = 'gpt-4o-mini';
 // Routes and wire bodies as in flows/evals/recalculate-task-result.spec.ts, pinned there from the
 // serializers: custom model, create-v2 template, custom eval config, eval task.

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "rhombus-systems"
+version: "1.0.0"
+name: "Rhombus Systems"
+description: "Monitor cloud security cameras, AI motion alerts, environmental sensors, and doors on Rhombus."
+vendor:
+  name: "Rhombus"
+  domains:
+    - "rhombus.com"
+    - "rhombussystems.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "physical-security"
+  - "video-surveillance"
+  - "sensors"
+tags:
+  - "rhombus"
+  - "cameras"
+  - "access"
+  - "ai-vision"
+docsUrl: "https://apidocs.rhombussystems.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.rhombussystems.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

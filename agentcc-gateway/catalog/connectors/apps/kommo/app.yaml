@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kommo"
+version: "1.0.0"
+name: "Kommo"
+description: "Messenger-first CRM with Salesbot flows, unsorted lead queues, and deal pipelines."
+vendor:
+  name: "Kommo"
+  domains:
+    - "kommo.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "messenger-crm"
+  - "salesbot"
+tags:
+  - "crm"
+  - "salesbot"
+  - "messaging"
+  - "pipelines"
+docsUrl: "https://developers.kommo.com/reference/kommo-api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.kommo.com/reference/kommo-api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

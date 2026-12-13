@@ -6,33 +6,36 @@ from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.port import Port
+from agent_playground.utils.reference_locks import port_reference_unusable
 
 
-def get_exposed_ports_for_versions(version_ids: list) -> dict:
+def _exposed_ports(version_ids: list) -> list[Port]:
     """
-    Get exposed (unconnected) ports for a list of graph version IDs.
+    Get the exposed (unconnected) ports of the given graph versions.
 
-    Exposed ports are:
-    - Input ports with no incoming edges (entry points)
-    - Output ports with no outgoing edges (exit points)
-
-    Returns a dict mapping version_id -> list of port dicts.
+    Exposed ports are input ports with no incoming edge and output ports with
+    no outgoing edge, ordered by node name and key. Each port comes with the
+    node, graphs and linked port that ``port_reference_unusable`` reads.
 
     Executes exactly 2 queries:
     1. All ports for the given versions
     2. All edges for the given versions (to determine connected ports)
     """
     if not version_ids:
-        return {}
+        return []
 
     all_ports = list(
         Port.no_workspace_objects.filter(node__graph_version_id__in=version_ids)
-        .select_related("node")
+        .select_related(
+            "node__graph_version__graph",
+            "node__ref_graph_version__graph",
+            "ref_port__node",
+        )
         .order_by("node__name", "key")
     )
 
     if not all_ports:
-        return {}
+        return []
 
     connected_input_port_ids = set()
     connected_output_port_ids = set()
@@ -42,7 +45,7 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
         connected_output_port_ids.add(source_id)
         connected_input_port_ids.add(target_id)
 
-    result: dict = {}
+    exposed: list[Port] = []
     for port in all_ports:
         is_unconnected_input = (
             port.direction == PortDirection.INPUT
@@ -52,30 +55,97 @@ def get_exposed_ports_for_versions(version_ids: list) -> dict:
             port.direction == PortDirection.OUTPUT
             and port.id not in connected_output_port_ids
         )
-
         if is_unconnected_input or is_unconnected_output:
-            version_id = port.node.graph_version_id
-            bucket = result.setdefault(version_id, {"seen": set(), "ports": []})
-            if port.display_name not in bucket["seen"]:
-                bucket["seen"].add(port.display_name)
-                bucket["ports"].append(
-                    {
-                        "id": port.id,
-                        "display_name": port.display_name,
-                        "direction": port.direction,
-                        "data_schema": port.data_schema,
-                        "required": port.required,
-                        "default_value": port.default_value,
-                        "metadata": port.metadata,
-                    }
-                )
+            exposed.append(port)
+    return exposed
+
+
+def get_exposed_ports_for_versions(
+    version_ids: list, usable_only: bool = False
+) -> dict:
+    """
+    Get exposed (unconnected) ports for a list of graph version IDs.
+
+    Exposed ports are:
+    - Input ports with no incoming edges (entry points)
+    - Output ports with no outgoing edges (exit points)
+
+    Returns a dict mapping version_id -> list of port dicts.
+
+    With ``usable_only``, a port that mirrors a graph its node's graph may
+    not use (see ``port_reference_unusable``) is left out; checking those
+    links adds queries for each linked version. Without it, 2 queries.
+    """
+    result: dict = {}
+    checks: dict = {}
+    for port in _exposed_ports(version_ids):
+        if usable_only and port_reference_unusable(port, checks):
+            continue
+        version_id = port.node.graph_version_id
+        bucket = result.setdefault(version_id, {"seen": set(), "ports": []})
+        if port.display_name not in bucket["seen"]:
+            bucket["seen"].add(port.display_name)
+            bucket["ports"].append(
+                {
+                    "id": port.id,
+                    "display_name": port.display_name,
+                    "direction": port.direction,
+                    "data_schema": port.data_schema,
+                    "required": port.required,
+                    "default_value": port.default_value,
+                    "metadata": port.metadata,
+                }
+            )
 
     return {vid: data["ports"] for vid, data in result.items()}
 
 
+def _exposed_input_names(version_ids: list) -> tuple[set[str], set[str]]:
+    """
+    Split the exposed input names of the given versions in two: names of
+    ports that mirror a graph their node's graph may not use (see
+    ``port_reference_unusable``), and names of the other ports.
+    """
+    hidden: set[str] = set()
+    shown: set[str] = set()
+    checks: dict = {}
+    for port in _exposed_ports(version_ids):
+        if port.direction != PortDirection.INPUT:
+            continue
+        if port_reference_unusable(port, checks):
+            hidden.add(port.display_name)
+        else:
+            shown.add(port.display_name)
+    return hidden, shown
+
+
+def get_linked_only_input_names(version_ids: list) -> set[str]:
+    """
+    Get the exposed input names of the given versions that may not be shown.
+
+    These are names exposed only by ports that mirror a graph their node's
+    graph may not use (see ``port_reference_unusable``). A name that a usable
+    port also exposes is not included.
+    """
+    hidden, shown = _exposed_input_names(version_ids)
+    return hidden - shown
+
+
+def get_usable_input_names(version_ids: list) -> set[str]:
+    """
+    Get the exposed input names of the given versions that a usable port
+    exposes, i.e. one that mirrors no graph its node's graph may not use.
+    """
+    _, shown = _exposed_input_names(version_ids)
+    return shown
+
+
 def get_global_variable_names_for_versions(version_ids: list) -> dict:
-    """Get global variable names (unconnected input port display_names) per version. 2 queries."""
-    exposed = get_exposed_ports_for_versions(version_ids)
+    """Get global variable names (exposed input port display_names) per version.
+
+    Ports that mirror a graph their node's graph may not use are left out.
+    """
+    exposed = get_exposed_ports_for_versions(version_ids, usable_only=True)
     return {
         vid: [p["display_name"] for p in ports if p["direction"] == PortDirection.INPUT]
         for vid, ports in exposed.items()

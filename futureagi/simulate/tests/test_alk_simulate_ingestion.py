@@ -143,11 +143,11 @@ def _transcript_payload():
     ]
 
 
-def _start_and_batch(auth_client, run_test):
+def _start_and_batch(auth_client, run_test, **start_body):
     """Helper: start a test execution and allocate its call executions."""
     start = auth_client.post(
         f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
-        {},
+        start_body,
         format="json",
     )
     assert start.status_code == 200, start.content
@@ -304,6 +304,312 @@ class TestProvisionRunTest:
                 "row_id", flat=True
             )
         ) == {row.id for row in rows}
+
+    def test_grouped_saved_run_batches_only_selected_rows_in_runner_order(
+        self, auth_client
+    ):
+        # Display names differ from runner keys, and the same persona plays every case.
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": "Sam", "scenario_name": f"Refund {case}"} for case in "ABC"
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        scenario = run_test.scenarios.get()
+        rows = list(scenario.dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": f"case-{case}", "persona_name": "Sam"} for case in "ABC"
+        ]
+        first_id, first_calls = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors,
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in first_calls] == [
+            row.id for row in rows
+        ]
+
+        rerun_id, call_ids = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[2], selectors[0]]
+        )
+        assert rerun_id != first_id
+        rerun = run_test.executions.get(id=rerun_id)
+        assert rerun.scenario_ids == [str(scenario.id)]
+        calls = [rerun.calls.get(id=cid) for cid in call_ids]
+        assert [call.row_id for call in calls] == [rows[2].id, rows[0].id]
+        assert len({call.call_metadata["harness_execution_key"] for call in calls}) == 2
+        assert all(call.call_metadata["harness_trial_index"] == 1 for call in calls)
+
+    def test_grouped_run_without_saved_keys_matches_row_name_or_persona(
+        self, auth_client
+    ):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"scenario_name": "case-a", "persona": {"name": "Sam"}},
+                {"scenario_name": "Late refund", "persona": {"name": "Avery"}},
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        run_test = RunTest.objects.get(id=resp.json()["result"]["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        _, call_ids = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_selectors=[
+                {"scenario_key": "case-b", "persona_name": "Avery"},
+                {"scenario_key": "case-a"},
+            ],
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in call_ids] == [
+            rows[1].id,
+            rows[0].id,
+        ]
+
+    @pytest.mark.parametrize(
+        "selectors",
+        [
+            [{"scenario_key": "missing"}],
+            [{"persona_name": "Sam"}],
+            [{"scenario_key": "case-a"}, {"scenario_key": "case-a"}],
+            [{"scenario_key": "refund", "persona_name": "Avery"}],
+        ],
+    )
+    def test_grouped_run_rejects_missing_ambiguous_or_repeated_rows(
+        self, auth_client, selectors
+    ):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"scenario_name": "case-a", "name": "Sam"},
+                {"scenario_name": "case-b", "name": "Sam"},
+                {"scenario_name": "Refund", "name": "Avery"},
+                {"scenario_name": "refund", "name": "Lee"},
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        run_test = RunTest.objects.get(id=resp.json()["result"]["run_test_id"])
+        start = auth_client.post(
+            f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+            {"scenario_selectors": selectors},
+            format="json",
+        )
+        assert start.status_code == 400, start.content
+        assert not run_test.executions.exists()
+
+    @pytest.mark.parametrize("rerun", [False, True])
+    def test_grouped_batch_rejects_a_row_deleted_after_start(self, auth_client, rerun):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[{"name": "Sam"}, {"name": "Avery"}],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        body = {
+            "scenario_ids": result["scenario_ids"],
+            "scenario_selectors": [
+                {"scenario_key": "case-a"},
+                {"scenario_key": "case-b"},
+            ],
+        }
+        if rerun:
+            _start_and_batch(auth_client, run_test, **body)
+            del body["scenario_ids"]
+
+        start = auth_client.post(
+            f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/", body, format="json"
+        )
+        assert start.status_code == 200, start.content
+        execution_id = start.json()["result"]["test_execution_id"]
+        run_test.scenarios.get().dataset.row_set.get(order=0).delete()
+
+        batch = auth_client.post(
+            f"{ALK_BASE}/test-executions/{execution_id}/batch/", {}, format="json"
+        )
+        assert batch.status_code == 400, batch.content
+        assert not run_test.executions.get(id=execution_id).calls.exists()
+
+    def test_grouped_hosted_rerun_takes_back_its_calls_in_the_job_case_order(
+        self, auth_client
+    ):
+        from django.test import override_settings
+
+        from simulate.services.alk_simulate_ingestion import (
+            create_alk_sim_call_execution_batch,
+        )
+        from simulate.services.hosted_runner import build_start_runner_job
+
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[{"name": f"Customer {case}"} for case in "ABC"],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        selectors = [{"scenario_key": f"case-{case}"} for case in "abc"]
+        _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors,
+        )
+        execution_id, call_ids = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[2], selectors[0]]
+        )
+        execution = SimTestExecution.objects.get(id=execution_id)
+        calls = [CallExecution.objects.get(id=cid) for cid in call_ids]
+        for call in calls:
+            call.status = CallExecution.CallStatus.COMPLETED
+            call.save(update_fields=["status"])
+
+        dispatched = _hosted_rerun(execution, calls)
+        with override_settings(
+            ALK_RUNNER_DEFAULT_CHAT_TARGET="my_module:reply",
+            ALK_RUNNER_API_URL="http://localhost:8000",
+        ):
+            job = build_start_runner_job(
+                test_execution_id=execution_id,
+                run_test_id=str(run_test.id),
+                scenario_ids=dispatched["scenario_ids"],
+                mode="chat",
+                call_execution_ids=dispatched["call_execution_ids"],
+            )
+        batch = create_alk_sim_call_execution_batch(execution)
+
+        # The runner's batch takes back the reset calls rather than adding new
+        # ones, and its cases name their rows in the same positions.
+        assert batch.call_execution_ids == call_ids
+        assert execution.calls.count() == 2
+        cases = job["spec"]["scenario"]["dataset"]
+        assert [case["persona"]["name"] for case in cases] == [
+            "Customer C",
+            "Customer A",
+        ]
+
+    @pytest.mark.parametrize(
+        "personas",
+        [
+            [{"name": "Sam", "scenario_name": f"case-{case}"} for case in "ab"],
+            [
+                {"name": "Sam", "scenario_name": "Late refund"},
+                {"name": "Avery", "scenario_name": "Duplicate charge"},
+            ],
+        ],
+        ids=["by-name", "by-persona"],
+    )
+    def test_grouped_start_binds_no_selector_to_another_row(
+        self, auth_client, personas
+    ):
+        resp = self._provision(auth_client, name="refund-suite", personas=personas)
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": f"case-{case}", "persona_name": persona["name"]}
+            for case, persona in zip("ab", personas, strict=True)
+        ]
+        # The selectors arrive in the reverse of the provisioned order.
+        first_id, first_calls = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[::-1],
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in first_calls] == [
+            rows[1].id,
+            rows[0].id,
+        ]
+        first = run_test.executions.get(id=first_id)
+        assert "alk_grouped_binding" not in first.execution_metadata
+
+        _, (call_id,) = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[0]]
+        )
+        assert CallExecution.objects.get(id=call_id).row_id == rows[0].id
+
+    def test_grouped_start_after_a_row_deletion_binds_no_shifted_row(self, auth_client):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": name, "scenario_name": f"Refund {name}"}
+                for name in ("Sam", "Avery", "Lee")
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        run_test.scenarios.get().dataset.row_set.get(order=1).delete()
+
+        # Two selectors now match the row count, but the second names a
+        # persona that is not on the second remaining row.
+        start = auth_client.post(
+            f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+            {
+                "scenario_ids": result["scenario_ids"],
+                "scenario_selectors": [
+                    {"scenario_key": "case-a", "persona_name": "Sam"},
+                    {"scenario_key": "case-b", "persona_name": "Avery"},
+                ],
+            },
+            format="json",
+        )
+        assert start.status_code == 400, start.content
+        assert not run_test.executions.exists()
+
+    def test_grouped_rerun_selects_a_row_appended_after_the_binding(self, auth_client):
+        from simulate.services.alk_simulate_ingestion import append_alk_sim_scenarios
+
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": "Sam", "scenario_name": f"Refund {case}"} for case in "AB"
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        selectors = [
+            {"scenario_key": f"case-{case}", "persona_name": "Sam"} for case in "ABC"
+        ]
+        _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[:2],
+        )
+        _scenario, (appended,) = append_alk_sim_scenarios(
+            run_test, [{"name": "Sam", "scenario_name": "Refund C"}]
+        )
+
+        _, call_ids = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[2], selectors[0]]
+        )
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        assert [CallExecution.objects.get(id=cid).row_id for cid in call_ids] == [
+            appended.id,
+            rows[0].id,
+        ]
+
+        # A bound row answers only to its own key, not to its display name.
+        start = auth_client.post(
+            f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+            {"scenario_selectors": [{"scenario_key": "Refund A"}]},
+            format="json",
+        )
+        assert start.status_code == 400, start.content
 
     def test_provision_records_the_scenario_dataset_column_order(self, auth_client):
         """`scenario_columns.situation.value` resolves only through `column_order`."""
@@ -785,6 +1091,262 @@ class TestBatchCreate:
         )
         assert second.status_code == 200, second.content
         assert second.json()["result"]["call_execution_ids"] == [str(call.id)]
+
+
+def _start_two_case_run(auth_client, run_test):
+    """Start an SDK run with two one-call scenarios; returns the run id and a
+    function that posts a batch body and returns the response."""
+    second_scenario = Scenarios.objects.create(
+        name="Second ALK Reclaim Scenario",
+        description="Second case of a run whose page was lost",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.DATASET,
+        organization=run_test.organization,
+        workspace=run_test.workspace,
+        agent_definition=run_test.agent_definition,
+        simulator_agent=run_test.simulator_agent,
+        status=StatusType.COMPLETED.value,
+    )
+    run_test.scenarios.add(second_scenario)
+    start = auth_client.post(
+        f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/",
+        {},
+        format="json",
+    )
+    assert start.status_code == 200, start.content
+    test_execution_id = start.json()["result"]["test_execution_id"]
+
+    def _batch(body):
+        return auth_client.post(
+            f"{ALK_BASE}/test-executions/{test_execution_id}/batch/",
+            body,
+            format="json",
+        )
+
+    return test_execution_id, _batch
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestBatchReclaimAfterLostPage:
+    """A runner whose page failed asks again for the whole execution. Rows an
+    earlier page claimed, but that have not started, must come back so their
+    results can still land."""
+
+    def test_whole_run_count_returns_rows_an_earlier_page_claimed(
+        self, auth_client, run_test
+    ):
+        te_id, batch = _start_two_case_run(auth_client, run_test)
+        first = batch({"count": 1})
+        assert first.status_code == 200, first.content
+        (first_id,) = first.json()["result"]["call_execution_ids"]
+
+        again = batch({"count": 2})
+
+        assert again.status_code == 200, again.content
+        ids = again.json()["result"]["call_execution_ids"]
+        assert len(ids) == 2
+        assert ids[0] == first_id
+        assert again.json()["result"]["has_more"] is False
+        execution = SimTestExecution.objects.get(id=te_id)
+        assert execution.calls.count() == 2
+        assert execution.total_calls == 2
+
+    def test_whole_run_count_after_everything_was_claimed_is_idempotent(
+        self, auth_client, run_test
+    ):
+        te_id, batch = _start_two_case_run(auth_client, run_test)
+        claimed = batch({})
+        assert claimed.status_code == 200, claimed.content
+        claimed_ids = claimed.json()["result"]["call_execution_ids"]
+        assert len(claimed_ids) == 2
+
+        again = batch({"count": 2})
+
+        assert again.status_code == 200, again.content
+        assert again.json()["result"]["call_execution_ids"] == claimed_ids
+        execution = SimTestExecution.objects.get(id=te_id)
+        assert execution.calls.count() == 2
+        assert execution.total_calls == 2
+        # A plain next-page request still reports there is nothing left.
+        assert batch({}).status_code == 400
+
+    def test_started_and_finished_rows_are_never_reissued(self, auth_client, run_test):
+        _, batch = _start_two_case_run(auth_client, run_test)
+        first_id, second_id = batch({}).json()["result"]["call_execution_ids"]
+        CallExecution.objects.filter(id=first_id).update(
+            status=CallExecution.CallStatus.ONGOING
+        )
+
+        again = batch({"count": 2})
+        assert again.status_code == 200, again.content
+        assert again.json()["result"]["call_execution_ids"] == [second_id]
+
+        CallExecution.objects.filter(id=second_id).update(
+            status=CallExecution.CallStatus.COMPLETED
+        )
+        assert batch({"count": 2}).status_code == 400
+
+    def test_page_sized_count_never_reissues_a_claimed_row(self, auth_client, run_test):
+        _, batch = _start_two_case_run(auth_client, run_test)
+        (first_id,) = batch({"count": 1}).json()["result"]["call_execution_ids"]
+        (second_id,) = batch({"count": 1}).json()["result"]["call_execution_ids"]
+
+        assert second_id != first_id
+        assert batch({"count": 1}).status_code == 400
+
+    def test_hosted_precreated_whole_run_reclaim(self, api_client, run_test):
+        from django.test import override_settings
+
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            create_alk_sim_test_execution,
+            precreate_alk_sim_call_executions,
+        )
+
+        for idx in range(14):
+            extra = Scenarios.objects.create(
+                name=f"Hosted Reclaim Scenario {idx}",
+                description="Hosted scenario for 15-case reclaim test",
+                source="test",
+                scenario_type=Scenarios.ScenarioTypes.DATASET,
+                organization=run_test.organization,
+                workspace=run_test.workspace,
+                agent_definition=run_test.agent_definition,
+                simulator_agent=run_test.simulator_agent,
+                status=StatusType.COMPLETED.value,
+            )
+            run_test.scenarios.add(extra)
+
+        execution = create_alk_sim_test_execution(
+            run_test, result_sink=HOSTED_RUNNER_RESULT_SINK
+        )
+        precreated_ids = precreate_alk_sim_call_executions(execution)
+        assert len(precreated_ids) == 15
+
+        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {_INTERNAL_SECRET}")
+        with override_settings(INTERNAL_API_SECRET=_INTERNAL_SECRET):
+            first_page = api_client.post(
+                f"{ALK_BASE}/test-executions/{execution.id}/batch/",
+                {},
+                format="json",
+            )
+            assert first_page.status_code == 200, first_page.content
+            first_payload = first_page.json()["result"]
+            assert len(first_payload["call_execution_ids"]) == 10
+            assert first_payload["call_execution_ids"] == precreated_ids[:10]
+            assert first_payload["has_more"] is True
+
+            reclaim = api_client.post(
+                f"{ALK_BASE}/test-executions/{execution.id}/batch/",
+                {"count": 15},
+                format="json",
+            )
+
+        assert reclaim.status_code == 200, reclaim.content
+        reclaim_payload = reclaim.json()["result"]
+        assert reclaim_payload["call_execution_ids"] == precreated_ids
+        assert reclaim_payload["has_more"] is False
+        execution.refresh_from_db()
+        assert execution.calls.count() == 15
+        assert execution.total_calls == 15
+        for call in execution.calls.all():
+            assert call.call_metadata["alk_batch_claimed"] is True
+
+    def test_whole_run_reclaim_skips_platform_owned_call_for_sdk_caller(
+        self, auth_client, run_test
+    ):
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            with_result_sink,
+        )
+
+        _, batch = _start_two_case_run(auth_client, run_test)
+        first_id, second_id = batch({}).json()["result"]["call_execution_ids"]
+
+        # Hand the first call over to the platform runner while leaving it PENDING.
+        first_call = CallExecution.objects.get(id=first_id)
+        first_call.call_metadata = with_result_sink({}, HOSTED_RUNNER_RESULT_SINK)
+        first_call.save(update_fields=["call_metadata"])
+
+        reclaim = batch({"count": 2})
+        assert reclaim.status_code == 200, reclaim.content
+        assert reclaim.json()["result"]["call_execution_ids"] == [second_id]
+        assert reclaim.json()["result"]["has_more"] is False
+        first_call.refresh_from_db()
+        assert "alk_batch_claimed" not in first_call.call_metadata
+
+        # Once the second call is also handed to the platform, whole-run reclaim
+        # returns nothing for the SDK caller.
+        second_call = CallExecution.objects.get(id=second_id)
+        second_call.call_metadata = with_result_sink(
+            second_call.call_metadata, HOSTED_RUNNER_RESULT_SINK
+        )
+        second_call.save(update_fields=["call_metadata"])
+
+        assert batch({"count": 2}).status_code == 400
+
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_whole_run_reclaim_returns_same_ids_without_duplicates(
+        self, run_test
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        from django.db import connections
+
+        from simulate.services.alk_simulate_ingestion import (
+            HOSTED_RUNNER_RESULT_SINK,
+            create_alk_sim_call_execution_batch,
+            create_alk_sim_test_execution,
+            precreate_alk_sim_call_executions,
+        )
+
+        for idx in range(4):
+            extra = Scenarios.objects.create(
+                name=f"Concurrent Reclaim Scenario {idx}",
+                description="Concurrent whole-run reclaim scenario",
+                source="test",
+                scenario_type=Scenarios.ScenarioTypes.DATASET,
+                organization=run_test.organization,
+                workspace=run_test.workspace,
+                agent_definition=run_test.agent_definition,
+                simulator_agent=run_test.simulator_agent,
+                status=StatusType.COMPLETED.value,
+            )
+            run_test.scenarios.add(extra)
+
+        execution = create_alk_sim_test_execution(
+            run_test, result_sink=HOSTED_RUNNER_RESULT_SINK
+        )
+        precreated_ids = precreate_alk_sim_call_executions(execution)
+        assert len(precreated_ids) == 5
+        # Simulate an earlier page having already claimed 2 rows.
+        first_batch = create_alk_sim_call_execution_batch(execution, count=2)
+        assert first_batch.call_execution_ids == precreated_ids[:2]
+
+        barrier = Barrier(2)
+
+        def _allocate():
+            try:
+                barrier.wait(timeout=5)
+                result = create_alk_sim_call_execution_batch(execution, count=5)
+                return result.call_execution_ids
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            future_a = pool.submit(_allocate)
+            future_b = pool.submit(_allocate)
+            ids_a = future_a.result(timeout=15)
+            ids_b = future_b.result(timeout=15)
+
+        assert ids_a == precreated_ids
+        assert ids_b == precreated_ids
+        execution.refresh_from_db()
+        assert execution.calls.count() == 5
+        assert execution.total_calls == 5
 
 
 @pytest.mark.integration
@@ -2720,6 +3282,8 @@ class TestBuildRunnerJob:
         assert job["spec"]["target"]["adapter"] == "callable"
         assert job["spec"]["target"]["config"]["target"] == "my_module:reply"
         assert len(job["spec"]["scenario"]["dataset"]) == 1
+        # One case keeps the kit's own minimum outer deadline.
+        assert job["spec"]["execution"]["timeout"]["run_seconds"] == 300
         # Sink points at the pre-created execution + carries secret refs only.
         assert job["sink"]["test_execution_id"] == str(te.id)
         assert job["sink"]["run_test_id"] == str(text_run_test.id)
@@ -4717,6 +5281,36 @@ class TestBuildVoiceRunnerJob:
         assert t["sip_trunk_id"] == "ST_trunk"
         assert t["sip_number"] == "+15550009999"
         assert t["sip_call_to"] == "+15551230000"
+
+    @pytest.mark.parametrize(
+        "bad_phone",
+        ["not-e164", "+447911123456", "+18765551234", "+19005551234"],
+        ids=["invalid_e164", "unsupported_country", "blocked_1876", "blocked_1900"],
+    )
+    def test_sip_outbound_refuses_invalid_or_disallowed_contact_number(
+        self, organization, workspace, simulator_agent, bad_phone
+    ):
+        from django.test import override_settings
+
+        from simulate.services.hosted_runner import HostedRunnerBuildError
+
+        agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone=bad_phone,
+            inbound=True,
+        )
+        with (
+            override_settings(
+                LIVEKIT_OUTBOUND_TRUNK_ID="ST_trunk",
+                PSTN_CALLER_NUMBER="+15550009999",
+                PLATFORM_DIAL_ALLOWED_PREFIXES=["+1"],
+                PLATFORM_DIAL_BLOCKED_PREFIXES=["+1876", "+1900"],
+            ),
+            pytest.raises(HostedRunnerBuildError),
+        ):
+            self._build(organization, workspace, simulator_agent, agent)
 
     def test_builds_sip_inbound_job_no_did_at_build(
         self, organization, workspace, simulator_agent

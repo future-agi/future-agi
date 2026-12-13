@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "openalex"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/openalex/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "OpenAlex API key"
+      help: "API credential from your OpenAlex developer settings."
+      helpUrl: "https://docs.openalex.org/"
+  verify:
+    tool: "list_scholarly_works"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.openalex.org/"
+    format: "openapi-3"
+    sha256: "16e747bda799d4c90d217d329e43182bc3b6231815af66fbc816de7361082235"
+    licence: "Vendor API specification at openalex.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.openalex.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

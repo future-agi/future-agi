@@ -37,6 +37,7 @@ from tfc.temporal.schedules.deployment_telemetry import (
 def telemetry_buffer_dir(monkeypatch, tmp_path):
     buffer_dir = tmp_path / "deployment-telemetry"
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_BUFFER_DIR", str(buffer_dir))
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     return buffer_dir
 
 

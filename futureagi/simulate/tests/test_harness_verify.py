@@ -1926,6 +1926,31 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
         )
         == f"{chat_ingress_message} unsupported_chat_ingress: interactive console REPL detected"
     )
+    tool_not_bound_message = coding_agent_failure_message(
+        {**failure, "cause": FailureCause.TOOL_NOT_BOUND}
+    )
+    assert tool_not_bound_message == (
+        f"{CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND]} "
+        f"(cause: {FailureCause.TOOL_NOT_BOUND})"
+    )
+    assert "start the agent on your own machine" not in tool_not_bound_message.lower()
+    person_tool_msg = person_failure_message(
+        {
+            **failure,
+            "cause": FailureCause.TOOL_NOT_BOUND,
+            "message": (
+                f"{RUNTIME_VALIDATION_FAILED}: Every tool call stopped before the world ran it. "
+                "verify_requester: factory-created (createTools in src/tools.ts:12)"
+            ),
+        },
+        audience="staff",
+    )
+    assert CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND] in person_tool_msg
+    assert (
+        "verify_requester: factory-created (createTools in src/tools.ts:12)"
+        in person_tool_msg
+    )
+    assert "start the agent on your own machine" not in person_tool_msg.lower()
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (
         "We couldn't run this agent version in its environment. "

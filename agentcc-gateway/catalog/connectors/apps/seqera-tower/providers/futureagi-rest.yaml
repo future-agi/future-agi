@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "seqera-tower"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/seqera-tower/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Seqera Platform API key"
+      help: "API credential from your Seqera Platform developer settings."
+      helpUrl: "https://docs.seqera.io/platform/latest/api/overview"
+  verify:
+    tool: "list_nf_workflows"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.seqera.io/platform/latest/api/overview"
+    format: "openapi-3"
+    sha256: "2bdd32f28650ed8071354a1ca0c9ffdc616c1de88017b7f3ee87ac3d0d45b200"
+    licence: "Vendor API specification at seqera.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.seqera.io/platform/latest/api/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://mews-systems.gitbook.io/connector-api",
+    "sha256": "9d05b510aa118c1b39c7bea7383454bd50679a32dae05da8de49dc7cda4e183b"
+  },
+  "tools": [
+    {
+      "name": "list_mews_reservations",
+      "title": "List Mews Hospitality mews reservations",
+      "description": "Retrieve a paginated list of mews reservations from Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/reservations/getAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mews reservations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mews_reservation",
+      "title": "Get Mews Hospitality mews reservation",
+      "description": "Fetch full details for one Mews Hospitality mews reservation by reservation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/reservations/getAll/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Mews Hospitality mews reservation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mews_reservation",
+      "title": "Create Mews Hospitality mews reservation",
+      "description": "Create a new mews reservation record in Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connector/v1/reservations/getAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Stay service UUID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Guest customer UUID"
+          },
+          "start_utc": {
+            "type": "string",
+            "description": "ISO UTC check-in"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "service_id",
+          "customer_id",
+          "start_utc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mews_reservation",
+      "title": "Update Mews Hospitality mews reservation",
+      "description": "Update fields on an existing Mews Hospitality mews reservation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/connector/v1/reservations/getAll/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Mews Hospitality mews reservation identifier"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Stay service UUID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Guest customer UUID"
+          },
+          "start_utc": {
+            "type": "string",
+            "description": "ISO UTC check-in"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mews_reservation",
+      "title": "Delete Mews Hospitality mews reservation",
+      "description": "Permanently delete a mews reservation from Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/connector/v1/reservations/getAll/{reservation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reservation_id": {
+            "type": "string",
+            "description": "Mews Hospitality mews reservation identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "reservation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mews_customers",
+      "title": "List Mews Hospitality mews customers",
+      "description": "Retrieve a paginated list of mews customers from Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/customers/getAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mews customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mews_customer",
+      "title": "Get Mews Hospitality mews customer",
+      "description": "Fetch full details for one Mews Hospitality mews customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/customers/getAll/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Mews Hospitality mews customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_mews_customers",
+      "title": "Search Mews Hospitality mews customers",
+      "description": "Search and filter Mews Hospitality mews customers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/customers/getAll/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for mews customers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mews_customer",
+      "title": "Create Mews Hospitality mews customer",
+      "description": "Create a new mews customer record in Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connector/v1/customers/getAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "Guest first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Guest last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mews_customer",
+      "title": "Update Mews Hospitality mews customer",
+      "description": "Update fields on an existing Mews Hospitality mews customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/connector/v1/customers/getAll/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Mews Hospitality mews customer identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Guest first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Guest last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hotel_spaces",
+      "title": "List Mews Hospitality hotel spaces",
+      "description": "Retrieve a paginated list of hotel spaces from Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/resources/getAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hotel spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hotel_space",
+      "title": "Get Mews Hospitality hotel space",
+      "description": "Fetch full details for one Mews Hospitality hotel space by resource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/resources/getAll/{resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Mews Hospitality hotel space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hotel_space",
+      "title": "Update Mews Hospitality hotel space",
+      "description": "Update fields on an existing Mews Hospitality hotel space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/connector/v1/resources/getAll/{resource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "resource_id": {
+            "type": "string",
+            "description": "Mews Hospitality hotel space identifier"
+          },
+          "state": {
+            "type": "string",
+            "description": "Dirty, Clean, Inspected, or OutOfOrder"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "resource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_guest_bills",
+      "title": "List Mews Hospitality guest bills",
+      "description": "Retrieve a paginated list of guest bills from Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/bills/getAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum guest bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_guest_bill",
+      "title": "Get Mews Hospitality guest bill",
+      "description": "Fetch full details for one Mews Hospitality guest bill by bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/connector/v1/bills/getAll/{bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_id": {
+            "type": "string",
+            "description": "Mews Hospitality guest bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_guest_bill",
+      "title": "Create Mews Hospitality guest bill",
+      "description": "Create a new guest bill record in Mews Hospitality.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connector/v1/bills/getAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Guest UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Folio bill label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_guest_bill",
+      "title": "Update Mews Hospitality guest bill",
+      "description": "Update fields on an existing Mews Hospitality guest bill.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/connector/v1/bills/getAll/{bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bill_id": {
+            "type": "string",
+            "description": "Mews Hospitality guest bill identifier"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Guest UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Folio bill label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cut_room_keycard",
+      "title": "Encode Mews RFID room keycard",
+      "description": "Send a key-cutter command to issue physical or mobile RFID door keys.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connector/v1/commands/addKeyCutter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_cutter_id": {
+            "type": "string",
+            "description": "Front-desk encoder UUID"
+          },
+          "reservation_id": {
+            "type": "string",
+            "description": "Reservation UUID"
+          },
+          "key_count": {
+            "type": "integer",
+            "description": "Number of keys to encode"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "key_cutter_id",
+          "reservation_id",
+          "key_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_mews_availability",
+      "title": "Fetch Mews space availability",
+      "description": "Query real-time bookable inventory counts per room category and rate.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/connector/v1/services/getAvailability"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Stay service UUID"
+          },
+          "start_utc": {
+            "type": "string",
+            "description": "ISO start"
+          },
+          "end_utc": {
+            "type": "string",
+            "description": "ISO end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mews.com",
+        "required": [
+          "service_id",
+          "start_utc",
+          "end_utc"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

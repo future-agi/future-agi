@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "thought-machine"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/thought-machine/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Auth-Token"
+      secret: true
+      label: "Thought Machine Vault API key"
+      help: "API credential from your Thought Machine Vault developer settings."
+      helpUrl: "https://documentation.thoughtmachine.net/"
+  verify:
+    tool: "list_tm_customers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://documentation.thoughtmachine.net/"
+    format: "openapi-3"
+    sha256: "933edfea7a9ef71f9fc4c73f9fd32d7f6280dc1bcd8ecad68145485549be1661"
+    licence: "Vendor API specification at thoughtmachine.net"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://documentation.thoughtmachine.net/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -82,6 +82,34 @@ describe("createHarnessJob", () => {
   });
 });
 
+describe("harnessIdempotencyKey without randomUUID", () => {
+  // A self-hosted install served over plain HTTP is not a secure context: the browser
+  // has getRandomValues but no randomUUID. The key is still a version 4 UUID there.
+  it("makes a version 4 UUID from getRandomValues", () => {
+    const originalCrypto = globalThis.crypto;
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: {
+        getRandomValues: (bytes) => originalCrypto.getRandomValues(bytes),
+      },
+    });
+    try {
+      const keys = [harnessIdempotencyKey(), harnessIdempotencyKey()];
+      for (const key of keys) {
+        expect(key).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+        );
+      }
+      expect(keys[0]).not.toBe(keys[1]);
+    } finally {
+      Object.defineProperty(globalThis, "crypto", {
+        configurable: true,
+        value: originalCrypto,
+      });
+    }
+  });
+});
+
 describe("builder chat events", () => {
   const job = `/simulate/api/harness-jobs/${JOB_ID}/`;
 

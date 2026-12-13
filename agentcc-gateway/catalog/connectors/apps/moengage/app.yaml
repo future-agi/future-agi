@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "moengage"
+version: "1.0.0"
+name: "MoEngage"
+description: "Insights-led customer engagement platform for push, email, WhatsApp, and lifecycle Flows."
+vendor:
+  name: "MoEngage"
+  domains:
+    - "moengage.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "customer-engagement"
+  - "mobile-marketing"
+  - "lifecycle"
+tags:
+  - "flows"
+  - "push"
+  - "in-app"
+  - "retention"
+docsUrl: "https://developers.moengage.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.moengage.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

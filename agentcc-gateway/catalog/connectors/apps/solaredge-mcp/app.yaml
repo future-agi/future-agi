@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "solaredge-mcp"
+version: "1.0.0"
+name: "SolarEdge Monitoring MCP"
+description: "Inspect commercial and residential SolarEdge inverter fleet kWh generation and faults via MCP."
+vendor:
+  name: "SolarEdge"
+  domains:
+    - "solaredge.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "energy-iot"
+  - "solar"
+  - "inverters"
+tags:
+  - "solaredge"
+  - "pv-fleet"
+  - "energy-flow"
+  - "mcp"
+docsUrl: "https://knowledge-center.solaredge.com/sites/kc/files/se_monitoring_api.pdf"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://knowledge-center.solaredge.com/sites/kc/files/se_monitoring_api.pdf"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

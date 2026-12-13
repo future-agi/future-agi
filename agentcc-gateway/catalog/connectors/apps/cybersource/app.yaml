@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cybersource"
+version: "1.0.0"
+name: "Visa Cybersource"
+description: "Visa payment platform uniting global acquiring, PCI token vaulting, and fraud defense."
+vendor:
+  name: "Visa"
+  domains:
+    - "cybersource.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "enterprise"
+  - "fraud-prevention"
+tags:
+  - "cybersource"
+  - "visa"
+  - "decision-manager"
+  - "tokens"
+docsUrl: "https://developer.cybersource.com/api-reference-assets/index.html"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.cybersource.com/api-reference-assets/index.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

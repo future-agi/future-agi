@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "fly-io-mcp"
+version: "1.0.0"
+name: "Fly.io Machines MCP"
+description: "Remote MCP server for managing Fly.io global Firecracker microVMs, volumes, and app releases."
+vendor:
+  name: "Fly.io"
+  domains:
+    - "fly.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "edge-compute"
+  - "microvms"
+  - "mcp"
+tags:
+  - "fly-io"
+  - "machines"
+  - "regions"
+  - "mcp"
+docsUrl: "https://fly.io/docs/machines/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://fly.io/docs/machines/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

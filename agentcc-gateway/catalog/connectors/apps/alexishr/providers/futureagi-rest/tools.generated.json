@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.alexishr.com",
+    "sha256": "7ddec1a851b53d4758649c4f91eb7b020613e48f9929fb65d332caefb5ca664b"
+  },
+  "tools": [
+    {
+      "name": "list_alexis_employees",
+      "title": "List AlexisHR alexis employees",
+      "description": "Retrieve a paginated list of alexis employees from AlexisHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alexis employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alexis_employee",
+      "title": "Get AlexisHR alexis employee",
+      "description": "Fetch full details for one AlexisHR alexis employee by alexis_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employee/{alexis_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_employee_id": {
+            "type": "string",
+            "description": "AlexisHR alexis employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alexis_employee",
+      "title": "Create AlexisHR alexis employee",
+      "description": "Create a new alexis employee record in AlexisHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employee"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "work_email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "first_name",
+          "last_name",
+          "work_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alexis_employee",
+      "title": "Update AlexisHR alexis employee",
+      "description": "Update fields on an existing AlexisHR alexis employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employee/{alexis_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_employee_id": {
+            "type": "string",
+            "description": "AlexisHR alexis employee identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "work_email": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_alexis_employee",
+      "title": "Delete AlexisHR alexis employee",
+      "description": "Permanently delete a alexis employee from AlexisHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/employee/{alexis_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_employee_id": {
+            "type": "string",
+            "description": "AlexisHR alexis employee identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alexis_employments",
+      "title": "List AlexisHR alexis employments",
+      "description": "Retrieve a paginated list of alexis employments from AlexisHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alexis employments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alexis_employment",
+      "title": "Get AlexisHR alexis employment",
+      "description": "Fetch full details for one AlexisHR alexis employment by alexis_employment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employment/{alexis_employment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_employment_id": {
+            "type": "string",
+            "description": "AlexisHR alexis employment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_employment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alexis_employment",
+      "title": "Create AlexisHR alexis employment",
+      "description": "Create a new alexis employment record in AlexisHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Role title"
+          },
+          "rate": {
+            "type": "number",
+            "description": "FTE percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "employee_id",
+          "title",
+          "rate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alexis_employment",
+      "title": "Update AlexisHR alexis employment",
+      "description": "Update fields on an existing AlexisHR alexis employment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employment/{alexis_employment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_employment_id": {
+            "type": "string",
+            "description": "AlexisHR alexis employment identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Role title"
+          },
+          "rate": {
+            "type": "number",
+            "description": "FTE percentage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_employment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alexis_leaves",
+      "title": "List AlexisHR alexis leaves",
+      "description": "Retrieve a paginated list of alexis leaves from AlexisHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leave"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alexis leaves per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alexis_leave",
+      "title": "Get AlexisHR alexis leave",
+      "description": "Fetch full details for one AlexisHR alexis leave by alexis_leave_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leave/{alexis_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_leave_id": {
+            "type": "string",
+            "description": "AlexisHR alexis leave identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alexis_leave",
+      "title": "Create AlexisHR alexis leave",
+      "description": "Create a new alexis leave record in AlexisHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leave"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Leave type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "employee_id",
+          "start_date",
+          "end_date",
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_alexis_leave",
+      "title": "Update AlexisHR alexis leave",
+      "description": "Update fields on an existing AlexisHR alexis leave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leave/{alexis_leave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_leave_id": {
+            "type": "string",
+            "description": "AlexisHR alexis leave identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date"
+          },
+          "type_id": {
+            "type": "string",
+            "description": "Leave type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_alexis_departments",
+      "title": "List AlexisHR alexis departments",
+      "description": "Retrieve a paginated list of alexis departments from AlexisHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/department"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum alexis departments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_alexis_department",
+      "title": "Get AlexisHR alexis department",
+      "description": "Fetch full details for one AlexisHR alexis department by alexis_department_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/department/{alexis_department_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alexis_department_id": {
+            "type": "string",
+            "description": "AlexisHR alexis department identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "alexis_department_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_alexis_department",
+      "title": "Create AlexisHR alexis department",
+      "description": "Create a new alexis department record in AlexisHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/department"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Department name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_alexis_timesheet",
+      "title": "Fetch AlexisHR monthly timesheet",
+      "description": "Retrieve approved attendance hours and overtime for payroll export.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/timesheet"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "month": {
+            "type": "string",
+            "description": "Month YYYY-MM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "employee_id",
+          "month"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_alexis_leave",
+      "title": "Approve AlexisHR leave",
+      "description": "Approve a submitted Nordic holiday or parental leave entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leave/{leave_id}/approve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leave_id": {
+            "type": "string",
+            "description": "Leave ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.alexishr.com",
+        "required": [
+          "leave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

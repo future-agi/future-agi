@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "freightwaves-sonar-mcp"
+version: "1.0.0"
+name: "FreightWaves SONAR MCP"
+description: "Query real-time freight tender rejection indices (OTRI) and truckload spot rates via SONAR MCP."
+vendor:
+  name: "FreightWaves"
+  domains:
+    - "freightwaves.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "freight-intel"
+  - "supply-chain"
+  - "mcp"
+tags:
+  - "sonar"
+  - "otri"
+  - "spot-rates"
+  - "mcp"
+docsUrl: "https://sonar.freightwaves.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sonar.freightwaves.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

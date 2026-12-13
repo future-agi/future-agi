@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "jfrog-artifactory"
+version: "1.0.0"
+name: "JFrog Artifactory"
+description: "Manage JFrog Artifactory package repos, build-info metadata, release bundles, and AQL queries."
+vendor:
+  name: "JFrog"
+  domains:
+    - "jfrog.com"
+    - "jfrog.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "artifact-registry"
+  - "devops"
+  - "packages"
+tags:
+  - "jfrog"
+  - "artifactory"
+  - "docker"
+  - "maven"
+docsUrl: "https://jfrog.com/help/r/jfrog-rest-apis/artifactory-rest-apis"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://jfrog.com/help/r/jfrog-rest-apis/artifactory-rest-apis"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

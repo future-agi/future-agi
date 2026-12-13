@@ -30,6 +30,7 @@ from rest_framework.viewsets import ViewSet
 from accounts.authentication import APIKeyAuthentication
 from simulate.authentication import InternalServiceAuthentication
 from simulate.models import CallExecution, RunTest, SimulatorAgent, TestExecution
+from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.serializers.alk_simulate_ingestion import (
     ALKSimulateBatchCreateRequestSerializer,
     ALKSimulateBatchCreateResponseSerializer,
@@ -224,9 +225,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
 
     def _run_test_or_404(self, run_test_id, request):
         try:
+            # Only runs in the caller's active workspace are reachable.
             run_test = RunTest.objects.select_related(
                 "agent_definition", "agent_version", "simulator_agent"
-            ).get(id=run_test_id, deleted=False)
+            ).get(run_test_workspace_filter(request), id=run_test_id, deleted=False)
         except RunTest.DoesNotExist as exc:
             raise Http404 from exc
         organization = self._resolve_organization(request)
@@ -310,9 +312,13 @@ class ALKSimulateIngestionViewSet(ViewSet):
         simulator_agent = None
         simulator_agent_id = payload.get("simulator_agent_id")
         if simulator_agent_id:
+            # Only an agent in the run test's organization and workspace
+            # scope; any other id answers as a missing agent.
             try:
                 simulator_agent = SimulatorAgent.objects.get(
-                    id=simulator_agent_id, deleted=False
+                    run_test_simulator_agent_scope(run_test),
+                    id=simulator_agent_id,
+                    deleted=False,
                 )
             except SimulatorAgent.DoesNotExist:
                 return self.gm.bad_request(

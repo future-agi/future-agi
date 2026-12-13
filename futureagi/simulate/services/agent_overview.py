@@ -35,10 +35,12 @@ from simulate.models import (
 from simulate.selectors.agent_environments import (
     LISTED,
     OWNER,
+    deduplicate_environment_rows,
     environment_jobs,
     in_scope,
     listed_environment_jobs,
     owned_by,
+    pending_adaptation_parent,
 )
 from simulate.selectors.runs import user_executions
 from simulate.services.harness_environment import (
@@ -76,7 +78,11 @@ def _environment_jobs(
 ) -> "QuerySet[WithAnnotations[HostedHarnessJob, _JobOwner]]":
     # The environments the list shows the viewer in ``workspace``, each with the agent it
     # tests: an agent counts exactly the rows its Environments tab lists.
-    return listed_environment_jobs().filter(in_scope(workspace)).annotate(_owner=OWNER)
+    return (
+        deduplicate_environment_rows(listed_environment_jobs())
+        .filter(in_scope(workspace))
+        .annotate(_owner=OWNER)
+    )
 
 
 def _environments(
@@ -92,7 +98,9 @@ def _in_environment_exists(workspace: Any) -> Q:
     the ``run_test.agent_definition_id`` and ``agent_version.agent_definition_id`` indexes
     instead of sequentially scanning ``simulate_hosted_harness_job`` for every outer agent row.
     """
-    listed_ws = listed_environment_jobs().filter(in_scope(workspace))
+    listed_ws = deduplicate_environment_rows(listed_environment_jobs()).filter(
+        in_scope(workspace)
+    )
     return Exists(
         listed_ws.filter(
             run_test__deleted=False, run_test__agent_definition_id=OuterRef("pk")
@@ -387,7 +395,7 @@ def _owned_environment_rows(
         .filter(branch)
         .annotate(
             _is_listed=Case(
-                When(LISTED, then=Value(True)),
+                When(LISTED & ~pending_adaptation_parent(), then=Value(True)),
                 default=Value(False),
                 output_field=BooleanField(),
             ),
@@ -731,9 +739,15 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
     """What the versions list needs beside each row: its side row, how many
     environments have it as their default, and its attached library skills."""
     if not versions:
-        return {"runtimes": {}, "environments_count": {}, "library_skills": {}}
+        return {
+            "runtimes": {},
+            "environments_count": {},
+            "library_skills": {},
+            "reading_environments": {},
+        }
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_skills import resolve_version_skills
+    from simulate.services.harness_design_review import reading_environments
     from simulate.services.hosted_harness import current_agent_versions
 
     ids = [version.id for version in versions]
@@ -786,6 +800,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         "runtimes": runtimes,
         "environments_count": {row["_version"]: row["total"] for row in counts},
         "library_skills": resolve_version_skills(versions),
+        "reading_environments": reading_environments(versions),
     }
 
 

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "dixa"
+version: "1.0.0"
+name: "Dixa"
+description: "Conversational customer service platform with intelligent queue routing and agent assist."
+vendor:
+  name: "Dixa"
+  domains:
+    - "dixa.com"
+    - "dixa.io"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "customer-support"
+  - "conversational-cx"
+  - "routing"
+tags:
+  - "conversations"
+  - "queues"
+  - "voice"
+  - "cx"
+docsUrl: "https://docs.dixa.io/openapi/dixa-api/v1/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dixa.io/openapi/dixa-api/v1/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

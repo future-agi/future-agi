@@ -7,7 +7,8 @@ import { flowAnnotation } from '../../lib/flow-meta';
 
 // tracer/urls.py and frontend/sections/projects/UsersView/UsersEmptyScreen.jsx.
 const EXAMPLE = '/tracer/users/get_code_example/';
-// UsersEmptyScreen renders InstructionCodeCopy's SyntaxHighlighter as pre > code.
+// UsersEmptyScreen renders each InstructionCodeCopy SyntaxHighlighter as pre > code: the bash
+// install command first, then the Python example, the only one that contains project_name=.
 const CODE = 'pre code';
 // Same first-paint budget as the other Observe flows.
 const UI_READY = 60_000;
@@ -66,8 +67,9 @@ test('OBS-E2E-062: Users setup preserves project names as Python string literals
         expect(lines).toEqual([`    project_name=${literal},`]);
         // Pinned from catalog-user-parity.spec.ts and the Observe users route.
         await page.goto(`/dashboard/observe/${projectId}/users`, { waitUntil: 'domcontentloaded' });
-        await expect(page.getByText('Setup Telemetry', { exact: true })).toBeVisible({ timeout: UI_READY });
-        const code = page.locator(CODE);
+        await expect(page.getByText('Set up telemetry', { exact: true }))
+          .toBeVisible({ timeout: UI_READY });
+        const code = page.locator(CODE).filter({ hasText: 'project_name=' });
         await expect(code).toHaveCount(1, { timeout: UI_READY });
         // textContent retains line breaks and backslashes; whitespace-normalized
         // substring assertions would miss exactly the defect this flow covers.

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "culture-amp"
+version: "1.0.0"
+name: "Culture Amp"
+description: "Employee engagement surveys, pulse benchmarks, and performance development."
+vendor:
+  name: "Culture Amp"
+  domains:
+    - "cultureamp.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "employee-engagement"
+  - "surveys"
+  - "performance"
+tags:
+  - "culture-amp"
+  - "engagement"
+  - "surveys"
+  - "people-science"
+docsUrl: "https://developers.cultureamp.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cultureamp.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

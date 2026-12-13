@@ -18,17 +18,38 @@ export function stringifyUrlValue(value) {
   return JSON.stringify(value);
 }
 
+const NO_PENDING_URL_UPDATE = Symbol("no-pending-url-update");
+
 export function useUrlState(key, defaultValue) {
   const [searchParams, setSearchParams] = useSearchParams();
+  const rawUrlValue = searchParams.get(key);
 
-  // Keep useState for triggering re-renders
-  const [value, setStateValue] = useState(() =>
-    parseUrlValue(searchParams.get(key), defaultValue),
-  );
-  const valueRef = useRef(value);
+  // Track key + raw URL param alongside state so external searchParams
+  // changes reflect on the same render instead of lagging by one commit.
+  const [state, setState] = useState(() => ({
+    key,
+    rawUrlValue,
+    value: parseUrlValue(rawUrlValue, defaultValue),
+  }));
+  const pendingInternalRawUrlRef = useRef(NO_PENDING_URL_UPDATE);
 
-  // Flag to track if the URL change was triggered internally
-  const isInternalUpdate = useRef(false);
+  let currentValue = state.value;
+  if (state.key !== key) {
+    currentValue = parseUrlValue(rawUrlValue, defaultValue);
+    setState({ key, rawUrlValue, value: currentValue });
+  } else if (state.rawUrlValue !== rawUrlValue) {
+    const isPendingInternal =
+      pendingInternalRawUrlRef.current !== NO_PENDING_URL_UPDATE &&
+      pendingInternalRawUrlRef.current === rawUrlValue;
+    if (isPendingInternal) {
+      setState((prev) => ({ ...prev, rawUrlValue }));
+    } else {
+      currentValue = parseUrlValue(rawUrlValue, defaultValue);
+      setState({ key, rawUrlValue, value: currentValue });
+    }
+  }
+
+  const valueRef = useRef(currentValue);
 
   // Keep the latest setSearchParams / defaultValue in refs so setValue and
   // removeValue below can stay referentially stable across renders.
@@ -58,15 +79,17 @@ export function useUrlState(key, defaultValue) {
         typeof newValue === "function" ? newValue(valueRef.current) : newValue;
 
       valueRef.current = nextValue;
-      setStateValue(nextValue);
+      setState((prev) => ({ ...prev, value: nextValue }));
 
       const newSearchParams = new URLSearchParams(window.location.search);
       const nextUrlValue = stringifyUrlValue(nextValue);
-      // An unchanged URL never re-runs the sync effect below, so flagging it
-      // would leave the flag set and swallow the next external change (e.g.
-      // a tab switch that drops this key after a reload).
-      if (newSearchParams.get(key) === nextUrlValue) return;
-      isInternalUpdate.current = true;
+      // An unchanged URL never re-runs the sync check, so clear any pending
+      // marker to avoid swallowing the next external change (e.g. tab switch).
+      if (newSearchParams.get(key) === nextUrlValue) {
+        pendingInternalRawUrlRef.current = NO_PENDING_URL_UPDATE;
+        return;
+      }
+      pendingInternalRawUrlRef.current = nextUrlValue;
       newSearchParams.set(key, nextUrlValue);
       setSearchParamsRef.current(newSearchParams, { replace: options.replace });
     },
@@ -77,41 +100,30 @@ export function useUrlState(key, defaultValue) {
     (options = { replace: true }) => {
       const newSearchParams = new URLSearchParams(window.location.search);
       if (newSearchParams.has(key)) {
-        isInternalUpdate.current = true;
+        pendingInternalRawUrlRef.current = null;
         newSearchParams.delete(key);
         setSearchParamsRef.current(newSearchParams, {
           replace: options.replace,
         });
+      } else {
+        pendingInternalRawUrlRef.current = NO_PENDING_URL_UPDATE;
       }
 
       valueRef.current = defaultValueRef.current;
-      setStateValue(defaultValueRef.current);
+      setState((prev) => ({ ...prev, value: defaultValueRef.current }));
     },
     [key],
   );
 
-  // Handle external URL changes (like browser back/forward)
   useEffect(() => {
-    if (isInternalUpdate.current) {
-      isInternalUpdate.current = false;
-      return;
+    valueRef.current = currentValue;
+    if (
+      pendingInternalRawUrlRef.current !== NO_PENDING_URL_UPDATE &&
+      pendingInternalRawUrlRef.current === rawUrlValue
+    ) {
+      pendingInternalRawUrlRef.current = NO_PENDING_URL_UPDATE;
     }
+  }, [currentValue, rawUrlValue]);
 
-    const urlValue = searchParams.get(key) || stringifyUrlValue(defaultValue);
-    const currentValue = stringifyUrlValue(value);
-
-    if (currentValue === urlValue) {
-      return;
-    }
-
-    const newValue = parseUrlValue(searchParams.get(key), defaultValue);
-    valueRef.current = newValue;
-    setStateValue(newValue);
-  }, [searchParams, key, defaultValue, value]);
-
-  useEffect(() => {
-    valueRef.current = value;
-  }, [value]);
-
-  return [value, setValue, removeValue];
+  return [currentValue, setValue, removeValue];
 }

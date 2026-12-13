@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: krea
+version: 1.0.0
+name: Krea
+description: "Generate images and video with Krea: discover models, inspect their schemas and run generations."
+vendor:
+  name: Krea
+  domains: [krea.ai]
+eeCategory: productivity
+group: other
+categories: [productivity, design]
+tags: [image-generation, video, media]
+docsUrl: https://www.krea.ai/docs/developers/mcp.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.krea.ai/docs/developers/mcp.md
+    fetchedAt: 2026-11-21

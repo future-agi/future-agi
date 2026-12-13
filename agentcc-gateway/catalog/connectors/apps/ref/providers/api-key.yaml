@@ -1,0 +1,42 @@
+# Ref's hosted documentation-search MCP server with an API key in the x-ref-
+# api-key header.
+# Pages cited (saved bytes):
+#   https://docs.ref.tools/context/install/claude-code.md  sha256 6d4a5759213a150235eccebf445ba3e2771eb897d4cc0a9942f4cc3c7f7b5720  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: ref
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.ref.tools/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: x-ref-api-key
+      secret: true
+      label: Ref API key
+      help: "An API key from the keys page of your Ref account."
+      helpUrl: https://ref.tools/keys
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.ref.tools/context/install/claude-code.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.ref.tools/context/install/claude-code.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.ref.tools/context/install/claude-code.md
+    fetchedAt: 2026-11-21
+x-omega: { oss: exclude }

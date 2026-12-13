@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "deepseek"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/deepseek/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      label: "DeepSeek API credential"
+      help: "Credential from your DeepSeek developer dashboard."
+      helpUrl: "https://api-docs.deepseek.com/"
+  verify:
+    tool: "list_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api-docs.deepseek.com/"
+    format: "openapi-3"
+    sha256: "05dba985c6f435104fb1f27e90ea353e2ba3817d8e583212e35e31941c6c8e8e"
+    licence: "Vendor API specification at deepseek.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api-docs.deepseek.com/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

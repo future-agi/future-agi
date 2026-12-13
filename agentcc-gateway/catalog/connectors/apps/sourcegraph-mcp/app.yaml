@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "sourcegraph-mcp"
+version: "1.0.0"
+name: "Sourcegraph Code Search MCP"
+description: "Remote MCP server for cross-repository regex code search, symbol lookup, and commit history."
+vendor:
+  name: "Sourcegraph"
+  domains:
+    - "sourcegraph.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "code-search"
+  - "code-intelligence"
+  - "mcp"
+tags:
+  - "sourcegraph"
+  - "search"
+  - "symbols"
+  - "mcp"
+docsUrl: "https://sourcegraph.com/docs/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://sourcegraph.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

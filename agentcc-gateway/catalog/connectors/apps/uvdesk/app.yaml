@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uvdesk"
+version: "1.0.0"
+name: "UVdesk"
+description: "Ecommerce-ready helpdesk platform connecting marketplace orders, email tickets, and FAQs."
+vendor:
+  name: "Webkul"
+  domains:
+    - "uvdesk.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "helpdesk"
+  - "ecommerce-support"
+  - "ticketing"
+tags:
+  - "helpdesk"
+  - "ecommerce"
+  - "tickets"
+  - "saved-replies"
+docsUrl: "https://www.uvdesk.com/en/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.uvdesk.com/en/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

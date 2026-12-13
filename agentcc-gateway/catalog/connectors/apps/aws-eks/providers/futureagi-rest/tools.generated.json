@@ -1,0 +1,824 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/eks/latest/APIReference/",
+    "sha256": "ce18de0f9a6740d7086dfee3a0eee6bb43964935659c147b402871e362eaf849"
+  },
+  "tools": [
+    {
+      "name": "list_eks_clusters",
+      "title": "List Amazon EKS eks clusters",
+      "description": "Retrieve a paginated list of eks clusters from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eks clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eks_cluster",
+      "title": "Get Amazon EKS eks cluster",
+      "description": "Fetch full details for one Amazon EKS eks cluster by cluster_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Amazon EKS eks cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eks_cluster",
+      "title": "Create Amazon EKS eks cluster",
+      "description": "Create a new eks cluster record in Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "roleArn": {
+            "type": "string",
+            "description": "Cluster IAM role ARN"
+          },
+          "resourcesVpcConfig": {
+            "type": "object",
+            "description": "VPC subnets and SGs"
+          },
+          "version": {
+            "type": "string",
+            "description": "Kubernetes version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "name",
+          "roleArn",
+          "resourcesVpcConfig"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eks_cluster",
+      "title": "Update Amazon EKS eks cluster",
+      "description": "Update fields on an existing Amazon EKS eks cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Amazon EKS eks cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "roleArn": {
+            "type": "string",
+            "description": "Cluster IAM role ARN"
+          },
+          "resourcesVpcConfig": {
+            "type": "object",
+            "description": "VPC subnets and SGs"
+          },
+          "version": {
+            "type": "string",
+            "description": "Kubernetes version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eks_cluster",
+      "title": "Delete Amazon EKS eks cluster",
+      "description": "Permanently delete a eks cluster from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Amazon EKS eks cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eks_nodegroups",
+      "title": "List Amazon EKS eks nodegroups",
+      "description": "Retrieve a paginated list of eks nodegroups from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}/node-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eks nodegroups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eks_nodegroup",
+      "title": "Get Amazon EKS eks nodegroup",
+      "description": "Fetch full details for one Amazon EKS eks nodegroup by nodegroup_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}/node-groups/{nodegroup_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "nodegroup_name": {
+            "type": "string",
+            "description": "Amazon EKS eks nodegroup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "nodegroup_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eks_nodegroup",
+      "title": "Create Amazon EKS eks nodegroup",
+      "description": "Create a new eks nodegroup record in Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters/{cluster_name}/node-groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "nodegroupName": {
+            "type": "string",
+            "description": "Nodegroup name"
+          },
+          "nodeRole": {
+            "type": "string",
+            "description": "Node IAM role ARN"
+          },
+          "subnets": {
+            "type": "array",
+            "description": "Subnet IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scalingConfig": {
+            "type": "object",
+            "description": "Min/max/desired size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "nodegroupName",
+          "nodeRole",
+          "subnets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_eks_nodegroup",
+      "title": "Update Amazon EKS eks nodegroup",
+      "description": "Update fields on an existing Amazon EKS eks nodegroup.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/clusters/{cluster_name}/node-groups/{nodegroup_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "nodegroup_name": {
+            "type": "string",
+            "description": "Amazon EKS eks nodegroup identifier"
+          },
+          "nodegroupName": {
+            "type": "string",
+            "description": "Nodegroup name"
+          },
+          "nodeRole": {
+            "type": "string",
+            "description": "Node IAM role ARN"
+          },
+          "subnets": {
+            "type": "array",
+            "description": "Subnet IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scalingConfig": {
+            "type": "object",
+            "description": "Min/max/desired size"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "nodegroup_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eks_nodegroup",
+      "title": "Delete Amazon EKS eks nodegroup",
+      "description": "Permanently delete a eks nodegroup from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{cluster_name}/node-groups/{nodegroup_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "nodegroup_name": {
+            "type": "string",
+            "description": "Amazon EKS eks nodegroup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "nodegroup_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eks_addons",
+      "title": "List Amazon EKS eks addons",
+      "description": "Retrieve a paginated list of eks addons from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum eks addons per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_eks_addon",
+      "title": "Get Amazon EKS eks addon",
+      "description": "Fetch full details for one Amazon EKS eks addon by addon_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}/addons/{addon_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "addon_name": {
+            "type": "string",
+            "description": "Amazon EKS eks addon identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "addon_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_eks_addon",
+      "title": "Create Amazon EKS eks addon",
+      "description": "Create a new eks addon record in Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters/{cluster_name}/addons"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "addonName": {
+            "type": "string",
+            "description": "Add-on name (e.g. vpc-cni)"
+          },
+          "addonVersion": {
+            "type": "string",
+            "description": "Add-on version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "addonName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_eks_addon",
+      "title": "Delete Amazon EKS eks addon",
+      "description": "Permanently delete a eks addon from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{cluster_name}/addons/{addon_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "addon_name": {
+            "type": "string",
+            "description": "Amazon EKS eks addon identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "addon_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fargate_profiles",
+      "title": "List Amazon EKS fargate profiles",
+      "description": "Retrieve a paginated list of fargate profiles from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}/fargate-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fargate profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fargate_profile",
+      "title": "Get Amazon EKS fargate profile",
+      "description": "Fetch full details for one Amazon EKS fargate profile by profile_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}/fargate-profiles/{profile_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "profile_name": {
+            "type": "string",
+            "description": "Amazon EKS fargate profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "profile_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fargate_profile",
+      "title": "Create Amazon EKS fargate profile",
+      "description": "Create a new fargate profile record in Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters/{cluster_name}/fargate-profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "fargateProfileName": {
+            "type": "string",
+            "description": "Profile name"
+          },
+          "podExecutionRoleArn": {
+            "type": "string",
+            "description": "Execution role ARN"
+          },
+          "selectors": {
+            "type": "array",
+            "description": "Namespace selectors",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "fargateProfileName",
+          "podExecutionRoleArn",
+          "selectors"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fargate_profile",
+      "title": "Delete Amazon EKS fargate profile",
+      "description": "Permanently delete a fargate profile from Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/clusters/{cluster_name}/fargate-profiles/{profile_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "profile_name": {
+            "type": "string",
+            "description": "Amazon EKS fargate profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "profile_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upgrade_eks_cluster_version",
+      "title": "Upgrade EKS cluster version",
+      "description": "Initiate a control plane Kubernetes version upgrade on Amazon EKS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/clusters/{cluster_name}/updates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          },
+          "version": {
+            "type": "string",
+            "description": "Target Kubernetes minor version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name",
+          "version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_eks_access_entries",
+      "title": "List EKS access entries",
+      "description": "Retrieve IAM principals granted Kubernetes API access on an EKS cluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/clusters/{cluster_name}/access-entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "EKS cluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://eks.us-east-1.amazonaws.com",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

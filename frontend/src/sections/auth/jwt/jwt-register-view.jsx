@@ -29,6 +29,7 @@ import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
   Alert,
   Button,
+  Head,
   Ic,
   LinkBtn,
   Or,
@@ -127,6 +128,8 @@ export default function JwtRegisterView() {
   const {
     isOSS: ossMode,
     isCloud: cloudMode,
+    accountExists,
+    publicSignupOpen,
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
@@ -151,6 +154,12 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  const selfHostedSignupClosed =
+    isOSS &&
+    accountExists &&
+    !publicSignupOpen &&
+    !onboarding_token &&
+    !onboarding_gcp_token;
   // The banner offers the Marketplace next step only while it shows the
   // refusal itself.
   const shownMarketplaceDenial =
@@ -735,6 +744,19 @@ export default function JwtRegisterView() {
                 errorMsg={errorMsg}
                 setRegisterSuccess={setRegisterSuccess}
               />
+            ) : selfHostedSignupClosed ? (
+              <>
+                <Head
+                  title="Sign-up is closed"
+                  sub="This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account."
+                />
+                <p className="sg-foot">
+                  Already have an account?{" "}
+                  <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+                    Log in
+                  </LinkBtn>
+                </p>
+              </>
             ) : (
               renderForm
             )}

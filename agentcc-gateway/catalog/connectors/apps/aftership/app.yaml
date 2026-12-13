@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aftership"
+version: "1.0.0"
+name: "AfterShip"
+description: "Track parcels across 1,100+ couriers with predictive delivery dates and webhooks in AfterShip."
+vendor:
+  name: "AfterShip"
+  domains:
+    - "aftership.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "parcel-tracking"
+  - "post-purchase"
+  - "logistics"
+tags:
+  - "aftership"
+  - "carriers"
+  - "checkpoints"
+  - "edd"
+docsUrl: "https://www.aftership.com/docs/tracking/quickstart/api-quick-start"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.aftership.com/docs/tracking/quickstart/api-quick-start"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

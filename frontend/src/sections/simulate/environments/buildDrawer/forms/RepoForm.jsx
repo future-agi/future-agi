@@ -84,6 +84,7 @@ export default function RepoForm({ onBusyChange }) {
       canRun={!!parsed && !subfolderError}
       blockedReason="Paste the repository link to run preflight."
       onRun={() => build.runPreflight(buildSource())}
+      onSelectSubfolder={set("subfolder")}
       hint={parsed ? subfolderError : "Paste the repository link"}
       onBusyChange={onBusyChange}
     >

@@ -128,7 +128,8 @@ class DisconnectAtMetadata:
         matches = sql.startswith("SELECT") and f'FROM "{self.table}"' in sql
         if self.table == "model_hub_column":
             matches = matches and sql.startswith(
-                'SELECT "model_hub_column"."id", "model_hub_column"."data_type"'
+                'SELECT "model_hub_column"."id" AS "id", '
+                '"model_hub_column"."data_type" AS "data_type" FROM '
             )
         if not matches:
             return execute(sql, params, many, context)

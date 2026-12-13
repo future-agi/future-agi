@@ -29,21 +29,30 @@ def event_buffer_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "tfc.deployment_telemetry.events.is_self_hosted_deployment", lambda: True
     )
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
 
 
 def test_event_contract_is_actor_aware_and_content_free():
+    raw_org_id = "11111111-2222-3333-4444-555555555555"
+    raw_ws_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     event = build_event(
         "actor_request_completed",
         instance_id=uuid4(),
         actor_type="agent",
         actor_id="agent-123",
         source="agent",
+        organization_id=raw_org_id,
+        workspace_id=raw_ws_id,
         properties={"method": "POST", "route": "agent_run", "status_code": 200},
     )
 
     assert event["actor_type"] == "agent"
     assert event["source"] == "agent"
+    assert event["organization_id"].startswith("org:")
+    assert event["workspace_id"].startswith("ws:")
+    assert raw_org_id not in json.dumps(event)
+    assert raw_ws_id not in json.dumps(event)
     assert "prompt" not in json.dumps(event)
     assert "completion" not in json.dumps(event)
 

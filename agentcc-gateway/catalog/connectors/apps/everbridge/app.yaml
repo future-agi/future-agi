@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "everbridge"
+version: "1.0.0"
+name: "Everbridge"
+description: "Broadcast emergency mass alerts, manage crisis incidents, and track safety in Everbridge."
+vendor:
+  name: "Everbridge"
+  domains:
+    - "everbridge.com"
+    - "everbridge.net"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "critical-events"
+  - "crisis-comms"
+  - "safety"
+tags:
+  - "everbridge"
+  - "mass-notification"
+  - "cem"
+  - "duty-of-care"
+docsUrl: "https://developer.everbridge.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.everbridge.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

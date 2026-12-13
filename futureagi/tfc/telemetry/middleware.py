@@ -54,6 +54,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-jobs/secret-values/",
     "/simulate/api/harness-jobs/secret-files/",
+    # Carries plaintext secret values for typed build questions.
+    "/simulate/api/harness-jobs/*/build-questions/",
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-environment-designs/documents/",
     "/simulate/api/harness-environments/*/sources/",
@@ -84,6 +86,10 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # An agent step's detail carries its raw port payloads and error message,
     # and is polled while the step runs.
     "/agent-playground/executions/*/nodes/",
+    # A graph run's detail carries the run's input and output payloads and each
+    # step's error message, nested sub-graph runs included, and is polled while
+    # the run is in progress.
+    "/agent-playground/graphs/*/executions/*/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.

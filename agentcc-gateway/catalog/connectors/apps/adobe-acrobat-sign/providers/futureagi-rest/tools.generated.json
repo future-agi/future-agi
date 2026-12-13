@@ -1,0 +1,702 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://opensource.adobe.com/acrobat-sign/developer_guide/",
+    "sha256": "cb78d8ef6e6a9dec13aeb096f6c2f04b17dccb3650aeda95f03c0a159f0a1d22"
+  },
+  "tools": [
+    {
+      "name": "list_adobe_agreements",
+      "title": "List Adobe Acrobat Sign adobe agreements",
+      "description": "Retrieve a paginated list of adobe agreements from Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OUT_FOR_SIGNATURE/SIGNED/CANCELLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adobe agreements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adobe_agreement",
+      "title": "Get Adobe Acrobat Sign adobe agreement",
+      "description": "Fetch full details for one Adobe Acrobat Sign adobe agreement by adobe_agreement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/agreements/{adobe_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OUT_FOR_SIGNATURE/SIGNED/CANCELLED"
+          },
+          "adobe_agreement_id": {
+            "type": "string",
+            "description": "Adobe Acrobat Sign adobe agreement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "adobe_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_adobe_agreements",
+      "title": "Search Adobe Acrobat Sign adobe agreements",
+      "description": "Search and filter Adobe Acrobat Sign adobe agreements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/agreements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OUT_FOR_SIGNATURE/SIGNED/CANCELLED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for adobe agreements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adobe_agreement",
+      "title": "Create Adobe Acrobat Sign adobe agreement",
+      "description": "Create a new adobe agreement record in Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v6/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OUT_FOR_SIGNATURE/SIGNED/CANCELLED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement name"
+          },
+          "signature_type": {
+            "type": "string",
+            "description": "ESIGN or WRITTEN"
+          },
+          "participant_sets": {
+            "type": "array",
+            "description": "Signer groups",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "name",
+          "signature_type",
+          "participant_sets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adobe_agreement",
+      "title": "Update Adobe Acrobat Sign adobe agreement",
+      "description": "Update fields on an existing Adobe Acrobat Sign adobe agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v6/agreements/{adobe_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "OUT_FOR_SIGNATURE/SIGNED/CANCELLED"
+          },
+          "adobe_agreement_id": {
+            "type": "string",
+            "description": "Adobe Acrobat Sign adobe agreement identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement name"
+          },
+          "signature_type": {
+            "type": "string",
+            "description": "ESIGN or WRITTEN"
+          },
+          "participant_sets": {
+            "type": "array",
+            "description": "Signer groups",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "adobe_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adobe_lib_docs",
+      "title": "List Adobe Acrobat Sign adobe lib docs",
+      "description": "Retrieve a paginated list of adobe lib docs from Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/libraryDocuments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adobe lib docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adobe_lib_doc",
+      "title": "Get Adobe Acrobat Sign adobe lib doc",
+      "description": "Fetch full details for one Adobe Acrobat Sign adobe lib doc by adobe_lib_doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/libraryDocuments/{adobe_lib_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adobe_lib_doc_id": {
+            "type": "string",
+            "description": "Adobe Acrobat Sign adobe lib doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "adobe_lib_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adobe_lib_doc",
+      "title": "Create Adobe Acrobat Sign adobe lib doc",
+      "description": "Create a new adobe lib doc record in Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v6/libraryDocuments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Library template name"
+          },
+          "sharing_mode": {
+            "type": "string",
+            "description": "USER/GROUP/ACCOUNT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "name",
+          "sharing_mode"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_adobe_lib_doc",
+      "title": "Delete Adobe Acrobat Sign adobe lib doc",
+      "description": "Permanently delete a adobe lib doc from Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/rest/v6/libraryDocuments/{adobe_lib_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "adobe_lib_doc_id": {
+            "type": "string",
+            "description": "Adobe Acrobat Sign adobe lib doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "adobe_lib_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adobe_web_forms",
+      "title": "List Adobe Acrobat Sign adobe web forms",
+      "description": "Retrieve a paginated list of adobe web forms from Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ENABLED/DISABLED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adobe web forms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adobe_web_form",
+      "title": "Get Adobe Acrobat Sign adobe web form",
+      "description": "Fetch full details for one Adobe Acrobat Sign adobe web form by adobe_web_form_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/widgets/{adobe_web_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ENABLED/DISABLED"
+          },
+          "adobe_web_form_id": {
+            "type": "string",
+            "description": "Adobe Acrobat Sign adobe web form identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "adobe_web_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adobe_web_form",
+      "title": "Create Adobe Acrobat Sign adobe web form",
+      "description": "Create a new adobe web form record in Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/rest/v6/widgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ENABLED/DISABLED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Self-serve signing widget"
+          },
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/DRAFT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "name",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adobe_web_form",
+      "title": "Update Adobe Acrobat Sign adobe web form",
+      "description": "Update fields on an existing Adobe Acrobat Sign adobe web form.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/rest/v6/widgets/{adobe_web_form_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ENABLED/DISABLED"
+          },
+          "adobe_web_form_id": {
+            "type": "string",
+            "description": "Adobe Acrobat Sign adobe web form identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Self-serve signing widget"
+          },
+          "state": {
+            "type": "string",
+            "description": "ACTIVE/DRAFT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "adobe_web_form_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_adobe_workflows",
+      "title": "List Adobe Acrobat Sign adobe workflows",
+      "description": "Retrieve a paginated list of adobe workflows from Adobe Acrobat Sign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_draft": {
+            "type": "boolean",
+            "description": "Include draft workflows"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adobe workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adobe_workflow",
+      "title": "Get Adobe Acrobat Sign adobe workflow",
+      "description": "Fetch full details for one Adobe Acrobat Sign adobe workflow by adobe_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/workflows/{adobe_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_draft": {
+            "type": "boolean",
+            "description": "Include draft workflows"
+          },
+          "adobe_workflow_id": {
+            "type": "string",
+            "description": "Adobe Acrobat Sign adobe workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "adobe_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_adobe_workflows",
+      "title": "Search Adobe Acrobat Sign adobe workflows",
+      "description": "Search and filter Adobe Acrobat Sign adobe workflows by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include_draft": {
+            "type": "boolean",
+            "description": "Include draft workflows"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for adobe workflows"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_adobe_agreement",
+      "title": "Cancel Adobe Sign Agreement",
+      "description": "Cancel an in-flight Acrobat Sign agreement with notification comment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/rest/v6/agreements/{agreement_id}/state"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement ID"
+          },
+          "state": {
+            "type": "string",
+            "description": "CANCELLED"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Cancellation reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "agreement_id",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_adobe_audit_trail",
+      "title": "Fetch Adobe Sign Audit Trail",
+      "description": "Download tamper-evident signing audit trail PDF for an agreement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/rest/v6/agreements/{agreement_id}/auditTrail"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.na1.adobesign.com",
+        "required": [
+          "agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -98,6 +98,14 @@ _RESET = {
     "built_by_attempt": None,
     "error": None,
 }
+_LAUNCH_MEMO_KEYS = (
+    "outcome",
+    "cached",
+    "archive_key",
+    "source_digest",
+    "bundle_object_key",
+    "notice",
+)
 
 
 def certify_enabled() -> bool:
@@ -632,6 +640,25 @@ def seed_ready_bundle(
         stale = stale.exclude(state=HarnessAssembledBundle.State.READY)
     if stale.update(**values, updated_at=timezone.now()):
         bundle.refresh_from_db()
+    elif values["rl_certify_data"] is not None:
+        # A build writes rl-serve.json after its certificate, so the first snapshot of this
+        # same bundle can lack it: the kept row takes it once a later snapshot holds it.
+        without = model._base_manager.filter(
+            id=bundle.id,
+            state=HarnessAssembledBundle.State.READY,
+            bundle_digest=digest,
+            rl_certify_data__isnull=True,
+        )
+        if without.update(
+            rl_certify_data=values["rl_certify_data"], updated_at=timezone.now()
+        ):
+            logger.info(
+                "harness_bundle_cache",
+                outcome="rl_serve_data_added",
+                environment_id=str(job.id),
+                assembly_key=key,
+            )
+            bundle.refresh_from_db()
     return bundle
 
 
@@ -1704,13 +1731,20 @@ def certify_job_payload(
 
 
 def source_check_command(source_digest: str | None) -> str:
-    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs."""
+    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs.
+
+    A digest made by ALK's fingerprint from before it skipped secret-looking files
+    (``local_build_fingerprint``) still matches.
+    """
     if not source_digest or not _SOURCE_DIGEST.fullmatch(source_digest):
         return ""
     code = (
         "import sys; from fi.alk.harness.provision import source_fingerprint; "
+        "import fi.alk.harness.provision as p; "
         "e = sys.argv[1]; a = source_fingerprint('/work/source'); "
-        "a == e or (sys.stderr.write('bundle_source_mismatch: the cached environment "
+        "o = getattr(p, 'local_build_fingerprint', None); "
+        "a == e or (o is not None and o('/work/source') == e) or "
+        "(sys.stderr.write('bundle_source_mismatch: the cached environment "
         "bundle was built from other agent source (expected %s, found %s)\\n' % (e, a)), "
         "sys.exit(78))"
     )
@@ -1749,13 +1783,26 @@ def failure_record(sandbox: Any) -> dict[str, Any] | None:
 REPORTED_PREFIX = "Reported by the sandbox's failure record: "
 
 
-def reported_excerpt(failure: dict[str, Any]) -> str | None:
+def reported_excerpt(failure: dict[str, Any], *, audience: str = "staff") -> str | None:
     """The failure record's message as a reader may see it: labelled as the sandbox's report. The tested agent can
-    write that file, so its text is never shown as the harness's own line and never decides whose failure it is."""
+    write that file, so its text is never shown as the harness's own line and never decides whose failure it is.
+
+    When ``HARNESS_FAILURE_ATTRIBUTION_ENABLED`` is on and ``audience != "staff"`` (L11),
+    returns the platform-owned C4 sentence instead of the sandbox prefix and ALK text.
+    """
     message = ((failure.get("details") or {}).get("harness_failure") or {}).get(
         "message"
     )
-    return f"{REPORTED_PREFIX}{message}" if message else None
+    if not message:
+        return None
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_sentence_for_failure,
+    )
+
+    if attribution_enabled() and audience != "staff":
+        return public_sentence_for_failure(failure)
+    return f"{REPORTED_PREFIX}{message}"
 
 
 TOOL_ROUTING_PATH = "/work/authoring/generic-harness/tool-routing-observations.json"
@@ -2250,8 +2297,8 @@ def mark_failed(
 ) -> None:
     """A rejected certify leaves its row failed with the actions it failed, so the next
     run rebuilds; a validation job's failure is marked as the validation's. A hit whose
-    source check failed puts its row back to pending, so the next run certifies again or
-    falls back.
+    source check failed puts its row back to pending and forgets the job's memoised
+    launch, so the next attempt, a Resume included, certifies again or falls back.
     """
     from simulate.services.harness_versioning.validation import (
         FAILURE_SOURCE,
@@ -2268,19 +2315,43 @@ def mark_failed(
         rows.filter(object_key=assembly.get("bundle_object_key")).update(
             **_RESET, updated_at=timezone.now()
         )
+        with transaction.atomic():
+            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
+            )
+            payload = dict(locked.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            memo = {
+                k: v
+                for k, v in (metadata.get("assembly") or {}).items()
+                if k not in _LAUNCH_MEMO_KEYS
+            }
+            metadata["assembly"] = memo
+            payload["metadata"] = metadata
+            locked.payload = payload
+            locked.save(update_fields=["payload", "updated_at"])
+        job.payload = locked.payload
         outcome = "reset"
     elif certify_only(job) and platform_failure(failure, failed_actions):
         # A check that failed on our side settles as unavailable, never failed.
         return
     elif assembly.get("outcome") == "miss":
+        from simulate.services.harness_failure_attribution import (
+            public_failure_for_dict,
+        )
+
+        pub = public_failure_for_dict(failure, can_retry=False)
         error: dict[str, Any] = {
             "code": "authoring_runtime_validation_failed",
             "message": str(failure.get("message") or "")[:1000],
             "run_id": str(job.id),
         }
+        if pub:
+            error["public_code"] = pub["code"]
+            error["public_message"] = pub["message"]
         if failed_actions is not None:
             error["failed_actions"] = failed_actions
-        excerpt = reported_excerpt(failure)
+        excerpt = reported_excerpt(failure, audience="staff")
         if excerpt:
             error["excerpt"] = excerpt
         if certify_only(job):

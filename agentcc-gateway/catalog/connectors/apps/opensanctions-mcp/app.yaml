@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "opensanctions-mcp"
+version: "1.0.0"
+name: "OpenSanctions AML MCP"
+description: "Local stdio MCP server screening entities against OpenSanctions global PEP and sanctions lists."
+vendor:
+  name: "OpenSanctions"
+  domains:
+    - "opensanctions.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "sanctions"
+  - "aml"
+  - "open-source"
+tags:
+  - "opensanctions"
+  - "ofac"
+  - "pep"
+  - "entity-matching"
+docsUrl: "https://www.opensanctions.org/docs/api/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.opensanctions.org/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

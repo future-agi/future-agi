@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "helpjuice"
+version: "1.0.0"
+name: "Helpjuice"
+description: "Dedicated customer knowledge base platform for self-service support portals and analytics."
+vendor:
+  name: "Helpjuice"
+  domains:
+    - "helpjuice.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "knowledge-base"
+  - "self-service"
+  - "documentation"
+tags:
+  - "knowledge-base"
+  - "help-center"
+  - "articles"
+  - "search"
+docsUrl: "https://help.helpjuice.com/api-v3"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.helpjuice.com/api-v3"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

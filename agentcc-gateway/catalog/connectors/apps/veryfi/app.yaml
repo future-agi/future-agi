@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "veryfi"
+version: "1.0.0"
+name: "Veryfi"
+description: "Real-time multimodal OCR extracting receipts, invoices, checks, and W-2 forms."
+vendor:
+  name: "Veryfi"
+  domains:
+    - "veryfi.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ocr"
+  - "document-extraction"
+  - "fraud-detection"
+tags:
+  - "veryfi"
+  - "receipts"
+  - "invoices"
+  - "ocr"
+docsUrl: "https://docs.veryfi.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.veryfi.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

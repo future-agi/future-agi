@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "placetel"
+version: "1.0.0"
+name: "Placetel"
+description: "Cloud PBX and business telephony API for German and European organizations."
+vendor:
+  name: "Cisco"
+  domains:
+    - "placetel.de"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "cloud-pbx"
+  - "voip"
+  - "europe-telecom"
+tags:
+  - "sip"
+  - "germany-voip"
+  - "call-routing"
+  - "pbx"
+docsUrl: "https://api.placetel.de/v2/docs"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.placetel.de/v2/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -183,6 +183,22 @@ const SUMMARY_OPTIONS = [
   },
 ];
 
+const qualifiedModelId = (m) => {
+  const name = String(m?.model_name || "");
+  const provider = String(m?.providers || "").trim();
+  if (!name || !provider || name.includes("/")) return name;
+  return `${provider}/${name}`;
+};
+
+const isModelRowSelected = (m, selected) => {
+  if (!selected || !m?.model_name) return false;
+  const target = String(selected).trim().toLowerCase();
+  return (
+    m.model_name.toLowerCase() === target ||
+    qualifiedModelId(m).toLowerCase() === target
+  );
+};
+
 // ---------------------------------------------------------------------------
 // FAGI built-in models — shown in a featured section at the top
 // ---------------------------------------------------------------------------
@@ -920,7 +936,7 @@ const ModelSelector = ({
         !isDecisionModel(m.model_name) &&
         m.type !== "decision" &&
         (!query ||
-          [m.model_name, m.providers].some((value) =>
+          [m.model_name, m.providers, qualifiedModelId(m)].some((value) =>
             value?.toLowerCase().includes(query),
           )),
     );
@@ -1459,11 +1475,11 @@ const ModelSelector = ({
                     }
                     label={m.model_name}
                     meta={meta}
-                    selected={m.model_name === model}
+                    selected={isModelRowSelected(m, model)}
                     trailing={
                       !available
                         ? "key"
-                        : m.model_name === model
+                        : isModelRowSelected(m, model)
                           ? "check"
                           : undefined
                     }

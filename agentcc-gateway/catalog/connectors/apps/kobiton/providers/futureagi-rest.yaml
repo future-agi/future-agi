@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "kobiton"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kobiton/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Kobiton API key"
+      help: "API credential from your Kobiton developer settings."
+      helpUrl: "https://api.kobiton.com/docs/"
+  verify:
+    tool: "list_kobi_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.kobiton.com/docs/"
+    format: "openapi-3"
+    sha256: "0ad9f10ff958ca4630db136fa2cfe9cb6c065f6ddd31d9e04be30406475bc2be"
+    licence: "Vendor API specification at kobiton.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.kobiton.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

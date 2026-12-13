@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pega-infinity"
+version: "1.0.0"
+name: "Pega Infinity"
+description: "Enterprise workflow case management, assignments, and real-time AI decisioning MCP."
+vendor:
+  name: "Pegasystems"
+  domains:
+    - "pega.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bpm"
+  - "case-management"
+  - "decisioning"
+tags:
+  - "pega"
+  - "cases"
+  - "assignments"
+  - "decisioning"
+docsUrl: "https://docs.pega.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.pega.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

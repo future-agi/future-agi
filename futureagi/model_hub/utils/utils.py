@@ -26,12 +26,15 @@ from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
+    VERTEX_SIGN_IN_FAILED,
+    CustomModelCredentialError,
     api_key_kwargs,
     bedrock_api_keys,
     check_litellm_payload_credentials,
     custom_model_credential_error,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
 )
 from sockets.targets import relay_delivery
 from tfc.settings.settings import (
@@ -510,6 +513,13 @@ def validate_model_working(model_name, api_key, provider):
         # error to the caller as an Exception (-> clean 400), so log at WARNING
         # to keep it out of Sentry (event_level=ERROR) while preserving a
         # breadcrumb. See CORE-BACKEND-119X.
+        if vertex_sign_in_failed(e):
+            # A fixed message; Google's token endpoint reply is not shown.
+            logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
+            return Exception(VERTEX_SIGN_IN_FAILED)
+        if isinstance(e, CustomModelCredentialError):
+            # Our own fixed message (e.g. an invalid saved Vertex AI location).
+            return Exception(str(e))
         logger.warning(f"An error occurred: {str(e)}")
         status = False
         try:

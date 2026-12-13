@@ -412,6 +412,7 @@ def test_feed_wsgi(monkeypatch):
     monkeypatch.setattr(queries, "_cluster_member_keys", lambda _: [])
     monkeypatch.setattr(queries, "_fetch_latest_trace_id_batch", lambda _: {})
     monkeypatch.setattr(queries, "voice_project_ids", lambda _: set())
+    monkeypatch.setenv("FUTURE_AGI_ANALYTICS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
     monkeypatch.setattr(feed, "monotonic_ns", count(step=1_000_000).__next__)
     expected = {
@@ -499,7 +500,12 @@ def test_feed_wsgi(monkeypatch):
             assert (
                 txn["transaction"] == feed.ROUTE and txn["request"]["method"] == "GET"
             )
-            assert root.get("data", {}) == (expected if enabled else {})
+            # The response status the WSGI integration records stays on the
+            # root; the feed's stage fields join it only when enabled.
+            status = {"http.response.status_code": 200}
+            assert root.get("data", {}) == (
+                {**expected, **status} if enabled else status
+            )
             early, final = passes
             assert early[:2] == ("early", "absent") and final[:2] == ("final", "GET")
             assert early[3] == final[3] == root.get("data", {})

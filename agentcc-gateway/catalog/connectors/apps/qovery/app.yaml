@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "qovery"
+version: "1.0.0"
+name: "Qovery"
+description: "Automate Qovery cloud environments, preview clones, microservices, and managed cloud clusters."
+vendor:
+  name: "Qovery"
+  domains:
+    - "qovery.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "devops"
+  - "kubernetes"
+tags:
+  - "qovery"
+  - "ephemeral-envs"
+  - "kubernetes"
+  - "aws"
+docsUrl: "https://api-doc.qovery.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-doc.qovery.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

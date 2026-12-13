@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "risingwave-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/risingwave-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "RisingWave Cloud API key"
+      help: "API credential from your RisingWave Cloud developer settings."
+      helpUrl: "https://docs.risingwave.com/cloud/api/"
+  verify:
+    tool: "list_rw_clusters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.risingwave.com/cloud/api/"
+    format: "openapi-3"
+    sha256: "6485d37402767302e43d2269c692b580170298fe285c1aea41577631c2445247"
+    licence: "Vendor API specification at risingwave.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.risingwave.com/cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

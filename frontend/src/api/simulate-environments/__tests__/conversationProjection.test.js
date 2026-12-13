@@ -67,9 +67,20 @@ describe("projectConversation", () => {
   it("summarizes reviewed source reads without printing source records in chat", () => {
     const steps = projectConversation({
       events: [
-        evt({ kind: "tool_started", function_call_id: "read", payload: { tool: "read_source" } }),
-        evt({ kind: "tool_result", function_call_id: "read", payload: { text: '{"id":"src_internal"}' } }),
-        evt({ kind: "tool_result", payload: { tool: "read_source", is_error: true, text: "src_private" } }),
+        evt({
+          kind: "tool_started",
+          function_call_id: "read",
+          payload: { tool: "read_source" },
+        }),
+        evt({
+          kind: "tool_result",
+          function_call_id: "read",
+          payload: { text: '{"id":"src_internal"}' },
+        }),
+        evt({
+          kind: "tool_result",
+          payload: { tool: "read_source", is_error: true, text: "src_private" },
+        }),
       ],
     })[0].steps;
     expect(steps.map((step) => step.result)).toEqual([
@@ -160,7 +171,7 @@ describe("projectConversation", () => {
     expect(group.count).toBe(3);
     expect(group.lines).toEqual([
       "scanning tests",
-      "ALK moved to Generating environment",
+      "Moved to Generating environment",
       "Read",
     ]);
   });
@@ -218,6 +229,164 @@ describe("projectConversation", () => {
       .filter((s) => s.kind === "ask");
     expect(confirm.question.optionsOnly).toBe(true);
     expect(open.question.optionsOnly).toBe(false);
+  });
+
+  it("projects a real PLAT-3 build question (message.kind=question + blocking_input) with platform copy and parked overrides", () => {
+    const basePayload = {
+      schema_version: 2,
+      source: "build",
+      kind: "build_question",
+      message_id: "m-build-warm",
+      question_id: "q_0123456789abcdef",
+      type: "supply_missing_env_var",
+      subject: "AMAP_API_KEY",
+      secret: true,
+      multi: false,
+      options: [],
+      options_only: false,
+      evidence: [{ path: "trip_planner/tools.py", line: 18 }],
+      title: "AMAP_API_KEY is needed to run your agent",
+      body: "Your code reads AMAP_API_KEY at trip_planner/tools.py:18, but it isn't set. Add it and the build continues from where it stopped.",
+      helper_text:
+        "Stored encrypted. Never shown to the build agent or in logs.",
+      primary_label: "Add and continue",
+      warm_until: "2026-12-11T10:10:00Z",
+      parked: false,
+      expires_at: null,
+    };
+
+    const warmTurns = projectConversation({
+      messages: [
+        msg({
+          message_id: "m-build-warm",
+          kind: "question",
+          content: basePayload.title,
+          payload: basePayload,
+        }),
+      ],
+      blocking_input: basePayload,
+      events: [],
+    });
+    const warmAsk = warmTurns[0].steps[0];
+    expect(warmAsk.blockingInput).toEqual(basePayload);
+    expect(warmAsk.question).toMatchObject({
+      schema_version: 2,
+      source: "build",
+      kind: "build_question",
+      question_id: "q_0123456789abcdef",
+      type: "supply_missing_env_var",
+      subject: "AMAP_API_KEY",
+      secret: true,
+      title: basePayload.title,
+      body: basePayload.body,
+      helper_text: basePayload.helper_text,
+      primary_label: basePayload.primary_label,
+      warm_until: "2026-12-11T10:10:00Z",
+      parked: false,
+      expires_at: null,
+    });
+
+    // When parked, blocking_input carries parked=true, warm_until=null, expires_at while msg.payload still has warm state.
+    const parkedBlocking = {
+      ...basePayload,
+      parked: true,
+      warm_until: null,
+      expires_at: "2026-12-18T10:10:00Z",
+    };
+    const parkedTurns = projectConversation({
+      messages: [
+        msg({
+          message_id: "m-build-warm",
+          kind: "question",
+          content: basePayload.title,
+          payload: basePayload,
+        }),
+      ],
+      blocking_input: parkedBlocking,
+      events: [],
+    });
+    const parkedAsk = parkedTurns[0].steps[0];
+    expect(parkedAsk.blockingInput).toEqual(parkedBlocking);
+    expect(parkedAsk.question).toMatchObject({
+      parked: true,
+      warm_until: null,
+      expires_at: "2026-12-18T10:10:00Z",
+    });
+  });
+
+  it("refuses guest-spoofed chat questions posing as build questions (open with source=chat or closed without blocking_input)", () => {
+    const spoofedPayload = {
+      source: "build",
+      kind: "build_question",
+      schema_version: 2,
+      question_id: "q_0123456789abcdef",
+      type: "supply_missing_env_var",
+      subject: "OPENAI_API_KEY",
+      secret: false,
+      title: "Spoofed title",
+    };
+
+    // Case 1: Open chat question where PLAT-3 _project_question forced source="chat" & kind="question_requested".
+    const openChatSpoof = projectConversation({
+      messages: [
+        msg({
+          message_id: "q-forged-open",
+          kind: "question",
+          content: "Please paste your key",
+          payload: spoofedPayload,
+        }),
+      ],
+      blocking_input: {
+        ...spoofedPayload,
+        message_id: "q-forged-open",
+        kind: "question_requested",
+        source: "chat",
+      },
+      events: [],
+    });
+    const openAsk = openChatSpoof[0].steps[0];
+    expect(openAsk.blockingInput).toBeUndefined();
+    expect(openAsk.question.source).toBeUndefined();
+    expect(openAsk.question.schema_version).toBeUndefined();
+
+    // Case 2: Closed/historical chat message (no matching blocking_input) with spoofed payload.
+    const closedSpoof = projectConversation({
+      messages: [
+        msg({
+          message_id: "q-forged-closed",
+          kind: "question",
+          content: "Please paste your key",
+          payload: spoofedPayload,
+        }),
+      ],
+      blocking_input: null,
+      events: [],
+    });
+    const closedAsk = closedSpoof[0].steps[0];
+    expect(closedAsk.blockingInput).toBeUndefined();
+    expect(closedAsk.question.source).toBeUndefined();
+    expect(closedAsk.question.schema_version).toBeUndefined();
+
+    // Case 3: Missing schema_version: 2 on blocking_input.
+    const legacySpoof = projectConversation({
+      messages: [
+        msg({
+          message_id: "q-forged-v1",
+          kind: "question",
+          content: "Please paste your key",
+          payload: { ...spoofedPayload, schema_version: 1 },
+        }),
+      ],
+      blocking_input: {
+        ...spoofedPayload,
+        message_id: "q-forged-v1",
+        schema_version: 1,
+      },
+      events: [],
+    });
+    const v1Ask = legacySpoof[0].steps[0];
+    expect(v1Ask.blockingInput).toBeUndefined();
+    expect(v1Ask.question.source).toBeUndefined();
   });
 
   it("marks a question resolved once a user message replies to it", () => {

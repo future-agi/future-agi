@@ -1,0 +1,658 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.craft.io",
+    "sha256": "b438b207db5974fc5cc7217aa78e00a14a69edecca6cb030d861b13ffbad4780"
+  },
+  "tools": [
+    {
+      "name": "list_pm_features",
+      "title": "List Craft.io pm features",
+      "description": "Retrieve a paginated list of pm features from Craft.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pm features per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pm_feature",
+      "title": "Get Craft.io pm feature",
+      "description": "Fetch full details for one Craft.io pm feature by pm_feature_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/features/{pm_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_feature_id": {
+            "type": "string",
+            "description": "Craft.io pm feature identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "pm_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pm_feature",
+      "title": "Create Craft.io pm feature",
+      "description": "Create a new pm feature record in Craft.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/features"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Feature title"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "importance_score": {
+            "type": "number",
+            "description": "Prioritization score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "title",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pm_feature",
+      "title": "Update Craft.io pm feature",
+      "description": "Update fields on an existing Craft.io pm feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/features/{pm_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_feature_id": {
+            "type": "string",
+            "description": "Craft.io pm feature identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Feature title"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          },
+          "importance_score": {
+            "type": "number",
+            "description": "Prioritization score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "pm_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pm_feature",
+      "title": "Delete Craft.io pm feature",
+      "description": "Permanently delete a pm feature from Craft.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/features/{pm_feature_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_feature_id": {
+            "type": "string",
+            "description": "Craft.io pm feature identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "pm_feature_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pm_epics",
+      "title": "List Craft.io pm epics",
+      "description": "Retrieve a paginated list of pm epics from Craft.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/epics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pm epics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pm_epic",
+      "title": "Get Craft.io pm epic",
+      "description": "Fetch full details for one Craft.io pm epic by pm_epic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/epics/{pm_epic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_epic_id": {
+            "type": "string",
+            "description": "Craft.io pm epic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "pm_epic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pm_epic",
+      "title": "Create Craft.io pm epic",
+      "description": "Create a new pm epic record in Craft.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/epics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Epic title"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "title",
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pm_epic",
+      "title": "Update Craft.io pm epic",
+      "description": "Update fields on an existing Craft.io pm epic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/epics/{pm_epic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_epic_id": {
+            "type": "string",
+            "description": "Craft.io pm epic identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Epic title"
+          },
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "pm_epic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pm_releases",
+      "title": "List Craft.io pm releases",
+      "description": "Retrieve a paginated list of pm releases from Craft.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pm releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pm_release",
+      "title": "Get Craft.io pm release",
+      "description": "Fetch full details for one Craft.io pm release by pm_release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/releases/{pm_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_release_id": {
+            "type": "string",
+            "description": "Craft.io pm release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "pm_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pm_release",
+      "title": "Create Craft.io pm release",
+      "description": "Create a new pm release record in Craft.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Release name"
+          },
+          "target_date": {
+            "type": "string",
+            "description": "Release target date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pm_release",
+      "title": "Update Craft.io pm release",
+      "description": "Update fields on an existing Craft.io pm release.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/releases/{pm_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pm_release_id": {
+            "type": "string",
+            "description": "Craft.io pm release identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Release name"
+          },
+          "target_date": {
+            "type": "string",
+            "description": "Release target date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "pm_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_feedback_items",
+      "title": "List Craft.io feedback items",
+      "description": "Retrieve a paginated list of feedback items from Craft.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feedback items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feedback_item",
+      "title": "Get Craft.io feedback item",
+      "description": "Fetch full details for one Craft.io feedback item by feedback_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedback/{feedback_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feedback_item_id": {
+            "type": "string",
+            "description": "Craft.io feedback item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "feedback_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feedback_item",
+      "title": "Create Craft.io feedback item",
+      "description": "Create a new feedback item record in Craft.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feedback"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Customer feedback title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Feedback description"
+          },
+          "customer_name": {
+            "type": "string",
+            "description": "Submitting account"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "title",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "promote_feedback_to_feature",
+      "title": "Promote Craft.io feedback",
+      "description": "Convert a customer feedback portal item into a roadmap feature.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feedback/{feedback_id}/promote"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "feedback_id": {
+            "type": "string",
+            "description": "Feedback item ID"
+          },
+          "epic_id": {
+            "type": "string",
+            "description": "Target epic ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "feedback_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_rice_scores",
+      "title": "Recalculate Craft.io RICE scores",
+      "description": "Recompute WSJF or RICE prioritization rankings for a product backlog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/products/{product_id}/prioritize"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Product ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.craft.io",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

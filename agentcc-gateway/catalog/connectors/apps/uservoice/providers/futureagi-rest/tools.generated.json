@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.uservoice.com/docs/api/v2/reference/",
+    "sha256": "368db50e1d102a2f5d3723ae20b1590700a42c5c1506595a8106b7bf899c478d"
+  },
+  "tools": [
+    {
+      "name": "list_idea_forums",
+      "title": "List UserVoice idea forums",
+      "description": "Retrieve a paginated list of idea forums from UserVoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/forums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum idea forums per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_idea_forum",
+      "title": "Get UserVoice idea forum",
+      "description": "Fetch full details for one UserVoice idea forum by forum_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/forums/{forum_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "forum_id": {
+            "type": "string",
+            "description": "UserVoice idea forum identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "forum_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_idea_forum",
+      "title": "Create UserVoice idea forum",
+      "description": "Create a new idea forum record in UserVoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/admin/forums"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer idea forum name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_idea_forum",
+      "title": "Update UserVoice idea forum",
+      "description": "Update fields on an existing UserVoice idea forum.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/admin/forums/{forum_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "forum_id": {
+            "type": "string",
+            "description": "UserVoice idea forum identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer idea forum name"
+          },
+          "is_public": {
+            "type": "boolean",
+            "description": "Public visibility"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "forum_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_customer_suggestions",
+      "title": "List UserVoice customer suggestions",
+      "description": "Retrieve a paginated list of customer suggestions from UserVoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/suggestions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum customer suggestions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_customer_suggestion",
+      "title": "Get UserVoice customer suggestion",
+      "description": "Fetch full details for one UserVoice customer suggestion by suggestion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/suggestions/{suggestion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestion_id": {
+            "type": "string",
+            "description": "UserVoice customer suggestion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "suggestion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_customer_suggestion",
+      "title": "Create UserVoice customer suggestion",
+      "description": "Create a new customer suggestion record in UserVoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/admin/suggestions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Suggestion title"
+          },
+          "forum_id": {
+            "type": "integer",
+            "description": "Forum ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Detailed customer need"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "title",
+          "forum_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_customer_suggestion",
+      "title": "Update UserVoice customer suggestion",
+      "description": "Update fields on an existing UserVoice customer suggestion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/admin/suggestions/{suggestion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestion_id": {
+            "type": "string",
+            "description": "UserVoice customer suggestion identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Suggestion title"
+          },
+          "forum_id": {
+            "type": "integer",
+            "description": "Forum ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Detailed customer need"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "suggestion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_customer_suggestion",
+      "title": "Delete UserVoice customer suggestion",
+      "description": "Permanently delete a customer suggestion from UserVoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/admin/suggestions/{suggestion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestion_id": {
+            "type": "string",
+            "description": "UserVoice customer suggestion identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "suggestion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_feedback_supporters",
+      "title": "List UserVoice feedback supporters",
+      "description": "Retrieve a paginated list of feedback supporters from UserVoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/supporters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum feedback supporters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_feedback_supporter",
+      "title": "Get UserVoice feedback supporter",
+      "description": "Fetch full details for one UserVoice feedback supporter by supporter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/supporters/{supporter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supporter_id": {
+            "type": "string",
+            "description": "UserVoice feedback supporter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "supporter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_feedback_supporter",
+      "title": "Create UserVoice feedback supporter",
+      "description": "Create a new feedback supporter record in UserVoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/admin/supporters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestion_id": {
+            "type": "integer",
+            "description": "Suggestion ID"
+          },
+          "user_email": {
+            "type": "string",
+            "description": "Supporting customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "suggestion_id",
+          "user_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_feedback_supporter",
+      "title": "Delete UserVoice feedback supporter",
+      "description": "Permanently delete a feedback supporter from UserVoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/admin/supporters/{supporter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "supporter_id": {
+            "type": "string",
+            "description": "UserVoice feedback supporter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "supporter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_uv_accounts",
+      "title": "List UserVoice uv accounts",
+      "description": "Retrieve a paginated list of uv accounts from UserVoice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/external_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum uv accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_uv_account",
+      "title": "Get UserVoice uv account",
+      "description": "Fetch full details for one UserVoice uv account by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/admin/external_accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "UserVoice uv account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_uv_account",
+      "title": "Create UserVoice uv account",
+      "description": "Create a new uv account record in UserVoice.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/admin/external_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "description": "CRM account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account name"
+          },
+          "mrr_cents": {
+            "type": "integer",
+            "description": "Monthly recurring revenue cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "external_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_uv_account",
+      "title": "Update UserVoice uv account",
+      "description": "Update fields on an existing UserVoice uv account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/admin/external_accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "UserVoice uv account identifier"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "CRM account ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account name"
+          },
+          "mrr_cents": {
+            "type": "integer",
+            "description": "Monthly recurring revenue cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_uservoice_suggestions",
+      "title": "Merge UserVoice suggestions",
+      "description": "Consolidate duplicate customer feature suggestions and transfer all votes.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/admin/suggestions/{suggestion_id}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestion_id": {
+            "type": "integer",
+            "description": "Target suggestion ID"
+          },
+          "from_suggestion_id": {
+            "type": "integer",
+            "description": "Duplicate suggestion ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "suggestion_id",
+          "from_suggestion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_uservoice_status_update",
+      "title": "Post UserVoice status update",
+      "description": "Publish an official roadmap status update to all subscribers of a suggestion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/admin/status_updates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suggestion_id": {
+            "type": "integer",
+            "description": "Suggestion ID"
+          },
+          "status_id": {
+            "type": "integer",
+            "description": "New status ID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Customer announcement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.uservoice.com",
+        "required": [
+          "suggestion_id",
+          "status_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
