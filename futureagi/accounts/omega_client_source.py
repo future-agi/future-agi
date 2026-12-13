@@ -98,7 +98,10 @@ def client_source(request) -> str:
         group = str(ipaddress.ip_network(f"{address}/64", strict=False))
     else:
         group = str(address)
-    secret = settings.SECRET_KEY
-    if isinstance(secret, str):
-        secret = secret.encode("utf-8")
-    return hmac.new(secret, group.encode("ascii"), hashlib.sha256).hexdigest()[:24]
+    secret_raw: str | bytes = settings.SECRET_KEY
+    secret_bytes = (
+        secret_raw.encode("utf-8") if isinstance(secret_raw, str) else bytes(secret_raw)
+    )
+    return str(
+        hmac.new(secret_bytes, group.encode("ascii"), hashlib.sha256).hexdigest()[:24]
+    )

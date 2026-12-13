@@ -44,15 +44,15 @@ except ModuleNotFoundError:
         EVAL_RESULTS = "eval_results"
         SIMULATION_RECORDINGS = "simulation_recordings"
 
-    CANONICAL_RETENTION_DATA_TYPES = (  # type: ignore[assignment]
+    CANONICAL_RETENTION_DATA_TYPES = (
         RetentionDataTypeChoices.TRACES,
         RetentionDataTypeChoices.GATEWAY_LOGS,
         RetentionDataTypeChoices.EVAL_RESULTS,
         RetentionDataTypeChoices.SIMULATION_RECORDINGS,
     )
-    OrganizationRetentionPolicy = None  # type: ignore[assignment]
+    OrganizationRetentionPolicy = None
 
-    def normalize_gateway_log_storage_mode(mode: str | None) -> str:  # type: ignore[misc]
+    def normalize_gateway_log_storage_mode(mode: str | None) -> str:
         val = str(mode or GatewayLogStorageModeChoices.RAW_050).strip().lower()
         return (
             val
@@ -60,7 +60,7 @@ except ModuleNotFoundError:
             else GatewayLogStorageModeChoices.RAW_050
         )
 
-    def normalize_retention_data_type(data_type: str | None) -> str:  # type: ignore[misc]
+    def normalize_retention_data_type(data_type: str | None) -> str:
         return str(data_type or "").strip().lower()
 
 
@@ -1376,7 +1376,7 @@ def get_effective_retention_days(org_id: str, data_type: str) -> int | None:
     plan_cfg = _resolve_plan_config_for_org_id(str(org_id), row=row)
     if plan_cfg is not None:
         effective = min(effective, _max_allowed_days(plan_cfg))
-    return effective
+    return int(effective) if effective is not None else None
 
 
 # ==============================================================================

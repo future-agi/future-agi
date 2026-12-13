@@ -12,10 +12,11 @@ Fire-and-forget. Non-blocking (~0.5ms). On Redis failure, logs but does NOT rais
 
 from __future__ import annotations
 
+from typing import Optional
+
 import redis
 import structlog
 from django.conf import settings
-
 from ee.usage.schemas.events import UsageEvent
 from tfc.logging.sentry import capture_message
 
@@ -23,7 +24,7 @@ logger = structlog.get_logger(__name__)
 
 STREAM_KEY = "usage:events"
 
-_redis_client: redis.Redis | None = None
+_redis_client: Optional[redis.Redis] = None
 _consumer_started: bool = False
 
 
@@ -36,7 +37,7 @@ def get_redis() -> redis.Redis:
     return _redis_client
 
 
-def emit(event: UsageEvent) -> bool:
+def emit(event: UsageEvent) -> None:
     """Emit a usage event to the Redis Stream.
 
     This is the ONLY way to record usage in the system.
@@ -49,15 +50,14 @@ def emit(event: UsageEvent) -> bool:
     drains the stream, it would only grow until Redis is full.
     """
     if not settings.USAGE_EVENTS_ENABLED:
-        return False
+        return
 
     # Lazy-start the consumer workflow on first emit (singleton, non-blocking)
     global _consumer_started
     if not _consumer_started:
         try:
-            from temporalio.common import WorkflowIDConflictPolicy
-
             from ee.cloud.temporal.workflows import UsageConsumerWorkflow
+            from temporalio.common import WorkflowIDConflictPolicy
             from tfc.temporal.common.client import (
                 _run_async_in_sync_context,
                 get_client_sync,
@@ -90,7 +90,6 @@ def emit(event: UsageEvent) -> bool:
                 data[key] = str(value)
 
         get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
-        return True
     except Exception:
         # Fire-and-forget billing: a failure here is permanently lost usage,
         # otherwise invisible. The structured log already reaches Sentry via the
@@ -106,6 +105,67 @@ def emit(event: UsageEvent) -> bool:
         )
         capture_message(
             "usage_event_emit_failed",
+            level="error",
+            tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
+            context={"billing": {"org_id": event.org_id, "amount": event.amount}},
+        )
+
+
+def emit_with_ack(event: UsageEvent) -> bool:
+    """Emit a usage event and return True if written to the Redis Stream."""
+    if not settings.USAGE_EVENTS_ENABLED:
+        return False
+
+    global _consumer_started
+    if not _consumer_started:
+        try:
+            from temporalio.common import WorkflowIDConflictPolicy
+
+            from ee.cloud.temporal.workflows import UsageConsumerWorkflow
+            from tfc.temporal.common.client import (
+                _run_async_in_sync_context,
+                get_client_sync,
+            )
+
+            client = get_client_sync()
+            _run_async_in_sync_context(
+                client.start_workflow(
+                    UsageConsumerWorkflow.run,
+                    id="usage-consumer-v2",
+                    task_queue="usage-queue",
+                    id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+                )
+            )
+            _consumer_started = True
+        except Exception as exc:
+            logger.debug("usage_consumer_lazy_start_skipped", error=str(exc))
+
+    try:
+        data = {
+            "event_id": event.event_id,
+            "org_id": event.org_id,
+            "event_type": event.event_type,
+            "amount": str(event.amount),
+            "timestamp": event.timestamp.isoformat(),
+        }
+        if event.workspace_id:
+            data["workspace_id"] = event.workspace_id
+        for key, value in event.properties.items():
+            if value is not None:
+                data[key] = str(value)
+
+        get_redis().xadd(STREAM_KEY, data, maxlen=settings.USAGE_EVENTS_MAX_LEN)
+        return True
+    except Exception:
+        logger.error(
+            "usage_emit_failed",
+            org_id=event.org_id,
+            event_type=event.event_type,
+            amount=event.amount,
+            exc_info=True,
+        )
+        capture_message(
+            "usage_emit_failed: billing event dropped",
             level="error",
             tags={"alarm": "emit_failed_total", "event_type": str(event.event_type)},
             context={"billing": {"org_id": event.org_id, "amount": event.amount}},

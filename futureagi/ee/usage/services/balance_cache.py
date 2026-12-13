@@ -161,15 +161,16 @@ def current_balance(org_id: str) -> int:
 
 
 def _is_prepaid_event_type(event_type: str) -> bool:
-    from ee.usage.services import rating
+    import importlib
 
+    rating = importlib.import_module("ee.usage.services.rating")
     catalog = rating.catalog_for_validation(timezone.now())
     if catalog is None:
-        return event_type == rating.MANAGED_SPEND_EVENT_TYPE
+        return bool(event_type == rating.MANAGED_SPEND_EVENT_TYPE)
     dimension = catalog.dimensions.get(catalog.event_types.get(event_type, ""))
     if dimension is None:
-        return event_type == rating.MANAGED_SPEND_EVENT_TYPE
-    return dimension.settlement_class == "prepaid_only"
+        return bool(event_type == rating.MANAGED_SPEND_EVENT_TYPE)
+    return bool(dimension.settlement_class == "prepaid_only")
 
 
 def admission_refusal(org_id: str, event_type: str) -> CheckResult | None:

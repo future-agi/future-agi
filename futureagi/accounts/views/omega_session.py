@@ -123,11 +123,16 @@ class OmegaSessionExchangeView(APIView):
                 )
             if validated_data.get("purpose") in HUMAN_ONLY_PURPOSES:
                 raise PermissionDenied("This purpose requires a browser session")
-            key = OrgApiKey.objects.filter(
-                pk=getattr(request, "omega_api_key_id", None),
-                user=request.user,
-                deleted=False,
-            ).first()
+            api_key_id = getattr(request, "omega_api_key_id", None)
+            key = (
+                OrgApiKey.objects.filter(
+                    pk=api_key_id,
+                    user=request.user,
+                    deleted=False,
+                ).first()
+                if api_key_id is not None
+                else None
+            )
             if key is None:
                 raise AuthenticationFailed("Invalid API key")
             if key.workspace_id is not None and key.workspace_id != workspace.pk:
@@ -136,8 +141,9 @@ class OmegaSessionExchangeView(APIView):
                 )
         elif (
             auth_method != SESSION
+            or getattr(request, "omega_browser_token_id", None) is None
             or not AuthToken.no_workspace_objects.filter(
-                pk=getattr(request, "omega_browser_token_id", None),
+                pk=str(getattr(request, "omega_browser_token_id", "")),
                 user=request.user,
                 user__is_active=True,
                 auth_type=AuthTokenType.ACCESS.value,
@@ -190,10 +196,15 @@ class OmegaSessionExchangeView(APIView):
         count = validated_data.get("count")
         auth_time = amr = None
         if auth_method == SESSION:
-            browser_token = AuthToken.no_workspace_objects.filter(
-                pk=getattr(request, "omega_browser_token_id", None),
-                user=request.user,
-            ).first()
+            browser_token_pk = getattr(request, "omega_browser_token_id", None)
+            browser_token = (
+                AuthToken.no_workspace_objects.filter(
+                    pk=str(browser_token_pk),
+                    user=request.user,
+                ).first()
+                if browser_token_pk is not None
+                else None
+            )
             auth_time = _auth_time_of(browser_token)
             if auth_time is not None:
                 amr = getattr(browser_token, "interactive_amr", None) or None

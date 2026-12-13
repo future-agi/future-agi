@@ -141,5 +141,7 @@ class OmegaSessionAuthentication(APIKeyAuthentication):
         request.omega_api_key_id = key.pk
         return user, None
 
-    def _get_or_create_default_workspace(self, user, organization):
+    def _get_or_create_default_workspace(
+        self, user, organization, *, locked_membership=None
+    ):
         return None

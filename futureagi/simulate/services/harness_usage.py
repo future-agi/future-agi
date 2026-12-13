@@ -1383,13 +1383,13 @@ def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) ->
             return False
 
     if (
-        attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+        getattr(attempt, "failure_attribution", None) == Attribution.PLATFORM_INTERNAL
         and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
     ):
         logger.info(
             "uncharged authoring attempt=%s incident=%s",
             attempt.id,
-            attempt.incident_ref,
+            getattr(attempt, "incident_ref", None),
         )
         return
     if (
@@ -1398,7 +1398,7 @@ def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) ->
             attempt.state == HostedHarnessAttempt.State.FAILED
             or attempt.terminal_stage == "failed"
         )
-        and attempt.failure_attribution is None
+        and getattr(attempt, "failure_attribution", None) is None
         and attempt.cleanup_verified_at is None
     ):
         return
@@ -1625,7 +1625,7 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
             current.state == HostedHarnessAttempt.State.FAILED
             or current.terminal_stage == "failed"
         )
-        and current.failure_attribution is None
+        and getattr(current, "failure_attribution", None) is None
         and current.cleanup_verified_at is None
     )
     if not metadata.get("simulation_only") and not authoring_deferred:
@@ -2442,7 +2442,9 @@ def _emit_sandbox_runtime_delta(
     ram_gib_seconds = float((delta_dec * ram_gib).quantize(Decimal("0.000001")))
     delivered_any = False
     if vcpu_seconds > 0:
-        res = emit(
+        from ee.usage.services.emitter import emit_with_ack
+
+        res = emit_with_ack(
             UsageEvent(
                 event_id=str(
                     uuid5(attempt_uuid, f"sandbox_vcpu_seconds:{interval_key}")
@@ -2458,7 +2460,9 @@ def _emit_sandbox_runtime_delta(
             return False
         delivered_any = True
     if ram_gib_seconds > 0:
-        res = emit(
+        from ee.usage.services.emitter import emit_with_ack
+
+        res = emit_with_ack(
             UsageEvent(
                 event_id=str(
                     uuid5(attempt_uuid, f"sandbox_ram_gib_seconds:{interval_key}")

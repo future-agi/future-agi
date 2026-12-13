@@ -89,11 +89,11 @@ class TestEmitter:
             emit(UsageEvent(org_id="org-1", event_type="test", amount=i))
         assert get_redis().xlen(STREAM_KEY) == 10
 
-    def test_emit_returns_bool(self):
+    def test_emit_returns_none(self):
         from ee.usage.services.emitter import emit
 
         result = emit(UsageEvent(org_id="org-1", event_type="test"))
-        assert result is True
+        assert result is None
 
 
 class TestEmitterErrorHandling:
