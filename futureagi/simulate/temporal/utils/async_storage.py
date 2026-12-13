@@ -7,11 +7,13 @@ in high-concurrency scenarios.
 Uses httpx for async HTTP operations (already available in the project).
 """
 
+from collections.abc import Callable
 from typing import Optional
 
 import httpx
-import requests
 import structlog
+
+from tfc.utils.ssrf_guard import BodyTooLarge, safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -130,6 +132,7 @@ async def download_audio_from_url_async(
     call_id: Optional[str] = None,
     artifact_type: Optional[str] = None,
     pinned: bool = False,
+    refuse_address: Callable[[str, int], bool] | None = None,
 ) -> bytes:
     """
     Async version of download_audio_from_url using httpx.
@@ -169,8 +172,17 @@ async def download_audio_from_url_async(
         if authenticated
         else (HostNotResolved, httpx.HTTPError, httpx.StreamError)
     )
-    make_client = pinned_async_client if pinned else httpx.AsyncClient
-    async with make_client(timeout=timeout, follow_redirects=authenticated) as client:
+    if refuse_address is not None and not pinned:
+        raise ValueError("refuse_address requires pinned=True")
+    if pinned:
+        client_cm = pinned_async_client(
+            timeout=timeout,
+            follow_redirects=authenticated,
+            refuse_address=refuse_address,
+        )
+    else:
+        client_cm = httpx.AsyncClient(timeout=timeout, follow_redirects=authenticated)
+    async with client_cm as client:
         for attempt in range(max_retries):
             try:
                 if authenticated:
@@ -407,8 +419,9 @@ def convert_audio_url_to_s3_sync(
 ) -> tuple[str, int]:
     """Sync mirror of ``_convert_audio_url_to_s3_async_with_size``.
 
-    Downloads audio via ``requests`` and uploads to S3/MinIO.  Best-effort:
-    on any exception the original URL is returned with 0 bytes.
+    Downloads audio through the shared outbound URL guard and uploads to
+    S3/MinIO. Best-effort: on any exception the original URL is returned with
+    0 bytes.
 
     Returns (s3_url_or_original_on_failure, artifact_bytes). Existing
     deterministic objects return their stored size for safe billing retries.
@@ -439,22 +452,24 @@ def convert_audio_url_to_s3_sync(
                 api_key=api_key,
             )
         else:
-            # Unauthenticated sync download via requests with size guard
-            response = requests.get(audio_url, stream=True, timeout=DOWNLOAD_TIMEOUT)
+            if not audio_url:
+                return "", 0
+            # Unauthenticated sync download via shared outbound URL guard with size limit
+            try:
+                response = safe_fetch(
+                    audio_url,
+                    method="GET",
+                    timeout=DOWNLOAD_TIMEOUT,
+                    follow_redirects=True,
+                    max_bytes=MAX_AUDIO_FILE_SIZE,
+                )
+            except BodyTooLarge as exc:
+                raise ValueError(
+                    f"Audio file exceeds maximum size of "
+                    f"{MAX_AUDIO_FILE_SIZE / (1024 * 1024):.1f}MB"
+                ) from exc
             response.raise_for_status()
-
-            chunks = []
-            total_size = 0
-            for chunk in response.iter_content(chunk_size=8192):
-                if chunk:
-                    chunks.append(chunk)
-                    total_size += len(chunk)
-                    if total_size > MAX_AUDIO_FILE_SIZE:
-                        raise ValueError(
-                            f"Audio file exceeds maximum size of "
-                            f"{MAX_AUDIO_FILE_SIZE / (1024 * 1024):.1f}MB"
-                        )
-            audio_bytes = b"".join(chunks)
+            audio_bytes = response.content
 
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
