@@ -298,7 +298,7 @@ export const MODEL_GUARDRAIL_CHECKS = [
   {
     name: "azure-content-safety",
     label: "Azure Content Safety",
-    icon: "mdi:microsoft-azure",
+    icon: "solar:cloud-linear",
     provider: "azure_content_safety",
     description: "Hate, violence, sexual, self-harm severity scoring",
     fields: [
@@ -393,7 +393,7 @@ export const MODEL_GUARDRAIL_CHECKS = [
   {
     name: "bedrock-guardrails",
     label: "AWS Bedrock Guardrails",
-    icon: "mdi:aws",
+    icon: "solar:cloud-storage-linear",
     provider: "bedrock_guardrails",
     description: "AWS-managed guardrail policies",
     fields: [
