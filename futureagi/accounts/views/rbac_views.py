@@ -370,7 +370,8 @@ class InviteCreateAPIView(APIView):
             ).exists():
                 return gm.bad_request(get_error_message("WS_NOT_IN_ORG"))
 
-        # R1: WS Admins can only invite to workspaces they manage
+        # R1: WS Admins can only invite to workspaces they manage, and only
+        # at levels strictly below Workspace Admin.
         if actor_level < Level.ADMIN and workspace_access:
             for ws_entry in workspace_access:
                 ws_id = ws_entry.get("workspace_id")
@@ -378,6 +379,11 @@ class InviteCreateAPIView(APIView):
                 if actor_ws_level is None or actor_ws_level < Level.WORKSPACE_ADMIN:
                     return gm.forbidden_response(
                         get_error_message("INVITE_WS_ACCESS_FORBIDDEN")
+                    )
+                requested_ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
+                if requested_ws_level >= Level.WORKSPACE_ADMIN:
+                    return gm.forbidden_response(
+                        get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
 
         targets: dict[str, tuple[str, User | None]] = {}
@@ -551,6 +557,41 @@ class InviteCreateAPIView(APIView):
                     "invite_skipped_removed_membership", user_id=str(recipient.pk)
                 )
                 return None
+            if below_admin:
+                existing_org_mem = (
+                    OrganizationMembership.no_workspace_objects.select_for_update()
+                    .filter(
+                        user=recipient,
+                        organization=organization,
+                        is_active=True,
+                    )
+                    .first()
+                )
+                if (
+                    existing_org_mem is not None
+                    and (existing_org_mem.level_or_legacy or 0) >= Level.ADMIN
+                ):
+                    raise InviteGrantRefused
+                requested_ws_ids = [
+                    ws_entry.get("workspace_id")
+                    for ws_entry in workspace_access
+                    if ws_entry.get("workspace_id")
+                ]
+                if requested_ws_ids:
+                    peer_ws_seats = list(
+                        WorkspaceMembership.no_workspace_objects.select_for_update()
+                        .filter(
+                            user=recipient,
+                            workspace_id__in=requested_ws_ids,
+                            is_active=True,
+                        )
+                        .order_by("pk")
+                    )
+                    if any(
+                        (seat.level_or_legacy or 0) >= Level.WORKSPACE_ADMIN
+                        for seat in peer_ws_seats
+                    ):
+                        raise InviteGrantRefused
             offer = offers.filter(**offer_key).first()
             if offer:
                 _check_overwrite(
