@@ -6,6 +6,7 @@ export const AUTH_CREDENTIAL_PARAMS = Object.freeze([
   "sso_token",
   "access_token",
   "refresh_token",
+  "handoff",
   "onboarding_token",
   "onboarding_gcp_token",
   "access",

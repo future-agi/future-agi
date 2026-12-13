@@ -511,7 +511,7 @@ export const AccountsGetUserProfileDetailsListResponse = zod.object({
 });
 
 /**
- * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SOS or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
+ * Redeem the one-time code a sign-in redirect carried (OAuth SSO, SAML SSO or AWS Marketplace) for that session. JSON POST from the app's own origin only; a code lives at most 60 seconds and redeems once. The tokens are returned only in this no-store body. Any refusal is one categorical 400.
  */
 
 export const AccountsHandoffRedeemCreateBody = zod.object({

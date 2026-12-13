@@ -14,7 +14,7 @@ import "@fontsource/inter/700.css";
 import "quill/dist/quill.snow.css";
 
 import App from "./app";
-import { bootstrapSamlSession } from "./auth/saml-bootstrap";
+import { redeemAuthHandoff } from "./auth/handoff-redeem";
 import { SplashScreen } from "./components/loading-screen";
 import {
   CURRENT_ENVIRONMENT,
@@ -323,21 +323,41 @@ function AfterFirstPaint() {
 
 const root = ReactDOM.createRoot(document.getElementById("root"));
 
-bootstrapSamlSession();
+function renderApp() {
+  root.render(
+    <HelmetProvider>
+      <AfterFirstPaint />
+      {/* Apply location updates synchronously, as react-router 6 did. URL-backed
+          state (useUrlState) writes window.location and compares it with the
+          router's searchParams; both change in the same render. */}
+      <BrowserRouter useTransitions={false}>
+        <ReplayRoute />
+        <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
+          <Suspense fallback={<SplashScreen />}>
+            <App />
+          </Suspense>
+        </GoogleReCaptchaProvider>
+      </BrowserRouter>
+    </HelmetProvider>,
+  );
+}
 
-root.render(
-  <HelmetProvider>
-    <AfterFirstPaint />
-    {/* Apply location updates synchronously, as react-router 6 did. URL-backed
-        state (useUrlState) writes window.location and compares it with the
-        router's searchParams; both change in the same render. */}
-    <BrowserRouter useTransitions={false}>
-      <ReplayRoute />
-      <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
-        <Suspense fallback={<SplashScreen />}>
-          <App />
-        </Suspense>
-      </GoogleReCaptchaProvider>
-    </BrowserRouter>
-  </HelmetProvider>,
-);
+// A sign-in handoff (taken out of the address by index.html before Sentry,
+// PostHog or GTM loaded) becomes the session before the first render, so the
+// auth provider starts with the new tokens. A denied handoff opens the login
+// page instead of rendering here; any other outcome renders the app.
+redeemAuthHandoff()
+  .catch((error) => {
+    logger.warn("Sign-in handoff could not be completed:", error);
+    return "failed";
+  })
+  .then((status) => {
+    if (status !== "denied") renderApp();
+  });
+
+// A handoff that arrives on an already open page signs in with a new document.
+window.addEventListener("auth:handoff", () => {
+  redeemAuthHandoff({ reload: true }).catch((error) =>
+    logger.warn("Sign-in handoff could not be completed:", error),
+  );
+});

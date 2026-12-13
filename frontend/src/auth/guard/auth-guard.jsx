@@ -55,40 +55,10 @@ function Container({ children }) {
   } = useOrganization();
 
   const check = useCallback(() => {
-    const queryParams = new URLSearchParams(location.search);
-    const sso_token =
-      queryParams.get("sso_token") || queryParams.get("access_token");
-    const refreshToken = queryParams.get("refresh_token");
-    const isNewOAuthUser = queryParams.get("is_new_user") === "true";
-    const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
-
+    // Single sign-on sessions arrive as a one-time handoff that main.jsx
+    // exchanges before the first render (src/auth/handoff-redeem.js); the
+    // guard reads no tokens from the address.
     if (!authenticated) {
-      if (sso_token) {
-        if (refreshToken) {
-          localStorage.setItem("refreshToken", refreshToken);
-        }
-        localStorage.setItem("accessToken", sso_token);
-
-        if (isNewOAuthUser) {
-          localStorage.setItem("isNewOAuthSignup", "1");
-          localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
-        }
-        // if (newOrg) {
-        //   // redirect to onboarding page
-        //   window.location.href = "/auth/jwt/setup-org";
-        // } else {
-        if (returnTo) {
-          localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
-          window.location.href = returnTo;
-        } else {
-          localStorage.removeItem("redirectUrl");
-          window.location.href = window.location.pathname;
-        }
-        // }
-        return;
-      }
-
       const existingToken = localStorage.getItem("accessToken");
       if (existingToken && !hydrateAttempted.current) {
         hydrateAttempted.current = true;
