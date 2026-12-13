@@ -178,6 +178,7 @@ import type {
   AgentccAnalyticsOverviewParams,
   AgentccAnalyticsUsageTimeseries200,
   AgentccAnalyticsUsageTimeseriesParams,
+  AgentccApiKeysBulkListParams,
   AgentccApiKeysList200,
   AgentccApiKeysListParams,
   AgentccBlocklistApi,
@@ -12465,8 +12466,26 @@ export type agentccApiKeysBulkListResponse =
   | agentccApiKeysBulkListResponseSuccess
   | agentccApiKeysBulkListResponseError;
 
-export const getAgentccApiKeysBulkListUrl = () => {
-  return `/agentcc/api-keys/bulk/`;
+export const getAgentccApiKeysBulkListUrl = (
+  params?: AgentccApiKeysBulkListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/api-keys/bulk/?${stringifiedParams}`
+    : `/agentcc/api-keys/bulk/`;
 };
 
 /**
@@ -12483,10 +12502,11 @@ The payload and completeness marker use the same primary-database rows.
 Authenticated by admin token (not user JWT).
  */
 export const agentccApiKeysBulkList = async (
+  params?: AgentccApiKeysBulkListParams,
   options?: RequestInit,
 ): Promise<agentccApiKeysBulkListResponse> => {
   return apiMutator<agentccApiKeysBulkListResponse>(
-    getAgentccApiKeysBulkListUrl(),
+    getAgentccApiKeysBulkListUrl(params),
     {
       ...options,
       method: "GET",
