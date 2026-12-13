@@ -174,7 +174,13 @@ while total > max do
   local oldest = two[1]
   if oldest == id then oldest = two[2] end
   if not oldest then break end
-  evicted = evicted + evict(oldest, 1)
+  local n = evict(oldest, 1)
+  if n == 0 then
+    -- Listed for eviction but its batch is gone: drop it from the index so
+    -- the next pass reads the next batch instead of this one again.
+    redis.call('ZREM', KEYS[2], oldest)
+  end
+  evicted = evicted + n
   total = tonumber(redis.call('GET', KEYS[5]) or '0')
 end
 return evicted
