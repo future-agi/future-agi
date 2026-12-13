@@ -159,12 +159,15 @@ def _intersect_allow_list(
     *,
     case_insensitive: bool = False,
     allow_csv: bool = False,
+    allow_empty_intersection: bool = False,
 ) -> tuple[bool, Any, bool]:
     """Intersect allow lists where absent/empty means no restriction (weakest).
 
-    A non-empty list beats an empty/absent one. The intersection of two or more
-    non-empty lists is kept even when empty, so nothing is allowed rather than
-    everything.
+    A non-empty list beats an empty/absent one. When two or more non-empty
+    lists are disjoint, ``allow_empty_intersection=True`` keeps ``[]`` (only
+    for checks whose gateway runtime fails closed on an empty allowlist);
+    otherwise an empty intersection returns unmerged so the strongest entry's
+    enforced allowlist is preserved and the conflict is reported.
     """
     non_empty: list[list[str]] = []
     any_present = any(field in cfg for cfg in configs)
@@ -196,6 +199,8 @@ def _intersect_allow_list(
             for other in other_sets
         )
     ]
+    if not result and not allow_empty_intersection:
+        return False, None, False
     return True, result, True
 
 
@@ -284,6 +289,8 @@ def _merge_allowed_topics(
         if key is not None and key not in seen and all(key in s for s in other_sets):
             seen.add(key)
             result.append(copy.deepcopy(item))
+    if not result:
+        return False, None, False
     return True, result, True
 
 
@@ -386,6 +393,29 @@ def _merge_grayswan_policies(
     return True, out
 
 
+_ENKRYPT_DEFAULT_CHECKS = ("toxicity", "injection_attack")
+
+
+def _merge_enkrypt_checks(
+    configs: list[dict[str, Any]],
+) -> tuple[bool, Any, bool]:
+    """Unite Enkrypt AI checks, expanding omitted/empty lists to the gateway
+    defaults (``toxicity``, ``injection_attack``) so defaults are not dropped."""
+    if not any("checks" in cfg for cfg in configs):
+        return True, None, False
+    combined: list[str] = []
+    for cfg in configs:
+        raw = cfg.get("checks")
+        if raw is None:
+            combined.extend(_ENKRYPT_DEFAULT_CHECKS)
+            continue
+        parsed = _string_list(raw)
+        if parsed is None:
+            return False, None, False
+        combined.extend(parsed if parsed else _ENKRYPT_DEFAULT_CHECKS)
+    return True, _dedupe_strings(combined), True
+
+
 def _check_family(canonical_name: str, configs: list[dict[str, Any]]) -> str:
     """Resolve the gateway check family for field-level merging."""
     providers = [cfg.get("provider") for cfg in configs]
@@ -401,13 +431,27 @@ def _check_family(canonical_name: str, configs: list[dict[str, Any]]) -> str:
         "language-detection",
     ):
         return canonical_name
-    if any(p in ("mcpsec", "mcp_sec", "mcp-security") for p in non_empty_providers) or (
-        canonical_name in ("mcpsec", "mcp-security")
-    ):
+    if any(
+        p in ("mcpsec", "mcp_sec", "mcp-security", "mcp_security")
+        for p in non_empty_providers
+    ) or canonical_name in ("mcpsec", "mcp-security", "mcp_security"):
         return "mcpsec"
     if any(
-        p in ("toolperm", "tool_perm", "tool-permissions") for p in non_empty_providers
-    ) or canonical_name in ("toolperm", "tool-permissions"):
+        p
+        in (
+            "toolperm",
+            "tool_perm",
+            "tool-permissions",
+            "tool_permission",
+            "tool_permissions",
+        )
+        for p in non_empty_providers
+    ) or canonical_name in (
+        "toolperm",
+        "tool-permissions",
+        "tool_permission",
+        "tool_permissions",
+    ):
         return "toolperm"
     if any(p == "webhook" for p in non_empty_providers) or canonical_name == "webhook":
         return "webhook"
@@ -662,19 +706,19 @@ def merge_guardrail_configs(
                 ]
                 merged[field] = any(eff)
         if any("max_calls_per_request" in cfg for cfg in configs):
-            positives: list[int] = []
+            call_limits: list[int] = []
             for cfg in configs:
                 if (
                     "max_calls_per_request" not in cfg
                     or cfg.get("max_calls_per_request") is None
                 ):
-                    positives.append(10)
+                    call_limits.append(10)
                 else:
                     num = _finite_number(cfg.get("max_calls_per_request"))
                     if num is not None and int(num) > 0:
-                        positives.append(int(num))
-            if positives:
-                merged["max_calls_per_request"] = min(positives)
+                        call_limits.append(int(num))
+            if call_limits:
+                merged["max_calls_per_request"] = min(call_limits)
             else:
                 merged["max_calls_per_request"] = configs[-1]["max_calls_per_request"]
 
@@ -695,7 +739,10 @@ def merge_guardrail_configs(
         if len(set(modes)) == 1:
             if modes[0] == "allowlist":
                 ok, val, present = _intersect_allow_list(
-                    configs, "tools", allow_csv=True
+                    configs,
+                    "tools",
+                    allow_csv=True,
+                    allow_empty_intersection=True,
                 )
             else:
                 ok, val, present = _union_list(configs, "tools", allow_csv=True)
@@ -776,7 +823,7 @@ def merge_guardrail_configs(
 
     elif family == "external:zscaler":
         handled.add("dlp_profiles")
-        ok, val, present = _union_list(configs, "dlp_profiles")
+        ok, val, present = _union_all_wins_empty(configs, "dlp_profiles")
         if not ok:
             unmerged.append("dlp_profiles")
         elif present:
@@ -784,7 +831,7 @@ def merge_guardrail_configs(
 
     elif family == "external:enkrypt":
         handled.add("checks")
-        ok, val, present = _union_list(configs, "checks")
+        ok, val, present = _merge_enkrypt_checks(configs)
         if not ok:
             unmerged.append("checks")
         elif present:

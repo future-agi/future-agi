@@ -16,6 +16,14 @@ def _merge_configs(canonical_name, configs):
     return merge_guardrail_configs(canonical_name, configs)
 
 
+def _merge_entries(canonical_name, entries, default_action, default_threshold):
+    from agentcc.guardrail_collision_merge import merge_colliding_entries
+
+    return merge_colliding_entries(
+        canonical_name, entries, default_action, default_threshold
+    )
+
+
 @pytest.mark.unit
 def test_alias_table_pii_collision_unites_entities_and_takes_stricter_settings():
     guardrails = {
@@ -158,19 +166,48 @@ def test_allow_list_intersection_rules():
     assert unmerged == []
     assert merged == {"allowed_scripts": ["Cyrillic"]}
 
-    # Disjoint non-empty allow lists keep [] rather than omitting restriction.
+    # Disjoint non-empty allow lists on gateway checks where [] means "no
+    # restriction" (allowed_scripts, allowed_servers, allowed_topics) fall back
+    # to the strongest entry's config and report the field as unmerged.
+    merged, unmerged = _merge_configs(
+        "language-detection",
+        [{"allowed_scripts": ["Latin"]}, {"allowed_scripts": ["Arabic"]}],
+    )
+    assert merged is None
+    assert unmerged == ["allowed_scripts"]
+
     merged, unmerged = _merge_configs(
         "mcpsec",
         [
-            {"provider": "mcpsec", "allowed_servers": ["srv-a"]},
-            {"provider": "mcpsec", "allowed_servers": ["srv-b"]},
+            {"provider": "mcp_security", "allowed_servers": ["srv-a"]},
+            {"provider": "mcp_security", "allowed_servers": ["srv-b"]},
         ],
     )
-    assert unmerged == []
-    assert merged is not None
-    assert merged["allowed_servers"] == []
+    assert merged is None
+    assert unmerged == ["allowed_servers"]
 
-    # Topic allow lists intersect and preserve empty intersection when disjoint.
+    # End-to-end collision keeps the strongest entry's non-empty allow list.
+    merged_entry, entry_unmerged = _merge_entries(
+        "mcpsec",
+        [
+            {
+                "enabled": True,
+                "action": "block",
+                "config": {"provider": "mcp_security", "allowed_servers": ["srv-a"]},
+            },
+            {
+                "enabled": True,
+                "action": "warn",
+                "config": {"provider": "mcp_security", "allowed_servers": ["srv-b"]},
+            },
+        ],
+        default_action="block",
+        default_threshold=0.5,
+    )
+    assert entry_unmerged == ["allowed_servers"]
+    assert merged_entry["config"]["allowed_servers"] == ["srv-a"]
+
+    # Topic allow lists intersect when overlapping, and fall back when disjoint.
     t_support = {"name": "support", "keywords": ["help"]}
     t_billing = {"name": "billing", "keywords": ["invoice"]}
     merged, unmerged = _merge_configs(
@@ -187,8 +224,39 @@ def test_allow_list_intersection_rules():
         "topic-restriction",
         [{"allowed_topics": [t_support]}, {"allowed_topics": [t_billing]}],
     )
-    assert unmerged_empty == []
-    assert merged_empty == {"allowed_topics": []}
+    assert merged_empty is None
+    assert unmerged_empty == ["allowed_topics"]
+
+    merged_str_empty, unmerged_str_empty = _merge_configs(
+        "topic-restriction",
+        [{"allowed_topics": ["support"]}, {"allowed_topics": ["billing"]}],
+    )
+    assert merged_str_empty is None
+    assert unmerged_str_empty == ["allowed_topics"]
+
+    # Toolperm allowlist mode genuinely fails closed on [] in the gateway, so
+    # an empty intersection is kept.
+    merged_tp, unmerged_tp = _merge_configs(
+        "custom-tools",
+        [
+            {
+                "provider": "tool_permission",
+                "mode": "allowlist",
+                "tools": ["read_docs"],
+            },
+            {
+                "provider": "tool_permission",
+                "mode": "allowlist",
+                "tools": ["write_docs"],
+            },
+        ],
+    )
+    assert unmerged_tp == []
+    assert merged_tp == {
+        "provider": "tool_permission",
+        "mode": "allowlist",
+        "tools": [],
+    }
 
 
 @pytest.mark.unit
@@ -302,6 +370,87 @@ def test_cutoffs_ordered_settings_and_keyword_dedupe():
         "apply_to": "both",
         "tools": ["a", "b"],
     }
+
+    # Toolperm: canonical provider strings ("tool_permissions", "tool_permission")
+    # merge apply_to and tools; mcp_security merges blocked_tools/max_calls.
+    merged, unmerged = _merge_configs(
+        "custom-tool-check",
+        [
+            {
+                "provider": "tool_permissions",
+                "mode": "denylist",
+                "apply_to": "request",
+                "tools": ["a"],
+            },
+            {
+                "provider": "tool_permissions",
+                "mode": "denylist",
+                "apply_to": "response",
+                "tools": ["b"],
+            },
+        ],
+    )
+    assert unmerged == []
+    assert merged == {
+        "provider": "tool_permissions",
+        "mode": "denylist",
+        "apply_to": "both",
+        "tools": ["a", "b"],
+    }
+
+    merged_mcp, unmerged_mcp = _merge_configs(
+        "custom-mcp-check",
+        [
+            {
+                "provider": "mcp_security",
+                "blocked_tools": ["shell"],
+                "max_calls_per_request": 6,
+            },
+            {
+                "provider": "mcp_security",
+                "blocked_tools": ["eval"],
+                "max_calls_per_request": 3,
+            },
+        ],
+    )
+    assert unmerged_mcp == []
+    assert merged_mcp == {
+        "provider": "mcp_security",
+        "blocked_tools": ["shell", "eval"],
+        "max_calls_per_request": 3,
+    }
+
+    # External Enkrypt: omitted/empty checks expand to gateway defaults
+    # ("toxicity", "injection_attack") before unioning.
+    merged_enk, unmerged_enk = _merge_configs(
+        "custom-enkrypt",
+        [
+            {"provider": "enkrypt", "api_key": "k"},
+            {"provider": "enkrypt", "api_key": "k", "checks": ["pii"]},
+        ],
+    )
+    assert unmerged_enk == []
+    assert merged_enk == {
+        "provider": "enkrypt",
+        "api_key": "k",
+        "checks": ["toxicity", "injection_attack", "pii"],
+    }
+
+    # External Zscaler: omitted/empty dlp_profiles runs tenant default profiles
+    # (empty wins over subset).
+    merged_zs, unmerged_zs = _merge_configs(
+        "custom-zscaler",
+        [
+            {"provider": "zscaler", "api_key": "k", "dlp_profiles": ["p1"]},
+            {"provider": "zscaler", "api_key": "k", "dlp_profiles": []},
+        ],
+    )
+    assert unmerged_zs == []
+    assert merged_zs == {
+        "provider": "zscaler",
+        "api_key": "k",
+    }
+    assert "dlp_profiles" not in merged_zs
 
     # FutureAGI: eval_ids united and eval_id set to first when identity matches.
     merged, unmerged = _merge_configs(
