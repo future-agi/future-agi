@@ -350,7 +350,12 @@ def test_secret_description_names_the_placeholder_and_selector_rules():
 
 def test_placeholders_follow_the_gitleaks_stopwords():
     config = tomllib.loads((REPO_ROOT / ".gitleaks.toml").read_text())
-    stopwords = {word.lower() for word in config["allowlist"]["stopwords"]}
+    # The global allowlists are a list of tables; stopwords sit in one of them.
+    stopwords = {
+        word.lower()
+        for allowlist in config["allowlists"]
+        for word in allowlist.get("stopwords", [])
+    }
     assert set(functions._SECRET_PLACEHOLDERS) == stopwords
     namespace = _load_namespace("secret_key_detection")
     assert namespace["PLACEHOLDERS"] == functions._SECRET_PLACEHOLDERS
