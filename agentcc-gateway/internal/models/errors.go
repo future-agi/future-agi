@@ -337,7 +337,7 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	}
 	resp := ErrorResponse{
 		Error: ErrorDetail{
-			Message:  RedactCredentials(err.Message),
+			Message:  RedactForCaller(err.Message),
 			Type:     RedactCredentials(err.Type),
 			Code:     RedactCredentials(err.Code),
 			Param:    RedactParam(err.Param),

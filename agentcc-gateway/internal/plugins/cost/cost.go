@@ -20,9 +20,10 @@ import (
 const (
 	// CostSourceUnpriced is written to Metadata["cost_source"] when the request
 	// used something billable (tokens, seconds of audio, characters of text) but
-	// no price is known for the model. The request is recorded without a cost.
-	// Budgets price requests from their own table, so this flag says nothing
-	// about whether a budget counted the request.
+	// the model database has no price for the model, or when a token-billed
+	// provider response arrived without a usage object. The request is recorded
+	// without a cost. Budgets price requests from their own table, so this flag
+	// says nothing about whether a budget counted the request.
 	CostSourceUnpriced = string(models.CostSourceUnpriced)
 
 	// CostSourceOrgCustom marks a cost priced from the org's own custom
@@ -464,4 +465,23 @@ func (p *Plugin) warnReportedCeiling(rc *models.RequestContext, model, vendor st
 		"ceiling_usd", MaxReportedCostUSD,
 		"request_id", rc.RequestID,
 	)
+}
+
+// responseMissingUsage reports whether rc holds a successful token-billed
+// provider response without a usage object. Requests that errored, timed out,
+// or never received a response return false so they are not labeled unpriced.
+func responseMissingUsage(rc *models.RequestContext) bool {
+	if len(rc.Errors) > 0 || rc.Flags.Timeout {
+		return false
+	}
+	switch rc.EndpointType {
+	case "embedding":
+		return rc.EmbeddingResponse != nil && rc.EmbeddingResponse.Usage == nil
+	case "image", "transcription", "translation", "transcription_relay",
+		"speech", "speech_stream", "speech_relay", "rerank", "search",
+		"ocr", "genai_embed", "video":
+		return false
+	default:
+		return rc.Response != nil && rc.Response.Usage == nil
+	}
 }

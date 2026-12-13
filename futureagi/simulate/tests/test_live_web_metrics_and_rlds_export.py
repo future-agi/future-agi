@@ -635,6 +635,36 @@ class TestRunExportV3AndSummaryMetrics:
         assert plain_resp.status_code == status.HTTP_200_OK
         assert plain_resp.json()["summary"]["live_web_metrics"] is None
 
+    @pytest.mark.parametrize("export_format", ["rlds_jsonl", "sft_jsonl"])
+    def test_training_exports_refuse_a_run_without_step_trajectories(
+        self, auth_client, organization, workspace, export_format
+    ):
+        execution = _make_execution(organization, workspace)
+        scenario = _make_scenario(organization, workspace, name="Refund request")
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            started_at=timezone.now(),
+            call_metadata={"harness_outcome_status": "passed"},
+        )
+
+        response = auth_client.post(
+            EXPORT_URL.format(execution.id),
+            data={"format": export_format},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert "run_export_needs_step_trajectories" in response.content.decode()
+
+        csv_response = auth_client.post(
+            EXPORT_URL.format(execution.id),
+            data={"format": "csv"},
+            format="json",
+        )
+        assert csv_response.status_code == status.HTTP_200_OK
+
     def test_export_csv_regression(self, auth_client, organization, workspace):
         execution, _calls, _rlds_key = self._seed_live_web_run(organization, workspace)
         response = auth_client.post(
