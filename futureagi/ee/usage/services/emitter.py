@@ -124,8 +124,9 @@ def emit_with_ack(event: UsageEvent) -> bool:
             "amount": str(event.amount),
             "timestamp": event.timestamp.isoformat(),
         }
-        if event.workspace_id:
-            data["workspace_id"] = event.workspace_id
+        workspace_id = getattr(event, "workspace_id", None)
+        if workspace_id:
+            data["workspace_id"] = str(workspace_id)
         for key, value in event.properties.items():
             if value is not None:
                 data[key] = str(value)
