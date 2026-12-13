@@ -17,7 +17,7 @@ import {
   Typography,
 } from "@mui/material";
 import axios from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { useDebounce } from "src/hooks/use-debounce";
 import { apiErrorText } from "src/sections/common/Analysis/workbench/w5Api";
 import { analysisRouteOffered } from "src/sections/common/Collab/routeOffer";
@@ -40,7 +40,7 @@ export default function ClassificationSetupDialog({
   const qc = useQueryClient();
   const positiveClassId = useId();
   const path = datasetId
-    ? uncontractedApiPath("/model-hub/datasets/{dataset_id}/classification/", {
+    ? apiPath("/model-hub/datasets/{dataset_id}/classification/", {
         dataset_id: datasetId,
       })
     : null;

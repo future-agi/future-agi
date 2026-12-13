@@ -1,4 +1,4 @@
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -15,7 +15,7 @@ export function writableWorkspaces(rows = []) {
 }
 
 export const datasetTransferUrl = (datasetId) =>
-  uncontractedApiPath("/model-hub/datasets/{dataset_id}/transfer/", {
+  apiPath("/model-hub/datasets/{dataset_id}/transfer/", {
     dataset_id: datasetId,
   });
 

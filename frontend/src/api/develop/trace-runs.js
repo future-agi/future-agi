@@ -1,4 +1,4 @@
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 // POST /model-hub/datasets/{dataset_id}/trace-runs/: score traces already
@@ -7,7 +7,7 @@ import axios from "src/utils/axios";
 // The route is not in the generated Swagger surface yet, so the path is
 // built here through uncontractedApiPath().
 export const traceRunsUrl = (datasetId) =>
-  uncontractedApiPath("/model-hub/datasets/{dataset_id}/trace-runs/", {
+  apiPath("/model-hub/datasets/{dataset_id}/trace-runs/", {
     dataset_id: datasetId,
   });
 

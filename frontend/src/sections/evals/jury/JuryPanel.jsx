@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
-import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath, apiPath } from "src/api/contracts/api-surface";
 import JurySeatEditor from "./JurySeatEditor";
 import JuryDatasetReport from "./JuryDatasetReport";
 
@@ -45,8 +45,7 @@ export default function JuryPanel({
     queryFn: async () =>
       (
         await axios.get(
-          uncontractedApiPath(
-            "/model-hub/eval-templates/{template_id}/composite/jury/config/",
+          apiPath("/model-hub/eval-templates/{template_id}/composite/jury/config/",
             { template_id: templateId },
           ),
         )
@@ -57,8 +56,7 @@ export default function JuryPanel({
     queryFn: async () =>
       (
         await axios.get(
-          uncontractedApiPath(
-            "/model-hub/eval-templates/{template_id}/composite/jury/",
+          apiPath("/model-hub/eval-templates/{template_id}/composite/jury/",
             { template_id: templateId },
           ),
           {
@@ -96,8 +94,7 @@ export default function JuryPanel({
     setMessage("");
     try {
       const { data } = await axios.put(
-        uncontractedApiPath(
-          "/model-hub/eval-templates/{template_id}/composite/jury/config/",
+        apiPath("/model-hub/eval-templates/{template_id}/composite/jury/config/",
           { template_id: templateId },
         ),
         {
