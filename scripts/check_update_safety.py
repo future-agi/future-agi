@@ -825,6 +825,8 @@ def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="o
     """
     result = []
     by_path = {Path(inspect.getfile(type(m))).resolve(): (key, m) for key, m in loader.disk_migrations.items()}
+    state_cache = {}
+    post_states = {}
     for relative in paths:
         path = (root / relative).resolve()
         if path not in by_path and mapping:
@@ -840,11 +842,20 @@ def lint_migrations(loader, paths, root, registry, mapping=None, *, inventory="o
                 "that migration or deploy/update/migration-apps.json (EE-only apps are linted by the separate EE loader pass)")
         (app, name), migration = by_path[path]
         parents = [node.key for node in loader.graph.node_map[(app, name)].parents]
-        state = loader.project_state(parents) if parents else __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState()
+        if not parents:
+            state = __import__("django.db.migrations.state", fromlist=["ProjectState"]).ProjectState()
+        elif len(parents) == 1 and parents[0] in post_states:
+            state = post_states[parents[0]].clone()
+        else:
+            cache_key = tuple(parents)
+            if cache_key not in state_cache:
+                state_cache[cache_key] = loader.project_state(parents)
+            state = state_cache[cache_key].clone()
         risks, fresh = [], set()
         for operation in migration.operations:
             risks += operation_risks(operation, app, state, registry, fresh)
             operation.state_forwards(app, state)
+        post_states[(app, name)] = state.clone()
         value = declaration(path.read_text(), relative)
         validate_declaration(value, risks, registry, relative)
         if value:
@@ -1274,6 +1285,7 @@ def loader_child(source_root, inventory, paths, mapping, registry, *, strict, ti
     strict: a crash, nonzero exit, timeout or unreadable result is a GateError.
     Otherwise it is returned as a not-loaded result and nothing is raised.
     """
+    timed_out = False
     try:
         with tempfile.TemporaryDirectory(prefix="update-safety-gate-loader-") as temporary:
             inputs = Path(temporary) / "inputs.json"
@@ -1289,13 +1301,17 @@ def loader_child(source_root, inventory, paths, mapping, registry, *, strict, ti
         message = error or (process.stderr or "")[-4000:] or f"exit {process.returncode} without a result"
     except subprocess.TimeoutExpired:
         # Not str(exc): that repeats the whole child source.
+        timed_out = True
         message = f"timed out after {timeout} s"
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         message = f"{type(exc).__name__}: {exc}"[-4000:]
     message = f"{inventory.upper()} loader child: {message}"
     if strict:
         raise GateError(f"{message}; update the affected migration/settings (deploy/update/UPDATE_SAFETY.md)")
-    return {"real_django_loader": False, "loader_error": message}
+    failure = {"real_django_loader": False, "loader_error": message}
+    if timed_out:
+        failure["timed_out"] = True
+    return failure
 
 
 def django_gate(root, paths, mapping, registry):
@@ -1353,7 +1369,10 @@ def calibrate_releases(root):
                         target.parent.mkdir(parents=True, exist_ok=True)
                         with target.open("xb") as output, stream.extractfile(member) as content:
                             shutil.copyfileobj(content, output, length=1024 * 1024)
-            oss = loader_child(source, "oss", paths, mapping, registry, strict=False, timeout=180)
+            oss_timeout = 180
+            oss_started = time.perf_counter()
+            oss = loader_child(source, "oss", paths, mapping, registry, strict=False, timeout=oss_timeout)
+            oss_elapsed = round(max(0.0, time.perf_counter() - oss_started), 3)
             deferred = oss.get("deferred_ee", [])
             ee = None
             if deferred:
@@ -1381,7 +1400,10 @@ def calibrate_releases(root):
                       "clickhouse_source_changes_requiring_review": [row["path"] for row in candidates],
                       "clickhouse_statement_reviews": candidates,
                       "data_operation_source_inventory": literal_requirements}
-            report.update({key: oss[key] for key in ("real_django_loader", "loader_error", "migrations", "deferred_ee") if key in oss})
+            report["calibration_seconds"] = oss_elapsed
+            report["calibration_timeout_seconds"] = oss_timeout
+            report["calibration_margin_seconds"] = round(max(0.0, oss_timeout - oss_elapsed), 3)
+            report.update({key: oss[key] for key in ("real_django_loader", "loader_error", "timed_out", "migrations", "deferred_ee") if key in oss})
             if ee is not None:
                 report["ee"] = ee
             findings = report.get("migrations", [])
@@ -1398,9 +1420,13 @@ def calibrate_releases(root):
                         "source inventory alone is not a schema-risk count."}
             reports.append(report)
         previous = tag
-    return {"status": "calibrated" if all(r["real_django_loader"] and
-            r["developer_cost"]["exact_migration_cost_verified"] for r in reports) else "blocked",
-            "qualification": False, "releases": reports}
+    if any(r.get("timed_out") for r in reports):
+        status = "timeout"
+    elif all(r["real_django_loader"] and r["developer_cost"]["exact_migration_cost_verified"] for r in reports):
+        status = "calibrated"
+    else:
+        status = "blocked"
+    return {"status": status, "qualification": False, "releases": reports}
 
 
 def main(argv=None):
