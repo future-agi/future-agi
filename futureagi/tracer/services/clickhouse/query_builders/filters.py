@@ -3452,6 +3452,7 @@ class ClickHouseFilterBuilder:
                     filter_value,
                     case_insensitive=False,
                 )
+                inner = self._system_metric_content_inner(col_id, filter_op, inner)
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = self.SYSTEM_METRIC_MAP[col_id]
             inner = self._build_column_condition(
@@ -4052,6 +4053,13 @@ class ClickHouseFilterBuilder:
             return
         if trajectory_sql.require_logical_reads_for(self.project_ids, state):
             raise TrajectoryHydrationUnavailable(code)
+
+    def _system_metric_content_inner(
+        self, col_id: str, filter_op: str | None, inner: str | None
+    ) -> str | None:
+        """The row-level SYSTEM_METRIC input/output comparison, before the
+        trace-mode membership wrap. This compiler keeps it as built."""
+        return inner
 
     def _build_column_condition(
         self,

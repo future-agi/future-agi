@@ -1624,6 +1624,8 @@ def test_v2_system_metric_content_not_ready_is_the_dev_sql(
     monkeypatch.setattr(trajectory_sql, "require_logical_reads_for", no_scope_read)
     with pinned_read_state(NOT_READY):
         dev_builder = _system_metric_builder("v2", mode)
+        # The oracle skips the content hook, so it is the base text alone.
+        dev_builder._system_metric_content_inner = lambda _col, _op, inner: inner
         dev = ClickHouseFilterBuilder._build_system_metric_condition(
             dev_builder, column, "text", op, value
         )
@@ -1716,17 +1718,30 @@ def test_v2_system_metric_content_in_an_inline_scope_guards_the_span_predicate(
 
 @pytest.mark.parametrize("state", [READY, KILLED])
 @pytest.mark.parametrize(("column", "op", "value"), _SYSTEM_METRIC_CONTENT)
-def test_v2_system_metric_content_in_trace_mode_refuses_outside_a_compacted_scope(
+def test_v2_system_metric_content_in_trace_mode_guards_inside_the_subquery(
     state, column, op, value
 ):
-    """The trace-mode predicate runs inside a membership subquery over the
-    builder's relation, which need not carry the pointer columns the guard
-    reads, so it refuses in every readable state."""
+    """Trace mode (the builder default) does not refuse in a scope the item
+    gate found without items: the row-level predicate carries the row-local
+    guard inside the membership subquery, and the rest of the dev SQL is
+    unchanged."""
+    span = ClickHouseFilterBuilderV2.QUERY_MODE_SPAN
     trace = ClickHouseFilterBuilderV2.QUERY_MODE_TRACE
-    with (
-        trajectory_sql.pinned_compacted_scope(False),
-        pytest.raises(TrajectoryHydrationUnavailable) as caught,
-    ):
-        _translate_system_metric("v2", state, trace, column, op, value)
-    assert caught.value.code == "logical_system_metric_content_unsupported"
-    assert not caught.value.retryable
+    inner, _ = _translate_system_metric("v2", NOT_READY, span, column, op, value)
+    dev, dev_params = _translate_system_metric(
+        "v2", NOT_READY, trace, column, op, value
+    )
+    assert dev.startswith("trace_id IN (SELECT trace_id FROM ")
+    assert dev.count(f"AND {inner})") == 1
+    assert dev.endswith(f"AND {inner})")
+    guarded = trajectory_sql.inline_scope_guard_sql(
+        trajectory_sql.CONTENT_SIDES[column], inner
+    )
+    with trajectory_sql.pinned_compacted_scope(False):
+        where, params = _translate_system_metric("v2", state, trace, column, op, value)
+    assert where == dev.replace(f"AND {inner})", f"AND {guarded})")
+    assert where != dev
+    assert where.startswith("trace_id IN (SELECT trace_id FROM ")
+    assert where.index("SELECT trace_id FROM ") < where.index("throwIf(")
+    assert "trajectory_items" not in where
+    assert params == dev_params
