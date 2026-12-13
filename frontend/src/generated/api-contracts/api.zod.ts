@@ -902,6 +902,64 @@ export const AccountsOrganizationInviteCancelDeleteResponse = zod.object({
 });
 
 /**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const AccountsOrganizationInviteJoinReadParams = zod.object({
+  invite_id: zod.string(),
+  token: zod.string(),
+});
+
+export const AccountsOrganizationInviteJoinReadResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    organization_name: zod.string().min(1),
+    org_level: zod.number(),
+    org_role: zod.string().min(1),
+    invited_by: zod.string(),
+  }),
+});
+
+/**
+ * GET  /accounts/organization/invite/join/{invite_id}/{token}/
+     What the invite offers the signed-in account it was sent to.
+POST /accounts/organization/invite/join/{invite_id}/{token}/
+     Accept it: the signed-in account joins the organization.
+
+Only the person's own signed-in session may join: not an API key, a
+connected app, a session support started for them, or a session scoped
+to a SAML organization.
+
+A resend refreshes the same offer, so by design a link from an earlier
+email for that offer stays valid while the link lasts and the offer is
+pending.
+ */
+export const AccountsOrganizationInviteJoinCreateParams = zod.object({
+  invite_id: zod.string(),
+  token: zod.string(),
+});
+
+export const AccountsOrganizationInviteJoinCreateBody = zod.object({});
+
+export const AccountsOrganizationInviteJoinCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    organization_id: zod.string().uuid(),
+    organization_name: zod.string().min(1),
+  }),
+});
+
+/**
  * POST /accounts/organization/invite/resend/
 Resets expiration and resends the invite email.
  */

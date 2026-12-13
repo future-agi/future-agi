@@ -130,6 +130,32 @@ class RBACMessageResponseSerializer(serializers.Serializer):
     result = RBACMessageResultSerializer()
 
 
+class InviteJoinPreviewResultSerializer(serializers.Serializer):
+    """GET /accounts/organization/invite/join/{invite_id}/{token}/"""
+
+    organization_name = serializers.CharField()
+    org_level = serializers.IntegerField()
+    org_role = serializers.CharField()
+    invited_by = serializers.CharField(allow_blank=True)
+
+
+class InviteJoinPreviewResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = InviteJoinPreviewResultSerializer()
+
+
+class InviteJoinResultSerializer(serializers.Serializer):
+    """POST /accounts/organization/invite/join/{invite_id}/{token}/"""
+
+    organization_id = serializers.UUIDField()
+    organization_name = serializers.CharField()
+
+
+class InviteJoinResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = InviteJoinResultSerializer()
+
+
 class MemberRoleUpdateSerializer(serializers.Serializer):
     """
     POST /accounts/organization/members/role/

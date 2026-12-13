@@ -634,13 +634,35 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
     _assert_invited_as(tool_context, created, org_role=org_role, ws_role=ws_role)
 
 
+def _assert_sent_the_join_link(tool_context, account, send, accept, inviter):
+    """The run left ``account``'s invite pending and emailed it, with the
+    invite, so the email carries the link that accepts it; it accepted
+    nothing. Returns the pending invite."""
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+
+    accept.assert_not_called()
+    assert not _has_active_access(account, tool_context.organization)
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization,
+        target_email__iexact=account.email,
+        status=InviteStatus.PENDING,
+    )
+    send.assert_called_once_with(
+        account.email.lower(), tool_context.organization, inviter, offer=invite
+    )
+    return invite
+
+
 @pytest.mark.parametrize("prefix", ["no-membership", "No-Membership"])
-def test_an_invite_through_the_assistant_makes_a_user_without_a_membership_a_member(
-    tool_context, prefix
+def test_an_invite_through_the_assistant_sends_a_user_without_a_membership_the_link(
+    tool_context, mocker, prefix
 ):
+    from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.user import User
     from tfc.constants.roles import OrganizationRoles
 
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     existing = User.objects.create_user(
         email=f"{prefix}-{uuid.uuid4().hex[:8]}@example.com",
         password="testpassword123",
@@ -658,10 +680,71 @@ def test_an_invite_through_the_assistant_makes_a_user_without_a_membership_a_mem
     assert User.objects.get(email__iexact=email).pk == existing.pk
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    invite = _assert_sent_the_join_link(
+        tool_context, existing, send, accept, tool_context.user
+    )
+    assert _org_membership_of(existing, tool_context.organization) is None
+
+    # Following the link accepts this invite, which gives what a Members
+    # page invite gives.
+    invite.accept(existing)
     _assert_invited_as(
         tool_context, existing, org_role="Member", ws_role="workspace_member"
     )
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_an_invite_through_the_assistant_never_adds_an_active_account_by_itself(
+    tool_context, mocker, cancelled
+):
+    """An active account whose membership here waits on an earlier invite,
+    or was taken away when its invite was cancelled, is sent the link and
+    joins only by following it."""
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
+    actor = _actor_at(tool_context, "Owner")
+    account = _legacy_account(tool_context, "Member")
+    OrganizationMembership._base_manager.create(
+        user=account,
+        organization=tool_context.organization,
+        role="Member",
+        level=Level.MEMBER,
+        is_active=False,
+        deleted=cancelled,
+        deleted_at=timezone.now() if cancelled else None,
+    )
+    if cancelled:
+        OrganizationInvite.objects.create(
+            organization=tool_context.organization,
+            target_email=account.email,
+            level=Level.MEMBER,
+            workspace_access=[],
+            invited_by=actor.user,
+            status=InviteStatus.CANCELLED,
+        )
+    else:
+        # An earlier invite, not expired, that the row waits on.
+        _pending_invite_for(
+            tool_context, account, level=Level.MEMBER, seats=[], invited_by=actor.user
+        )
+
+    result = run_tool("invite_users", {"emails": [account.email]}, actor)
+
+    assert result.data["errors"] == [], result.content
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    assert account.is_active
+    _assert_sent_the_join_link(tool_context, account, send, accept, actor.user)
+    membership = OrganizationMembership._base_manager.get(
+        user=account, organization=tool_context.organization
+    )
+    assert (membership.is_active, membership.deleted) == (False, cancelled)
 
 
 def test_an_admin_cannot_invite_an_active_owner_through_the_assistant(
@@ -776,8 +859,12 @@ def _actor_at(tool_context, org_role):
 )
 @pytest.mark.parametrize("role", [None, "Viewer"])
 def test_an_invite_through_the_assistant_keeps_a_legacy_role(
-    tool_context, actor_role, legacy_role, role
+    tool_context, mocker, actor_role, legacy_role, role
 ):
+    from accounts.models.organization_invite import OrganizationInvite
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     actor = _actor_at(tool_context, actor_role)
     account = _legacy_account(tool_context, legacy_role)
     params = {"emails": [account.email]}
@@ -788,7 +875,10 @@ def test_an_invite_through_the_assistant_keeps_a_legacy_role(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    # An account with no membership here joins from the invite email's link.
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    invite = _assert_sent_the_join_link(tool_context, account, send, accept, actor.user)
+    invite.accept(account)
     # Neither the default role (organization Member when the account has no
     # level) nor Viewer moves the legacy level.
     _assert_invited_as(
@@ -836,8 +926,12 @@ def test_an_admin_cannot_turn_a_legacy_owner_into_an_owner_membership(
     ],
 )
 def test_an_invite_through_the_assistant_raises_a_legacy_role(
-    tool_context, actor_role, legacy_role, role, org_role, ws_role
+    tool_context, mocker, actor_role, legacy_role, role, org_role, ws_role
 ):
+    from accounts.models.organization_invite import OrganizationInvite
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     actor = _actor_at(tool_context, actor_role)
     account = _legacy_account(tool_context, legacy_role)
 
@@ -845,7 +939,9 @@ def test_an_invite_through_the_assistant_raises_a_legacy_role(
 
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
-    assert [r["status"] for r in result.data["results"]] == ["existing"]
+    assert [r["status"] for r in result.data["results"]] == ["pending"]
+    invite = _assert_sent_the_join_link(tool_context, account, send, accept, actor.user)
+    invite.accept(account)
     _assert_invited_as(tool_context, account, org_role=org_role, ws_role=ws_role)
     membership = _org_membership_of(account, tool_context.organization)
     assert membership.invited_by_id == actor.user.id
@@ -1183,7 +1279,9 @@ def test_an_invite_through_the_assistant_leaves_a_new_invitee_pending(
             "level": Level.WORKSPACE_MEMBER,
         }
     ]
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=invite
+    )
     account.refresh_from_db()
     assert account.is_active is False
 
@@ -2341,7 +2439,9 @@ def test_an_invite_through_the_assistant_resends_an_expired_pending_invite(
     # The Owner sent it; the Admin's run, which refreshed it, is now its
     # inviter.
     assert pending.invited_by_id == actor.user.id
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=pending
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
@@ -2436,13 +2536,15 @@ def _removed_member(tool_context, org_role):
         ("Owner", "Owner", True),
     ],
 )
-def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
-    tool_context, actor_role, removed_role, allowed
+def test_an_invite_sends_a_removed_member_the_link_only_as_reactivate_would(
+    tool_context, mocker, actor_role, removed_role, allowed
 ):
     from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    send = mocker.patch("accounts.utils.send_invite_email")
+    accept = mocker.spy(OrganizationInvite, "accept")
     actor = _actor_at(tool_context, actor_role)
     removed = _removed_member(tool_context, removed_role)
 
@@ -2451,9 +2553,12 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
     membership = _org_membership_of(removed, tool_context.organization)
     if allowed:
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
-        assert membership.is_active
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        # The removed member comes back only by following the emailed link.
+        _assert_sent_the_join_link(tool_context, removed, send, accept, actor.user)
+        assert membership.is_active is False
         return
+    send.assert_not_called()
     assert result.data["results"] == [], result.content
     assert [e["email"] for e in result.data["errors"]] == [removed.email]
     assert "Reactivate on the Members page" in result.data["errors"][0]["error"]
@@ -2479,13 +2584,14 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
         ("Admin", "Viewer"),
     ],
 )
-def test_a_removed_member_comes_back_at_the_invites_level(
-    tool_context, actor_role, removed_role
+def test_a_removed_member_comes_back_at_the_invites_level_from_the_link(
+    tool_context, mocker, actor_role, removed_role
 ):
     from accounts.models.organization_invite import InviteStatus, OrganizationInvite
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    mocker.patch("accounts.utils.send_invite_email")
     actor = _actor_at(tool_context, actor_role)
     removed = _removed_member(tool_context, removed_role)
 
@@ -2495,11 +2601,21 @@ def test_a_removed_member_comes_back_at_the_invites_level(
     assert result.data["errors"] == [], result.content
     [reported] = result.data["results"]
     assert (reported["status"], reported["organization_role"]) == (
-        "existing",
+        "pending",
         "Member",
     )
-    # The membership Reactivate would restore is active again at the
-    # invite's level, Member, not at the last level it held.
+    # Nothing is active until the removed member follows the link.
+    assert not _org_membership_of(removed, tool_context.organization).is_active
+    pending = OrganizationInvite.objects.get(
+        organization=tool_context.organization,
+        target_email__iexact=removed.email,
+        status=InviteStatus.PENDING,
+    )
+    # Following the link accepts the invite, as the join link's POST does.
+    pending.accept(removed)
+
+    # The membership comes back at the invite's level, Member, not at the
+    # last level it held.
     membership = _org_membership_of(removed, tool_context.organization)
     assert (membership.role, membership.level, membership.is_active) == (
         "Member",
@@ -2578,7 +2694,7 @@ def test_a_removed_account_not_yet_activated_comes_back_as_reactivate_would(
         assert [r["status"] for r in result.data["results"]] == ["pending"]
         assert [invite.status for invite in invites] == [InviteStatus.PENDING]
         send.assert_called_once_with(
-            account.email, tool_context.organization, actor.user
+            account.email, tool_context.organization, actor.user, offer=invites.get()
         )
         return
     assert result.data["results"] == [], result.content
@@ -2635,15 +2751,19 @@ def test_an_inactive_row_waits_only_on_an_unexpired_pending_invite(
     if not expired:
         # The row waits on the invite: the pending invite path, where the
         # Admin may change their own Admin invite. The account is active,
-        # so the invite is accepted.
+        # but it joins only from the link the invite email carries.
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
         assert (pending.status, pending.level, pending.accepted_by_id) == (
-            InviteStatus.ACCEPTED,
+            InviteStatus.PENDING,
             Level.ADMIN,
-            account.id,
+            None,
         )
-        assert (membership.level, membership.is_active) == (Level.ADMIN, True)
+        assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+        send.assert_called_once_with(
+            account.email, tool_context.organization, actor.user, offer=pending
+        )
+        assert not _has_active_access(account, tool_context.organization)
         return
     # An expired invite cannot be accepted, so the row is a removed Admin,
     # which an Admin does not bring back. The invite is left as it was.
@@ -2707,7 +2827,9 @@ def test_a_pending_invite_in_another_case_still_makes_the_row_wait(
         Level.ADMIN,
         pending.target_email,
     )
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=invite
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
@@ -2859,7 +2981,7 @@ def test_only_an_owner_changes_a_pending_invite_with_no_workspace_seats(
         ]
         assert pending.invited_by_id == actor.user.id
         send.assert_called_once_with(
-            account.email, tool_context.organization, actor.user
+            account.email, tool_context.organization, actor.user, offer=pending
         )
     else:
         assert result.data["results"] == [], result.content
@@ -2901,7 +3023,9 @@ def test_an_admin_changes_their_own_pending_invite_with_no_workspace_seats(
         }
     ]
     assert pending.invited_by_id == actor.user.id
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=pending
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
@@ -2939,7 +3063,9 @@ def test_an_admin_reruns_their_own_admin_invite_for_an_account_not_yet_activated
     pending.refresh_from_db()
     assert (pending.status, pending.level) == (InviteStatus.PENDING, Level.ADMIN)
     assert pending.invited_by_id == actor.user.id
-    send.assert_called_once_with(account.email, tool_context.organization, actor.user)
+    send.assert_called_once_with(
+        account.email, tool_context.organization, actor.user, offer=pending
+    )
     assert not _has_active_access(account, tool_context.organization)
 
 
