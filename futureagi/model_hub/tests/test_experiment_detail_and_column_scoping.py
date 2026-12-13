@@ -182,6 +182,83 @@ class TestExperimentDetailTemplateDescriptionsScoping:
         assert by_id[str(m_other_ws.id)] is None
         assert by_id[str(m_foreign.id)] is None
 
+        # Workspace-scoped system rows (owner=system, organization=None, workspace=ws_a2)
+        # must not leak across workspaces.
+        scoped_sys_tpl = EvalTemplate.no_workspace_objects.create(
+            name=f"scoped_sys_tpl_{uuid.uuid4().hex[:6]}",
+            description="Scoped system secret description",
+            owner=OwnerChoices.SYSTEM.value,
+            organization=None,
+            workspace=ws_a2,
+        )
+        m_scoped_sys = UserEvalMetric.no_workspace_objects.create(
+            name="scoped_sys_metric",
+            template=scoped_sys_tpl,
+            organization=org_a,
+            workspace=ws_a,
+            dataset=dataset,
+            user=user_a,
+        )
+        experiment.user_eval_template_ids.add(m_scoped_sys)
+        with restored_workspace_context(
+            workspace=ws_a, organization=org_a, user=user_a
+        ):
+            resp2 = client.get(
+                f"/model-hub/experiments/{experiment.id}/?column_config_only=false"
+            )
+        assert resp2.status_code == status.HTTP_200_OK
+        assert (
+            str(m_scoped_sys.id)
+            not in resp2.json()["result"]["metadata"]["description"]
+        )
+
+        # Serializer ignores ambient workspace when request.workspace is None and
+        # rejects workspaces from a different organization.
+        req_mismatch = APIRequestFactory().get("/")
+        req_mismatch.user = user_a
+        req_mismatch.organization = org_a
+        req_mismatch.workspace = ws_b
+        mismatch_by_id = {
+            m["id"]: m["template_details"]
+            for m in ExperimentDetailV2Serializer(
+                experiment, context={"request": req_mismatch}
+            ).data["user_eval_metrics"]
+        }
+        assert mismatch_by_id[str(m_own.id)] is None
+        assert mismatch_by_id[str(m_scoped_sys.id)] is None
+
+        non_global_user = User.objects.create_user(
+            email=f"non-global-{uuid.uuid4().hex[:6]}@example.com",
+            password="test-password-123!",
+            organization=org_a,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+        OrganizationMembership.objects.create(
+            user=non_global_user,
+            organization=org_a,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+        req_no_ws = APIRequestFactory().get("/")
+        req_no_ws.user = non_global_user
+        req_no_ws.organization = org_a
+        req_no_ws.workspace = None
+        with restored_workspace_context(
+            workspace=ws_a, organization=org_a, user=user_a
+        ):
+            no_ws_by_id = {
+                m["id"]: m["template_details"]
+                for m in ExperimentDetailV2Serializer(
+                    experiment, context={"request": req_no_ws}
+                ).data["user_eval_metrics"]
+            }
+        assert no_ws_by_id[str(m_own.id)] is None
+        assert (
+            no_ws_by_id[str(m_sys.id)]["description"] == "Built-in system description"
+        )
+
 
 @pytest.mark.django_db
 class TestExperimentDatasetColumnDetailScoping:

@@ -222,15 +222,19 @@ def _readable_eval_template_filter(
     request, organization=None, field_prefix="template__"
 ):
     """Scope related eval templates to built-in or caller-readable org/workspace rows."""
-    organization = organization or getattr(request, "organization", None)
-    if organization is None:
-        organization = request.user.organization
-    return Q(
+    built_in_filter = Q(
         **{
             f"{field_prefix}owner": OwnerChoices.SYSTEM.value,
             f"{field_prefix}organization__isnull": True,
+            f"{field_prefix}workspace__isnull": True,
         }
-    ) | (
+    )
+    organization = organization or getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(request.user, "organization", None)
+    if organization is None:
+        return built_in_filter
+    return built_in_filter | (
         Q(**{f"{field_prefix}organization": organization})
         & _request_workspace_filter(request, f"{field_prefix}workspace")
     )

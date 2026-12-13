@@ -867,6 +867,7 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
         if (
             template.owner == OwnerChoices.SYSTEM.value
             and template.organization_id is None
+            and template.workspace_id is None
         ):
             return True
         request = self.context.get("request")
@@ -878,13 +879,16 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
         )
         if organization is None or template.organization_id != organization.id:
             return False
-        workspace = (
-            getattr(request, "workspace", None) if request else None
-        ) or get_current_workspace()
+        if request is not None:
+            workspace = getattr(request, "workspace", None)
+        else:
+            workspace = get_current_workspace()
         if workspace is None:
             if request is not None:
                 return bool(request.user.has_global_workspace_access(organization))
             return True
+        if workspace.organization_id != organization.id:
+            return False
         if getattr(workspace, "is_default", False):
             return (
                 template.workspace_id is None
