@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, act } from "@testing-library/react";
 
@@ -14,6 +15,10 @@ function Harness({ query }) {
   useDatasetCommands(query, { enabled: true });
   return null;
 }
+
+Harness.propTypes = {
+  query: PropTypes.string,
+};
 
 describe("useDatasetCommands debounce", () => {
   beforeEach(() => {

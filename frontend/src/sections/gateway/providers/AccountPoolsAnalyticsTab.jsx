@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import PropTypes from "prop-types";
 import {
   Alert, Box, Button, MenuItem, Stack, Table, TableBody,
   TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
@@ -115,3 +116,7 @@ export default function AccountPoolsAnalyticsTab({ onInspectLogs }) {
     </Stack>
   );
 }
+
+AccountPoolsAnalyticsTab.propTypes = {
+  onInspectLogs: PropTypes.func,
+};

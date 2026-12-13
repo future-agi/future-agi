@@ -80,6 +80,7 @@ TraceSummaryUsage.propTypes = {
     price_known: PropTypes.bool,
     unpriced: PropTypes.bool,
     cost_is_explicit: PropTypes.bool,
+    cost_is_unknown: PropTypes.bool,
   }).isRequired,
   coverage: PropTypes.shape({
     coverage_unknown: PropTypes.bool,
