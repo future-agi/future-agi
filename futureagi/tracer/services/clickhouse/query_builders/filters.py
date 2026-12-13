@@ -3371,6 +3371,21 @@ class ClickHouseFilterBuilder:
             f"{candidate_filter})"
         )
 
+    @staticmethod
+    def _is_json_literal_safe_needle(value: str) -> bool:
+        """Whether *value* appears verbatim inside a JSON-encoded string scalar.
+
+        Printable ASCII excluding characters that JSON or HTML-escaping JSON
+        encoders rewrite (quotes, backslashes, ``<``, ``>``, ``&``) always
+        appears verbatim in raw ``input``/``output`` whenever the unwrapped
+        string matches, so a raw substring prefilter can short-circuit
+        ``JSONType``/``JSONExtractString`` without changing results.
+        """
+        return all(
+            0x20 <= ord(ch) <= 0x7E and ch not in {'"', "\\", "<", ">", "&"}
+            for ch in value
+        )
+
     def _build_system_metric_condition(
         self,
         col_id: str,
@@ -3449,6 +3464,20 @@ class ClickHouseFilterBuilder:
                     filter_value,
                     case_insensitive=False,
                 )
+                if (
+                    inner
+                    and filter_op
+                    in ("contains", "icontains", "starts_with", "ends_with", "equals")
+                    and isinstance(filter_value, str)
+                    and filter_value
+                    and self._is_json_literal_safe_needle(filter_value)
+                ):
+                    prefilter_param = self._next_param("io_pre")
+                    self._params[prefilter_param] = filter_value
+                    inner = (
+                        f"(positionCaseInsensitive({col_id}, %({prefilter_param})s) > 0 "
+                        f"AND {inner})"
+                    )
         elif col_id in self.SYSTEM_METRIC_MAP:
             ch_col = self.SYSTEM_METRIC_MAP[col_id]
             inner = self._build_column_condition(

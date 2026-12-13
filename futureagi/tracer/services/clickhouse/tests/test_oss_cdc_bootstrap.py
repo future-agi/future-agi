@@ -137,7 +137,15 @@ def offline(monkeypatch):
 
 
 def _sql(tokens):
-    return " ".join(tokens)
+    return " ".join(
+        f"`{token}`"
+        if "." in token
+        and len(token) > 1
+        and not token.startswith("'")
+        and not token.replace(".", "", 1).isdigit()
+        else token
+        for token in tokens
+    )
 
 
 class MemoryClient:
@@ -955,6 +963,7 @@ def test_native_spans_final_overrides_remain_tied_to_packaged_definitions():
         "013_attributes_extra_as_string.sql",
         "014_peerdb_is_deleted_back_compat.sql",
         "015_traces_and_trace_dict.sql",
+        "039_environment_release_default_expr_and_indexes.sql",
     ):
         statements.extend(apply_schema.split_statements((root / name).read_text()))
     # Independent source check: each final override declaration occurs in a

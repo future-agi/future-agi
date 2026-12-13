@@ -71,6 +71,8 @@ _INDEXED_TRACE_ANY_SPAN_ANCHOR_COLUMNS = frozenset(
         "model",
         "provider",
         "status",
+        "environment",
+        "release",
         "eval_status",
         "latency_ms",
         "prompt_tokens",
@@ -1483,7 +1485,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         ):
             return False
         if any(
-            fragment in predicate for fragment in (" != ", " NOT IN ", " NOT BETWEEN ")
+            fragment in predicate
+            for fragment in (" != ", " NOT IN ", " NOT BETWEEN ", " = ''")
         ) or re.search(r"\bIS\s+(?:NOT\s+)?NULL\b", predicate):
             return False
         return any(

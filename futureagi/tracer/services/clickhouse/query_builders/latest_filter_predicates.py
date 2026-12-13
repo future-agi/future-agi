@@ -689,6 +689,7 @@ def _comparison(
     coerce: Callable[[object], object],
     value_type: str,
     index: int,
+    case_insensitive: bool = True,
 ) -> tuple[str, dict[str, Any]]:
     operation, value = _normalize_value(config, coerce)
     if operation == "is_null":
@@ -697,7 +698,11 @@ def _comparison(
         return (exists_alias or f"{alias} IS NOT NULL"), {}
 
     lhs = alias
-    if value_type == "text" and operation in {"equals", "not_equals", "in", "not_in"}:
+    if (
+        case_insensitive
+        and value_type == "text"
+        and operation in {"equals", "not_equals", "in", "not_in"}
+    ):
         lhs = f"lowerUTF8(toString({alias}))"
         if isinstance(value, tuple):
             value = tuple(str(item).lower() for item in value)
@@ -723,7 +728,7 @@ def _comparison(
             alias,
             param,
             operation,
-            case_insensitive=True,
+            case_insensitive=case_insensitive,
         )
     elif operation in {"between", "not_between"}:
         low_param = f"{param}_low"
@@ -2134,12 +2139,12 @@ def _expression_plan(
     )
 
 
-# Environment and release are read from several span and resource OTEL keys
-# (ClickHouseFilterBuilderV2._environment_expr / _release_expr: the first
-# non-blank value wins, trimmed, span keys before resource keys). They are
-# planned in the latest-state election, where the raw attribute columns are
-# read, rather than as one typed-map key of the same name.
-_OTEL_ATTRIBUTE_SYSTEM_METRICS = frozenset({"environment", "release"})
+# Environment and release are stored as LowCardinality(String) columns on v2
+# spans (populated at insert time by the 039 DEFAULT expression and indexed by
+# idx_environment set(64) and idx_release bloom_filter(0.01)). Plan them as
+# direct column reads so latest-state collapses pack only the 1-byte column
+# and raw witnesses engage the skip indexes.
+_ENVIRONMENT_RELEASE_SYSTEM_METRICS = frozenset({"environment", "release"})
 
 
 def _reads_v2_spans(
@@ -2147,11 +2152,11 @@ def _reads_v2_spans(
 ) -> bool:
     """Whether the plan's SQL runs against the v2 spans table.
 
-    The OTEL expression names v2 columns (attrs_string, resource_attrs). Span
-    plans are consumed only by v2 readers (the Observe span list always builds
-    SpanListQueryBuilderV2; exact graph reads rewrite to v2). Trace plans carry
-    the caller's filter builder, so a legacy (v1) trace reader keeps the
-    legacy single-key fallback rather than a v2 column it does not have.
+    Span plans are consumed only by v2 readers (the Observe span list always
+    builds SpanListQueryBuilderV2; exact graph reads rewrite to v2). Trace
+    plans carry the caller's filter builder, so a legacy (v1) trace reader
+    keeps the legacy single-key fallback rather than a v2 column it does not
+    have.
     """
     if not trace_mode:
         return True
@@ -2162,41 +2167,80 @@ def _reads_v2_spans(
     return issubclass(filter_builder_cls, ClickHouseFilterBuilderV2)
 
 
-def _otel_attribute_metric_plan(
+def _environment_release_column_plan(
     item: dict[str, Any],
     *,
     index: int,
-    key: str,
+    column: str,
     trace_mode: bool,
 ) -> LatestFilterPredicate:
-    from tracer.services.clickhouse.v2.query_builders.filters import (
-        ClickHouseFilterBuilderV2,
-    )
-
-    expression = (
-        ClickHouseFilterBuilderV2._environment_expr()
-        if key == "environment"
-        else ClickHouseFilterBuilderV2._release_expr()
-    )
     _, config = _parts(item)
+    filter_type = str(
+        config.get("filter_type") or config.get("filterType") or ""
+    ).lower()
+    if filter_type not in {"text", "string", "categorical"}:
+        raise UnsupportedFilterShapeError("text column requires a text filter")
+    alias = f"latest_column_value_{index}"
     operation = normalize_filter_op(
         str(config.get("filter_op") or config.get("filterOp") or "")
     )
-    if operation in {"is_null", "is_not_null"}:
+    if operation == "is_null":
         # As in the filter builder, an unset value is "" (and "default" for
         # environment); a comparison still sees "default" as a value.
-        unset = "('', 'default')" if key == "environment" else "('')"
-        expression = f"if({expression} IN {unset}, NULL, {expression})"
-    return replace(
-        _expression_plan(
-            item,
-            index=index,
-            expression=expression,
+        if column == "environment":
+            predicate = f"({alias} = '' OR {alias} = 'default')"
+            seed_predicate = f"({column} = '' OR {column} = 'default')"
+        else:
+            predicate = f"({alias} = '')"
+            seed_predicate = f"({column} = '')"
+        params: dict[str, Any] = {}
+    elif operation == "is_not_null":
+        if column == "environment":
+            predicate = f"({alias} != '' AND {alias} != 'default')"
+            seed_predicate = f"({column} != '' AND {column} != 'default')"
+        else:
+            predicate = f"({alias} != '')"
+            seed_predicate = f"({column} != '')"
+        params = {}
+    else:
+        predicate, params = _comparison(
+            alias=alias,
+            exists_alias=None,
+            config=config,
+            coerce=str,
             value_type="text",
-            nullable=True,
-            scope="any" if trace_mode else "span",
+            index=index,
+            case_insensitive=False,
+        )
+        seed_predicate, seed_params = _comparison(
+            alias=column,
+            exists_alias=None,
+            config=config,
+            coerce=str,
+            value_type="text",
+            index=index,
+            case_insensitive=False,
+        )
+        if seed_params != params:
+            raise AssertionError("latest and seed predicates must share bound values")
+    return LatestFilterPredicate(
+        aggregates=(f"argMax({column}, _peerdb_version) AS {alias}",),
+        predicate=predicate,
+        seed_predicate=seed_predicate,
+        params=params,
+        scope="any" if trace_mode else "span",
+        raw_witness_predicate=(
+            seed_predicate if operation in _POSITIVE_RAW_WITNESS_OPS else None
         ),
-        source_metric=key,
+        raw_index_witness_predicate=(
+            seed_predicate if operation in {"equals", "in"} else None
+        ),
+        raw_witness_rank=(
+            {"equals": 0, "in": 0}.get(operation, 10)
+            if operation in _POSITIVE_RAW_WITNESS_OPS
+            else None
+        ),
+        source_metric=column,
     )
 
 
@@ -2231,11 +2275,11 @@ def _system_metric_plan(
         raise UnsupportedFilterShapeError(
             "end-user string metric needs residual lookup"
         )
-    if key in _OTEL_ATTRIBUTE_SYSTEM_METRICS and _reads_v2_spans(
+    if key in _ENVIRONMENT_RELEASE_SYSTEM_METRICS and _reads_v2_spans(
         filter_builder_cls, trace_mode=trace_mode
     ):
-        return _otel_attribute_metric_plan(
-            item, index=index, key=key, trace_mode=trace_mode
+        return _environment_release_column_plan(
+            item, index=index, column=key, trace_mode=trace_mode
         )
 
     filter_type = str(

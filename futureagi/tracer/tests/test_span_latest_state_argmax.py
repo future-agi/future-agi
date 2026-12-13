@@ -38,7 +38,6 @@ from pathlib import Path
 import pytest
 
 from tracer.services.clickhouse.v2.query_builders.span_list import (
-    _ENVIRONMENT_RELEASE_COLUMNS,
     _PHYSICAL_SPAN_COLUMNS,
     _PHYSICAL_SPAN_FLOOR_COLUMNS,
     _PHYSICAL_SPAN_GROUP_BY_SQL,
@@ -262,9 +261,10 @@ def test_projected_column_set_is_the_deployed_stored_column_set():
         declared = re.match(r"([A-Za-z_]\w*)\s+\S", text)
         if declared and not text.startswith("--") and "MATERIALIZED" not in text:
             stored.append(declared.group(1))
-    # Later schema files may add computed columns OR stored columns (028
+    # Later schema files may add computed columns OR stored columns (028/039
     # environment and release, 040 trajectory pointers); any stored column added
-    # via ALTER TABLE spans must join one of the lists in declaration order.
+    # via ALTER TABLE spans must join one of the lists in first-declared order
+    # (idempotent ADD COLUMN IF NOT EXISTS re-declarations do not duplicate).
     for schema in sorted(SCHEMA_DIR.glob("*.sql")):
         for statement in re.findall(
             r"ALTER TABLE spans\b(.*?);", schema.read_text(), re.DOTALL
@@ -278,15 +278,12 @@ def test_projected_column_set_is_the_deployed_stored_column_set():
                     continue
                 declared = re.match(r"([A-Za-z_]\w*)\s+\S", added.strip())
                 assert declared, (schema.name, added.strip())
-                stored.append(declared.group(1))
-    # The 028 columns are never packed (a fresh install does not have them), and
-    # the 040 trajectory pointers join the packed set only while the read flag
-    # is on (they do not exist before 040 is applied).
-    assert tuple(stored) == (
-        _PHYSICAL_SPAN_COLUMNS
-        + _ENVIRONMENT_RELEASE_COLUMNS
-        + _TRAJECTORY_POINTER_COLUMNS
-    )
+                if declared.group(1) not in stored:
+                    stored.append(declared.group(1))
+    # Every install's spans table includes 028/039 environment and release (in
+    # _PHYSICAL_SPAN_COLUMNS), while the 040 trajectory pointers join the packed
+    # set only while the read flag is on.
+    assert tuple(stored) == _PHYSICAL_SPAN_COLUMNS + _TRAJECTORY_POINTER_COLUMNS
 
 
 SPANS_FINAL_RE = re.compile(r"\bspans\s+FINAL\b")

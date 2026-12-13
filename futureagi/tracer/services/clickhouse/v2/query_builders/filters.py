@@ -418,46 +418,18 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     _TRACE_TAGS_VERSION = "_version"
     _TRACE_TAGS_DELETED = "is_deleted"
 
-    # Environment and release are read from the span's and the resource's OTEL
-    # attributes, so these filters work on every install's spans table. The
-    # first non-blank value wins, trimmed: the span's attributes in key order,
-    # then the resource's in the same order, as the span writers did when they
-    # stored the two columns (extract_environment and extract_release in
-    # v2/adapter.py keep that rule).
-    _ENVIRONMENT_KEYS = (
-        "langfuse.environment",
-        "deployment.environment.name",
-        "deployment.environment",
-        "environment",
-    )
-    _RELEASE_KEYS = ("langfuse.release", "release", "service.version")
-
-    @staticmethod
-    def _first_attribute_expr(keys: tuple[str, ...], default: str) -> str:
-        arms = []
-        for key in keys:
-            value = f"trimBoth(attrs_string['{key}'])"
-            arms.append(
-                f"mapContains(attrs_string, '{key}') AND {value} != '', {value}"
-            )
-        for key in keys:
-            path = f"resource_attrs.`{key}`"
-            # The resource's JSON may store a date-shaped string such as
-            # '2025-01-15' typed as a Date; read that type as text too.
-            for value in (
-                f"trimBoth(ifNull({path}.:String, ''))",
-                f"ifNull(toString({path}.:Date), '')",
-            ):
-                arms.append(f"{value} != '', {value}")
-        return "multiIf(" + ", ".join(arms) + f", '{default}')"
-
+    # Environment and release are stored as LowCardinality(String) columns on v2
+    # spans (populated at insert time by the 039 DEFAULT expression and indexed
+    # by idx_environment set(64) and idx_release bloom_filter(0.01)). Reading
+    # the columns directly keeps latest-state collapses narrow and engages the
+    # skip indexes.
     @classmethod
     def _environment_expr(cls) -> str:
-        return cls._first_attribute_expr(cls._ENVIRONMENT_KEYS, "default")
+        return "environment"
 
     @classmethod
     def _release_expr(cls) -> str:
-        return cls._first_attribute_expr(cls._RELEASE_KEYS, "")
+        return "release"
 
     def _build_system_metric_condition(
         self,
@@ -467,30 +439,25 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         filter_value: Any,
     ) -> str | None:
         if col_id in ("environment", "release"):
-            expr = (
-                self._environment_expr()
-                if col_id == "environment"
-                else self._release_expr()
-            )
             inner: str | None
             if filter_op == "is_null":
                 inner = (
-                    f"({expr} = '' OR {expr} = 'default')"
+                    f"({col_id} = '' OR {col_id} = 'default')"
                     if col_id == "environment"
-                    else f"({expr} = '')"
+                    else f"({col_id} = '')"
                 )
             elif filter_op == "is_not_null":
                 inner = (
-                    f"({expr} != '' AND {expr} != 'default')"
+                    f"({col_id} != '' AND {col_id} != 'default')"
                     if col_id == "environment"
-                    else f"({expr} != '')"
+                    else f"({col_id} != '')"
                 )
             else:
-                inner = self._build_expr_condition(
-                    expr,
+                inner = self._build_column_condition(
+                    col_id,
+                    "text",
                     filter_op,
                     filter_value,
-                    case_insensitive=False,
                 )
             if not inner:
                 return None

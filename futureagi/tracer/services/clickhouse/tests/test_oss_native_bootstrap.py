@@ -130,7 +130,19 @@ class MemoryClient:
                 " ".join(cdc._key(clauses.get("PRIMARY", clauses["ORDER"]))),
                 ddl,
             )
-            cols = {n: (" ".join(t), k, " ".join(e)) for n, (t, k, e) in parsed.items()}
+
+            def _fmt(tokens):
+                return " ".join(
+                    f"`{token}`"
+                    if "." in token
+                    and len(token) > 1
+                    and not token.startswith("'")
+                    and not token.replace(".", "", 1).isdigit()
+                    else token
+                    for token in tokens
+                )
+
+            cols = {n: (_fmt(t), k, _fmt(e)) for n, (t, k, e) in parsed.items()}
         self.tables[name], self.columns[name] = row, cols
         self.data[name] = False
 
@@ -225,6 +237,14 @@ def test_default_manifest_final_fields_and_order():
     assert "attributes_extra String DEFAULT '{}' CODEC(ZSTD(3))" in definitions["spans"]
     assert columns["max_tokens"][0] == ("Nullable", "(", "Int32", ")")
     assert columns["_peerdb_is_deleted"] == (("UInt8",), "ALIAS", ("is_deleted",))
+    assert columns["environment"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
+    assert columns["release"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
     assert f"'{DATABASE}.trace_dict'" in definitions["spans"]
     assert set(indexes) >= {
         "idx_trace_name",
@@ -232,6 +252,8 @@ def test_default_manifest_final_fields_and_order():
         "idx_attrs_num_values",
         "idx_attrs_str_ngram",
         "auto_minmax_index_created_at",
+        "idx_environment",
+        "idx_release",
     }
     assert "storage_policy" in clauses["SETTINGS"]
     for name in (

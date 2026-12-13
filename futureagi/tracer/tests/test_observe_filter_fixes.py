@@ -33,13 +33,10 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
     _PHYSICAL_SPAN_COLUMNS,
     SpanListQueryBuilderV2,
 )
-from tracer.services.public_query.builder import PublicObserveQueryBuilder
-
-# A bare environment or release column: not a quoted attribute key such as
-# 'environment' and not a path segment such as 'deployment.environment'.
-_BARE_ENVIRONMENT_OR_RELEASE = re.compile(
-    r"(?<![\w.'`])(environment|release)(?![\w.'`])"
+from tracer.services.clickhouse.v2.query_builders.trace_list import (
+    TraceListQueryBuilderV2,
 )
+from tracer.services.public_query.builder import PublicObserveQueryBuilder
 
 
 def _trace_filter(
@@ -114,6 +111,46 @@ def test_input_output_filters_unwrap_json_strings_and_count_quoted_empty_as_empt
     assert f"{col_id} != {quoted_empty}" in sql_not_null
 
 
+@pytest.mark.parametrize(
+    "builder_class", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
+)
+@pytest.mark.parametrize("col_id", ["input", "output"])
+@pytest.mark.parametrize("op", ["contains", "starts_with", "ends_with", "equals"])
+def test_input_output_filters_prefilter_before_jsontype_for_safe_needles(
+    builder_class, col_id, op
+):
+    where_sql, params = builder_class(query_mode="span").translate(
+        _trace_filter(col_id, op, "lighthouse-birch")
+    )
+    prefilter_pos = where_sql.find(f"positionCaseInsensitive({col_id}, ")
+    jsontype_pos = where_sql.find(f"JSONType({col_id})")
+    assert prefilter_pos != -1
+    assert jsontype_pos != -1
+    assert prefilter_pos < jsontype_pos
+    assert "lighthouse-birch" in params.values()
+
+
+@pytest.mark.parametrize(
+    "needle", ['say "hi"', "line1\nline2", r"a\b", "a<b>c", "a&b", "café"]
+)
+def test_input_output_filters_skip_raw_prefilter_for_escape_sensitive_needles(needle):
+    where_sql, params = ClickHouseFilterBuilderV2(query_mode="span").translate(
+        _trace_filter("input", "contains", needle)
+    )
+    assert "positionCaseInsensitive(" not in where_sql
+    assert "JSONType(input)" in where_sql
+    assert needle in params.values()
+
+
+@pytest.mark.parametrize("op", ["not_contains", "not_equals"])
+def test_input_output_negative_filters_never_emit_positive_prefilter(op):
+    where_sql, _ = ClickHouseFilterBuilderV2(query_mode="span").translate(
+        _trace_filter("input", op, "lighthouse-birch")
+    )
+    assert "positionCaseInsensitive(" not in where_sql
+    assert "JSONType(input)" in where_sql
+
+
 def test_environment_and_release_extract_otel_precedence():
     assert (
         extract_environment(
@@ -186,40 +223,36 @@ def test_spans_inserts_name_only_columns_every_spans_table_has():
     assert "service.version" in mapped["attrs_string"]
 
 
-def test_v2_environment_and_release_filters_read_otel_attributes():
+def test_v2_environment_and_release_filters_read_columns_directly():
     env_builder = ClickHouseFilterBuilderV2(query_mode="trace")
     env_sql, env_params = env_builder.translate(
         _trace_filter("environment", "equals", "prod")
     )
-    assert "attrs_string['deployment.environment']" in env_sql
-    assert "resource_attrs.`deployment.environment`" in env_sql
-    # Every key the writers read, on the span and on the resource, trimmed.
-    assert "resource_attrs.`environment`" in env_sql
-    assert "trimBoth(attrs_string['langfuse.environment'])" in env_sql
-    assert "toString(environment)" not in env_sql
-    assert "environment != ''" not in env_sql
+    assert re.search(r"\benvironment\s*=\s*%\(", env_sql)
+    assert "attrs_string" not in env_sql
+    assert "resource_attrs" not in env_sql
+    assert "multiIf" not in env_sql
     assert "prod" in env_params.values()
 
     rel_builder = ClickHouseFilterBuilderV2(query_mode="trace")
     rel_sql, rel_params = rel_builder.translate(
         _trace_filter("release", "equals", "r1")
     )
-    assert "attrs_string['service.version']" in rel_sql
-    assert "resource_attrs.`service.version`" in rel_sql
-    assert "toString(resource_attrs.`service.version`.:Date)" in rel_sql
-    assert "toString(release)" not in rel_sql
-    assert "release != ''" not in rel_sql
+    assert re.search(r"\brelease\s*=\s*%\(", rel_sql)
+    assert "attrs_string" not in rel_sql
+    assert "resource_attrs" not in rel_sql
+    assert "multiIf" not in rel_sql
     assert "r1" in rel_params.values()
 
 
 @pytest.mark.parametrize("col_id", ["environment", "release"])
 @pytest.mark.parametrize("trace_mode", [False, True])
-def test_list_planner_plans_environment_and_release_from_otel_attributes(
+def test_list_planner_plans_environment_and_release_from_columns_directly(
     col_id, trace_mode
 ):
-    # The bounded span, trace and session lists plan these leaves in the
-    # latest-state election, which reads the raw attribute columns, using the
-    # filter builder's OTEL expression rather than one attribute key.
+    # The bounded span, trace and session lists plan these leaves directly
+    # against the LowCardinality(String) columns so argMax packs only the
+    # 1-byte column and skip indexes (set(64) / bloom_filter) engage.
     leaf = _trace_filter(col_id, "equals", "prod")
     if trace_mode:
         plans, residual = partition_trace_filter_plans(
@@ -229,15 +262,14 @@ def test_list_planner_plans_environment_and_release_from_otel_attributes(
         plans, residual = partition_span_filter_plans(leaf)
     assert residual == []
     (plan,) = plans
-    expected_expr = (
-        ClickHouseFilterBuilderV2._environment_expr()
-        if col_id == "environment"
-        else ClickHouseFilterBuilderV2._release_expr()
-    )
     aggregate = " ".join(plan.aggregates)
-    assert expected_expr in aggregate
-    assert "resource_attrs" in aggregate
-    assert f"attrs_string['{col_id}']" in aggregate
+    assert f"argMax({col_id}, _peerdb_version)" in aggregate
+    assert "resource_attrs" not in aggregate
+    assert "attrs_string" not in aggregate
+    assert "multiIf" not in aggregate
+    assert plan.seed_predicate == f"{col_id} = %(latest_filter_param_0)s"
+    assert plan.raw_witness_predicate == plan.seed_predicate
+    assert plan.raw_index_witness_predicate == plan.seed_predicate
     assert plan.source_metric == col_id
     assert plan.scope == ("any" if trace_mode else "span")
     assert "prod" in plan.params.values()
@@ -246,7 +278,7 @@ def test_list_planner_plans_environment_and_release_from_otel_attributes(
 @pytest.mark.parametrize("col_id", ["environment", "release"])
 def test_legacy_trace_reader_keeps_the_legacy_plan_without_v2_columns(col_id):
     # A v1 trace reader runs against the legacy spans table, which has no
-    # resource_attrs column, so it keeps the legacy plan.
+    # environment/release columns, so it keeps the legacy plan.
     leaf = _trace_filter(col_id, "equals", "prod")
     plans, residual = partition_trace_filter_plans(
         leaf, filter_builder_cls=ClickHouseFilterBuilder
@@ -254,18 +286,33 @@ def test_legacy_trace_reader_keeps_the_legacy_plan_without_v2_columns(col_id):
     assert residual == []
     (plan,) = plans
     assert "resource_attrs" not in " ".join(plan.aggregates)
+    assert f"argMax({col_id}," not in " ".join(plan.aggregates)
     assert plan.source_metric != col_id
 
 
 @pytest.mark.parametrize("col_id", ["environment", "release"])
 def test_list_planner_null_ops_treat_unset_like_the_filter_builder(col_id):
-    unset = "('', 'default')" if col_id == "environment" else "('')"
-    for op in ("is_null", "is_not_null"):
-        (plan,) = compile_span_filter_plans(_trace_filter(col_id, op, None))
-        assert f"IN {unset}, NULL" in " ".join(plan.aggregates)
+    (null_plan,) = compile_span_filter_plans(_trace_filter(col_id, "is_null", None))
+    if col_id == "environment":
+        assert " = '' OR " in null_plan.predicate
+        assert " = 'default'" in null_plan.predicate
+    else:
+        assert " = ''" in null_plan.predicate
+        assert "'default'" not in null_plan.predicate
+
+    (not_null_plan,) = compile_span_filter_plans(
+        _trace_filter(col_id, "is_not_null", None)
+    )
+    if col_id == "environment":
+        assert " != '' AND " in not_null_plan.predicate
+        assert " != 'default'" in not_null_plan.predicate
+    else:
+        assert " != ''" in not_null_plan.predicate
+
     # A comparison keeps "default" as a value, as the filter builder does.
-    (plan,) = compile_span_filter_plans(_trace_filter(col_id, "equals", "default"))
-    assert ", NULL," not in " ".join(plan.aggregates)
+    (eq_plan,) = compile_span_filter_plans(_trace_filter(col_id, "equals", "default"))
+    assert eq_plan.seed_predicate == f"{col_id} = %(latest_filter_param_0)s"
+    assert eq_plan.params == {"latest_filter_param_0": "default"}
 
 
 def test_list_planner_keeps_a_span_attribute_named_environment():
@@ -277,10 +324,10 @@ def test_list_planner_keeps_a_span_attribute_named_environment():
     assert len(plans) == 1
 
 
-def test_span_list_collapse_packs_no_028_column_for_env_release_filters():
-    # A fresh install's spans table has the 002 columns and not the 028 ones;
-    # the filters' attribute keys must not pull either 028 column into the
-    # latest-state collapse.
+def test_span_list_collapse_packs_only_env_release_columns_for_env_release_filters():
+    # Environment and release filters pack only the LowCardinality(String)
+    # columns into argMax(tuple(...), _version), never attrs_string or
+    # resource_attrs.
     consumer_sql = " AND ".join(
         ClickHouseFilterBuilderV2(query_mode="span").translate(
             _trace_filter(col_id, "equals", "prod")
@@ -290,12 +337,13 @@ def test_span_list_collapse_packs_no_028_column_for_env_release_filters():
     packed = set(SpanListQueryBuilderV2._latest_state_packed_columns(consumer_sql))
 
     assert packed <= set(_PHYSICAL_SPAN_COLUMNS)
-    assert not packed & set(_ENVIRONMENT_RELEASE_COLUMNS)
-    assert {"attrs_string", "resource_attrs"} <= packed
+    assert set(_ENVIRONMENT_RELEASE_COLUMNS) <= packed
+    assert "attrs_string" not in packed
+    assert "resource_attrs" not in packed
 
 
 @pytest.mark.parametrize("group", ["environment", "release"])
-def test_public_metrics_group_by_environment_and_release_reads_otel_attributes(group):
+def test_public_metrics_group_by_environment_and_release_reads_columns_directly(group):
     builder = PublicObserveQueryBuilder(project_id=str(uuid4()), filters=[])
     sql, _ = builder.build_public_metrics(
         start=datetime(2026, 12, 1, tzinfo=UTC),
@@ -307,10 +355,9 @@ def test_public_metrics_group_by_environment_and_release_reads_otel_attributes(g
         groups_limit=11,
     )
 
-    # Neither 028 column is read or packed, so a fresh install can answer it.
-    assert not _BARE_ENVIRONMENT_OR_RELEASE.search(sql)
-    assert "attrs_string" in sql
-    assert "resource_attrs" in sql
+    assert f"toString({group}) AS grp" in sql
+    assert "resource_attrs" not in sql
+    assert "multiIf" not in sql
 
 
 @pytest.mark.parametrize(
@@ -360,3 +407,26 @@ def test_clickhouse_filter_builder_thumbs_annotation_condition():
     )
     assert "JSONExtractString(s.value)" in where_sql
     assert ("down",) in params.values()
+
+
+@pytest.mark.parametrize("col_id", ["environment", "release"])
+def test_environment_and_release_indexed_anchor_classification(col_id):
+    for op, value, expected in [
+        ("equals", "prod", True),
+        ("in", ["prod", "staging"], True),
+        ("not_equals", "prod", False),
+        ("is_null", None, False),
+        ("is_not_null", None, False),
+    ]:
+        (span_plan,) = compile_span_filter_plans(_trace_filter(col_id, op, value))
+        assert SpanListQueryBuilderV2._plan_uses_indexed_anchor(span_plan) is expected
+
+        trace_plans, residual = partition_trace_filter_plans(
+            _trace_filter(col_id, op, value),
+            filter_builder_cls=ClickHouseFilterBuilderV2,
+        )
+        assert residual == []
+        assert (
+            TraceListQueryBuilderV2._plan_uses_indexed_anchor(trace_plans[0])
+            is expected
+        )

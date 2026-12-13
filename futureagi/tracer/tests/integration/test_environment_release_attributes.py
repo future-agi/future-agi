@@ -1,13 +1,13 @@
-"""Environment and release on real ClickHouse, read from the OTEL attributes.
+"""Environment and release on real ClickHouse, populated via 039 DEFAULT columns.
 
-The span writers stored a span's environment and release from its own
-attributes first and its resource's attributes second, trimmed, first
-non-blank value wins. The Observe span, trace and session list filters and the
-public metrics group-by now read the same values straight from ``attrs_string``
-and ``resource_attrs``: the lists in the filter planner's latest-state election,
-the metrics through the latest-state collapse that packs those columns into the
-winner tuple. These cases run that SQL on ClickHouse, including values only the
-resource carries, a date-shaped resource value, negatives and unset values.
+Schema 039 computes `environment` and `release` LowCardinality(String) columns
+at insert time from a span's own OTEL attributes first and its resource's
+attributes second (trimmed, first non-blank wins, with date-typed resource
+values converted to text) and indexes them with `idx_environment` (set) and
+`idx_release` (bloom_filter). The Observe span, trace and session list filters
+and the public metrics group-by read those columns directly so latest-state
+collapses stay narrow and skip indexes engage. These cases run that SQL on real
+ClickHouse when span writers omit `environment` and `release`.
 """
 
 import json
@@ -360,7 +360,13 @@ def isolated_project(seeded_corpus):
     ],
 )
 def test_observe_span_list_negative_and_null_environment_release_filters(
-    ch_schema, auth_client, isolated_project, ch_routes_on, column, op, value_name,
+    ch_schema,
+    auth_client,
+    isolated_project,
+    ch_routes_on,
+    column,
+    op,
+    value_name,
     expected,
 ):
     values = _values(uuid.uuid4().hex[:10])
@@ -387,9 +393,7 @@ def test_observe_span_list_negative_and_null_environment_release_filters(
     )
 
     assert resp.status_code == 200, getattr(resp, "content", resp)
-    assert _total_rows(resp.data) == expected, _stored_resource_types(
-        ch_schema, spans
-    )
+    assert _total_rows(resp.data) == expected, _stored_resource_types(ch_schema, spans)
 
 
 @pytest.mark.parametrize(

@@ -17,9 +17,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
-from tracer.services.clickhouse.v2.query_builders.filters import (
-    ClickHouseFilterBuilderV2,
-)
 from tracer.services.clickhouse.v2.query_builders.span_list import (
     SpanListQueryBuilderV2,
 )
@@ -382,6 +379,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         """
 
         filter_sql = self._metrics_scope(page_start, page_end)
+        matching_traces = self._matching_traces_sql(filter_sql)
         body = f"""
         SELECT toString(toDate(start_time, 'UTC')) AS day,
                ifNull(model, '') AS model_name,
@@ -394,14 +392,14 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
           {self._PAGE_BUCKET_SQL}
           AND trace_id IN (
               SELECT trace_id
-              FROM {self._matching_traces_sql(filter_sql)}
+              FROM {matching_traces}
           )
         GROUP BY day, model_name
         ORDER BY day DESC, usage_cost DESC, model_name ASC
         {self._FILTER_READ_SETTINGS}
         """
         query = body.replace(
-            "{source}", self._normal_span_source_sql(consumer_sql=body)
+            "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
         return query, self.params
@@ -415,12 +413,11 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
     # string is "no value" and the service turns it into the null group. The
     # expressions mirror the dashboard breakdown columns (``_BREAKDOWN_COL_MAP``)
     # so the public API groups exactly like the in-app charts. Environment and
-    # release read the span's and the resource's OTEL attributes, as the
-    # environment and release filters do.
+    # release read the LowCardinality(String) columns directly.
     _GROUP_SQL = {
         "model": "toString(ifNull(model, ''))",
-        "environment": ClickHouseFilterBuilderV2._environment_expr(),
-        "release": ClickHouseFilterBuilderV2._release_expr(),
+        "environment": "toString(environment)",
+        "release": "toString(release)",
         "end_user": (
             f"if(ifNull(end_user_id, {_ZERO_UUID_SQL}) = {_ZERO_UUID_SQL}, '', "
             "dictGetOrDefault('end_users_dict', 'user_id', "
@@ -464,10 +461,10 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         "p95_latency_ms": "quantileExact(0.95)(latency_ms)",
     }
 
-    # Stored columns the shared collapse does not know by name that the metrics
-    # statement carries in the winner tuple; every other read of this builder
-    # keeps the shared column set. None today: environment and release are
-    # grouped from the OTEL attributes, which the shared set already carries.
+    # Stored columns outside the shared collapse that the metrics statement
+    # carries in the winner tuple; every other read keeps the shared column
+    # set. None today: environment and release are in ``_PHYSICAL_SPAN_COLUMNS``
+    # and pack on demand whenever referenced.
     _METRICS_PACKED_COLUMNS: tuple[str, ...] = ()
     _extra_packed_columns: tuple[str, ...] = ()
 
@@ -518,6 +515,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
             f"{self._METRIC_SQL[name]} AS {name}" for name in metrics
         )
         carried = "".join(f", {name}" for name in metrics)
+        matching_traces = self._matching_traces_sql(filter_sql)
         body = f"""
         WITH public_metric_rows AS (
             SELECT {group_sql} AS grp,
@@ -530,7 +528,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
               {self._PAGE_BUCKET_SQL}
               AND trace_id IN (
                   SELECT trace_id
-                  FROM {self._matching_traces_sql(filter_sql)}
+                  FROM {matching_traces}
               )
         )
         SELECT grp, bucket, rank_cost{carried}
@@ -557,7 +555,7 @@ class PublicObserveQueryBuilder(SpanListQueryBuilderV2):
         {self._FILTER_READ_SETTINGS}
         """
         query = body.replace(
-            "{source}", self._normal_span_source_sql(consumer_sql=body)
+            "{source}", self._normal_span_source_sql(consumer_sql=matching_traces)
         )
         query = query.replace("{page_source}", self._page_source_sql(body))
         return query, self.params

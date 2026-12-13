@@ -90,19 +90,23 @@ def test_publishes_demo_trace_session_and_spans_with_matching_ids(
 
 
 def test_publishes_demo_spans_to_a_fresh_install_spans_table(demo_trace, monkeypatch):
-    # A fresh install's spans table has the 002 columns, without the 028
-    # environment and release columns. The insert looks up each named column's
-    # type from DESCRIBE, so it may name only columns that table has.
+    # Span inserts omit environment and release so ClickHouse computes them via
+    # the 039 DEFAULT expression (and inserts still succeed on tables before
+    # 039). The insert looks up each named column's type from DESCRIBE, so it
+    # may name only columns every spans table has.
     monkeypatch.setenv("CH25_TRACE_DUAL_WRITE", "true")
     from tracer.services.clickhouse.v2.query_builders.span_list import (
+        _ENVIRONMENT_RELEASE_COLUMNS,
         _PHYSICAL_SPAN_COLUMNS,
     )
 
-    fresh_install_columns = {*_PHYSICAL_SPAN_COLUMNS, "trace_name"}
+    pre_039_columns = (
+        set(_PHYSICAL_SPAN_COLUMNS) - set(_ENVIRONMENT_RELEASE_COLUMNS)
+    ) | {"trace_name"}
     client = MagicMock()
     client.query.return_value.result_rows = []
     client.query.return_value.named_results.return_value = [
-        {"name": name, "type": "String"} for name in sorted(fresh_install_columns)
+        {"name": name, "type": "String"} for name in sorted(pre_039_columns)
     ]
     with patch("clickhouse_connect.get_client") as connect:
         connect.return_value.__enter__.return_value = client
@@ -113,7 +117,7 @@ def test_publishes_demo_spans_to_a_fresh_install_spans_table(demo_trace, monkeyp
     ]
     columns = spans_insert.kwargs["column_names"]
     assert not {"environment", "release"} & set(columns)
-    assert set(columns) <= fresh_install_columns
+    assert set(columns) <= pre_039_columns
     assert len(spans_insert.kwargs["column_type_names"]) == len(columns)
 
 

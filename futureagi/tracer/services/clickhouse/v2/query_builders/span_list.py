@@ -41,13 +41,14 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 )
 
 # Every stored CH25 ``spans`` column every install has, in the declared order
-# of ``v2/schema/002_spans_v2.sql`` — that is, the set an ordinary ``SELECT *``
-# returns there (MATERIALIZED and ALIAS columns are excluded; the 028 and 040
-# columns are listed apart, below). The latest-state collapse that replaced
-# ``FROM spans FINAL`` projects this set verbatim, so no consumer of the former
-# source loses a column.
+# of ``v2/schema/002_spans_v2.sql`` followed by ``028_environment_release.sql``
+# / ``039_environment_release_default_expr_and_indexes.sql`` — that is, the set
+# an ordinary ``SELECT *`` returns there (MATERIALIZED and ALIAS columns are
+# excluded; the 040 trajectory pointer columns are listed apart, below). The
+# latest-state collapse that replaced ``FROM spans FINAL`` projects this set
+# verbatim, so no consumer of the former source loses a column.
 # ``test_span_latest_state_argmax`` pins it against the schema files; a stored
-# column added there must be added here or to one of the lists below.
+# column added there must be added here or to the optional list below.
 _PHYSICAL_SPAN_COLUMNS = (
     "project_id",
     "observation_type",
@@ -95,11 +96,12 @@ _PHYSICAL_SPAN_COLUMNS = (
     "updated_at",
     "is_deleted",
     "_version",
+    "environment",
+    "release",
 )
 
-# The stored columns ``028_environment_release.sql`` adds. A fresh install's
-# spans table does not have them, so the collapse never packs them; environment
-# and release are read from the span's and the resource's OTEL attributes.
+# Stored columns populated by ClickHouse DEFAULT expressions (039) rather than
+# named in ``CH_INSERT_COLUMNS``. Exported for replay-projection parity checks.
 _ENVIRONMENT_RELEASE_COLUMNS = ("environment", "release")
 
 # Trajectory-store pointer columns (040_trajectory_items.sql). They exist only

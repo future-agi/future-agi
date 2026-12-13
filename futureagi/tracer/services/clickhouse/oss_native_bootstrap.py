@@ -88,6 +88,20 @@ _EXTRAS = (
     ("022_attr_value_bloom_indexes.sql", 2, 1, "INDEX", "idx_attrs_num_values"),
     ("023_attr_value_ngram_index.sql", 1, 0, "INDEX", "idx_attrs_str_ngram"),
     ("024_spans_created_at_index.sql", 1, 0, "INDEX", "auto_minmax_index_created_at"),
+    (
+        "039_environment_release_default_expr_and_indexes.sql",
+        4,
+        2,
+        "INDEX",
+        "idx_environment",
+    ),
+    (
+        "039_environment_release_default_expr_and_indexes.sql",
+        4,
+        3,
+        "INDEX",
+        "idx_release",
+    ),
 )
 
 
