@@ -17,6 +17,7 @@ const (
 	msgToolChoiceNoTools     = "tool_choice requires at least one declared function tool"
 	msgToolChoiceModel       = "cohere cannot enforce a required or named tool_choice on this model"
 	msgToolChoiceUndeclared  = "tool_choice names a function that is not declared in tools"
+	msgToolStrictMixed       = "cohere cannot enforce mixed strict and non-strict tools in one request"
 )
 
 // toolPolicySupport is what the Cohere v2 chat API can carry: tool_choice
@@ -93,6 +94,9 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 		prepared.ToolChoice = json.RawMessage(`"required"`)
 	default:
 		prepared.ToolChoice = nil
+	}
+	if mode != "none" && hasMixedStrictTools(prepared.Tools) {
+		return nil, models.ErrToolRefusal("unsupported_tool_policy", msgToolStrictMixed)
 	}
 	return prepared, nil
 }
@@ -192,4 +196,20 @@ func parseToolChoice(raw json.RawMessage) (mode, name string, singleCall, ok boo
 		return "named", fn, obj.Type == "tool" && bool(obj.DisableParallelToolUse), true
 	}
 	return "", "", false, false
+}
+
+func hasMixedStrictTools(tools []models.Tool) bool {
+	hasStrict := false
+	hasNonStrict := false
+	for _, t := range tools {
+		if !t.IsFunction() {
+			continue
+		}
+		if t.Function.Strict != nil && *t.Function.Strict {
+			hasStrict = true
+		} else {
+			hasNonStrict = true
+		}
+	}
+	return hasStrict && hasNonStrict
 }

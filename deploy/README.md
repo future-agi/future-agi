@@ -761,6 +761,10 @@ docker volume rm futureagi_rabbitmq-data
 docker volume rm futureagi_property-catalog-sequencer-data
 ```
 
+## Omega product rollout admission
+
+Self-hosted installs that customize per-organization Omega product admission (`console`, `sandboxes`, `deployments`, `studio_tab`, `hub`) use the shell-free `create_user` + `omega_rollout` workflow (`grant-operator`, `resolve-org --email`, and `allow ... --cohort staff --reason`) documented in [`INSTALLATION.md`](../INSTALLATION.md#bootstrap-a-rollout-operator-without-sql-or-managepy-shell).
+
 ## Resource sizing
 
 | Service         | RAM        | CPU           |

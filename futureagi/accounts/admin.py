@@ -20,7 +20,8 @@ from accounts.models.gcp_marketplace import (
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.services.sos_service import build_sos_handoff_url
+from accounts.services.sos_service import build_bound_sos_handoff
+from accounts.views.handoff_exchange import set_binder_cookie
 
 from .models import (
     Organization,
@@ -721,9 +722,9 @@ class SOSLoginAdmin(admin.ModelAdmin):
         }
         return TemplateResponse(request, "admin/sos_login.html", context)
 
-    def _build_sos_url(self, request, user_id, source):
-        """Delegate to the SOS service; returns (url, error_message)."""
-        return build_sos_handoff_url(user_id, source=source, operator=request.user)
+    def _build_sos_handoff(self, request, user_id, source):
+        """Delegate to the SOS service; returns (url, code, binder, error_message)."""
+        return build_bound_sos_handoff(user_id, source=source, operator=request.user)
 
     def start_sos_session_view(self, request):
         if request.method != "POST":
@@ -737,14 +738,16 @@ class SOSLoginAdmin(admin.ModelAdmin):
             )
             return HttpResponseRedirect("../")
 
-        url, error = self._build_sos_url(
+        url, code, binder, error = self._build_sos_handoff(
             request, request.POST.get("user_id", ""), "django_admin"
         )
         if error:
             self.message_user(request, error, messages.ERROR)
             return HttpResponseRedirect("../")
 
-        return HttpResponseRedirect(url)
+        response = HttpResponseRedirect(url)
+        set_binder_cookie(response, code, binder)
+        return response
 
     def copy_sos_link_view(self, request):
         if request.method != "POST":
@@ -756,13 +759,15 @@ class SOSLoginAdmin(admin.ModelAdmin):
                 status=403,
             )
 
-        url, error = self._build_sos_url(
+        url, code, binder, error = self._build_sos_handoff(
             request, request.POST.get("user_id", ""), "django_admin_copy_link"
         )
         if error:
             return JsonResponse({"error": error}, status=400)
 
-        return JsonResponse({"url": url})
+        response = JsonResponse({"url": url})
+        set_binder_cookie(response, code, binder)
+        return response
 
     def has_module_permission(self, request):
         return has_sos_access(request.user)

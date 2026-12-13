@@ -163,20 +163,22 @@ Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
 and `omega_rollout` (records rollout audit entries) instead (no direct SQL needed):
 
 ```bash
-# 1. Create an active superuser approver and a rollout operator account:
+# 1. Create an active superuser approver and a non-staff rollout operator account
+#    (omit --staff on the operator: grant-operator grants only operate_rollout, without SOS impersonation access):
 printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
   --email approver@example.com --name "Approver" --superuser
 printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
-  --email operator@example.com --name "Operator" --staff
+  --email operator@example.com --name "Operator"
 
-# 2. Grant rollout-operator permission (names an approving superuser via --by != --email; recorded as supplied, not independently verified):
+# 2. Grant rollout-operator permission (names an approving superuser via --by != --email):
 docker compose exec -T app python manage.py omega_rollout grant-operator \
   --email operator@example.com --by approver@example.com --reason "initial rollout operator"
 
-# 3. Inspect rollout state (includes organization UUIDs, no SQL needed) or change admission:
-docker compose exec -T app python manage.py omega_rollout status
+# 3. Resolve the target owner's organization UUID by membership (never by non-unique display name) and admit it:
+docker compose exec -T app python manage.py omega_rollout resolve-org \
+  --email owner@example.com
 docker compose exec -T app python manage.py omega_rollout allow all \
-  --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
+  --org <owner-org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
 ```
 
 If you need a break-glass self-hosted recovery shell under `ENV_TYPE=production` (never allowed on Cloud and never configured on running app/worker services):
@@ -1121,20 +1123,23 @@ in this repository) and want to use it through this install. The whole path is:
    five Omega products (`console`, `sandboxes`, `deployments`, `studio_tab`,
    `hub`) by default during bootstrap and first-owner creation (opt out with
    `OMEGA_SELFHOST_DEFAULT_ADMIT=false`). To customize admission per
-   organization, create a staff/superuser operator with
-   `manage.py create_user --staff --superuser`, then grant rollout operator
-   access and run `manage.py omega_rollout` with an explicit `--reason`:
+   organization without `manage.py shell`, create a superuser approver and a
+   non-staff operator with `manage.py create_user`, grant `operate_rollout`,
+   resolve the target owner's org UUID via `omega_rollout resolve-org --email`,
+   and admit with `--cohort staff` and an explicit `--reason`:
 
    ```bash
    docker compose exec app python manage.py create_user \
-     --email <superuser@example.com> --name "Platform Admin" --staff --superuser
+     --email <superuser@example.com> --name "Platform Admin" --superuser
+   docker compose exec app python manage.py create_user \
+     --email <operator@example.com> --name "Rollout Operator"
 
-   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
-     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py omega_rollout \
+   docker compose exec app python manage.py omega_rollout \
      grant-operator --email <operator@example.com> --by <superuser@example.com> --reason "initial setup"
-   docker compose exec -e SERVICE_TYPE=bootstrap -e STARTUP_DB_MUTATION_MODE=operator \
-     -e NO_STARTUP_DB_MUTATIONS=false app python manage.py omega_rollout \
-     allow studio_tab --org <org-uuid> --cohort staff --actor <operator@example.com> --reason "enable studio"
+   docker compose exec app python manage.py omega_rollout \
+     resolve-org --email <owner@example.com>
+   docker compose exec app python manage.py omega_rollout \
+     allow studio_tab --org <owner-org-uuid> --cohort staff --actor <operator@example.com> --reason "enable studio"
    ```
 
    A workspace explicitly denied or opted out gets `404 product_not_admitted`.

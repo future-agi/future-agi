@@ -2,7 +2,7 @@ name: Frontend Develop Branch Pipeline
 
 on:
   push:
-    branches: [develop, dev]
+    branches: [develop, dev, "release/*"]
     paths:
       - "frontend/**"
       - ".github/workflows/frontend-develop.yml"
@@ -285,6 +285,8 @@ jobs:
         if: github.event_name == 'pull_request'
         # DS_LINT_BASE is the test merge's first parent, set by "PR inputs".
         run: yarn lint:ds:changed
+      - name: Design system lint baseline ratchet
+        run: yarn lint:ds:baseline
 
       - name: Design system opt-outs
         run: yarn ds:optouts
