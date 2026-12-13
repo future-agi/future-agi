@@ -372,9 +372,19 @@ def _nftables_table_loaded() -> bool:
 def _install_network_table() -> None:
     """With CODE_EXECUTOR_ALLOW_NETWORK on, load the table before the server
     takes a request, or stop the server: runs never get the network without
-    it. Off, nothing is loaded and nft is never run."""
+    it. Off, nothing is loaded and nft is never run.
+
+    Network on needs nsjail: the table matches the jail's own uid, and the
+    subprocess fallback runs code under the server's uid, so it has no uid of
+    its own to match (and the server's replies would be filtered too)."""
     if not CODE_EXECUTOR_ALLOW_NETWORK:
         return
+    if not NSJAIL_AVAILABLE:
+        raise RuntimeError(
+            "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but nsjail is not "
+            "available. Network access for code runs needs nsjail; turn "
+            "CODE_EXECUTOR_ALLOW_NETWORK off to run without it."
+        )
     try:
         _apply_nftables(
             _nftables_ruleset(

@@ -49,9 +49,10 @@ def _falcon_stub():
     return falcon
 
 
-def load_executor(env=None, run=None):
+def load_executor(env=None, run=None, *, nsjail=True):
     """server.py loaded with `env` over a clean network setting, and with
-    subprocess.run replaced by `run` while it loads."""
+    subprocess.run replaced by `run` while it loads. `nsjail` says whether the
+    nsjail binary is found (network on needs it)."""
     values = {
         "CODE_EXECUTOR_ALLOW_NETWORK": "",
         "CODE_EXECUTOR_EGRESS_PORTS": "",
@@ -59,9 +60,17 @@ def load_executor(env=None, run=None):
         "CODE_EXECUTOR_BLOCKED_CIDRS": "",
         **(env or {}),
     }
+    real_which = shutil.which
+
+    def which(name, *args, **kwargs):
+        if name == "nsjail":
+            return "/usr/local/bin/nsjail" if nsjail else None
+        return real_which(name, *args, **kwargs)
+
     with contextlib.ExitStack() as stack:
         stack.enter_context(mock.patch.dict(sys.modules, {"falcon": _falcon_stub()}))
         stack.enter_context(mock.patch.dict(os.environ, values))
+        stack.enter_context(mock.patch.object(shutil, "which", which))
         if run is not None:
             stack.enter_context(mock.patch.object(subprocess, "run", run))
         spec = importlib.util.spec_from_file_location("egress_layers_executor", SERVER)
@@ -351,6 +360,14 @@ def test_network_on_loads_the_table_before_the_server_starts():
 def test_the_server_does_not_start_when_the_table_cannot_be_loaded(run):
     with pytest.raises(RuntimeError, match="table inet codeexec could not be loaded"):
         load_executor(NETWORK_ON, run=run)
+
+
+def test_the_server_does_not_start_with_network_on_and_no_nsjail():
+    """The subprocess fallback has no uid of its own for the table to match."""
+    run = mock.Mock(side_effect=AssertionError("nft must not run"))
+    with pytest.raises(RuntimeError, match="needs nsjail"):
+        load_executor(NETWORK_ON, run=run, nsjail=False)
+    run.assert_not_called()
 
 
 def test_the_server_does_not_start_without_an_ipv4_resolver():
