@@ -1894,6 +1894,10 @@ def test_shared_issue_trace_reads_the_issue_project_among_the_link_projects(
         ("viewer@example.com", "VIEWER@EXAMPLE.COM", status.HTTP_200_OK),
         ("kelvin@example.com", "\u212aelvin@example.com", status.HTTP_403_FORBIDDEN),
         ("admin@example.com", "adm\u0130n@example.com", status.HTTP_403_FORBIDDEN),
+        # U+0131 (dotless i) and U+017F (long s) fold onto ASCII under
+        # Postgres UPPER(), so these two catch an email__iexact regression.
+        ("admin@example.com", "adm\u0131n@example.com", status.HTTP_403_FORBIDDEN),
+        ("sam@example.com", "\u017fam@example.com", status.HTTP_403_FORBIDDEN),
     ],
 )
 def test_restricted_shared_link_uses_ascii_only_case_folding(
