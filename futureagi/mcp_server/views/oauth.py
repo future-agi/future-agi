@@ -25,6 +25,7 @@ from mcp_server.oauth_utils import (
     generate_oauth_token,
     generate_refresh_token,
     is_allowed_redirect_uri,
+    session_hash_matches,
     verify_client_secret,
 )
 from mcp_server.serializers.contracts import (
@@ -543,6 +544,8 @@ class MCPOAuthTokenView(APIView):
             )
         clear_invalid_token_attempts(request)
 
+        session_hash = auth_code.user.get_session_auth_hash()
+
         # Generate tokens
         access_token, expires_at = generate_oauth_token(
             user_id=auth_code.user.id,
@@ -550,12 +553,14 @@ class MCPOAuthTokenView(APIView):
             workspace_id=auth_code.workspace.id if auth_code.workspace else None,
             client_id=client_id,
             scope=auth_code.scope,
+            session_hash=session_hash,
         )
         refresh_token = generate_refresh_token(
             user_id=auth_code.user.id,
             org_id=auth_code.organization.id,
             client_id=client_id,
             scope=auth_code.scope,
+            session_hash=session_hash,
         )
 
         # Store tokens on MCPConnection
@@ -655,7 +660,7 @@ class MCPOAuthTokenView(APIView):
 
         # Find the connection holding this refresh token and its workspace.
         try:
-            connection = MCPConnection.no_workspace_objects.get(
+            connection = MCPConnection.no_workspace_objects.select_related("user").get(
                 user_id=user_id,
                 oauth_refresh_token_encrypted=refresh_token,
                 deleted=False,
@@ -666,6 +671,17 @@ class MCPOAuthTokenView(APIView):
                 error="invalid_grant",
                 status=400,
                 reason="refresh_connection_not_found",
+            )
+
+        if not connection.user.is_active or not session_hash_matches(
+            connection.user, payload.get("session_hash")
+        ):
+            return self._invalid_token_response(
+                request,
+                error="invalid_grant",
+                status=400,
+                reason="refresh_session_invalidated",
+                error_description="Authorize again to renew this grant",
             )
 
         # A malformed scope cannot be reconstructed from dashboard settings.
@@ -689,6 +705,7 @@ class MCPOAuthTokenView(APIView):
             ),
             client_id=client_id,
             scope=scope,
+            session_hash=connection.user.get_session_auth_hash(),
         )
 
         # Update stored token

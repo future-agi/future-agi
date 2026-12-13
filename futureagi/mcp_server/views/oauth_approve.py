@@ -214,6 +214,7 @@ class MCPOAuthApproveView(APIView):
             user_id=str(user.id),
             organization_id=str(organization.id),
             workspace_id=str(workspace.id) if workspace else None,
+            session_hash=user.get_session_auth_hash(),
         )
 
         cache.set(

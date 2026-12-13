@@ -25,7 +25,6 @@ from mcp.server.auth.provider import (
     construct_redirect_uri,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
-from pydantic import AnyUrl
 
 from mcp_server.oauth_utils import is_allowed_redirect_uri
 
@@ -63,13 +62,16 @@ registration_source: ContextVar[str | None] = ContextVar(
 )
 
 
-def _principal_is_active(user_id, organization_id) -> bool:
-    """Whether a token's user is still active and still a member of the
-    token's organization. Tokens outlive both, so a refresh checks."""
+def _principal_is_active(
+    user_id, organization_id, session_hash: str | None = None
+) -> bool:
+    """Whether a token's user is still active, still a member of the token's
+    organization, and still holds the session auth hash bound to the grant."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
     from accounts.models.user import User
+    from mcp_server.oauth_utils import session_hash_matches
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -77,6 +79,8 @@ def _principal_is_active(user_id, organization_id) -> bool:
     except (ValueError, ValidationError):
         return False
     if user is None or not user.is_active or organization is None:
+        return False
+    if not session_hash_matches(user, session_hash):
         return False
     return user.get_membership_level(organization) is not None
 
@@ -89,13 +93,17 @@ class AccountCheckUnavailable(Exception):
     lost grant and drop the refresh token."""
 
 
-def _principal_is_active_on_fresh_connection(user_id, organization_id) -> bool:
+def _principal_is_active_on_fresh_connection(
+    user_id, organization_id, session_hash: str | None = None
+) -> bool:
     """Run the account check with the connection handling Django's request
     cycle would give it. The OAuth app is served outside that cycle, so
     without this a connection the database has dropped is reused and fails."""
     close_old_connections()
     try:
-        return _principal_is_active(user_id, organization_id)
+        if session_hash is None:
+            return _principal_is_active(user_id, organization_id)
+        return _principal_is_active(user_id, organization_id, session_hash)
     finally:
         close_old_connections()
 
@@ -202,6 +210,7 @@ class FutureAGIAuthorizationCode(AuthorizationCode):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    session_hash: str | None = None
 
 
 class FutureAGIAccessToken(AccessToken):
@@ -225,6 +234,7 @@ class FutureAGIRefreshToken(RefreshToken):
     # tokens issued before pairs were recorded.
     access_token_hash: str | None = None
     access_expires_at: int | None = None
+    session_hash: str | None = None
 
 
 def _store_token_pair(
@@ -395,6 +405,7 @@ class FutureAGIOAuthProvider:
             user_id=str(user.id),
             organization_id=str(org.id),
             workspace_id=str(workspace.id) if workspace else None,
+            session_hash=user.get_session_auth_hash(),
         )
 
         await sync_to_async(cache.set)(
@@ -506,6 +517,8 @@ class FutureAGIOAuthProvider:
                 error_description="authorization code already used",
             )
 
+        session_hash = authorization_code.session_hash
+
         # Generate access token
         access_token_str, expires_at = await sync_to_async(generate_oauth_token)(
             user_id=authorization_code.user_id,
@@ -513,6 +526,7 @@ class FutureAGIOAuthProvider:
             workspace_id=authorization_code.workspace_id,
             client_id=authorization_code.client_id,
             scope=authorization_code.scopes,
+            session_hash=session_hash,
         )
 
         # Generate refresh token
@@ -521,6 +535,7 @@ class FutureAGIOAuthProvider:
             org_id=authorization_code.organization_id,
             client_id=authorization_code.client_id,
             scope=authorization_code.scopes,
+            session_hash=session_hash,
         )
 
         # Store access token metadata in cache. Each record names the other
@@ -547,6 +562,7 @@ class FutureAGIOAuthProvider:
             workspace_id=authorization_code.workspace_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
+            session_hash=session_hash,
         )
         await sync_to_async(_store_token_pair)(access_data, refresh_data)
 
@@ -644,13 +660,25 @@ class FutureAGIOAuthProvider:
         refresh_token: FutureAGIRefreshToken,
         scopes: list[str],
     ) -> OAuthToken:
-        from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
+        from mcp_server.oauth_utils import (
+            decrypt_oauth_token,
+            generate_oauth_token,
+            generate_refresh_token,
+        )
+
+        token_session_hash = refresh_token.session_hash
+        if token_session_hash is None:
+            rt_payload = await sync_to_async(decrypt_oauth_token)(refresh_token.token)
+            if isinstance(rt_payload, dict):
+                token_session_hash = rt_payload.get("session_hash")
 
         # Check the account before the old token is deleted, so a refusal or a
         # database outage leaves it in place.
         try:
             active = await sync_to_async(_principal_is_active_on_fresh_connection)(
-                refresh_token.user_id, refresh_token.organization_id
+                refresh_token.user_id,
+                refresh_token.organization_id,
+                token_session_hash,
             )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
@@ -680,6 +708,7 @@ class FutureAGIOAuthProvider:
             workspace_id=refresh_token.workspace_id,
             client_id=refresh_token.client_id,
             scope=effective_scopes,
+            session_hash=token_session_hash,
         )
 
         # Generate new refresh token (rotation)
@@ -688,6 +717,7 @@ class FutureAGIOAuthProvider:
             org_id=refresh_token.organization_id,
             client_id=refresh_token.client_id,
             scope=effective_scopes,
+            session_hash=token_session_hash,
         )
 
         # Store new access token, paired with the new refresh token
@@ -712,6 +742,7 @@ class FutureAGIOAuthProvider:
             workspace_id=refresh_token.workspace_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
+            session_hash=token_session_hash,
         )
         await sync_to_async(_store_token_pair)(access_data, new_refresh_data)
 
