@@ -17,11 +17,14 @@ own outlives its run (RLIMIT_NPROC caps how many can).
 
 Network access (CODE_EXECUTOR_ALLOW_NETWORK, off by default): off, an nsjail
 run gets a new, empty network namespace and every run's in-process guard
-raises on any network call. On, the server loads the nftables table
-inet codeexec at start and does not start without it; the table lets the
-run's uid reach public IPv4 addresses on the egress ports and DNS on one
-resolver only. The in-process guard then resolves before it connects and
-raises on any address that is not public.
+raises on any network call. On, each nsjail run gets a network namespace of
+its own, joined to the server's by a veth pair, whose only way out is the
+nftables table inet codeexec the server loads at start: public IPv4 TCP on
+the egress ports, and DNS to one resolver. The server does not start without
+the table and the per-run namespaces. That kernel filter is the boundary,
+with the cluster's NetworkPolicy on top where the cluster enforces one. The
+in-process guard, which resolves before it connects and raises on any
+address that is not public, is an aid that gives a clear early error.
 
 POST /execute
 {
@@ -40,9 +43,12 @@ Returns:
 
 import contextlib
 import ctypes
+import fcntl
 import ipaddress
 import json
 import os
+import random
+import re
 import shutil
 import signal
 import subprocess
@@ -86,8 +92,9 @@ MAX_OUTPUT_BYTES = 1 * MB
 
 # Outbound network access is disabled by default so untrusted code evals cannot
 # reach cloud metadata (169.254.169.254), loopback, or internal services. On,
-# runs reach public IPv4 addresses only: the nftables table (see
-# _nftables_ruleset) in the kernel and the in-process guard of each run.
+# each run has a network namespace of its own whose only way out is the
+# nftables table (see _nftables_ruleset): public IPv4 addresses only. The
+# in-process guard of each run is an aid that gives a clear early error.
 CODE_EXECUTOR_ALLOW_NETWORK = os.environ.get(
     "CODE_EXECUTOR_ALLOW_NETWORK", ""
 ).strip().lower() in ("1", "true", "yes")
@@ -202,6 +209,30 @@ NFT_TABLE = "codeexec"
 NFT_PATH = shutil.which("nft") or "/usr/sbin/nft"
 RESOLV_CONF = "/etc/resolv.conf"
 
+# Per-run network namespaces (network on). Slot n is the namespace cxr{n},
+# joined to the server's namespace by the veth pair cxr{n}h (server side) and
+# cxr{n}j (run side), with the /30 at offset 4*n of CODE_EXECUTOR_NET_POOL.
+NETNS_RUN_DIR = "/run/netns"  # where iproute2 keeps named namespaces
+NET_IF_PREFIX = "cxr"
+IP_PATH = shutil.which("ip") or "/usr/sbin/ip"
+NSENTER_PATH = shutil.which("nsenter") or "/usr/bin/nsenter"
+SETPRIV_PATH = shutil.which("setpriv") or "/usr/bin/setpriv"
+CONNTRACK_PATH = shutil.which("conntrack") or "/usr/sbin/conntrack"
+DEFAULT_NET_POOL = "198.18.0.0/24"  # inside 198.18.0.0/15, which runs never reach
+DEFAULT_NET_SLOTS = 16
+# Slot lock files (slots/, mode 0700) and the resolv.conf runs see (0644).
+NET_STATE_DIR = os.environ.get("CODE_EXECUTOR_NET_STATE_DIR", "/run/codeexec")
+PROC_SYS = os.environ.get("CODE_EXECUTOR_PROC_SYS", "/proc/sys")
+# The text a run returns when its network could not be set up.
+NETWORK_SETUP_FAILED = (
+    "Sandbox error: the run's network could not be set up, so the run was not "
+    "started"
+)
+
+
+class NetworkSetupError(RuntimeError):
+    """A run's network namespace could not be set up or checked."""
+
 
 def _dns_server_ip() -> str:
     """The one resolver runs may query: CODE_EXECUTOR_DNS_IP, else the first
@@ -222,8 +253,7 @@ def _dns_server_ip() -> str:
 
 def _dns_ipv4() -> str:
     """The resolver's address, which must be an IPv4 address (the table drops
-    IPv6). A loopback one, such as Docker's embedded DNS at 127.0.0.11, is
-    allowed: runs reach it on port 53 and no other loopback address."""
+    IPv6)."""
     value = _dns_server_ip()
     try:
         return str(ipaddress.IPv4Address(value))
@@ -232,6 +262,52 @@ def _dns_ipv4() -> str:
             "CODE_EXECUTOR_DNS_IP (else the first nameserver in "
             f"{RESOLV_CONF}) must be an IPv4 address: {value!r}"
         ) from None
+
+
+def _netns_dns_ipv4() -> str:
+    """The resolver runs query from their own network namespace. It cannot be
+    a loopback address (such as Docker's embedded DNS at 127.0.0.11): a run's
+    namespace has a loopback of its own and never reaches the container's."""
+    dns = _dns_ipv4()
+    if ipaddress.IPv4Address(dns).is_loopback:
+        raise ValueError(
+            f"the resolver {dns} is a loopback address, which a run's own network "
+            "namespace cannot reach: set CODE_EXECUTOR_DNS_IP to a resolver "
+            "address that is not loopback"
+        )
+    return dns
+
+
+def _net_pool_setting() -> ipaddress.IPv4Network:
+    """CODE_EXECUTOR_NET_POOL: the IPv4 range the runs' /30s come from."""
+    value = os.environ.get("CODE_EXECUTOR_NET_POOL", "").strip() or DEFAULT_NET_POOL
+    try:
+        pool = ipaddress.ip_network(value, strict=True)
+    except ValueError:
+        pool = None
+    if not isinstance(pool, ipaddress.IPv4Network) or pool.prefixlen > 30:
+        raise ValueError(
+            "CODE_EXECUTOR_NET_POOL must be an IPv4 network of /30 or larger: "
+            f"{value!r}"
+        )
+    return pool
+
+
+def _net_slots_setting() -> int:
+    """CODE_EXECUTOR_NET_SLOTS: how many runs may have the network at once,
+    each with a /30 of the pool."""
+    value = os.environ.get("CODE_EXECUTOR_NET_SLOTS", "").strip()
+    try:
+        slots = int(value) if value else DEFAULT_NET_SLOTS
+    except ValueError:
+        slots = 0
+    if not 1 <= slots <= 256:
+        raise ValueError(f"CODE_EXECUTOR_NET_SLOTS must be 1 to 256: {value!r}")
+    if _net_pool_setting().num_addresses < 4 * slots:
+        raise ValueError(
+            f"CODE_EXECUTOR_NET_POOL has room for fewer than {slots} runs (a /30 each)"
+        )
+    return slots
 
 
 def _blocked_cidrs_setting() -> tuple[str, ...]:
@@ -265,20 +341,32 @@ def _nftables_ruleset(
     dns_ip: str,
     extra_cidrs: tuple[str, ...] | list[str],
     ports: tuple[int, ...] | list[int],
+    *,
+    pool: str = DEFAULT_NET_POOL,
 ) -> str:
     """The nftables table inet codeexec, as `nft -f -` reads it.
 
-    Sockets of `uid` may send DNS (UDP and TCP port 53, matched on the
-    connection's original destination) to `dns_ip`, also when it is a
-    loopback address, and open TCP connections on `ports` to
-    IPv4 addresses outside the blocked set (BLOCKED_IPV4_NETWORKS and
-    `extra_cidrs`). They reach no other loopback destination (127.0.0.1:8060
-    included) and no IPv6 address, and everything else they send is dropped.
-    Other uids (the server itself) are not filtered. The first two lines make
-    loading it again replace the table instead of adding a second copy of
-    each rule.
+    Runs (chains fwd and run_out): a run's packets leave its own network
+    namespace through its veth pair (cxr*) and are forwarded by this
+    namespace. From a run's /30 in `pool` they may go to `dns_ip` on port 53
+    (UDP and TCP), and as TCP on `ports` to IPv4 addresses outside the
+    blocked set (BLOCKED_IPV4_NETWORKS, `extra_cidrs` and `pool`), masqueraded
+    to this namespace's address (chain post). Nothing else is forwarded:
+    not to another run, not IPv6, not to a blocked address. Chain in drops
+    every packet a run sends to this namespace itself (its addresses and this
+    server's port 8060 included); replies to the run's own connections come
+    back through fwd.
+
+    Sockets of `uid` in this namespace (chains out and jail_out), a jail
+    sharing it, which per-run namespaces replace: DNS to `dns_ip` (matched on
+    the connection's original destination, also on loopback), TCP on `ports`
+    to IPv4 addresses outside the blocked set, nothing else. Only `uid`'s
+    packets enter jail_out; the server's own, including packets no socket
+    owns any more, pass. The first two lines make loading it again replace
+    the table instead of adding a second copy of each rule.
     """
     dns = ipaddress.IPv4Address(dns_ip)
+    run_pool = ipaddress.IPv4Network(pool)
     port_numbers = [int(port) for port in ports]
     if not port_numbers or not all(0 < port < 65536 for port in port_numbers):
         raise ValueError(f"the egress ports must be TCP ports: {ports!r}")
@@ -286,7 +374,7 @@ def _nftables_ruleset(
         network
         for network in (
             ipaddress.ip_network(cidr, strict=False)
-            for cidr in (*BLOCKED_IPV4_NETWORKS, *extra_cidrs)
+            for cidr in (*BLOCKED_IPV4_NETWORKS, *extra_cidrs, str(run_pool))
         )
         if isinstance(network, ipaddress.IPv4Network)
     ]
@@ -319,7 +407,9 @@ def _nftables_ruleset(
         "    }",
         "    chain out {",
         "        type filter hook output priority 0; policy accept;",
-        f"        meta skuid != {int(uid)} accept",
+        f"        meta skuid {int(uid)} jump jail_out",
+        "    }",
+        "    chain jail_out {",
         # The connection's original destination: Docker's embedded DNS
         # (127.0.0.11) rewrites port 53 to another port before this hook.
         f"        meta l4proto udp ct original ip daddr {dns} "
@@ -332,9 +422,37 @@ def _nftables_ruleset(
         f"        tcp dport {{ {port_list} }} accept",
         "        drop",
         "    }",
+        "    chain fwd {",
+        "        type filter hook forward priority 0; policy drop;",
+        f'        iifname "{NET_IF_PREFIX}*" jump run_out',
+        f'        oifname "{NET_IF_PREFIX}*" ct state established,related accept',
+        "    }",
+        "    chain run_out {",
+        f'        oifname "{NET_IF_PREFIX}*" drop',
+        "        meta nfproto ipv6 drop",
+        f"        ip saddr != {run_pool} drop",
+        "        ct state invalid drop",
+        f"        ip daddr {dns} udp dport 53 accept",
+        f"        ip daddr {dns} tcp dport 53 accept",
+        "        ip daddr @blocked4 drop",
+        f"        tcp dport {{ {port_list} }} accept",
+        "        drop",
+        "    }",
+        "    chain in {",
+        "        type filter hook input priority 0; policy accept;",
+        f'        iifname "{NET_IF_PREFIX}*" drop',
+        "    }",
+        "    chain post {",
+        "        type nat hook postrouting priority srcnat; policy accept;",
+        f'        ip saddr {run_pool} oifname != "{NET_IF_PREFIX}*" masquerade',
+        "    }",
         "}",
     ]
     return "\n".join(lines) + "\n"
+
+
+# The chains a loaded table must list (_install_network_table).
+NFT_CHAINS = ("out", "jail_out", "fwd", "run_out", "in", "post")
 
 
 def _apply_nftables(ruleset: str) -> None:
@@ -355,8 +473,8 @@ def _apply_nftables(ruleset: str) -> None:
         )
 
 
-def _nftables_table_loaded() -> bool:
-    """Whether the table inet codeexec is loaded (`nft list table`)."""
+def _nftables_listing() -> str | None:
+    """`nft list table inet codeexec`, or None when nft cannot list it."""
     try:
         result = subprocess.run(
             [NFT_PATH, "list", "table", "inet", NFT_TABLE],
@@ -365,18 +483,343 @@ def _nftables_table_loaded() -> bool:
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+# The table as nft listed it right after this process loaded it. nft lists a
+# table in its own layout, not the text it was given, so later checks compare
+# with this listing. Every worker loads the same text, so reloads by other
+# workers list the same.
+_NFT_LISTING: str | None = None
+
+
+def _record_nftables_listing() -> None:
+    """Record the listing of the table just loaded; it must hold every chain."""
+    global _NFT_LISTING
+    listing = _nftables_listing()
+    if listing is None:
+        raise RuntimeError(f"nft list table inet {NFT_TABLE} does not find it")
+    missing = [
+        name
+        for name in NFT_CHAINS
+        if not re.search(rf"^\s*chain {name} \{{\s*$", listing, re.MULTILINE)
+    ]
+    if missing:
+        raise RuntimeError(
+            f"nft list table inet {NFT_TABLE} lacks chains: {', '.join(missing)}"
+        )
+    _NFT_LISTING = listing
+
+
+def _nftables_table_loaded() -> bool:
+    """Whether the table inet codeexec is loaded with exactly the rules this
+    process loaded (a changed or missing rule makes it False)."""
+    listing = _nftables_listing()
+    return listing is not None and _NFT_LISTING is not None and listing == _NFT_LISTING
+
+
+# ── Per-run network namespaces, set up only with CODE_EXECUTOR_ALLOW_NETWORK ──
+
+_NET_MTU = 1500  # the MTU of the default route's device (_uplink_mtu)
+_NET_SLOTS = DEFAULT_NET_SLOTS
+
+
+def _resolv_conf_path() -> str:
+    return os.path.join(NET_STATE_DIR, "resolv.conf")
+
+
+def _slot_names(n: int) -> tuple[str, str, str]:
+    """(namespace, server-side veth, run-side veth) of slot n."""
+    name = f"{NET_IF_PREFIX}{n}"
+    return name, f"{name}h", f"{name}j"
+
+
+def _slot_addresses(n: int) -> tuple[str, str]:
+    """(gateway, run address) of slot n: the first two hosts of its /30."""
+    base = _net_pool_setting().network_address + 4 * n
+    return str(base + 1), str(base + 2)
+
+
+def _read_sysctl(rel: str) -> str:
+    with open(os.path.join(PROC_SYS, rel)) as f:
+        return f.read()
+
+
+def _write_sysctl(rel: str, value: str) -> None:
+    with open(os.path.join(PROC_SYS, rel), "w") as f:
+        f.write(value)
+
+
+def _ip_forward_enabled() -> bool:
+    try:
+        return _read_sysctl("net/ipv4/ip_forward").strip() == "1"
+    except OSError:
         return False
-    return result.returncode == 0
+
+
+def _run_cmd(
+    argv: list, stdin: str | None = None, timeout: int = 10
+) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(
+            argv, input=stdin, capture_output=True, text=True, timeout=timeout
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        raise NetworkSetupError(f"cannot run {argv[0]}: {e}") from None
+
+
+def _ip(args: list, stdin: str | None = None) -> subprocess.CompletedProcess:
+    result = _run_cmd([IP_PATH, *args], stdin)
+    if result.returncode != 0:
+        raise NetworkSetupError(
+            f"ip {' '.join(args[:3])}: {result.stderr.strip()[:300]}"
+        )
+    return result
+
+
+def _ip_json(args: list) -> list:
+    try:
+        value = json.loads(_ip(args).stdout or "[]")
+    except json.JSONDecodeError as e:
+        raise NetworkSetupError(f"ip {' '.join(args[:4])}: {e}") from None
+    if not isinstance(value, list):
+        raise NetworkSetupError(f"ip {' '.join(args[:4])}: not a list")
+    return value
+
+
+def _check_tools() -> None:
+    for argv in (
+        [NSENTER_PATH, "--version"],
+        [SETPRIV_PATH, "--version"],
+        [CONNTRACK_PATH, "--version"],
+    ):
+        if _run_cmd(argv).returncode != 0:
+            raise NetworkSetupError(f"{argv[0]} --version failed")
+
+
+def _uplink_mtu() -> int:
+    """The MTU of the default route's device, which each veth pair takes, so
+    no packet to a run needs an ICMP reply from this namespace."""
+    global _NET_MTU
+    routes = _ip_json(["-4", "-j", "route", "show", "default"])
+    dev = routes[0].get("dev") if routes and isinstance(routes[0], dict) else None
+    if not (
+        isinstance(dev, str)
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", dev)
+        and not dev.startswith(NET_IF_PREFIX)
+    ):
+        raise NetworkSetupError(f"no usable default route device: {dev!r}")
+    links = _ip_json(["-j", "link", "show", "dev", dev])
+    mtu = links[0].get("mtu") if links and isinstance(links[0], dict) else None
+    if type(mtu) is not int or not 576 <= mtu <= 65535:
+        raise NetworkSetupError(f"the MTU of {dev} is not usable: {mtu!r}")
+    _NET_MTU = mtu
+    return mtu
+
+
+def _check_pool_free(pool: ipaddress.IPv4Network, dns: str, extra: tuple) -> None:
+    """The pool must not overlap an address or route of this namespace (the
+    runs' own veths aside), the resolver, or CODE_EXECUTOR_BLOCKED_CIDRS."""
+    taken = []
+    for link in _ip_json(["-4", "-j", "addr", "show"]):
+        if not isinstance(link, dict):
+            continue
+        if str(link.get("ifname", "")).startswith(NET_IF_PREFIX):
+            continue
+        for info in link.get("addr_info") or []:
+            if isinstance(info, dict) and info.get("local"):
+                taken.append(f"{info['local']}/{info.get('prefixlen', 32)}")
+    for route in _ip_json(["-4", "-j", "route", "show", "table", "all"]):
+        if not isinstance(route, dict):
+            continue
+        if str(route.get("dev", "")).startswith(NET_IF_PREFIX):
+            continue
+        for key in ("dst", "gateway", "prefsrc"):
+            value = route.get(key)
+            if isinstance(value, str) and value != "default":
+                taken.append(value)
+    for value in (*taken, *extra):
+        try:
+            network = ipaddress.ip_network(value, strict=False)
+        except ValueError:
+            continue
+        if isinstance(network, ipaddress.IPv4Network) and network.overlaps(pool):
+            raise NetworkSetupError(
+                f"CODE_EXECUTOR_NET_POOL {pool} overlaps {network}; choose a free range"
+            )
+    if ipaddress.IPv4Address(dns) in pool:
+        raise NetworkSetupError(f"CODE_EXECUTOR_NET_POOL {pool} holds the resolver")
+
+
+def _write_resolv_conf(dns: str) -> None:
+    """The resolv.conf each run sees: the one resolver it may reach."""
+    os.makedirs(NET_STATE_DIR, mode=0o755, exist_ok=True)
+    path = _resolv_conf_path()
+    temporary = f"{path}.{os.getpid()}"
+    with open(temporary, "w") as f:
+        f.write(f"nameserver {dns}\noptions ndots:1\n")
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, path)
+
+
+def _slot_order() -> list[int]:
+    # A random start, so one slot left unusable fails a fraction of runs.
+    start = random.randrange(_NET_SLOTS)
+    return [(start + i) % _NET_SLOTS for i in range(_NET_SLOTS)]
+
+
+def _slot_lock_path(n: int) -> str:
+    return os.path.join(NET_STATE_DIR, "slots", f"{n}.lock")
+
+
+def _try_lock_slot(n: int) -> int | None:
+    """An open, exclusively locked fd for slot n, or None when another run
+    (in any worker) holds it. Closing the fd frees the slot."""
+    slots = os.path.dirname(_slot_lock_path(n))
+    os.makedirs(slots, mode=0o700, exist_ok=True)
+    os.chmod(slots, 0o700)
+    fd = os.open(_slot_lock_path(n), os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def _acquire_slot() -> tuple[int, int]:
+    for n in _slot_order():
+        fd = _try_lock_slot(n)
+        if fd is not None:
+            return n, fd
+    raise NetworkSetupError("no free network slot")
+
+
+def _conntrack_flush(run_ip: str, *, strict: bool) -> None:
+    """Forget the connections a slot's address made, so a new run in the slot
+    never inherits one."""
+    try:
+        result = _run_cmd([CONNTRACK_PATH, "-D", "--orig-src", run_ip])
+    except NetworkSetupError:
+        if strict:
+            raise
+        return
+    flushed = result.returncode == 0 or (
+        result.returncode == 1 and "flow entries have been deleted" in result.stderr
+    )
+    if strict and not flushed:
+        raise NetworkSetupError(f"conntrack -D: {result.stderr.strip()[:300]}")
+
+
+def _teardown_slot(n: int) -> None:
+    """Remove slot n's veth pair and namespace and kill what still runs in it.
+    Best effort: it never raises. Deleting the veth first takes an orphan off
+    the network before anything else."""
+    namespace, host, _ = _slot_names(n)
+    try:
+        result = _run_cmd(
+            [IP_PATH, "-force", "-batch", "-"],
+            f"link del dev {host}\nnetns pids {namespace}\nnetns del {namespace}\n",
+        )
+        for token in result.stdout.split():
+            if token.isdigit():
+                try:
+                    os.kill(int(token), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    except (NetworkSetupError, OSError) as e:
+        print(f"code-executor: teardown of {namespace}: {e}", file=sys.stderr)
+    _conntrack_flush(_slot_addresses(n)[1], strict=False)
+
+
+def _setup_slot(n: int) -> None:
+    namespace, host, run_side = _slot_names(n)
+    gateway, run_ip = _slot_addresses(n)
+    _teardown_slot(n)
+    _conntrack_flush(run_ip, strict=True)
+    # Its own call: `ip netns add` unshares inside the ip process.
+    _ip(["netns", "add", namespace])
+    _ip(
+        ["-batch", "-"],
+        f"link add {host} mtu {_NET_MTU} type veth peer name {run_side} "
+        f"mtu {_NET_MTU} netns {namespace}\n"
+        f"addr add {gateway}/30 dev {host}\n"
+        f"link set dev {host} up\n",
+    )
+    _ip(
+        ["-n", namespace, "-batch", "-"],
+        "link set dev lo up\n"
+        f"addr add {run_ip}/30 dev {run_side}\n"
+        f"link set dev {run_side} up\n"
+        f"route add default via {gateway} dev {run_side}\n",
+    )
+
+
+@contextlib.contextmanager
+def _run_network() -> Iterator[str | None]:
+    """With network on, a network namespace of the run's own (its path), set
+    up for this run and removed after it. Off: None, and nothing is run."""
+    if not CODE_EXECUTOR_ALLOW_NETWORK:
+        yield None
+        return
+    n, fd = _acquire_slot()
+    try:
+        if not _nftables_table_loaded():
+            raise NetworkSetupError(f"table inet {NFT_TABLE} is not as loaded")
+        _setup_slot(n)
+        yield os.path.join(NETNS_RUN_DIR, _slot_names(n)[0])
+    finally:
+        _teardown_slot(n)
+        os.close(fd)
+
+
+def _reap_idle_slots() -> None:
+    """At start, remove what earlier runs left in slots no run holds now."""
+    stale = set()
+    for link in _ip_json(["-j", "link", "show"]):
+        name = link.get("ifname") if isinstance(link, dict) else None
+        found = re.fullmatch(rf"{NET_IF_PREFIX}(\d+)h", str(name))
+        if found:
+            stale.add(int(found[1]))
+    try:
+        for name in os.listdir(NETNS_RUN_DIR):
+            found = re.fullmatch(rf"{NET_IF_PREFIX}(\d+)", name)
+            if found:
+                stale.add(int(found[1]))
+    except FileNotFoundError:
+        pass
+    for n in sorted(stale):
+        if n >= _NET_SLOTS:
+            continue
+        fd = _try_lock_slot(n)
+        if fd is None:
+            continue  # a run in another worker holds it
+        try:
+            _teardown_slot(n)
+        finally:
+            os.close(fd)
+
+
+def _net_self_test() -> None:
+    with _run_network() as path:
+        if path is None:
+            raise NetworkSetupError("network on gave no namespace")
+        routes = _ip_json(
+            ["-n", os.path.basename(path), "-4", "-j", "route", "show", "default"]
+        )
+        if not routes:
+            raise NetworkSetupError("a run's namespace has no default route")
 
 
 def _install_network_table() -> None:
-    """With CODE_EXECUTOR_ALLOW_NETWORK on, load the table before the server
-    takes a request, or stop the server: runs never get the network without
-    it. Off, nothing is loaded and nft is never run.
+    """With CODE_EXECUTOR_ALLOW_NETWORK on, load the table and check that
+    per-run network namespaces work before the server takes a request, or
+    stop the server: runs never get the network without them. Off, nothing
+    is loaded and nothing is run.
 
-    Network on needs nsjail: the table matches the jail's own uid, and the
-    subprocess fallback runs code under the server's uid, so it has no uid of
-    its own to match (and the server's replies would be filtered too)."""
+    Network on needs nsjail, which runs each run in its namespace."""
+    global _NET_SLOTS
     if not CODE_EXECUTOR_ALLOW_NETWORK:
         return
     if not NSJAIL_AVAILABLE:
@@ -386,22 +829,45 @@ def _install_network_table() -> None:
             "CODE_EXECUTOR_ALLOW_NETWORK off to run without it."
         )
     try:
+        dns = _netns_dns_ipv4()
+        extra = _blocked_cidrs_setting()
+        pool = _net_pool_setting()
+        _NET_SLOTS = _net_slots_setting()
         _apply_nftables(
             _nftables_ruleset(
                 _network_guard_uid(),
-                _dns_ipv4(),
-                _blocked_cidrs_setting(),
+                dns,
+                extra,
                 FALLBACK_EGRESS_PORTS,
+                pool=str(pool),
             )
         )
-        if not _nftables_table_loaded():
-            raise RuntimeError(f"nft list table inet {NFT_TABLE} does not find it")
+        _record_nftables_listing()
     except (RuntimeError, ValueError) as e:
         raise RuntimeError(
             "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but the nftables "
             f"table inet {NFT_TABLE} could not be loaded ({e}). The server does "
             "not start without it: run it as root with CAP_NET_ADMIN and the "
             "nft command, or turn CODE_EXECUTOR_ALLOW_NETWORK off."
+        ) from e
+    try:
+        _check_tools()
+        _uplink_mtu()
+        _check_pool_free(pool, dns, extra)
+        _write_resolv_conf(dns)
+        # Only now: the table's forward chain drops all but the runs' traffic.
+        _write_sysctl("net/ipv4/ip_forward", "1")
+        if not _ip_forward_enabled():
+            raise NetworkSetupError("net.ipv4.ip_forward stays 0")
+        _reap_idle_slots()
+        _net_self_test()
+    except (RuntimeError, ValueError, OSError) as e:
+        raise RuntimeError(
+            "code-executor: CODE_EXECUTOR_ALLOW_NETWORK is on, but per-run network "
+            f"namespaces could not be set up ({e}). The server does not start "
+            "without them: run it as root in a privileged container with "
+            "iproute2, nsenter, setpriv and conntrack, or turn "
+            "CODE_EXECUTOR_ALLOW_NETWORK off."
         ) from e
 
 
@@ -495,17 +961,30 @@ def _cgroupv2_pids_flags() -> list[str]:
     ]
 
 
-def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
+def _nsjail_command(
+    run_dir: str, limits: list, argv: list, *, netns_path: str | None = None
+) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
-    flags, `argv` the interpreter command run inside the jail."""
+    flags, `argv` the interpreter command run inside the jail. With network
+    on, `netns_path` is the run's own network namespace (_run_network): nsjail
+    starts inside it (nsenter), and setpriv ties nsjail's life to this
+    worker's."""
+    if CODE_EXECUTOR_ALLOW_NETWORK and not netns_path:
+        raise NetworkSetupError("network on needs the run's own network namespace")
+    prefix = (
+        [NSENTER_PATH, f"--net={netns_path}", SETPRIV_PATH, "--pdeathsig", "KILL"]
+        if CODE_EXECUTOR_ALLOW_NETWORK
+        else []
+    )
     return [
+        *prefix,
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
         "-Q",  # Really quiet (only fatal logs)
         # With network on, the jail's uid is the same number outside its user
-        # namespace (inside:outside:count), so the nftables table, which
-        # matches the socket owner's uid as the host sees it, applies to
-        # every socket the run opens. The run directory is already owned by
+        # namespace (inside:outside:count), so chain jail_out, which matches
+        # the socket owner's uid as the host sees it, applies should a jail
+        # ever share this namespace. The run directory is already owned by
         # that uid (_write_script).
         "-u",
         (
@@ -522,14 +1001,20 @@ def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
         *_cgroupv2_pids_flags(),
         *limits,
         # Network off: the run gets a new, empty network namespace. On (-N):
-        # it shares the pod's, which is safe only with the nftables table
-        # inet codeexec loaded. The server does not start without it
-        # (_install_network_table), and the table lets the jail's uid reach
-        # public IPv4 addresses on the egress ports and DNS on one resolver,
-        # never loopback (this server's own 127.0.0.1:8060) or IPv6.
+        # nsjail keeps the namespace nsenter started it in, the run's own,
+        # whose only way out is the table's forward chain (public IPv4 TCP on
+        # the egress ports, DNS to one resolver). Its loopback is its own, so
+        # neither this server's 127.0.0.1:8060 nor another run's listeners
+        # are in it.
         *(["-N"] if CODE_EXECUTOR_ALLOW_NETWORK else []),
         "-R",
         "/",  # Bind-mount root read-only
+        # After "/": the run's resolv.conf names the one resolver it reaches.
+        *(
+            ["-R", f"{_resolv_conf_path()}:{RESOLV_CONF}"]
+            if CODE_EXECUTOR_ALLOW_NETWORK
+            else []
+        ),
         "-T",
         "/tmp:size=16777216",  # Writable tmpfs at /tmp (16MB)
         # After "/" and over it: the jail's /sandbox is this run's directory
@@ -547,7 +1032,7 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
     script = _build_python_script(code, input_data)
 
     try:
-        with _private_run_dir() as run_dir:
+        with _private_run_dir() as run_dir, _run_network() as netns_path:
             cmd = _nsjail_command(
                 run_dir,
                 [
@@ -565,6 +1050,7 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                     str(timeout),  # Wall clock limit
                 ],
                 [PYTHON_PATH, "-I", _write_script(run_dir, "eval.py", script)],
+                netns_path=netns_path,
             )
 
             result = subprocess.run(
@@ -595,6 +1081,9 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
 
     except subprocess.TimeoutExpired:
         return {"status": "error", "data": f"Execution timed out ({timeout}s)"}
+    except NetworkSetupError as e:
+        print(f"code-executor: {e}", file=sys.stderr)
+        return {"status": "error", "data": NETWORK_SETUP_FAILED}
     except Exception as e:
         return {"status": "error", "data": f"Sandbox error: {e}"}
 
@@ -718,7 +1207,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
         )
 
     try:
-        with _private_run_dir() as run_dir:
+        with _private_run_dir() as run_dir, _run_network() as netns_path:
             cmd = _nsjail_command(
                 run_dir,
                 [
@@ -738,6 +1227,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                     "--max-old-space-size=64",
                     _write_script(run_dir, "eval.js", script),
                 ],
+                netns_path=netns_path,
             )
 
             result = subprocess.run(
@@ -763,6 +1253,9 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
 
     except subprocess.TimeoutExpired:
         return {"status": "error", "data": f"Timed out ({timeout}s)"}
+    except NetworkSetupError as e:
+        print(f"code-executor: {e}", file=sys.stderr)
+        return {"status": "error", "data": NETWORK_SETUP_FAILED}
     except Exception as e:
         return {"status": "error", "data": f"Error: {e}"}
 
@@ -1398,6 +1891,7 @@ class HealthResource:
     def on_get(self, req, resp):
         # nft runs only with network access on; off, nothing is loaded.
         table_loaded = CODE_EXECUTOR_ALLOW_NETWORK and _nftables_table_loaded()
+        forwarding = CODE_EXECUTOR_ALLOW_NETWORK and _ip_forward_enabled()
         resp.media = {
             "status": "ok",
             "nsjail": NSJAIL_AVAILABLE,
@@ -1408,11 +1902,18 @@ class HealthResource:
             # "off": CODE_EXECUTOR_ALLOW_NETWORK is off. "nftables": it is on,
             # and the table inet codeexec limits what runs reach.
             "network_guard": "nftables" if CODE_EXECUTOR_ALLOW_NETWORK else "off",
-            # Whether that table is loaded (false when network_guard is "off").
+            # Whether that table is loaded exactly as this worker loaded it
+            # (false when network_guard is "off").
             "network_table_loaded": table_loaded,
+            # "per-run-netns": each run has a network namespace of its own.
+            "network_isolation": (
+                "per-run-netns" if CODE_EXECUTOR_ALLOW_NETWORK else "off"
+            ),
+            # Whether this namespace forwards the runs' packets (false off).
+            "network_forwarding": forwarding,
         }
-        if CODE_EXECUTOR_ALLOW_NETWORK and not table_loaded:
-            # Runs share the pod's network without the table: unhealthy.
+        if CODE_EXECUTOR_ALLOW_NETWORK and not (table_loaded and forwarding):
+            # Runs would get no way out, or one without the table: unhealthy.
             resp.media["status"] = "error"
             resp.status = falcon.HTTP_503
 
