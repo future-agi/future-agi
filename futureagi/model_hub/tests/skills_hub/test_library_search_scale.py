@@ -79,6 +79,14 @@ def _bulk_publish(skills, bundles):
     HubSkillVersion.objects.bulk_create(versions)
     HubSkillBlob.objects.bulk_create(list(blobs.values()))
     HubSkillFile.objects.bulk_create(rows)
+    # Production tables carry planner statistics; freshly seeded test tables do
+    # not, and a plan chosen from stale statistics can run for minutes. ANALYZE
+    # counts this transaction's own rows. The timeout turns any slow statement
+    # into a test error instead of a killed worker (ignored outside a transaction).
+    with connection.cursor() as cursor:
+        for model in (HubSkill, HubSkillVersion, HubSkillBlob, HubSkillFile):
+            cursor.execute(f"ANALYZE {connection.ops.quote_name(model._meta.db_table)}")
+        cursor.execute("SET LOCAL statement_timeout = '120s'")
     return rows
 
 
