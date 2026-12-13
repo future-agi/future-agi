@@ -20,6 +20,21 @@ def _user_has_2fa(user):
     return WebAuthnCredential.objects.filter(user=user).exists()
 
 
+def org_2fa_grace_end(org) -> datetime | None:
+    """When the organization's Require-2FA grace period ends.
+
+    ``require_2fa_enforced_at`` plus ``require_2fa_grace_period_days``, or
+    ``None`` when the policy has no enforcement start.
+    """
+    enforced_at = getattr(org, "require_2fa_enforced_at", None)
+    if not enforced_at:
+        return None
+    grace_end: datetime = enforced_at + timedelta(
+        days=org.require_2fa_grace_period_days
+    )
+    return grace_end
+
+
 def evaluate_org_2fa(request, user, org) -> tuple[str, datetime | None]:
     """Evaluate organization 2FA enforcement for an authenticated request.
 
@@ -41,12 +56,9 @@ def evaluate_org_2fa(request, user, org) -> tuple[str, datetime | None]:
     if _user_has_2fa(user):
         return "allow", None
 
-    if org.require_2fa_enforced_at:
-        grace_end = org.require_2fa_enforced_at + timedelta(
-            days=org.require_2fa_grace_period_days
-        )
-        if timezone.now() < grace_end:
-            return "grace", grace_end
+    grace_end = org_2fa_grace_end(org)
+    if grace_end is not None and timezone.now() < grace_end:
+        return "grace", grace_end
 
     return "block", None
 

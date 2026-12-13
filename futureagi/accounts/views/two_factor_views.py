@@ -4,6 +4,7 @@ import structlog
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
@@ -11,7 +12,10 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
-from accounts.models.user import User
+from accounts.middleware.require_2fa import org_2fa_grace_end
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.models.user import OrgApiKey, User
+from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.permissions import (
     RefusesSupportSession,
     RequiresIndependentAuth,
@@ -22,6 +26,7 @@ from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
     AccountsTokenPairResponseSerializer,
+    OrgTwoFactorAffectedKeysResponseSerializer,
     OrgTwoFactorPolicyResponseSerializer,
     PasskeyOptionsResponseSerializer,
     RecoveryCodesRegenerateResponseSerializer,
@@ -65,6 +70,8 @@ from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from model_hub.models.api_key import mask_key
+from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.general_methods import GeneralMethods
@@ -674,5 +681,94 @@ class OrgTwoFactorPolicyView(APIView):
                 "require_2fa": org.require_2fa,
                 "require_2fa_grace_period_days": org.require_2fa_grace_period_days,
                 "require_2fa_enforced_at": org.require_2fa_enforced_at,
+            }
+        )
+
+
+# Personal key types: the Require-2FA policy checks the user each one acts as.
+TWO_FACTOR_CHECKED_KEY_TYPES = ("user", "mcp")
+
+
+class OrgTwoFactorAffectedKeysView(APIView):
+    """GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+
+    Lists the organization's usable personal API keys whose user has no second
+    factor (no confirmed authenticator app and no passkey), with that user.
+    Once the grace period ends these keys get ``2fa_required``; machine keys are
+    never listed. Keys are listed whether or not the policy is on, so admins can
+    preview it. Organization admins and owners only.
+    """
+
+    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        responses={
+            200: OrgTwoFactorAffectedKeysResponseSerializer,
+            **ACCOUNTS_ERROR_RESPONSES,
+        }
+    )
+    def get(self, request):
+        org = getattr(request, "organization", None)
+        if not org:
+            return self._gm.bad_request("No organization context.")
+
+        now = timezone.now()
+        grace_end = org_2fa_grace_end(org) if org.require_2fa else None
+        if not org.require_2fa:
+            policy_status = "off"
+        elif grace_end is not None and now < grace_end:
+            policy_status = "grace"
+        else:
+            policy_status = "enforced"
+
+        # The same second-factor test as the policy check (_user_has_2fa).
+        has_totp = UserTOTPDevice.objects.filter(
+            user_id=OuterRef("user_id"), confirmed=True
+        )
+        has_passkey = WebAuthnCredential.objects.filter(user_id=OuterRef("user_id"))
+        keys = (
+            OrgApiKey.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                enabled=True,
+                type__in=TWO_FACTOR_CHECKED_KEY_TYPES,
+                user__is_active=True,
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .filter(~Exists(has_totp), ~Exists(has_passkey))
+            .select_related("user", "workspace")
+            .order_by("user__email", "created_at", "id")
+        )
+
+        rows: list[dict[str, object]] = []
+        for key in keys:
+            user = key.user
+            if user is None:
+                continue
+            workspace = key.workspace
+            workspace_name = workspace.name if workspace is not None else None
+            rows.append(
+                {
+                    "id": key.id,
+                    "name": key.name,
+                    "type": key.type,
+                    "api_key": mask_key(key.api_key),
+                    "workspace_id": key.workspace_id,
+                    "workspace_name": workspace_name,
+                    "created_at": key.created_at,
+                    "expires_at": key.expires_at,
+                    "user_id": user.id,
+                    "user_name": user.name,
+                    "user_email": user.email,
+                }
+            )
+
+        return Response(
+            {
+                "require_2fa": org.require_2fa,
+                "status": policy_status,
+                "grace_ends_at": grace_end,
+                "keys": rows,
             }
         )
