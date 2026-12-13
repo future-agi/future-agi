@@ -61,6 +61,12 @@ logger = structlog.get_logger(__name__)
 MAX_SOURCES = 20
 # Sources one Observe or dataset import may hold: sessions, calls, traces or rows.
 MAX_IMPORT_SOURCES = 2000
+# Observe ids one read of what an environment already holds looks up; the rest
+# are not looked up.
+MAX_IMPORTED_IDS = 100
+# Rows of a dataset one read of what an environment already holds lists: as
+# many as an import's ids carry, so each fits a select-all's rows left out.
+MAX_IMPORTED_ROWS = MAX_IMPORT_SOURCES
 # The generated variants a ``variants`` import drafts of each source.
 VARIANTS = (1, 2)
 # Cases one import may hold: each source and, in a variants import, its variants.
