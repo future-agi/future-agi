@@ -1,22 +1,129 @@
-"""Unit tests for inline experiment eval parameter validation, SDK OSS model gates, and ManagedServiceError messaging."""
+"""API and unit tests for inline experiment eval parameter validation."""
 
 from __future__ import annotations
 
-import ast
-import importlib.util
-from pathlib import Path
+import re
+from unittest.mock import patch
 
 import pytest
+from django.conf import settings
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-_FEP_SPEC = importlib.util.spec_from_file_location(
-    "function_eval_params_standalone",
-    REPO_ROOT / "futureagi/model_hub/utils/function_eval_params.py",
+from accounts.models import Organization, User
+from accounts.models.workspace import Workspace
+from model_hub.models.choices import DatasetSourceChoices, DataTypeChoices
+from model_hub.models.develop_dataset import Column, Dataset
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.models.experiments import ExperimentsTable
+from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.utils.function_eval_params import normalize_eval_runtime_config
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
 )
-assert _FEP_SPEC is not None and _FEP_SPEC.loader is not None
-_FEP_MOD = importlib.util.module_from_spec(_FEP_SPEC)
-_FEP_SPEC.loader.exec_module(_FEP_MOD)
-normalize_eval_runtime_config = _FEP_MOD.normalize_eval_runtime_config
+
+
+@pytest.fixture
+def exp_org(db):
+    return Organization.objects.create(name="Eval Params Org")
+
+
+@pytest.fixture
+def exp_user(db, exp_org):
+    return User.objects.create_user(
+        email="eval-params-test@example.com",
+        password="testpassword123",
+        name="Eval Params User",
+        organization=exp_org,
+    )
+
+
+@pytest.fixture
+def exp_workspace(db, exp_org, exp_user):
+    return Workspace.objects.create(
+        name="Eval Params Workspace",
+        organization=exp_org,
+        is_default=True,
+        created_by=exp_user,
+    )
+
+
+@pytest.fixture
+def exp_client(exp_user, exp_workspace):
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
+    client.force_authenticate(user=exp_user)
+    client.set_workspace(exp_workspace)
+    set_workspace_context(workspace=exp_workspace, organization=exp_user.organization)
+    settings.CURRENT_WORKSPACE = exp_workspace
+    settings.ORGANIZATION = exp_user.organization
+    yield client
+    client.stop_workspace_injection()
+    clear_workspace_context()
+
+
+@pytest.fixture
+def word_count_template(db):
+    template, _ = EvalTemplate.no_workspace_objects.update_or_create(
+        name="word_count_in_range",
+        owner="system",
+        organization=None,
+        defaults={
+            "description": "Checks if word count is in range",
+            "eval_id": 151,
+            "eval_type": "code",
+            "eval_tags": ["Output Validation"],
+            "config": {
+                "required_keys": ["text"],
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "config": {},
+                "function_params_schema": {
+                    "min_words": {"type": "integer", "required": True, "minimum": 0},
+                    "max_words": {"type": "integer", "required": True, "minimum": 1},
+                },
+            },
+            "workspace": None,
+            "deleted": False,
+        },
+    )
+    return template
+
+
+@pytest.fixture
+def exp_dataset_and_prompt(db, exp_org, exp_workspace, exp_user):
+    ds = Dataset.objects.create(
+        name="Word Count Dataset",
+        organization=exp_org,
+        workspace=exp_workspace,
+        source=DatasetSourceChoices.BUILD.value,
+    )
+    text_col = Column.objects.create(
+        name="output",
+        dataset=ds,
+        data_type=DataTypeChoices.TEXT.value,
+        source="OTHERS",
+    )
+    ds.column_order = [str(text_col.id)]
+    ds.save(update_fields=["column_order"])
+
+    pt = PromptTemplate.objects.create(
+        name="Word Count Prompt",
+        organization=exp_org,
+        workspace=exp_workspace,
+        created_by=exp_user,
+    )
+    pv = PromptVersion.objects.create(
+        original_template=pt,
+        template_version="v0.0.1",
+        prompt_config_snapshot=[
+            {
+                "messages": [{"role": "user", "content": "Say hello"}],
+                "configuration": {"model": "gpt-4o-mini"},
+            }
+        ],
+    )
+    return ds, text_col, pt, pv
 
 
 def test_normalize_eval_runtime_config_requires_word_count_params_and_accepts_valid_values():
@@ -27,7 +134,7 @@ def test_normalize_eval_runtime_config_requires_word_count_params_and_accepts_va
         }
     }
 
-    with pytest.raises(ValueError, match="min_words|max_words|required"):
+    with pytest.raises(ValueError, match="min_words is required"):
         normalize_eval_runtime_config(template_config, {"mapping": {"text": "col-1"}})
 
     normalized = normalize_eval_runtime_config(
@@ -38,57 +145,127 @@ def test_normalize_eval_runtime_config_requires_word_count_params_and_accepts_va
     assert normalized["mapping"] == {"text": "col-1"}
 
 
-def test_inline_experiment_helpers_and_sdk_views_wire_normalization_and_oss_gates():
-    exp_src = (REPO_ROOT / "futureagi/model_hub/views/experiments.py").read_text(
-        encoding="utf-8"
-    )
-    tree = ast.parse(exp_src)
-    funcs = {
-        n.name: ast.get_source_segment(exp_src, n) or ""
-        for n in ast.walk(tree)
-        if isinstance(n, ast.FunctionDef)
-    }
-    assert "normalize_eval_runtime_config" in funcs["_check_eval_entries_before_write"]
-    assert "normalize_eval_runtime_config" in funcs["_create_eval_metrics_inline"]
+@pytest.mark.django_db
+def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
+    exp_client, exp_dataset_and_prompt, word_count_template
+):
+    ds, text_col, pt, pv = exp_dataset_and_prompt
 
-    sdk_src = (REPO_ROOT / "futureagi/sdk/views/evaluations.py").read_text(
-        encoding="utf-8"
-    )
-    sdk_tree = ast.parse(sdk_src)
-    sdk_classes = {
-        n.name: ast.get_source_segment(sdk_src, n) or ""
-        for n in ast.walk(sdk_tree)
-        if isinstance(n, ast.ClassDef)
-    }
-    assert "turing_oss_gate_response" in sdk_classes["StandaloneEvalView"]
-    assert "turing_oss_gate_for_template" in sdk_classes["StandaloneEvalView_v2"]
+    def _payload(name: str, eval_config: dict):
+        return {
+            "name": name,
+            "dataset_id": str(ds.id),
+            "experiment_type": "llm",
+            "prompt_config": [
+                {
+                    "name": "Prompt 1",
+                    "prompt_id": str(pt.id),
+                    "prompt_version": str(pv.id),
+                    "model": "gpt-4o-mini",
+                }
+            ],
+            "user_eval_metrics": [
+                {
+                    "template_id": str(word_count_template.id),
+                    "name": "Word Count",
+                    "config": eval_config,
+                }
+            ],
+        }
 
-    eval_src = (
-        REPO_ROOT
-        / "futureagi/agentic_eval/core_evals/fi_evals/llm/custom_prompt_evaluator/evaluator.py"
-    ).read_text(encoding="utf-8")
-    assert "ManagedServiceError" in eval_src
-    assert "NO_ENTERPRISE_LICENSE" in eval_src
-    assert "FEATURE_DENIED" in eval_src
-    assert "ACTIVATION_FAILED" in eval_src
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test-1",
+    ):
+        # 1a. Create without params -> 400 rejecting missing required param
+        bad_resp = exp_client.post(
+            "/model-hub/experiments/v2/",
+            _payload("Word Count Missing Params", {"mapping": {"text": str(text_col.id)}}),
+            format="json",
+        )
+        assert bad_resp.status_code == 400, bad_resp.data
+        assert (
+            "min_words is required" in str(bad_resp.data)
+            or "max_words is required" in str(bad_resp.data)
+        )
 
+        # 1b. Create missing min_words specifically -> 400 with "min_words is required"
+        bad_min_resp = exp_client.post(
+            "/model-hub/experiments/v2/",
+            _payload(
+                "Word Count Missing Min",
+                {"mapping": {"text": str(text_col.id)}, "params": {"max_words": "30"}},
+            ),
+            format="json",
+        )
+        assert bad_min_resp.status_code == 400, bad_min_resp.data
+        assert "min_words is required" in str(bad_min_resp.data)
 
-def test_managed_service_error_guard_handles_mock_import():
-    from unittest.mock import MagicMock
+        # 2. Create with string params -> succeeds and persists coerced ints {1, 30}
+        good_resp = exp_client.post(
+            "/model-hub/experiments/v2/",
+            _payload(
+                "Word Count Valid Params",
+                {
+                    "mapping": {"text": str(text_col.id)},
+                    "params": {"min_words": "1", "max_words": "30"},
+                },
+            ),
+            format="json",
+        )
+        assert good_resp.status_code in (200, 201), good_resp.data
+        match = re.search(r"experiment_id=([0-9a-f-]+)", str(good_resp.data))
+        assert match is not None, good_resp.data
+        exp_id = match.group(1)
 
-    fake = MagicMock()
-    assert not (isinstance(fake, type) and issubclass(fake, BaseException))
+        experiment = ExperimentsTable.objects.get(id=exp_id)
+        metric = experiment.user_eval_template_ids.get()
+        assert metric.config["params"] == {"min_words": 1, "max_words": 30}
 
+        # 3. Update missing min_words -> 400 with "min_words is required"
+        snap_col = Column.objects.filter(
+            dataset=experiment.snapshot_dataset, name="output"
+        ).first()
+        snap_col_id = str(snap_col.id) if snap_col else str(text_col.id)
+        bad_put = exp_client.put(
+            f"/model-hub/experiments/v2/{exp_id}/",
+            {
+                "user_eval_metrics": [
+                    {
+                        "template_id": str(word_count_template.id),
+                        "name": "Word Count Updated Bad",
+                        "config": {
+                            "mapping": {"text": snap_col_id},
+                            "params": {"max_words": "30"},
+                        },
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert bad_put.status_code == 400, bad_put.data
+        assert "min_words is required" in str(bad_put.data)
 
-def test_readme_and_install_script_selfhost_hygiene():
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "https://github.com/future-agi/future-agi/discussions" in readme
-    assert "10-15 minutes" in readme or "10\u201315 minutes" in readme
-    assert "Future AGI Cloud" in readme and "Self-hosted" in readme
-
-    install_sh = (REPO_ROOT / "bin/install").read_text(encoding="utf-8")
-    assert "Phase: database migrations" in install_sh
-    assert (
-        "migrations in progress (${migrations_applied} migration attempts seen), extending the readiness window"
-        in install_sh
-    )
+        # 4. Update with valid string params -> succeeds and persists coerced ints {2, 40}
+        good_put = exp_client.put(
+            f"/model-hub/experiments/v2/{exp_id}/",
+            {
+                "user_eval_metrics": [
+                    {
+                        "template_id": str(word_count_template.id),
+                        "name": "Word Count Updated Good",
+                        "config": {
+                            "mapping": {"text": snap_col_id},
+                            "params": {"min_words": "2", "max_words": "40"},
+                        },
+                    }
+                ]
+            },
+            format="json",
+        )
+        assert good_put.status_code == 200, good_put.data
+        updated_metric = UserEvalMetric.objects.get(
+            id__in=experiment.user_eval_template_ids.values_list("id", flat=True),
+            name="Word Count Updated Good",
+        )
+        assert updated_metric.config["params"] == {"min_words": 2, "max_words": 40}

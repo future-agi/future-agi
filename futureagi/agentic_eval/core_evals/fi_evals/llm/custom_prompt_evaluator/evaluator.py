@@ -745,7 +745,11 @@ class CustomPromptEvaluator(LLM):
                 managed_error_cls = None
             if managed_error_cls is not None and isinstance(e, managed_error_cls):
                 code = getattr(e, "code", "") or ""
-                model_label = getattr(self, "model_name", None) or "This Turing model"
+                model_label = (
+                    getattr(self, "_model", None)
+                    or getattr(self, "model_name", None)
+                    or "This Turing model"
+                )
                 if code in ("NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"):
                     raise ValueError(
                         f"{model_label} is not enabled on this install ({code}); "
