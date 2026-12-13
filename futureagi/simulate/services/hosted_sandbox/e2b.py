@@ -327,8 +327,11 @@ class _PlatformSandboxSlotStore:
             try:
                 client.zremrangebyscore(self._key, "-inf", now)
                 return int(client.zcard(self._key))
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "e2b_platform_slot_redis_count_failed",
+                    error_type=type(exc).__name__,
+                )
         with self._local_lock:
             self._prune_local_locked(now)
             return len(self._local_slots)
@@ -340,8 +343,11 @@ class _PlatformSandboxSlotStore:
         if client is not None:
             try:
                 client.delete(self._key)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "e2b_platform_slot_redis_clear_failed",
+                    error_type=type(exc).__name__,
+                )
 
 
 _PLATFORM_SLOT_STORE = _PlatformSandboxSlotStore()
