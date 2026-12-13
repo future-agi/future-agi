@@ -6110,6 +6110,16 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             score_workspace_id = (
                 request_workspace.id if request_workspace else item.workspace_id
             )
+            from model_hub.utils.annotation_queue_helpers import (
+                span_locators_for_queue_item,
+            )
+
+            span_trace_id, tracer_project_id = span_locators_for_queue_item(
+                item,
+                source_obj=span_notes_target,
+                organization=request.organization,
+                workspace=request_workspace,
+            )
             # Scoped by queue_item so each queue review context owns its own Score
             # row even when the same annotator scores the same label across queues.
             existing_by_label = {
@@ -6150,9 +6160,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                             # a deliberate improvement, not an equivalence, and
                             # the same expression QueueItemNote uses below.
                             workspace_id=score_workspace_id,
+                            # Denormalized trace locator for observation_span scores.
+                            **({"trace_id": span_trace_id} if span_trace_id else {}),
                             # Denormalized tracer project id (QueueItem.project is
                             # the tracer.Project; null for non-tracer sources).
-                            tracer_project_id=item.project_id or None,
+                            tracer_project_id=tracer_project_id or None,
                         )
                     )
                 else:
@@ -6170,8 +6182,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     score.score_source = "human"
                     score.notes = per_label_notes
                     score.organization = request.organization
-                    if item.project_id:
-                        score.tracer_project_id = item.project_id
+                    if span_trace_id and not score.trace_id:
+                        score.trace_id = span_trace_id
+                    if tracer_project_id:
+                        score.tracer_project_id = tracer_project_id
                     # bulk_update does not honour auto_now.
                     score.updated_at = now
                     to_update.append(score)
@@ -6206,6 +6220,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                             "score_source",
                             "notes",
                             "organization",
+                            "trace_id",
                             "tracer_project_id",
                             "updated_at",
                         ],
@@ -8328,6 +8343,19 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             )
         )
 
+        from model_hub.utils.annotation_queue_helpers import (
+            span_locators_for_queue_item,
+        )
+
+        span_trace_id, import_tracer_project_id = (
+            span_locators_for_queue_item(
+                item,
+                organization=request.organization,
+                workspace=getattr(request, "workspace", None),
+            )
+            if source_id and source_fk_field
+            else (None, item.project_id)
+        )
         imported = 0
         try:
             for ann_data in annotations_data:
@@ -8372,12 +8400,14 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                             "organization": request.organization,
                             "workspace": getattr(request, "workspace", None)
                             or item.workspace,
+                            # Denormalized trace locator for observation_span scores.
+                            **({"trace_id": span_trace_id} if span_trace_id else {}),
                             # Denormalized tracer project id (QueueItem.project
                             # is the tracer.Project; null for non-tracer
                             # sources).
                             **(
-                                {"tracer_project_id": item.project_id}
-                                if item.project_id
+                                {"tracer_project_id": import_tracer_project_id}
+                                if import_tracer_project_id
                                 else {}
                             ),
                         },
