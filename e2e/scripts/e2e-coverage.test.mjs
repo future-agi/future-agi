@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AREA_OF_E2E_DIR,
@@ -1036,3 +1047,78 @@ for (const n of [2265, 2182, 1976, 2321, 2358, 2300]) {
     assert.deepEqual(r.areas, fx.expected.areas);
   });
 }
+
+test("coverage CLI streams diffs larger than 64 MiB without ENOBUFS", (t) => {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "e2e-cov-large-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "Coverage Fixture",
+    GIT_AUTHOR_EMAIL: "coverage@example.com",
+    GIT_COMMITTER_NAME: "Coverage Fixture",
+    GIT_COMMITTER_EMAIL: "coverage@example.com",
+  };
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { env, encoding: "utf8" }).trim();
+  const write = (rel, content) => {
+    const file = path.join(root, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, content);
+  };
+  git("init", "-q");
+  mkdirSync(path.join(root, "e2e/scripts"), { recursive: true });
+  copyFileSync(
+    new URL("./e2e-coverage.mjs", import.meta.url),
+    path.join(root, "e2e/scripts/e2e-coverage.mjs"),
+  );
+  copyFileSync(
+    new URL("./flow-ids.mjs", import.meta.url),
+    path.join(root, "e2e/scripts/flow-ids.mjs"),
+  );
+  git("add", ".");
+  git("commit", "-qm", "baseline");
+  const base = git("rev-parse", "HEAD");
+
+  // Emit >66 MiB of unified diff (generated contract + a small surface change)
+  // so a single-shot 64 MiB execFileSync buffer would fail with ENOBUFS.
+  const line = `${"a".repeat(127)}\n`;
+  write("api_contracts/openapi/swagger.json", line.repeat(540_000));
+  write(
+    "frontend/src/pages/observe/large-diff-probe.jsx",
+    "export default function LargeDiffProbe() { return null; }\n",
+  );
+  git("add", ".");
+  git("commit", "-qm", "large release diff");
+
+  const body = path.join(root, "pr-body.txt");
+  writeFileSync(body, "E2E: exempt (unclassified)\n");
+  const result = spawnSync(
+    process.execPath,
+    [
+      path.join(root, "e2e/scripts/e2e-coverage.mjs"),
+      "--base",
+      base,
+      "--head",
+      "HEAD",
+      "--title",
+      "chore(release): large diff",
+      "--body",
+      body,
+      "--json",
+    ],
+    { env, encoding: "utf8" },
+  );
+  assert.equal(result.stderr, "");
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.classification, "NEW-FLOW");
+  assert.equal(report.verdict, "block");
+  assert.equal(result.status, 1);
+  assert.ok(
+    report.files.some((f) => f.path === "api_contracts/openapi/swagger.json"),
+  );
+  assert.ok(
+    report.newSurfaceSignals.includes(
+      "new page frontend/src/pages/observe/large-diff-probe.jsx",
+    ),
+  );
+});
