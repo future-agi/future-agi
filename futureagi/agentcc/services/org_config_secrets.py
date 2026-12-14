@@ -1081,9 +1081,15 @@ def _encrypt_policy_plaintext(policy) -> int:
     for name, values in found.items():
         held = stored.get(name)
         stored[name] = {**(held if isinstance(held, dict) else {}), **values}
+    try:
+        blob = CredentialManager.encrypt(stored)
+    except Exception:
+        # No usable encryption key: keep the plain text (a push still sends
+        # it) rather than fail the upgrade.
+        return 0
     type(policy)._base_manager.filter(pk=policy.pk).update(
         checks=new_checks,
-        encrypted_check_configs=CredentialManager.encrypt(stored),
+        encrypted_check_configs=blob,
     )
     policy.checks = new_checks
     return sum(len(values) for values in found.values())

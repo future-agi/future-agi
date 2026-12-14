@@ -302,3 +302,20 @@ def test_data_migration_runs_with_historical_models(user):
         == ENCRYPTED_SENTINEL
     )
     assert _pushed_check(org, "pangea-guard")["config"]["token"] == PANGEA_TOKEN
+
+
+@pytest.mark.django_db
+def test_migration_leaves_plain_text_when_it_cannot_encrypt(user, settings):
+    policy = AgentccGuardrailPolicy.no_workspace_objects.create(
+        organization=user.organization,
+        name="partner",
+        checks=[{"name": "c", "config": {"token": "plain-c"}}],
+    )
+    settings.INTEGRATION_ENCRYPTION_KEY = ""
+
+    stats = encrypt_stored_guardrail_secrets(AgentccGuardrailPolicy, AgentccOrgConfig)
+
+    assert stats == {"policy_values": 0, "config_values": 0}
+    policy.refresh_from_db()
+    assert policy.checks[0]["config"]["token"] == "plain-c"
+    assert not policy.encrypted_check_configs
