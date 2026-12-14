@@ -1476,7 +1476,9 @@ class EvaluationRunner:
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
-            llm_cost = known_total_cost(eval_cost, model=self.user_eval_metric.model)
+            llm_cost = known_total_cost(
+                eval_cost, model=getattr(self.user_eval_metric, "model", None)
+            )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})

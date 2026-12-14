@@ -646,7 +646,7 @@ def run_eval_func(
             eval_cost = getattr(eval_instance, "cost", None) or {}
             llm_cost = known_total_cost(eval_cost, model=model)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
-            actual_cost = llm_cost + per_run_fee
+            actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
             # Fallback cost for comparison logging and composite eval billing.
