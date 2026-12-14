@@ -1661,6 +1661,9 @@ def _build_manifest_call_executions(
             "a selected harness scenario is no longer available"
         )
 
+    run_persona = (test_execution.execution_metadata or {}).get("persona")
+    if not isinstance(run_persona, dict):
+        run_persona = None
     test_executor = TestExecutor(initialize_voice_service=False)
     expected: list[CallExecution] = []
     for entry in execution_manifest:
@@ -1689,13 +1692,21 @@ def _build_manifest_call_executions(
             call_type=call_type,
             agent_description=agent_description,
         )
-        call.call_metadata.update(
-            {
-                "harness_execution_key": entry["execution_key"],
-                SCENARIO_KEY: entry["scenario_key"],
-                "harness_trial_index": entry["trial_index"],
-            }
-        )
+        extra_call_meta: dict[str, Any] = {
+            "harness_execution_key": entry["execution_key"],
+            SCENARIO_KEY: entry["scenario_key"],
+            "harness_trial_index": entry["trial_index"],
+        }
+        if run_persona is not None:
+            extra_call_meta["persona"] = dict(run_persona)
+            if run_persona.get("id"):
+                extra_call_meta["persona_id"] = run_persona["id"]
+            if run_persona.get("name"):
+                extra_call_meta["persona_name"] = run_persona["name"]
+            languages = run_persona.get("languages")
+            if isinstance(languages, list) and languages:
+                extra_call_meta["language"] = str(languages[0])
+        call.call_metadata.update(extra_call_meta)
         expected.append(call)
     return expected
 

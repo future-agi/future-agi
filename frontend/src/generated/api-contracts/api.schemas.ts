@@ -25042,6 +25042,7 @@ export interface AgentDefinitionListResponseApi {
   readonly version_count?: number;
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
+  readonly managed_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi | null;
 }
@@ -38740,6 +38741,18 @@ export interface HarnessNudgeAnswerApi {
   answer: HarnessNudgeAnswerApiAnswer;
 }
 
+export interface HarnessEnvironmentObservabilityRequestApi {
+  observability_enabled?: boolean;
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
+}
+
 /**
  * Why the run would be refused; null when it is runnable.
  */
@@ -38899,6 +38912,8 @@ export interface HarnessRunCreateApi {
   source_run_id?: string;
   /** The source run's scenarios to re-run, by their result over all trials. */
   only?: HarnessRunCreateApiOnly;
+  /** Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent. */
+  persona_id?: string;
 }
 
 export interface HarnessRunCreateResponseApi {

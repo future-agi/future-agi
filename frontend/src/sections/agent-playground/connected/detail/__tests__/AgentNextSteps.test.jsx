@@ -525,4 +525,20 @@ describe("AgentNextSteps", () => {
     );
     expect(setup).toHaveTextContent("fi-instrument python agents/support.py");
   });
+
+  it("disables observability and project link actions for environment-managed agents", () => {
+    renderCard(
+      hostedAgent({
+        observe_project: null,
+        managed_by_environment: true,
+      }),
+    );
+
+    expect(
+      within(traces()).getByRole("button", { name: "Link a tracing project" }),
+    ).toBeDisabled();
+    expect(
+      within(traces()).getByRole("button", { name: "Turn on observability" }),
+    ).toBeDisabled();
+  });
 });

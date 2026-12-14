@@ -527,6 +527,7 @@ def create_selected_harness_run(
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
     max_trials: int = 20,
+    persona_id: Any = None,
 ) -> tuple[HostedHarnessJob, bool]:
     """Freeze and preallocate one selected-scenario Run for an authored environment.
 
@@ -604,6 +605,8 @@ def create_selected_harness_run(
         request["split"] = split
     if max_credits is not None:
         request["max_credits"] = max_credits
+    if persona_id is not None:
+        request["persona_id"] = str(persona_id)
     same_key = HostedHarnessJob.no_workspace_objects.filter(
         organization_id=environment.organization_id,
         idempotency_key=child_idempotency_key,
@@ -611,6 +614,11 @@ def create_selected_harness_run(
     existing = same_key.first()
     if existing is not None and _replayed_run(existing, environment, request):
         return existing, False
+    # Resolved after the replay check, so replaying a run whose persona was later
+    # deleted returns that run instead of persona_not_found.
+    run_persona = (
+        resolve_run_persona(environment, persona_id) if persona_id is not None else None
+    )
 
     from simulate.services.harness_usage import resolve_run_limit
 
@@ -991,6 +999,15 @@ def create_selected_harness_run(
         if existing is None:
             child_metadata["run_request"] = request
         child_metadata.update(extra_metadata or {})
+        scenario_edits = (
+            _scenario_edits(environment, registrations)
+            if pins is None
+            else _member_scenario_edits(pins, run_keys)
+        )
+        if run_persona is not None:
+            scenario_edits = apply_run_persona_to_scenario_edits(
+                scenario_edits, run_keys, run_persona
+            )
         child_metadata.update(
             {
                 "environment_job_id": str(environment.id),
@@ -998,10 +1015,11 @@ def create_selected_harness_run(
                 "execution_manifest": manifest,
                 "selected_scenario_keys": run_keys,
                 "trials": trials,
-                "scenario_edits": (
-                    _scenario_edits(environment, registrations)
-                    if pins is None
-                    else _member_scenario_edits(pins, run_keys)
+                "scenario_edits": scenario_edits,
+                **(
+                    {"persona": run_persona, "persona_id": run_persona["id"]}
+                    if run_persona is not None
+                    else {}
                 ),
             }
         )
@@ -1073,6 +1091,11 @@ def create_selected_harness_run(
                     "selected_scenario_keys": run_keys,
                     "trials": trials,
                     "harness_executions": manifest,
+                    **(
+                        {"persona": run_persona, "persona_id": run_persona["id"]}
+                        if run_persona is not None
+                        else {}
+                    ),
                     **(
                         {
                             GRADING_SNAPSHOT_KEY: build_grading_snapshot(
@@ -2767,6 +2790,123 @@ def _member_registrations(
             status_code=409,
         )
     return rows
+
+
+def serialize_run_persona(persona: Any) -> dict[str, Any]:
+    """Serialize a saved Persona model instance into a run-metadata and scenario-edit dict."""
+    data: dict[str, Any] = {
+        "id": str(persona.id),
+        "name": str(persona.name or "").strip(),
+        "simulation_type": str(persona.simulation_type or "text"),
+    }
+    if persona.description:
+        data["description"] = str(persona.description).strip()
+    # These are JSON lists on the model, but the scenario persona types each as one
+    # text value, so take the first entry the way Persona.to_voice_mapper_dict does.
+    # languages stays a list (the scenario persona types it list[str]).
+    for field in (
+        "gender",
+        "age_group",
+        "location",
+        "occupation",
+        "personality",
+        "communication_style",
+        "accent",
+    ):
+        value = _first_persona_text(getattr(persona, field, None))
+        if value:
+            data[field] = value
+    if data.get("occupation"):
+        data["profession"] = data["occupation"]
+    if persona.languages:
+        data["languages"] = list(persona.languages)
+    if persona.tone:
+        data["tone"] = str(persona.tone).strip()
+    if persona.verbosity:
+        data["verbosity"] = str(persona.verbosity).strip()
+    if persona.multilingual is not None:
+        data["multilingual"] = bool(persona.multilingual)
+    return data
+
+
+def _first_persona_text(value: Any) -> str:
+    """The first non-empty entry of a persona list field as text ("" if none)."""
+    if isinstance(value, (list, tuple)):
+        for entry in value:
+            text = str(entry or "").strip()
+            if text:
+                return text
+        return ""
+    return str(value or "").strip()
+
+
+def resolve_run_persona(
+    environment: HostedHarnessJob, persona_id: Any
+) -> dict[str, Any]:
+    """Load a saved Persona visible to ``environment`` and verify channel compatibility."""
+    from django.db.models import Q
+
+    from simulate.models.agent_definition import AgentTypeChoices
+    from simulate.models.persona import Persona
+    from simulate.services.harness_environment import AGENT_TYPE_VOICE, agent_type
+
+    ws_scope = Q(persona_type=Persona.PersonaType.SYSTEM) | Q(
+        organization_id=environment.organization_id,
+        workspace_id=environment.workspace_id,
+    )
+    if environment.workspace_id is not None:
+        ws_scope |= Q(
+            organization_id=environment.organization_id,
+            workspace__isnull=True,
+        )
+    persona = (
+        Persona.no_workspace_objects.filter(id=persona_id, deleted=False)
+        .filter(ws_scope)
+        .first()
+    )
+    if persona is None:
+        raise HostedHarnessError(
+            "persona_not_found",
+            "Saved persona was not found in this workspace.",
+            status_code=404,
+        )
+    env_channel = "voice" if agent_type(environment) == AGENT_TYPE_VOICE else "text"
+    persona_channel = (
+        "voice" if persona.simulation_type == AgentTypeChoices.VOICE else "text"
+    )
+    if persona_channel != env_channel:
+        env_label = "voice" if env_channel == "voice" else "chat"
+        persona_label = "voice" if persona_channel == "voice" else "chat"
+        raise HostedHarnessError(
+            "persona_channel_mismatch",
+            f"Saved persona {persona.name!r} is for {persona_label} agents and "
+            f"cannot run in a {env_label} environment.",
+            status_code=400,
+        )
+    return serialize_run_persona(persona)
+
+
+def apply_run_persona_to_scenario_edits(
+    edits: Mapping[str, dict[str, Any]],
+    run_keys: list[str],
+    run_persona: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    """Overlay a saved persona onto every selected scenario's persona edit."""
+    merged: dict[str, dict[str, Any]] = {k: dict(v) for k, v in edits.items()}
+    overlay = {
+        k: v
+        for k, v in run_persona.items()
+        if k not in ("id", "simulation_type") and v not in (None, "", [])
+    }
+    for key in run_keys:
+        entry = dict(merged.get(key) or {})
+        base_persona = (
+            dict(entry["persona"]) if isinstance(entry.get("persona"), dict) else {}
+        )
+        base_persona.update(overlay)
+        entry["persona"] = base_persona
+        merged[key] = entry
+    return merged
 
 
 def _member_scenario_edits(
