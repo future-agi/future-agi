@@ -6,6 +6,7 @@ import { POLL } from '../../lib/state-probe';
 import { E2E } from '../../lib/env';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { seedEnvironment } from '../../lib/environment-seed';
+import { redactionSafeSuffix } from '../../lib/redaction-safe-suffix';
 import { titleOf } from './evidence-import-drafts.payload';
 import { stubDrafting } from './evidence-import-drafts.stubs';
 
@@ -27,7 +28,7 @@ const UI_READY = 60_000;
 // Copy, pinned from frontend/src/sections/simulate/environments/evidence/reviewCopy.ts,
 // importCopy.ts and workspace/scenarios/AddScenariosDrawer.jsx.
 const SEARCH = 'Search by id, name or message';
-const CREATE = 'Create 2 drafts · reproduce the failure';
+const CREATE = 'Create 2 drafts';
 const READY = '2 drafts ready';
 // Routes, pinned from tracer/urls.py (the Sessions grid's read) and simulate/views/harness_environment.py.
 const SESSIONS = '/tracer/trace-session/list_sessions/';
@@ -67,7 +68,7 @@ test(
     // SPAN_VISIBLE 15 s + six UI_READY browser steps (tab, panel, search, peek, drafting,
     // review) + seeding.
     test.setTimeout(480_000);
-    const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
+    const suffix = redactionSafeSuffix(testInfo.workerIndex);
     const projectName = `e2e-sim55-${suffix}`;
     const refund = `e2e-sim55-refund-${suffix}`;
     const order = `e2e-sim55-order-${suffix}`;
@@ -130,6 +131,14 @@ test(
     const panel = page.getByTestId('observe-panel');
     const rows = panel.getByTestId('observe-rows').locator('tbody > tr').filter({ has: page.getByRole('checkbox') });
     await test.step('open From production in the drawer', async () => {
+      // Wait for the scenario list before the click. At the CI viewport the toolbar wraps, and the
+      // Needs review count arrives with the list (lifecycle_counts, same response as the rows):
+      // the badge widens that button, Add scenarios drops to a second row and Display takes its
+      // place. A click aimed before that lands on Display, and Playwright leaves the mouse
+      // there, so Display's tooltip stays open over Add scenarios until the test times out.
+      for (const scenario of environment.scenarioNames) {
+        await expect(page.getByRole('row').filter({ hasText: scenario })).toHaveCount(1, { timeout: UI_READY });
+      }
       await page.getByRole('button', { name: 'Add scenarios' }).click();
       await page.getByRole('button', { name: /^From production/ }).click();
       await expect(rows).toHaveCount(3, { timeout: UI_READY });

@@ -11,13 +11,16 @@ from simulate.serializers.response.call_execution import (
     CallExecutionErrorResponseSerializer,
     SessionComparisonResponseSerializer,
 )
+from simulate.utils.recording_visibility import call_recordings_kept
 from simulate.utils.session_comparison import (
+    fetch_baseline_trace_recordings,
     fetch_comparison_metrics,
     fetch_comparison_recordings,
     fetch_comparison_transcripts,
     fetch_voice_conversation_span,
     fetch_voice_trace_comparison_metrics,
     fetch_voice_trace_comparison_transcripts,
+    resolve_session_project_id,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
@@ -37,7 +40,7 @@ class SessionComparisonChatSimView(APIView):
     serializer_class = None
     _gm = GeneralMethods()
 
-    def _validate(self, request, call_exec) -> tuple[str, str]:
+    def _validate(self, organization, call_exec) -> tuple[str, str]:
         """
         Validate the call execution and derive the baseline identifier.
 
@@ -59,12 +62,7 @@ class SessionComparisonChatSimView(APIView):
         row_id = call_exec.row_id
         if not row_id:
             raise ValidationError("Row ID is not associated which is required")
-        row = get_object_or_404(
-            Row,
-            id=row_id,
-            dataset__organization=getattr(request, "organization", None)
-            or request.user.organization,
-        )
+        row = get_object_or_404(Row, id=row_id, dataset__organization=organization)
         if not row:
             raise ValidationError("Row not found")
 
@@ -111,26 +109,21 @@ class SessionComparisonChatSimView(APIView):
     )
     def get(self, request, call_execution_id, *args, **kwargs):
         try:
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
             call_exec = get_object_or_404(
                 CallExecution,
                 id=call_execution_id,
-                test_execution__run_test__organization=getattr(
-                    request, "organization", None
-                )
-                or request.user.organization,
+                test_execution__run_test__organization=organization,
             )
 
-            baseline_id, baseline_type = self._validate(
-                request=request, call_exec=call_exec
-            )
+            baseline_id, baseline_type = self._validate(organization, call_exec)
 
             if baseline_type == "trace":
                 # Fetch the conversation span once and reuse across all
                 # extractors. The baseline trace id comes from row metadata,
                 # so the read is pinned to the caller's organization.
-                organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
                 span = fetch_voice_conversation_span(
                     baseline_id,
                     # Every workspace of the organization: the row is
@@ -146,13 +139,36 @@ class SessionComparisonChatSimView(APIView):
                 comparison_transcripts = fetch_voice_trace_comparison_transcripts(
                     call_exec, baseline_id, _span=span
                 )
-                comparison_recordings = fetch_comparison_recordings(
-                    call_exec, baseline_id, _span=span
-                )
+                # The simulated call's own recordings are read and served only
+                # where its run keeps them; the baseline trace is not the run's.
+                if call_recordings_kept(call_exec):
+                    comparison_recordings = fetch_comparison_recordings(
+                        call_exec, baseline_id, _span=span
+                    )
+                else:
+                    comparison_recordings = {
+                        "baseline": fetch_baseline_trace_recordings(
+                            baseline_id, _span=span
+                        ),
+                        "simulated": {},
+                    }
             else:
-                result_metrics = fetch_comparison_metrics(call_exec, baseline_id)
+                project_id = resolve_session_project_id(
+                    baseline_id,
+                    organization=organization,
+                    workspace=getattr(request, "workspace", None),
+                    user=request.user,
+                    scenario_id=call_exec.scenario_id,
+                )
+                result_metrics = fetch_comparison_metrics(
+                    call_exec,
+                    baseline_id,
+                    project_id=project_id,
+                )
                 comparison_transcripts = fetch_comparison_transcripts(
-                    call_exec, baseline_id
+                    call_exec,
+                    baseline_id,
+                    project_id=project_id,
                 )
                 comparison_recordings = None
 

@@ -112,3 +112,9 @@ def _resolve_requested_socket_organization(user, organization_id):
 def _resolve_legacy_socket_organization(user):
     organization = membership_organization(user)
     return organization.id if organization is not None else None
+
+
+def epoch_updates_group(organization_id) -> str:
+    """Return the Channels group name carrying Epoch updates for ``organization_id``."""
+
+    return f"epoch_updates_{organization_id}"

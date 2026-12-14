@@ -6,6 +6,7 @@ import {
   getPickerOptionType,
   getPickerOptionValue,
   getPickerValueIdentity,
+  readsRemoteFilterValues,
   usesFreeTextValue,
 } from "../filterValuePickerUtils";
 
@@ -52,6 +53,25 @@ describe("usesFreeTextValue — text vs values-picker decision", () => {
   it("string fields stay free text in non-Observe sources", () => {
     for (const source of ["dataset", "simulation", "experiment"]) {
       expect(usesFreeTextValue("string", source)).toBe(true);
+    }
+  });
+});
+
+describe("readsRemoteFilterValues — dashboard filter_values gate", () => {
+  it("skips the dashboard values API for the shared-schema source", () => {
+    expect(readsRemoteFilterValues("filter")).toBe(false);
+  });
+
+  it("keeps real and missing sources on the dashboard values API", () => {
+    for (const source of [
+      "traces",
+      "sessions",
+      "users",
+      "dataset",
+      "simulation",
+      undefined,
+    ]) {
+      expect(readsRemoteFilterValues(source)).toBe(true);
     }
   });
 });

@@ -12,6 +12,7 @@ from simulate.services.harness_worker_text import (
     HAND_OFF_CHARS,
     digest,
     epoch_iso,
+    loose_key,
     payload,
     row_output,
     row_started,
@@ -121,13 +122,27 @@ class Roster:
         self.workers: dict[str, HarnessWorker] = {}
         self.by_id: dict[str, DeclaredWorker] = {}
         by_name: dict[str, list[DeclaredWorker]] = {}
+        loose_ids: dict[str, list[DeclaredWorker]] = {}
+        loose_names: dict[str, list[DeclaredWorker]] = {}
         for declared_worker in self.declared:
             if declared_worker.get("id"):
                 self.by_id[slug(str(declared_worker["id"]))] = declared_worker
+                if key := loose_key(str(declared_worker["id"])):
+                    loose_ids.setdefault(key, []).append(declared_worker)
             if declared_worker.get("name"):
                 by_name.setdefault(slug(str(declared_worker["name"])), []).append(
                     declared_worker
                 )
+                if key := loose_key(str(declared_worker["name"])):
+                    loose_names.setdefault(key, []).append(declared_worker)
+        # Names that differ only in spaces, hyphens, underscores or case are the same worker to the grader, so they
+        # match here too, but only after every exact match has failed and only when one declared worker has the key.
+        self.loose_by_id = {
+            key: found[0] for key, found in loose_ids.items() if len(found) == 1
+        }
+        self.loose_by_name = {
+            key: found[0] for key, found in loose_names.items() if len(found) == 1
+        }
         # A name matches only when one declared worker has it: an ambiguous name reads as undeclared, never as the
         # wrong worker. Ids are matched first, so a name that is another worker's id never wins.
         self.by_name = {
@@ -139,6 +154,10 @@ class Roster:
         for table in (self.by_id, self.by_name):
             for name in names:
                 if name and (found := table.get(slug(name))) is not None:
+                    return found
+        for table in (self.loose_by_id, self.loose_by_name):
+            for name in names:
+                if name and (found := table.get(loose_key(name))) is not None:
                     return found
         return None
 

@@ -1062,6 +1062,34 @@ class TestMultiOrgSwitching:
         data = resp.json()["result"]
         assert data["organization"]["id"] == str(org_beta.id)
 
+    def test_unmapped_org_level_grants_no_default_workspace_membership(
+        self, owner, org_beta, default_ws
+    ):
+        """Only an organization Admin or Owner creates the default workspace;
+        a member with an unmapped level gets no workspace and no seat."""
+        OrganizationMembership.no_workspace_objects.create(
+            user=owner,
+            organization=org_beta,
+            role=OrganizationRoles.MEMBER_VIEW_ONLY,
+            level=2,
+        )
+        defaults = Workspace.objects.filter(organization=org_beta, is_default=True)
+        assert not defaults.exists()
+        client = _make_client(owner, default_ws)
+
+        resp = client.post(
+            "/accounts/organizations/switch/",
+            {"organization_id": str(org_beta.id)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK
+        assert "workspace" not in resp.json()["result"]
+        assert not defaults.exists()
+        assert not WorkspaceMembership.no_workspace_objects.filter(
+            user=owner, workspace__organization=org_beta
+        ).exists()
+
     def test_switch_to_unauthorized_org_denied(self, multi_user, default_ws):
         """Cannot switch to an org the user doesn't belong to."""
         ghost_org = Organization.objects.create(name="Ghost Corp")
@@ -1249,6 +1277,31 @@ class TestOrgUpdate:
             format="json",
         )
         self._assert_unknown_field(resp, "displayName")
+
+    @pytest.mark.parametrize(
+        ("role", "level", "expected_status"),
+        [
+            (OrganizationRoles.ADMIN, Level.MEMBER, status.HTTP_403_FORBIDDEN),
+            (OrganizationRoles.MEMBER, Level.ADMIN, status.HTTP_200_OK),
+        ],
+    )
+    def test_membership_level_decides_org_update(
+        self, org, default_ws, role, level, expected_status
+    ):
+        user = _make_user(org, "editor@example.invalid", role, level, default_ws)
+        client = _make_client(user, default_ws)
+        original_name = org.name
+        new_name = "Updated Organization"
+
+        response = client.patch(
+            "/accounts/organizations/update/",
+            {"name": new_name},
+            format="json",
+        )
+
+        assert response.status_code == expected_status
+        org.refresh_from_db()
+        assert org.name == (new_name if level == Level.ADMIN else original_name)
 
     def test_member_cannot_update_org(self, org, default_ws):
         """Member role cannot update organization settings."""

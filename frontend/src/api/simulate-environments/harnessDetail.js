@@ -1,4 +1,5 @@
 import { visibleScenarioTest } from "./reviewedScenarioText";
+import { normalizeContainerImage } from "./containerImageWorlds";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
@@ -105,6 +106,15 @@ const withoutTables = (tables, names) =>
 // per-scenario sub_goals become `subTasks` (the row's real-first source that
 // ScenarioDetail already prefers over the fixture), and use_case is copied
 // verbatim so Flows grouping matches `real_use_cases` by exact string.
+const normalizeScenarioPersona = (persona) => {
+  if (!persona) return null;
+  if (typeof persona === "string") {
+    const trimmed = persona.trim();
+    return trimmed ? { name: trimmed } : null;
+  }
+  return typeof persona === "object" ? persona : null;
+};
+
 export const toScenarioRow = (row) => ({
   id: row?.scenario_key || row?.scenario_id || row?.name,
   name: row?.name,
@@ -113,7 +123,8 @@ export const toScenarioRow = (row) => ({
   situation: row?.situation || row?.instruction,
   useCase: row?.use_case || "Generated test case",
   expected: visibleScenarioTest(row?.outcome || row?.tests || ""),
-  persona: row?.persona || null,
+  persona: normalizeScenarioPersona(row?.persona),
+  surfaceTask: row?.surface_task || null,
   status: row?.status,
   callExecutionId: row?.call_execution_id || null,
   subTasks: (Array.isArray(row?.sub_goals) ? row.sub_goals : []).map((sg) => ({
@@ -126,6 +137,7 @@ export const toScenarioRow = (row) => ({
   callActors: Array.isArray(row?.actors) ? row.actors : [],
   // {code, message} when the scenario cannot work as set, else null.
   doorProblem: row?.door_problem,
+  evidenceOrigin: row?.evidence_origin ?? null,
 });
 
 // evaluations.selected[] → the applied-eval rows useAppliedEvals/EvalRow read.
@@ -227,6 +239,9 @@ export function harnessDetailToEnvironment(detail) {
     source: settings.source ?? null,
     agentMode: settings.agent?.mode ?? null,
     connector: settings.agent?.connector ?? null,
+    allowProductionScenarios: settings.allow_production_scenarios ?? true,
+    workspaceId: settings.workspace_id ?? null,
+    containerImage: normalizeContainerImage(overview.container_image),
     // Real per-table field types, when ALK read them from source. Empty for
     // provider agents, which have none.
     dataSchema: withoutTables(contract?.data_schema, internalTables),
@@ -241,6 +256,7 @@ export function harnessDetailToEnvironment(detail) {
     contractFromDraft: Boolean(contract?.from_draft),
     faultTargets: contract?.fault_targets,
     worldTables: world?.tables,
+    worldSurface: world?.surface || null,
     worldTotalRows: world?.total_rows,
     // `edit`, `list` or null (tab hidden).
     actorsTab: detail.actors_tab,

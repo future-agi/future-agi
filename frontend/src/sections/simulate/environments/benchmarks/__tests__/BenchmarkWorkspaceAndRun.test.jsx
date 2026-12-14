@@ -689,7 +689,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
 
     await user.click(screen.getByRole("button", { name: /^Run/i }));
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit.mock.calls[0][5]).toBe(4);
+    expect(onSubmit.mock.calls[0][6]).toBe(4);
   });
 
   it("SelectionBar with lockedRepeats={4} hides editable TrialsPicker, shows locked repeats chip, and submits 4", async () => {

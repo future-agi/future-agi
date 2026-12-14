@@ -1,16 +1,23 @@
 """Current definition/index contracts. DB cases run only on the isolated test DB."""
 
 import inspect
+import json
+import pathlib
 import random
-from datetime import UTC, datetime
+import time
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
+from clickhouse_driver.errors import ErrorCodes, ServerException
 from django.core import signing
 
+from tracer.services import simulation_recordings
+from tracer.services.clickhouse import read_budget
 from tracer.services.clickhouse.v2.attribute_catalog_codec import encode_catalog_scalar
+from tracer.services.clickhouse.v2.property_catalog import value_reader
 from tracer.services.clickhouse.v2.property_catalog.cursor import (
     PROPERTY_CATALOG_CURSOR_SALT,
     PropertyCatalogCursorError,
@@ -1717,3 +1724,1129 @@ def test_real_clickhouse_grouped_observed_index_and_scoped_keysets():
         admin.command(f"DROP USER IF EXISTS {read_user}")
         admin.command(f"DROP DATABASE {database}")
         admin.close()
+
+
+# --- Values holding a URL are decided by their source traces ----------------------
+#
+# The real reader reads its page from an observed value index, and the source
+# traces of each value holding a URL, with their recording evidence, from a v2
+# ``spans`` table (002, then 013, as deployed), both in one owned test
+# database. Each value is decided when its page is read.
+
+_SPAN_SCHEMA = pathlib.Path(__file__).parents[1] / "services/clickhouse/v2/schema"
+_OBSERVED_SCHEMA = _SPAN_SCHEMA.parent / "observed_catalog" / "schema.sql"
+_AT = datetime(2026, 12, 1, 12, tzinfo=UTC)
+_URL_KEY = "page.url"
+_URL_QUERY = {"property_id": f"custom_attribute:{_URL_KEY}", "source": "traces"}
+_MODEL_QUERY = {"property_id": "system_attribute:traces:model", "source": "traces"}
+_LINK_KEY = "fi.simulator.call_execution_id"
+_SOURCE_MARK = "AS sv_value"
+_EVIDENCE_MARK = "groupUniqArrayIf"
+_TENANT_COLUMNS = [
+    "organization_id",
+    "workspace_id",
+    "project_id",
+    "source_kind",
+    "attribute_key",
+    "attribute_type",
+]
+_OBSERVED_KEY_COLUMNS = [*_TENANT_COLUMNS, "key_folded", "first_seen", "last_seen"]
+_OBSERVED_VALUE_COLUMNS = [
+    *_TENANT_COLUMNS,
+    "value_fingerprint",
+    "value_json",
+    "value_search_text_folded",
+    "first_seen",
+    "last_seen",
+]
+_SPAN_INSERT = (
+    "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id, "
+    "name, model, attrs_string, attributes_extra, metadata, resource_attrs) "
+    "SELECT toUUID(%(project)s), 'span', toDateTime64(%(start)s, 6, 'UTC'), "
+    "%(trace)s, concat(%(span)s, toString(number)), 'span', %(model)s, "
+    "mapFromArrays(CAST(%(keys)s, 'Array(String)'), "
+    "CAST(%(values)s, 'Array(String)')), "
+    "'{}', CAST('{}', 'JSON'), CAST('{}', 'JSON') "
+    "FROM numbers(%(count)s)"
+)
+_NUMBERED_SPANS_INSERT = (
+    "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id, "
+    "name, attrs_string, attributes_extra, metadata, resource_attrs) "
+    "SELECT toUUID(%(project)s), 'span', toDateTime64(%(start)s, 6, 'UTC'), "
+    "%(trace)s, concat(%(span)s, toString(number)), 'span', "
+    "map(%(key)s, concat(%(prefix)s, toString(number))), "
+    "'{}', CAST('{}', 'JSON'), CAST('{}', 'JSON') "
+    "FROM numbers(%(count)s)"
+)
+
+
+class _CatalogExecutor:
+    """The observed value index over HTTP, as the reader harness above reads
+    it."""
+
+    def __init__(self, client):
+        self.client = client
+
+    def execute(self, sql, params, **options):
+        result = self.client.query(sql, parameters=params, settings={"max_threads": 1})
+        return SimpleNamespace(data=list(result.named_results()))
+
+
+class _SourceStore:
+    """One owned test database holding the observed value index (read over
+    HTTP) and the v2 ``spans`` table (read natively, as the trace store is)."""
+
+    def __init__(self, database, catalog, spans):
+        self.database = database
+        self.catalog = catalog
+        self.spans = spans
+        self.sent = []
+
+    def execute(self, sql, params, settings, timeout_ms):
+        """The trace store as the source and evidence statements reach it:
+        each sent with its own settings and the time left, and recorded."""
+        self.sent.append((sql, params, settings))
+        rows, columns = self.spans.execute(
+            sql,
+            params,
+            with_column_types=True,
+            settings={**settings, "max_execution_time": timeout_ms / 1000},
+        )
+        names = [name for name, _type in columns]
+        return [dict(zip(names, row, strict=True)) for row in rows]
+
+    def reader(self, organization=None, *, trace_execute=None, deadline=None):
+        return PropertyCatalogValueReader(
+            _CatalogExecutor(self.catalog),
+            catalog_database=self.database,
+            deadline=deadline,
+            organization=organization,
+            trace_execute=trace_execute or self.execute,
+        )
+
+    def view_reader(self, trace_execute=None):
+        """The reader the catalog view builds, on this store. It takes the
+        view's own arguments, the organization included, and no other."""
+
+        def build(*, catalog_database, deadline, organization):
+            return PropertyCatalogValueReader(
+                _CatalogExecutor(self.catalog),
+                catalog_database=catalog_database,
+                deadline=deadline,
+                organization=organization,
+                trace_execute=trace_execute or self.execute,
+            )
+
+        return build
+
+    def span(
+        self,
+        project,
+        trace,
+        *,
+        at,
+        value=None,
+        key=_URL_KEY,
+        link=None,
+        model="",
+        count=1,
+    ):
+        """``count`` spans of a trace starting ``at``, holding ``value`` under
+        ``key``, a link to the call ``link``, and ``model``, where given."""
+        strings = {}
+        if value is not None:
+            strings[key] = value
+        if link is not None:
+            strings[_LINK_KEY] = link
+        self.spans.execute(
+            _SPAN_INSERT,
+            {
+                "project": project,
+                "start": at.strftime("%Y-%m-%d %H:%M:%S.%f"),
+                "trace": trace,
+                "span": f"{uuid4().hex}-",
+                "model": model,
+                "keys": list(strings),
+                "values": list(strings.values()),
+                "count": count,
+            },
+        )
+
+    def numbered_spans(self, project, trace, *, at, prefix, count, key=_URL_KEY):
+        """``count`` spans of a trace, each holding its own value under
+        ``key``: ``prefix`` and its number."""
+        self.spans.execute(
+            _NUMBERED_SPANS_INSERT,
+            {
+                "project": project,
+                "start": at.strftime("%Y-%m-%d %H:%M:%S.%f"),
+                "trace": trace,
+                "span": f"{uuid4().hex}-",
+                "key": key,
+                "prefix": prefix,
+                "count": count,
+            },
+        )
+
+    def index(self, scope, seen, *, key=_URL_KEY, source_kind="custom_attribute"):
+        """Index each value of ``seen`` (value: its first and last sighting)
+        under ``key`` in the scope's first project, as the collector does."""
+        tenant = [
+            scope["organization_id"],
+            scope["workspace_id"],
+            scope["project_ids"][0],
+            source_kind,
+            key,
+            "string",
+        ]
+        first = min(first_seen for first_seen, _ in seen.values())
+        last = max(last_seen for _, last_seen in seen.values())
+        self.catalog.insert(
+            "observed_attribute_keys",
+            [[*tenant, key.casefold(), first, last]],
+            column_names=_OBSERVED_KEY_COLUMNS,
+        )
+        rows = []
+        for value, (first_seen, last_seen) in seen.items():
+            row = value_row(value)
+            rows.append(
+                [
+                    *tenant,
+                    row["value_fingerprint"],
+                    row["value_json"],
+                    row["value_search_text_folded"],
+                    first_seen,
+                    last_seen,
+                ]
+            )
+        self.catalog.insert(
+            "observed_attribute_values", rows, column_names=_OBSERVED_VALUE_COLUMNS
+        )
+
+
+@pytest.fixture(scope="module")
+def catalog_sources():
+    from conftest import (
+        _ch_test_native_client,
+        _ch_test_owned_database,
+        _open_ch_test_http_client,
+    )
+    from tracer.services.clickhouse.v2.apply_schema_rewriter import split_statements
+
+    with (
+        _ch_test_owned_database("test_catalog_sources_") as database,
+        _ch_test_native_client(database=database) as spans,
+    ):
+        for name in ("002_spans_v2.sql", "013_attributes_extra_as_string.sql"):
+            for sql in split_statements((_SPAN_SCHEMA / name).read_text()):
+                spans.execute(sql)
+        spans.execute("ALTER TABLE spans REMOVE TTL")
+        spans.execute("SYSTEM STOP MERGES spans")
+        catalog = _open_ch_test_http_client(database=database)
+        try:
+            for statement in _OBSERVED_SCHEMA.read_text().split(";"):
+                if "CREATE TABLE" in statement:
+                    catalog.command(statement)
+            yield _SourceStore(database, catalog, spans)
+        finally:
+            catalog.close()
+
+
+def _source_scope(organization_id=None, workspace_id=None, projects=1):
+    return {
+        "organization_id": organization_id or str(uuid4()),
+        "workspace_id": workspace_id or str(uuid4()),
+        "project_ids": [str(uuid4()) for _ in range(projects)],
+        "principal_id": "user-1",
+        "auth_id": "token-1",
+        "auth_type": "api_key",
+    }
+
+
+def _view_scope(organization, workspace):
+    """One new project of the request's organization and workspace, as the
+    catalog view binds its scope."""
+    return _source_scope(str(organization.pk), str(workspace.pk))
+
+
+def _withheld_call(organization, workspace):
+    """A call of the organization whose run keeps no recordings."""
+    from simulate.tests.test_call_recording_read_paths import _own, _voice_run
+
+    run_test, _, (call,) = _voice_run(organization, workspace)
+    _own(run_test, "traces", organization, workspace)
+    return str(call.id)
+
+
+def _kept_call(organization, workspace):
+    """A call of the organization whose run keeps its recordings."""
+    from simulate.tests.test_call_recording_read_paths import _voice_run
+
+    _, _, (call,) = _voice_run(organization, workspace)
+    return str(call.id)
+
+
+def _read_all(reader, scope, *, query=None, page_size=10, new_reader=None):
+    """Every page of the scope's value index, read through its cursor. With
+    ``new_reader``, each page is read by a reader of its own, as each request
+    builds one: a reader's read budget is one request's."""
+    pages = []
+    cursor = None
+    for _ in range(20):
+        if new_reader is not None:
+            reader = new_reader()
+        page = reader.read_page(
+            scope=scope,
+            query=query or _URL_QUERY,
+            page_size=page_size,
+            cursor_token=cursor,
+        )
+        pages.append(page)
+        if not page.has_more:
+            return pages
+        cursor = page.next_cursor
+    raise AssertionError("the cursor never reached the end of the index")
+
+
+def _served(pages):
+    return [value.value for page in pages for value in page.values]
+
+
+def _fingerprint(value):
+    return encode_catalog_scalar(value).fingerprint
+
+
+def _ordered(first_template, second_template):
+    """A value of each template, the first sorting before the second in the
+    index, so a page of one value examines the first alone."""
+    first = min((first_template.format(i) for i in range(16)), key=_fingerprint)
+    second = max((second_template.format(i) for i in range(16)), key=_fingerprint)
+    assert _fingerprint(first) < _fingerprint(second)
+    return first, second
+
+
+def _failure(kind):
+    """A deadline error, or a ClickHouse error that is no cap overrun."""
+    if kind == "deadline":
+        return read_budget.ReadDeadlineExceeded("read deadline exceeded")
+    return ServerException(
+        "DB::Exception: too many simultaneous queries",
+        code=ErrorCodes.TOO_MANY_SIMULTANEOUS_QUERIES,
+    )
+
+
+def _evidence_failing(store, error):
+    """``store.execute``, with every evidence statement raising ``error``."""
+
+    def execute(sql, params, settings, timeout_ms):
+        if _EVIDENCE_MARK in sql:
+            raise error
+        return store.execute(sql, params, settings, timeout_ms)
+
+    return execute
+
+
+def _evidence_rows_dropped(store):
+    """``store.execute``, with every evidence statement answering no row."""
+
+    def execute(sql, params, settings, timeout_ms):
+        rows = store.execute(sql, params, settings, timeout_ms)
+        return [] if _EVIDENCE_MARK in sql else rows
+
+    return execute
+
+
+def _view_page(
+    store,
+    organization,
+    workspace,
+    scope,
+    *,
+    page_size=10,
+    cursor=None,
+    trace_execute=None,
+):
+    """The catalog page ``filter_values`` serves a request of ``organization``
+    over the scope's projects, its reader on ``store``."""
+    from django.test import override_settings
+
+    from tracer.tests.test_unified_property_catalog_api import _request
+    from tracer.views.dashboard import DashboardViewSet
+
+    projects = list(scope["project_ids"])
+    request = _request(
+        project_ids=projects,
+        category="",
+        search="",
+        page_size=page_size,
+        cursor=cursor,
+        property_id=_URL_QUERY["property_id"],
+        _property_kind="custom_attribute",
+        metric_name=_URL_KEY,
+        metric_type="custom_attribute",
+    )
+    request.organization = request.user.organization = organization
+    request.workspace.id = request.workspace.pk = workspace.pk
+    with (
+        override_settings(PROPERTY_CATALOG_DATABASE=store.database),
+        patch(
+            "tracer.views.dashboard.resolve_property_catalog_project_scope",
+            return_value=projects,
+        ),
+        patch(
+            "tracer.views.dashboard.PropertyCatalogValueReader",
+            side_effect=store.view_reader(trace_execute),
+        ),
+    ):
+        response = inspect.unwrap(DashboardViewSet.filter_values)(
+            DashboardViewSet(), request
+        )
+    assert response.status_code == 200, response.data
+    return response.data["result"]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_serves_an_allowed_url_outside_the_value_sample(
+    catalog_sources, organization, workspace
+):
+    # The organization has a call elsewhere, so every source trace is read.
+    _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/outside-the-sample.pdf"
+    oldest = _AT - timedelta(days=3)
+    # 199 recent spans of the key with distinct ordinary values, and the URL on
+    # one old span of a trace of its own: a reader that sampled the newest
+    # spans of the key would not reach it.
+    catalog_sources.numbered_spans(
+        project, uuid4().hex, at=_AT, prefix="plain-", count=199
+    )
+    catalog_sources.span(project, uuid4().hex, at=oldest, value=url)
+    seen = {f"plain-{index}": (_AT, _AT) for index in range(199)}
+    seen[url] = (oldest, oldest)
+    catalog_sources.index(scope, seen)
+
+    def new_reader():
+        return catalog_sources.reader(organization)
+
+    pages = _read_all(new_reader(), scope, page_size=50, new_reader=new_reader)
+
+    served = _served(pages)
+    assert url in served and len(set(served)) == len(served) == 200
+    assert all(page.complete for page in pages)
+    # Each page's cursor moves past the last value of the page before it.
+    orders = [
+        decode_property_catalog_value_cursor(
+            page.next_cursor, scope=scope, query=_URL_QUERY, page_size=50
+        ).order
+        for page in pages[:-1]
+    ]
+    assert len(pages) == 4 and orders == sorted(set(orders))
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_withholds_a_url_whose_sources_are_all_withheld(
+    catalog_sources, organization, workspace
+):
+    withheld = _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/withheld-recording.wav"
+    for minutes in (0, 5):
+        trace = uuid4().hex
+        at = _AT - timedelta(minutes=minutes)
+        catalog_sources.span(project, trace, at=at, value=url)
+        # Another span of the trace links a call whose run keeps no recordings.
+        catalog_sources.span(project, trace, at=at, link=withheld)
+    catalog_sources.index(
+        scope, {url: (_AT - timedelta(minutes=5), _AT), "plain": (_AT, _AT)}
+    )
+    catalog_sources.sent.clear()
+
+    (page,) = _read_all(catalog_sources.reader(organization), scope)
+
+    assert _served([page]) == ["plain"]
+    # Withheld by its verdict: the page is complete and carries no mark of it.
+    assert page.complete and page.next_cursor is None
+    assert any(_EVIDENCE_MARK in sql for sql, _, _ in catalog_sources.sent)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "older,statements",
+    [(timedelta(minutes=10), 1), (timedelta(hours=3), 2)],
+    ids=["within-the-first-window", "hours-older"],
+)
+def test_catalog_serves_a_url_of_an_allowed_trace_beside_a_withheld_trace_on_many_spans(
+    catalog_sources, organization, workspace, older, statements
+):
+    withheld = _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/shared-recording.wav"
+    withheld_trace = uuid4().hex
+    # The withheld trace holds the URL on 20 spans, every one newer than the
+    # one span of the allowed trace that holds it.
+    catalog_sources.span(project, withheld_trace, at=_AT, value=url, count=20)
+    catalog_sources.span(project, withheld_trace, at=_AT, link=withheld)
+    catalog_sources.span(project, uuid4().hex, at=_AT - older, value=url)
+    catalog_sources.index(scope, {url: (_AT - older, _AT)})
+    catalog_sources.sent.clear()
+
+    (page,) = _read_all(catalog_sources.reader(organization), scope)
+
+    assert _served([page]) == [url] and page.complete
+    # Within an hour of the value's last sighting the first statement finds
+    # both traces; hours older, the second, over its whole range, does.
+    sent = catalog_sources.sent
+    assert len([sql for sql, _, _ in sent if _SOURCE_MARK in sql]) == statements
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_omits_a_url_with_no_current_source(
+    catalog_sources, organization, workspace
+):
+    _withheld_call(organization, workspace)
+    scope = _source_scope()
+    url = "https://files.example.test/no-longer-held.wav"
+    # Indexed, but no span of the scope holds it.
+    catalog_sources.index(scope, {url: (_AT, _AT), "plain": (_AT, _AT)})
+    catalog_sources.sent.clear()
+
+    (page,) = _read_all(catalog_sources.reader(organization), scope)
+
+    assert _served([page]) == ["plain"]
+    assert page.complete is False
+    assert any(_SOURCE_MARK in sql for sql, _, _ in catalog_sources.sent)
+
+
+def _hold_urls(store, project, urls, *, link=None):
+    """Each URL on a trace of its own in ``project``; with ``link``, another
+    span of the trace links that call, so a call whose run keeps no recordings
+    decides the trace."""
+    for url in urls:
+        trace = uuid4().hex
+        store.span(project, trace, at=_AT, value=url)
+        if link is not None:
+            store.span(project, trace, at=_AT, link=link)
+
+
+def _cursor_payload(token):
+    return signing.loads(token, salt=PROPERTY_CATALOG_VALUE_CURSOR_SALT)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_cursor_after_a_withheld_value_reads_as_after_a_served_one(
+    catalog_sources, organization, workspace
+):
+    withheld = _withheld_call(organization, workspace)
+    # One scope whose first value is withheld, one whose first value is served.
+    withheld_scope = _source_scope()
+    (withheld_project,) = withheld_scope["project_ids"]
+    url, plain = _ordered("https://files.example.test/withheld-{}.wav", "plain-{}")
+    _hold_urls(catalog_sources, withheld_project, [url], link=withheld)
+    catalog_sources.index(withheld_scope, {url: (_AT, _AT), plain: (_AT, _AT)})
+    served_scope = _source_scope()
+    (served_project,) = served_scope["project_ids"]
+    first_kept, second_kept = sorted(
+        (f"https://files.example.test/kept-{index}.wav" for index in range(2)),
+        key=_fingerprint,
+    )
+    _hold_urls(catalog_sources, served_project, [first_kept, second_kept])
+    catalog_sources.index(
+        served_scope, {first_kept: (_AT, _AT), second_kept: (_AT, _AT)}
+    )
+    reader = catalog_sources.reader(organization)
+
+    after_withheld = reader.read_page(
+        scope=withheld_scope, query=_URL_QUERY, page_size=1
+    )
+    after_served = reader.read_page(scope=served_scope, query=_URL_QUERY, page_size=1)
+
+    assert after_withheld.values == () and after_withheld.has_more
+    assert [value.value for value in after_served.values] == [first_kept]
+    assert after_served.has_more
+    withheld_payload = _cursor_payload(after_withheld.next_cursor)
+    served_payload = _cursor_payload(after_served.next_cursor)
+    # Both cursors are one form: the same keys and the same kind of position,
+    # a fingerprint and no text of the value.
+    assert set(withheld_payload) == set(served_payload)
+    for payload, value in ((withheld_payload, url), (served_payload, first_kept)):
+        rank, fingerprint, text = payload["order"]
+        assert (rank, fingerprint, text) == (1, _fingerprint(value), "~")
+        assert value not in json.dumps(payload)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_returns_an_empty_page_with_a_cursor_after_a_full_cap_of_withheld_values(
+    catalog_sources, organization, workspace, monkeypatch
+):
+    withheld = _withheld_call(organization, workspace)
+    monkeypatch.setattr(value_reader, "PROPERTY_CATALOG_URL_VALUES_PER_READ", 2)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    urls = sorted(
+        (f"https://files.example.test/cap-{index}.pdf" for index in range(5)),
+        key=_fingerprint,
+    )
+    # The first two in the index are withheld, the other three kept.
+    _hold_urls(catalog_sources, project, urls[:2], link=withheld)
+    _hold_urls(catalog_sources, project, urls[2:])
+    catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
+
+    def reader():
+        # One reader, one read budget, for each request.
+        return catalog_sources.reader(organization)
+
+    first = reader().read_page(scope=scope, query=_URL_QUERY, page_size=10)
+
+    assert first.values == () and first.has_more and first.complete
+    order = decode_property_catalog_value_cursor(
+        first.next_cursor, scope=scope, query=_URL_QUERY, page_size=10
+    ).order
+    # The normal position of a URL value: its fingerprint, no text.
+    assert order == (1, _fingerprint(urls[1]), "~")
+    cursor_text = json.dumps(_cursor_payload(first.next_cursor))
+    assert all(url not in cursor_text for url in urls)
+    second = reader().read_page(
+        scope=scope, query=_URL_QUERY, page_size=10, cursor_token=first.next_cursor
+    )
+    # The next read advances past the withheld values.
+    assert [value.value for value in second.values] == urls[2:4]
+    assert second.has_more
+    third = reader().read_page(
+        scope=scope, query=_URL_QUERY, page_size=10, cursor_token=second.next_cursor
+    )
+    assert [value.value for value in third.values] == urls[4:]
+    assert not third.has_more and third.next_cursor is None
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_examines_withheld_values_again_and_never_serves_them(
+    catalog_sources, organization, workspace, monkeypatch
+):
+    withheld = _withheld_call(organization, workspace)
+    monkeypatch.setattr(value_reader, "PROPERTY_CATALOG_URL_VALUES_PER_READ", 2)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    urls = sorted(
+        (f"https://files.example.test/again-{index}.pdf" for index in range(4)),
+        key=_fingerprint,
+    )
+    kept_first, withheld_a, withheld_b, kept_last = urls
+    _hold_urls(catalog_sources, project, [kept_first, kept_last])
+    _hold_urls(catalog_sources, project, [withheld_a, withheld_b], link=withheld)
+    catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
+
+    def read(cursor):
+        catalog_sources.sent.clear()
+        # One reader, one read budget, for each request.
+        page = catalog_sources.reader(organization).read_page(
+            scope=scope, query=_URL_QUERY, page_size=10, cursor_token=cursor
+        )
+        examined = {
+            value
+            for sql, params, _ in catalog_sources.sent
+            if _SOURCE_MARK in sql
+            for value in params["sv_values"]
+        }
+        return page, examined
+
+    first, first_examined = read(None)
+    # The read examined the first value and one withheld value, served the
+    # first, and its cursor resumes after the value it served.
+    assert [value.value for value in first.values] == [kept_first]
+    assert first_examined == {kept_first, withheld_a}
+    first_order = decode_property_catalog_value_cursor(
+        first.next_cursor, scope=scope, query=_URL_QUERY, page_size=10
+    ).order
+    assert first_order == (1, _fingerprint(kept_first), "~")
+
+    second, second_examined = read(first.next_cursor)
+    # The withheld value is examined again, and not served.
+    assert withheld_a in second_examined
+    assert second.values == () and second.has_more
+
+    third, third_examined = read(second.next_cursor)
+    assert [value.value for value in third.values] == [kept_last]
+    assert not third.has_more
+    assert withheld_a not in third_examined and withheld_b not in third_examined
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_reaches_the_end_past_more_withheld_values_than_the_cap(
+    catalog_sources, organization, workspace, monkeypatch
+):
+    withheld = _withheld_call(organization, workspace)
+    monkeypatch.setattr(value_reader, "PROPERTY_CATALOG_URL_VALUES_PER_READ", 2)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    urls = [f"https://files.example.test/run-{index}.pdf" for index in range(7)]
+    _hold_urls(catalog_sources, project, urls, link=withheld)
+    catalog_sources.index(scope, dict.fromkeys(urls, (_AT, _AT)))
+
+    def new_reader():
+        return catalog_sources.reader(organization)
+
+    # _read_all fails where the cursor never reaches the end of the index.
+    pages = _read_all(new_reader(), scope, new_reader=new_reader)
+
+    assert _served(pages) == []
+    assert all(page.complete for page in pages)
+    # Seven withheld values at two a read: four reads, each cursor further on
+    # than the one before it, and the last page has none.
+    assert len(pages) == 4 and not pages[-1].has_more
+    assert pages[-1].next_cursor is None
+    orders = [
+        decode_property_catalog_value_cursor(
+            page.next_cursor, scope=scope, query=_URL_QUERY, page_size=10
+        ).order
+        for page in pages[:-1]
+    ]
+    assert orders == sorted(set(orders))
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "verdict,complete",
+    [
+        ("over_the_evidence_bound", True),
+        ("unknown_organization", True),
+        ("missing_row", False),
+        ("store_error", False),
+        ("deadline", False),
+    ],
+)
+def test_catalog_never_serves_a_url_on_a_strict_missing_or_unknown_verdict(
+    catalog_sources, organization, workspace, monkeypatch, verdict, complete
+):
+    _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = f"https://files.example.test/{verdict}.wav"
+    trace = uuid4().hex
+    # Two spans and no link: within the bounds, kept by the absence of any.
+    catalog_sources.span(project, trace, at=_AT, value=url, count=2)
+    catalog_sources.index(scope, {url: (_AT, _AT), "plain": (_AT, _AT)})
+    reader_organization = organization
+    execute = catalog_sources.execute
+    if verdict == "over_the_evidence_bound":
+        monkeypatch.setattr(simulation_recordings, "EVIDENCE_MAX_ROWS", 1)
+    elif verdict == "unknown_organization":
+        catalog_sources.span(project, trace, at=_AT, link=str(uuid4()))
+        reader_organization = None
+    elif verdict == "missing_row":
+        execute = _evidence_rows_dropped(catalog_sources)
+    else:
+        execute = _evidence_failing(catalog_sources, _failure(verdict))
+    catalog_sources.sent.clear()
+    reader = catalog_sources.reader(reader_organization, trace_execute=execute)
+
+    (page,) = _read_all(reader, scope)
+
+    # Strict, withheld and unknown verdicts never allow the value; only a
+    # verdict not reached marks the page incomplete.
+    assert _served([page]) == ["plain"]
+    assert page.complete is complete
+    assert any("AS ev_rows" in sql for sql, _, _ in catalog_sources.sent)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_reads_no_evidence_in_an_organization_without_calls(
+    catalog_sources, organization
+):
+    # A known organization with no simulation call, where no value names a
+    # call or a mark: the evidence read does not run, as on every trace-wide
+    # surface, and a value is still served only by a source trace it has.
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/no-calls.wav"
+    gone = "https://files.example.test/no-calls-gone.wav"
+    catalog_sources.span(project, uuid4().hex, at=_AT, value=url)
+    catalog_sources.index(scope, {url: (_AT, _AT), gone: (_AT, _AT)})
+    catalog_sources.sent.clear()
+
+    (page,) = _read_all(catalog_sources.reader(organization), scope)
+
+    assert _served([page]) == [url]
+    # The value with no source is left out without a verdict.
+    assert page.complete is False
+    sent = [sql for sql, _, _ in catalog_sources.sent]
+    assert len(sent) == 1 and _SOURCE_MARK in sent[0]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_page_of_urls_only_is_unavailable_once_its_deadline_runs_out(
+    catalog_sources, organization, workspace
+):
+    _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/late.wav"
+    catalog_sources.span(project, uuid4().hex, at=_AT, value=url)
+    catalog_sources.index(scope, {url: (_AT, _AT)})
+    deadline = read_budget.ReadDeadline.start(3_000)
+    asked = []
+
+    def late(sql, params, settings, timeout_ms):
+        asked.append(sql)
+        time.sleep(deadline.total_ms / 1000)
+        raise read_budget.ReadDeadlineExceeded("read deadline exceeded")
+
+    reader = catalog_sources.reader(organization, trace_execute=late, deadline=deadline)
+
+    with pytest.raises(PropertyCatalogValueUnavailable):
+        reader.read_page(scope=scope, query=_URL_QUERY, page_size=10)
+    # The deadline ran out in the source statement, before any value was
+    # decided.
+    assert len(asked) == 1 and _SOURCE_MARK in asked[0]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_decides_each_url_again_on_every_read(
+    catalog_sources, organization, workspace
+):
+    withheld = _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/decided-when-read.wav"
+    trace = uuid4().hex
+    catalog_sources.span(project, trace, at=_AT, value=url)
+    catalog_sources.index(scope, {url: (_AT, _AT)})
+    # One reader for both reads, on purpose: its read budget is given room for
+    # two reads, as each request's reader has room for one.
+    reader = catalog_sources.reader(
+        organization, deadline=read_budget.ReadDeadline.start(20_000)
+    )
+    assert _served(_read_all(reader, scope)) == [url]
+
+    # Another span of the same trace now links a call whose run keeps no
+    # recordings.
+    catalog_sources.span(project, trace, at=_AT, link=withheld)
+
+    # The same reader, and a new one, decide the value again: no allow is kept.
+    assert _served(_read_all(reader, scope)) == []
+    assert _served(_read_all(catalog_sources.reader(organization), scope)) == []
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_verifies_a_fixed_number_of_urls_per_read_and_continues_by_cursor(
+    catalog_sources, organization, workspace, monkeypatch
+):
+    _withheld_call(organization, workspace)
+    monkeypatch.setattr(value_reader, "PROPERTY_CATALOG_URL_VALUES_PER_READ", 2)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    urls = [f"https://files.example.test/kept-{index}.pdf" for index in range(5)]
+    for url in urls:
+        catalog_sources.span(project, uuid4().hex, at=_AT, value=url)
+    catalog_sources.index(scope, dict.fromkeys([*urls, "plain"], (_AT, _AT)))
+
+    pages = []
+    cursor = None
+    for _ in range(10):
+        catalog_sources.sent.clear()
+        # Each page is read by a reader of its own, as each request builds one:
+        # a reader's read budget is one request's.
+        reader = catalog_sources.reader(organization)
+        page = reader.read_page(
+            scope=scope, query=_URL_QUERY, page_size=10, cursor_token=cursor
+        )
+        verified = {
+            value
+            for sql, params, _ in catalog_sources.sent
+            if _SOURCE_MARK in sql
+            for value in params["sv_values"]
+        }
+        # No read verifies more values than the cap.
+        assert len(verified) <= 2
+        pages.append(page)
+        if not page.has_more:
+            break
+        cursor = page.next_cursor
+
+    # Five values at two a read: three pages, each continuing by its cursor.
+    assert len(pages) == 3 and not pages[-1].has_more
+    assert sorted(_served(pages)) == sorted([*urls, "plain"])
+    assert all(page.complete for page in pages)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_page_carries_no_count_or_mark_of_a_withheld_value(
+    catalog_sources, organization, workspace
+):
+    withheld = _withheld_call(organization, workspace)
+    url = "https://files.example.test/unmarked.wav"
+    results = []
+    for holds_url in (True, False):
+        scope = _view_scope(organization, workspace)
+        (project,) = scope["project_ids"]
+        seen = {"plain-a": (_AT, _AT), "plain-b": (_AT, _AT)}
+        if holds_url:
+            trace = uuid4().hex
+            catalog_sources.span(project, trace, at=_AT, value=url)
+            catalog_sources.span(project, trace, at=_AT, link=withheld)
+            seen[url] = (_AT, _AT)
+        catalog_sources.index(scope, seen)
+        results.append(
+            _view_page(catalog_sources, organization, workspace, scope, page_size=3)
+        )
+
+    withheld_page, never_held = results
+    # A page that withheld a value reads exactly as one that never held it.
+    assert withheld_page == never_held
+    assert withheld_page["query_complete"] is True
+    assert withheld_page["query_status"] == "complete"
+    assert "query_error_code" not in withheld_page
+    assert url not in json.dumps(withheld_page, default=str)
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_reads_source_traces_only_in_the_page_scope(
+    catalog_sources, organization, workspace
+):
+    withheld = _withheld_call(organization, workspace)
+    scope = _source_scope(projects=2)
+    inside, outside = scope["project_ids"]
+    url = "https://files.example.test/scoped.wav"
+    trace = uuid4().hex
+    catalog_sources.span(inside, trace, at=_AT, value=url)
+    catalog_sources.span(inside, trace, at=_AT, link=withheld)
+    # The same URL, on a kept trace of a project outside the narrow scope.
+    catalog_sources.span(outside, uuid4().hex, at=_AT, value=url)
+    narrow = {**scope, "project_ids": [inside]}
+    catalog_sources.index(narrow, {url: (_AT, _AT)})
+    reader = catalog_sources.reader(organization)
+    catalog_sources.sent.clear()
+
+    (page,) = _read_all(reader, narrow)
+
+    assert _served([page]) == []
+    sent = catalog_sources.sent
+    sources = [params for sql, params, _ in sent if _SOURCE_MARK in sql]
+    evidence = [params for sql, params, _ in sent if _EVIDENCE_MARK in sql]
+    assert sources and all(params["sv_projects"] == (inside,) for params in sources)
+    assert evidence
+    assert all(set(params["ev_projects"]) == {inside} for params in evidence)
+    # With both projects in the page's scope, the kept trace allows the URL.
+    (page,) = _read_all(reader, scope)
+    assert _served([page]) == [url]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_reads_a_system_model_url_from_its_own_column(
+    catalog_sources, organization, workspace
+):
+    _withheld_call(organization, workspace)
+    scope = _source_scope()
+    (project,) = scope["project_ids"]
+    endpoint = "https://models.example.test/v1/served-model"
+    # The span's model column holds it; none of its attributes does.
+    catalog_sources.span(project, uuid4().hex, at=_AT, model=endpoint)
+    catalog_sources.index(
+        scope, {endpoint: (_AT, _AT)}, key="model", source_kind="system_attribute"
+    )
+    reader = catalog_sources.reader(organization)
+    catalog_sources.sent.clear()
+
+    (page,) = _read_all(reader, scope, query=_MODEL_QUERY)
+
+    assert _served([page]) == [endpoint] and page.complete
+    (source,) = [sql for sql, _, _ in catalog_sources.sent if _SOURCE_MARK in sql]
+    assert "toString(model) AS sv_value" in source
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_catalog_view_decides_urls_in_the_request_organization(
+    catalog_sources, organization, workspace
+):
+    kept = _kept_call(organization, workspace)
+    scope = _view_scope(organization, workspace)
+    (project,) = scope["project_ids"]
+    url = "https://files.example.test/kept-call.wav"
+    trace = uuid4().hex
+    catalog_sources.span(project, trace, at=_AT, value=url)
+    catalog_sources.span(project, trace, at=_AT, link=kept)
+    catalog_sources.index(scope, {url: (_AT, _AT)})
+
+    result = _view_page(catalog_sources, organization, workspace, scope)
+
+    # The link names a call of the request's organization whose run keeps its
+    # recordings, so the value is served.
+    assert [item["value"] for item in result["values"]] == [url]
+    assert result["query_complete"] is True
+    # Read with no organization, the same link cannot be checked: withheld.
+    (unknown,) = _read_all(catalog_sources.reader(None), scope)
+    assert unknown.values == () and unknown.complete
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("failure", ["store_error", "deadline"])
+def test_catalog_view_serves_a_page_with_an_unverified_url_as_degraded(
+    catalog_sources, organization, workspace, failure
+):
+    _withheld_call(organization, workspace)
+    scope = _view_scope(organization, workspace)
+    (project,) = scope["project_ids"]
+    url, plain = _ordered("https://files.example.test/unverified-{}.wav", "plain-{}")
+    catalog_sources.span(project, uuid4().hex, at=_AT, value=url)
+    catalog_sources.index(scope, {url: (_AT, _AT), plain: (_AT, _AT)})
+    execute = _evidence_failing(catalog_sources, _failure(failure))
+
+    first = _view_page(
+        catalog_sources,
+        organization,
+        workspace,
+        scope,
+        page_size=1,
+        trace_execute=execute,
+    )
+
+    # The value whose verdict was not reached is left out, the page reads as
+    # degraded, and its cursor moves past the value.
+    assert first["values"] == []
+    assert first["query_complete"] is False
+    assert first["query_status"] == "degraded"
+    assert first["query_error_code"] == "query_failed"
+    assert first["has_more"] is True and first["next_cursor"]
+    second = _view_page(
+        catalog_sources,
+        organization,
+        workspace,
+        scope,
+        page_size=1,
+        cursor=first["next_cursor"],
+        trace_execute=execute,
+    )
+    assert [item["value"] for item in second["values"]] == [plain]
+    assert second["query_complete"] is True and second["has_more"] is False
+
+
+def test_catalog_omits_a_url_of_a_type_its_source_statement_cannot_address():
+    url = "https://files.example.test/in-an-array.wav"
+    executor = Executor([{"attribute_type": "array"}], [value_row(url, "array")])
+
+    def unexpected(sql, params, settings, timeout_ms):
+        raise AssertionError("no source statement reads an array member")
+
+    page = PropertyCatalogValueReader(
+        executor, catalog_database="test_index", trace_execute=unexpected
+    ).read_page(scope=SCOPE, query=VALUE_QUERY, page_size=10)
+
+    # An array member is never matched to a source trace, so it is left out
+    # and the page reads as incomplete.
+    assert page.values == () and page.complete is False
+
+
+class _SourceDriver:
+    """The native driver behind the trace store's client: records each
+    statement as sent, answers the source statement with one trace holding
+    ``value``, and the probe and evidence statements of that trace with no
+    evidence."""
+
+    def __init__(self, value, project, trace):
+        self.value = value
+        self.project = project
+        self.trace = trace
+        self.sent = []
+
+    def execute(self, query, params, *, with_column_types, settings):
+        self.sent.append((query, params, settings))
+        keys = [("ev_project_id", "String"), ("ev_trace_id", "String")]
+        if _SOURCE_MARK in query:
+            columns = [
+                ("sv_value", "String"),
+                ("sv_project_id", "String"),
+                ("sv_trace_id", "String"),
+                ("sv_last", "DateTime64(6, 'UTC')"),
+            ]
+            return [(self.value, self.project, self.trace, _AT)], columns
+        if "AS ev_rows" in query:
+            return [(self.project, self.trace, 1)], [*keys, ("ev_rows", "UInt64")]
+        columns = [*keys, ("evidence_rows", "UInt64"), ("evidence", "Array(String)")]
+        return [(self.project, self.trace, 0, [])], columns
+
+
+def _settings_named(clause):
+    """The settings a statement's own ``SETTINGS`` clause names, as sent."""
+    named = {}
+    for part in clause.split(", "):
+        name, value = part.split(" = ")
+        named[name] = value.strip("'") if value.startswith("'") else int(value)
+    return named
+
+
+@pytest.mark.django_db
+def test_catalog_source_statement_reaches_the_store_with_its_own_settings(
+    monkeypatch,
+):
+    from django.conf import settings as django_settings
+
+    from tracer.services.clickhouse.client import ClickHouseClient
+
+    project, trace = str(uuid4()), uuid4().hex
+    url = "https://files.example.test/production-path.pdf"
+    driver = _SourceDriver(url, project, trace)
+    ceiling_ms = django_settings.CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS
+    client = ClickHouseClient(
+        host="trace-store.test",
+        port=9000,
+        user="reader",
+        password="",
+        database="tracer",
+        server_enforced_readonly=False,
+        read_timeout_ceiling_ms=ceiling_ms,
+    )
+    monkeypatch.setattr(client, "_get_client", lambda: driver)
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.query_service.get_v2_query_client",
+        lambda: client,
+    )
+    reader = PropertyCatalogValueReader(
+        Executor([{"attribute_type": "string"}], [value_row(url)]),
+        catalog_database="test_index",
+        deadline=read_budget.ReadDeadline.start(60_000),
+    )
+    scope = {**SCOPE, "project_ids": [project]}
+
+    page = reader.read_page(scope=scope, query=VALUE_QUERY, page_size=10)
+
+    assert [value.value for value in page.values] == [url] and page.complete
+    # The source statement, then the probe and the evidence statement.
+    assert len(driver.sent) == 3
+    query, params, sent_settings = driver.sent[0]
+    text, clause = query.rsplit("\nSETTINGS ", 1)
+    limit = value_reader.PROPERTY_CATALOG_URL_SOURCE_TRACES
+    assert text == value_reader._SOURCE_TRACES_SQL.format(
+        value="attrs_string[%(sv_key)s]",
+        held="mapContains(attrs_string, %(sv_key)s)",
+        traces=limit,
+        resource_mark=simulation_recordings.recording_resource_path_sql(),
+    )
+    # Its own settings, sent verbatim, as the evidence statements send theirs.
+    expected = simulation_recordings.evidence_statement_settings(limit)
+    assert _settings_named(clause) == expected
+    # The value, the key and the projects stay bound parameters.
+    assert "%(sv_values)s" in text and params["sv_values"] == [url]
+    assert params["sv_key"] == "key" and params["sv_projects"] == (project,)
+    # The guarded read's own protections still reach the server.
+    assert sent_settings["readonly"] == 2
+    assert 0 < sent_settings["max_execution_time"] <= 60

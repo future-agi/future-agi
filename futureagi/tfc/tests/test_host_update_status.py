@@ -1017,6 +1017,7 @@ class EndpointTests(DatabaseTestCase):
             (None, OrganizationRoles.OWNER, 200),
             (None, OrganizationRoles.ADMIN, 200),
             (None, OrganizationRoles.WORKSPACE_ADMIN, 403),
+            (8, OrganizationRoles.WORKSPACE_ADMIN, 403),
             (9, OrganizationRoles.OWNER, 403),
         ]
         for level, role, expected in cases:

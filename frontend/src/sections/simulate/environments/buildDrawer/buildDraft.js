@@ -33,11 +33,12 @@ export function clearBuildDraft(key) {
   }
 }
 
-export function clearBuildDrafts(way) {
+export function clearBuildDrafts(way, keep = []) {
   const prefix = way ? `${PREFIX}${way}.` : PREFIX;
+  const kept = new Set(keep.map((part) => `${prefix}${part}`));
   try {
     Object.keys(sessionStorage)
-      .filter((key) => key.startsWith(prefix))
+      .filter((key) => key.startsWith(prefix) && !kept.has(key))
       .forEach((key) => sessionStorage.removeItem(key));
     return true;
   } catch {

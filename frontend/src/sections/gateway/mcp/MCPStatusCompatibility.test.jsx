@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { render, screen, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 
 import AddMCPServerDialog from "./AddMCPServerDialog";
@@ -41,6 +41,10 @@ describe("Gateway MCP status compatibility", () => {
   it("renders configured fallback status rows with id/status fields", () => {
     render(<MCPOverviewTab mcpStatus={configuredStatus} />);
 
+    expect(
+      screen.getByText("Configured servers").parentElement,
+    ).toHaveTextContent("1");
+    expect(screen.queryByText("Connected servers")).not.toBeInTheDocument();
     expect(screen.getByText("Server Health")).toBeInTheDocument();
     expect(screen.getByText("browser_smoke_mcp")).toBeInTheDocument();
     expect(screen.getByText("Configured")).toBeInTheDocument();
@@ -56,6 +60,7 @@ describe("Gateway MCP status compatibility", () => {
         config={{
           mcp: {
             servers: {
+              browser_smoke_mcp_backup: { transport: "http" },
               browser_smoke_mcp: {
                 url: "https://example.com/futureagi-mcp",
                 transport: "http",
@@ -71,12 +76,25 @@ describe("Gateway MCP status compatibility", () => {
 
     expect(screen.getByText("browser_smoke_mcp")).toBeInTheDocument();
     expect(screen.getByText("Configured")).toBeInTheDocument();
-    expect(screen.getByText("0 tools")).toBeInTheDocument();
+    expect(screen.queryByText("0 tools")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /edit/i }));
+    const panel = within(
+      screen.getByRole("region", { name: "MCP server browser_smoke_mcp" }),
+    );
+    await user.click(panel.getByRole("button", { name: "Edit" }));
     expect(onEditServer).toHaveBeenCalledWith(
       "browser_smoke_mcp",
       expect.objectContaining({ transport: "http" }),
+    );
+
+    await user.click(panel.getByRole("button", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove MCP Server",
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Remove" }));
+    expect(mockRemoveMutate).toHaveBeenCalledWith(
+      { gatewayId: "default", serverId: "browser_smoke_mcp" },
+      expect.any(Object),
     );
   });
 
@@ -106,7 +124,7 @@ describe("Gateway MCP status compatibility", () => {
     expect(screen.getByText("All Servers")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "No MCP tools registered. Connect an MCP server to discover tools.",
+        "No tools available. Saving a server does not connect it for tool discovery.",
       ),
     ).toBeInTheDocument();
   });

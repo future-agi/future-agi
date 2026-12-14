@@ -358,3 +358,208 @@ def test_gate_g_langfuse_stamps_deterministic_ids(
 
     tables = {t for (t, _r, _c) in fake_ch.inserts}
     assert "end_users" in tables and "trace_sessions" in tables, tables
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "cost_attrs, expected, kind",
+    [
+        ({"gen_ai.cost.total": 0.75}, 0.75, None),
+        # A reported zero is a price. No model and no reported cost is none:
+        # stored as 0, and labelled unknown on a qualified span.
+        ({"gen_ai.cost.total": 0}, 0.0, None),
+        ({}, 0.0, None),
+        ({"fi.normalization.profile": "synthetic"}, 0.0, "unknown"),
+        # Overflowing components count as absent: the sender's amount is kept.
+        (
+            {
+                "gen_ai.cost.input": 1e308,
+                "gen_ai.cost.output": 1e308,
+                "gen_ai.usage.total_cost": 0.7,
+            },
+            0.7,
+            None,
+        ),
+        ({"gen_ai": {"usage": {"input_cost": 0.25, "output_cost": 0.5}}}, 0.75, None),
+        # A string that parses to a non-finite number stays a string in the
+        # stored attributes, so the sender's amount reaches PostgreSQL.
+        ({"gen_ai.cost.total": "1e309", "gen_ai.usage.total_cost": 0.7}, 0.7, None),
+    ],
+)
+def test_sync_span_keeps_sender_reported_cost(
+    cost_attrs,
+    expected,
+    kind,
+    observe_project,
+    organization,
+    workspace,
+    fake_ch,
+    django_capture_on_commit_callbacks,
+):
+    from tracer.utils.create_otel_span import create_single_otel_span
+
+    data = _otel_span(
+        project_name=observe_project.name,
+        trace_id=uuid.uuid4().hex,
+        span_id=uuid.uuid4().hex,
+    )
+    data["attributes"].update(cost_attrs)
+    with django_capture_on_commit_callbacks(execute=True):
+        span = create_single_otel_span(
+            data,
+            str(organization.id),
+            user_id=None,
+            workspace_id=str(workspace.id),
+        )
+
+    span.refresh_from_db()
+    assert span.project_id == observe_project.id
+    assert span.cost == expected
+    assert span.span_attributes.get("fi.cost.kind") == kind
+
+
+@pytest.mark.django_db
+def test_sync_span_distinguishes_free_rate_from_no_rate(
+    observe_project,
+    organization,
+    workspace,
+    fake_ch,
+    django_capture_on_commit_callbacks,
+):
+    from model_hub.models.custom_models import CustomAIModel
+    from tracer.utils.create_otel_span import create_single_otel_span
+
+    free_model = f"free-{uuid.uuid4().hex}"
+    CustomAIModel.objects.create(
+        user_model_id=free_model,
+        organization=organization,
+        workspace=workspace,
+        provider="openai",
+        input_token_cost=0,
+        output_token_cost=0,
+    )
+    # Both store 0; the qualified span's label tells a free rate from no rate.
+    for model, expected in [
+        (free_model, (0.0, "estimated")),
+        (f"unpriced-{uuid.uuid4().hex}", (0.0, "unknown")),
+    ]:
+        data = _otel_span(
+            project_name=observe_project.name,
+            trace_id=uuid.uuid4().hex,
+            span_id=uuid.uuid4().hex,
+        )
+        data["attributes"].update(
+            {
+                "fi.normalization.profile": "synthetic",
+                "llm.model_name": model,
+                "llm.token_count.prompt": 10,
+            }
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            span = create_single_otel_span(
+                data, str(organization.id), user_id=None, workspace_id=str(workspace.id)
+            )
+        span.refresh_from_db()
+        assert span.prompt_tokens == 10
+        assert (span.cost, span.span_attributes.get("fi.cost.kind")) == expected
+
+
+def _sync_span_cost(project_name, model, prompt_tokens, org_id, workspace_id, capture):
+    """The stored cost of a qualified span, and its fi.cost.kind."""
+    from tracer.utils.create_otel_span import create_single_otel_span
+
+    data = _otel_span(
+        project_name=project_name,
+        trace_id=uuid.uuid4().hex,
+        span_id=uuid.uuid4().hex,
+    )
+    data["attributes"].update(
+        {
+            "fi.normalization.profile": "synthetic",
+            "llm.model_name": model,
+            "llm.token_count.prompt": prompt_tokens,
+        }
+    )
+    with capture(execute=True):
+        span = create_single_otel_span(
+            data, org_id, user_id=None, workspace_id=workspace_id
+        )
+    span.refresh_from_db()
+    return span.cost, span.span_attributes.get("fi.cost.kind")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("owner_first", [True, False])
+def test_sync_span_cost_does_not_reveal_another_workspace_model(
+    owner_first,
+    organization,
+    user,
+    fake_ch,
+    django_capture_on_commit_callbacks,
+):
+    """A zero-rate model of workspace A prices A's span at zero. Workspace B
+    cannot list that model, so its span has no price, stored as zero and
+    labelled unknown, whichever span the pricing cache saw first."""
+    from accounts.models.workspace import Workspace
+    from model_hub.models.custom_models import CustomAIModel
+
+    suffix = uuid.uuid4().hex
+    owner, other = (
+        Workspace.objects.create(
+            name=f"{label}-{suffix}", organization=organization, created_by=user
+        )
+        for label in ("owner", "other")
+    )
+    model = f"private-{suffix}"
+    CustomAIModel.objects.create(
+        user_model_id=model,
+        organization=organization,
+        workspace=owner,
+        provider="openai",
+        input_token_cost=0,
+        output_token_cost=0,
+    )
+    expected = {owner.id: (0.0, "estimated"), other.id: (0.0, "unknown")}
+    order = [owner, other] if owner_first else [other, owner]
+    for workspace in order:
+        cost = _sync_span_cost(
+            f"cost-scope-{suffix}",
+            model,
+            10,
+            str(organization.id),
+            str(workspace.id),
+            django_capture_on_commit_callbacks,
+        )
+        assert cost == expected[workspace.id], workspace.name
+
+
+@pytest.mark.django_db
+def test_sync_span_overflowing_estimate_has_no_price(
+    observe_project,
+    organization,
+    workspace,
+    fake_ch,
+    django_capture_on_commit_callbacks,
+):
+    """A finite rate times many tokens can overflow: that is no price, stored
+    as zero and labelled unknown."""
+    from model_hub.models.custom_models import CustomAIModel
+
+    model = f"huge-{uuid.uuid4().hex}"
+    CustomAIModel.objects.create(
+        user_model_id=model,
+        organization=organization,
+        workspace=workspace,
+        provider="openai",
+        input_token_cost=1e308,
+        output_token_cost=0,
+    )
+    cost = _sync_span_cost(
+        observe_project.name,
+        model,
+        2_000_000,
+        str(organization.id),
+        str(workspace.id),
+        django_capture_on_commit_callbacks,
+    )
+    assert cost == (0.0, "unknown")

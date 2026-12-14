@@ -1218,10 +1218,13 @@ class TestVoiceAnnotationRegressionE2E:
             name="Reviewer User",
             organization=organization,
         )
+        # Adding a span to a queue stamps the span's project on the item, and
+        # an export only copies eval results owned by the item's project.
         item = QueueItem.objects.create(
             queue=queue,
             source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
             observation_span=root_conversation_span,
+            project=observe_project,
             organization=organization,
             workspace=workspace,
             status=QueueItemStatus.COMPLETED.value,
@@ -2509,15 +2512,41 @@ class TestAnnotateDetailClickHouseReads:
 
 @pytest.mark.django_db
 class TestQueueItemSourcePreviewCapture:
-    """Rendering the items grid must not read ClickHouse.
+    """Rendering the items grid must not read ClickHouse once per item.
 
     A page used to cost one ``spans FINAL`` merge — ~1.5-2.3s on a large voice
     project — purely to show a name and two 200-char previews. The preview is
-    now captured at add time, so a captured page does zero CH reads.
+    now captured at add time, so it is served from the capture. A span or trace
+    item is still read, once for the whole page, because the recording gate
+    decides each preview from the content it quotes.
     """
 
     def _items_url(self, queue):
         return f"/model-hub/annotation-queues/{queue.id}/items/?limit=25&page=1"
+
+    def _extra_trace(self, project, index):
+        """Another trace of ``project``, with a root span in ClickHouse."""
+        trace = Trace.objects.create(
+            project=project,
+            name=f"Voice observe trace {index}",
+            input={"prompt": "hello"},
+            output={"response": "world"},
+        )
+        span = ObservationSpan.objects.create(
+            id=f"voice_root_{uuid.uuid4().hex[:16]}",
+            project=project,
+            trace=trace,
+            name=f"Voice root conversation {index}",
+            observation_type="conversation",
+            start_time=timezone.now() - timedelta(seconds=10),
+            end_time=timezone.now(),
+            input={"messages": [{"role": "user", "content": "hi"}]},
+            output={"messages": [{"role": "assistant", "content": "hello"}]},
+            latency_ms=1000,
+            status="OK",
+        )
+        seed_ch_span(span)
+        return trace
 
     def _item(self, queue, organization, workspace, project, trace, **kwargs):
         return QueueItem.objects.create(
@@ -2531,7 +2560,8 @@ class TestQueueItemSourcePreviewCapture:
             **kwargs,
         )
 
-    def test_captured_preview_makes_the_items_list_read_zero_ch(
+    @pytest.mark.parametrize("extra_items", [0, 2])
+    def test_captured_preview_page_reads_root_spans_once_for_the_page(
         self,
         auth_client,
         organization,
@@ -2541,12 +2571,21 @@ class TestQueueItemSourcePreviewCapture:
         observe_trace,
         root_conversation_span,
         thumbs_label,
+        extra_items,
     ):
-        """A page of captured items issues no root-span read at all.
+        """A page of captured items costs one batched root-span read, however
+        many items it holds.
+
+        This was ``..._read_zero_ch``: the recording gate now decides the span
+        and trace items of a page from their content even where their preview
+        was captured, so the page reads their roots once, for all its items
+        together (``CollectorSourceCache``). What the capture still guarantees
+        is no read per item, and the preview served from the capture.
 
         Asserts the READ COUNT, not latency: on a small test dataset the live
-        read is fast, so only the absence of the read proves the fix. Fails
-        before the capture existed (that page did exactly one read).
+        read is fast, so only the count proves the batching. A page of one item
+        cannot tell one batched read from a read per item, so a page of three
+        runs too: it must still cost the same single read, naming every trace.
         """
         from tracer.services.clickhouse.v2 import span_reader
 
@@ -2558,21 +2597,37 @@ class TestQueueItemSourcePreviewCapture:
             project=observe_project,
         )
         AnnotationQueueLabel.objects.create(queue=queue, label=thumbs_label)
-        item = self._item(
-            queue, organization, workspace, observe_project, observe_trace
-        )
+        traces = [observe_trace] + [
+            self._extra_trace(observe_project, index) for index in range(extra_items)
+        ]
+        items = [
+            self._item(queue, organization, workspace, observe_project, trace)
+            for trace in traces
+        ]
 
-        # capture it the way the add path would
+        # capture them the way the add path would, with a value the live read
+        # never produces, so a preview read live instead of served from the
+        # capture is told apart from it
         live = auth_client.get(self._items_url(queue))
         assert live.status_code == status.HTTP_200_OK, live.data
-        live_preview = live.data["results"][0]["source_preview"]
-        QueueItem.all_objects.filter(id=item.id).update(source_preview=live_preview)
+        live_previews = {
+            str(row["id"]): row["source_preview"] for row in live.data["results"]
+        }
+        assert set(live_previews) == {str(item.id) for item in items}
+        captured = {
+            item_id: {**preview, "captured_for": item_id}
+            for item_id, preview in live_previews.items()
+        }
+        for item in items:
+            QueueItem.all_objects.filter(id=item.id).update(
+                source_preview=captured[str(item.id)]
+            )
 
         calls = []
         original = span_reader.CHSpanReader.roots_by_trace_ids
 
         def recording(self, trace_ids, **kwargs):
-            calls.append(kwargs.get("project_id"))
+            calls.append(len(trace_ids))
             return original(self, trace_ids, **kwargs)
 
         span_reader.CHSpanReader.roots_by_trace_ids = recording
@@ -2582,13 +2637,17 @@ class TestQueueItemSourcePreviewCapture:
             span_reader.CHSpanReader.roots_by_trace_ids = original
 
         assert resp.status_code == status.HTTP_200_OK, resp.data
-        assert len(calls) == 0, (
-            f"items list made {len(calls)} ClickHouse root-span read(s) for a page "
-            "whose previews were already captured; the capture exists precisely "
-            "to remove that read."
+        assert calls == [len(items)], (
+            f"items list made {len(calls)} ClickHouse root-span read(s), "
+            f"naming {calls} trace(s), for a captured page of {len(items)} "
+            "item(s); the page must cost one batched read naming every trace, "
+            "never one per item."
         )
-        # and the payload the grid renders is unchanged
-        assert resp.data["results"][0]["source_preview"] == live_preview
+        # and each preview the grid renders is its own item's capture
+        rendered = {
+            str(row["id"]): row["source_preview"] for row in resp.data["results"]
+        }
+        assert rendered == captured
 
     def test_captured_and_live_previews_are_identical(
         self,

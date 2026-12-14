@@ -26,6 +26,8 @@ import zipfile
 from pathlib import Path
 
 SHOWN = 40
+_SHARD_DIR = re.compile(r"^collected-ids-([a-z0-9_]+)-([1-9][0-9]*)$")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
 # The run-time skips that are expected, as rules: a test-file glob AND a reason
 # pattern. A skip is allowed only when both match, so a rule cannot swallow a
 # new skip with another reason in a covered file, nor the same reason elsewhere.
@@ -57,40 +59,37 @@ def file_digest(path):
     return found.hexdigest()
 
 
-def main(argv):
-    if len(argv) < 3 or not argv[1].isdigit():
-        sys.stderr.write(__doc__ or "")
-        return 2
-    expected, paths = int(argv[1]), argv[2:]
-    if len(paths) != expected or expected < 2:
-        sys.stdout.write(
-            f"::error title=Collection records::found {len(paths)} records for {expected} shards"
-            " (a check of fewer than two proves nothing)\n"
-        )
-        return 1
-    # Equal digests are equal records. A record is about 10 MB, so the usual,
-    # equal case holds one of them in memory and not one per shard; all of
-    # them are loaded only to say how they differ.
+def _suite_of(path):
+    """Suite name from an Actions shard directory ``collected-ids-<suite>-<n>``."""
+    match = _SHARD_DIR.fullmatch(Path(path).parent.name)
+    return match.group(1) if match else None
+
+
+def _check_identical_records(paths, label):
+    """Verify every record file holds the exact same non-empty lines in order."""
+    expected = len(paths)
     if len({file_digest(path) for path in paths}) == 1:
         collected = read(paths[0])
         if collected:
+            prefix = f"{label}: " if label else ""
             sys.stdout.write(
-                f"{expected} shards collected the same {len(collected)} tests in the same order\n"
+                f"{prefix}{expected} shards collected the same {len(collected)} tests in the same order\n"
             )
-            return 0
+            return set(collected)
     records = [read(path) for path in paths]
     if not all(records):
         sys.stdout.write(
             "::error title=Collection records::a shard collected no test at all;"
             " a run that collects nothing proves nothing\n"
         )
-        return 1
+        return None
     odd = differing(records)
     if not odd and all(record == records[0] for record in records):
+        prefix = f"{label}: " if label else ""
         sys.stdout.write(
-            f"{expected} shards collected the same {len(records[0])} tests in the same order\n"
+            f"{prefix}{expected} shards collected the same {len(records[0])} tests in the same order\n"
         )
-        return 0
+        return set(records[0])
     for line, count in odd[:SHOWN]:
         sys.stdout.write(f"in {count} of {expected} shards: {line.partition(' ')[2]}\n")
     if odd:
@@ -114,7 +113,147 @@ def main(argv):
         " pytest-split can then run a test twice or never."
         " After the fix, re-run all jobs: a re-run of the failed jobs reads the same records.\n"
     )
-    return 1
+    return None
+
+
+def _check_shard_plan_records(paths, label):
+    """Verify a hybrid file-partitioned suite: identical plan + shared order, disjoint owned."""
+    plan_files = [Path(path).with_name("shard-plan.sha256") for path in paths]
+    shared_files = [Path(path).with_name("collected-ids-shared.txt") for path in paths]
+    if not (
+        all(p.is_file() for p in plan_files) and all(p.is_file() for p in shared_files)
+    ):
+        sys.stdout.write(
+            f"::error title=Collection records::{label or 'suite'}: mixed shard-plan and"
+            " whole-suite collection records; re-run all jobs\n"
+        )
+        return None
+    digests = []
+    for path in plan_files:
+        value = path.read_text(encoding="utf-8").strip()
+        if not _HEX64.fullmatch(value):
+            sys.stdout.write(
+                f"::error title=Collection records::{label or 'suite'}: invalid shard-plan digest\n"
+            )
+            return None
+        digests.append(value)
+    if len(set(digests)) != 1:
+        sys.stdout.write(
+            f"::error title=Collection records::{label or 'suite'}: shards disagree on shard-plan digest\n"
+        )
+        return None
+    if len({file_digest(path) for path in shared_files}) != 1:
+        shared_records = [read(path) for path in shared_files]
+        odd = differing(shared_records)
+        for line, count in odd[:SHOWN]:
+            sys.stdout.write(
+                f"in {count} of {len(paths)} shards (shared): {line.partition(' ')[2]}\n"
+            )
+        sys.stdout.write(
+            "::error title=Shards collected different tests::shared heavy files were not"
+            " collected identically in every shard. After the fix, re-run all jobs.\n"
+        )
+        return None
+    shared_lines = read(shared_files[0])
+    shared_counts = collections.Counter(shared_lines)
+    owned_seen = set()
+    for path in paths:
+        lines = read(path)
+        if not lines:
+            sys.stdout.write(
+                "::error title=Collection records::a shard collected no test at all;"
+                " a run that collects nothing proves nothing\n"
+            )
+            return None
+        counts = collections.Counter(lines)
+        if any(counts[line] < need for line, need in shared_counts.items()):
+            sys.stdout.write(
+                f"::error title=Collection records::{label or 'suite'}: shard record omits"
+                " shared heavy-file tests\n"
+            )
+            return None
+        owned_counts = counts - shared_counts
+        for line, qty in owned_counts.items():
+            if qty != 1 or line in owned_seen:
+                sys.stdout.write(
+                    f"::error title=Shards collected different tests::{label or 'suite'}:"
+                    f" duplicate owned test across shards: {line.partition(' ')[2]}\n"
+                )
+                return None
+            owned_seen.add(line)
+    union = set(shared_lines) | owned_seen
+    prefix = f"{label}: " if label else ""
+    sys.stdout.write(
+        f"{prefix}{len(paths)} shards verified shard plan {digests[0][:12]}"
+        f" ({len(shared_lines)} shared + {len(owned_seen)} owned = {len(union)} tests)\n"
+    )
+    return union
+
+
+def main(argv):
+    if len(argv) < 3 or not argv[1].isdigit():
+        sys.stderr.write(__doc__ or "")
+        return 2
+    expected, paths = int(argv[1]), argv[2:]
+    if len(paths) != expected or expected < 2:
+        sys.stdout.write(
+            f"::error title=Collection records::found {len(paths)} records for {expected} shards"
+            " (a check of fewer than two proves nothing)\n"
+        )
+        return 1
+    suites = [_suite_of(path) for path in paths]
+    if all(suite is not None for suite in suites):
+        by_suite = collections.defaultdict(list)
+        for suite, path in zip(suites, paths, strict=True):
+            by_suite[suite].append(path)
+    else:
+        by_suite = {None: list(paths)}
+    collected_by_suite = {}
+    for suite, suite_paths_list in sorted(
+        by_suite.items(), key=lambda pair: "" if pair[0] is None else pair[0]
+    ):
+        has_plan = any(
+            Path(p).with_name("shard-plan.sha256").is_file()
+            or Path(p).with_name("collected-ids-shared.txt").is_file()
+            for p in suite_paths_list
+        )
+        if has_plan:
+            union = _check_shard_plan_records(suite_paths_list, suite)
+        elif len(suite_paths_list) == 1:
+            lines = read(suite_paths_list[0])
+            if not lines:
+                sys.stdout.write(
+                    "::error title=Collection records::a shard collected no test at all;"
+                    " a run that collects nothing proves nothing\n"
+                )
+                return 1
+            sys.stdout.write(f"{suite}: 1 shard collected {len(lines)} tests\n")
+            union = set(lines)
+        else:
+            union = _check_identical_records(suite_paths_list, suite)
+        if union is None:
+            return 1
+        collected_by_suite[suite] = union
+    if len(collected_by_suite) > 1:
+        seen_digests = {}
+        overlaps = []
+        for suite, lines in collected_by_suite.items():
+            for line in lines:
+                digest = line.partition(" ")[0]
+                other = seen_digests.get(digest)
+                if other is not None and other != suite:
+                    overlaps.append((other, suite, line.partition(" ")[2]))
+                else:
+                    seen_digests[digest] = suite
+        if overlaps:
+            for left, right, test in sorted(overlaps)[:SHOWN]:
+                sys.stdout.write(f"in both {left} and {right}: {test}\n")
+            sys.stdout.write(
+                f"::error title=Suites collected overlapping tests::{len(overlaps)} test ids"
+                " were collected by more than one suite.\n"
+            )
+            return 1
+    return 0
 
 
 def runtime_skips(rows):
@@ -181,6 +320,30 @@ def check_terminals(expected, rows):
     if seen != eligible.keys():
         missing = [label for key, label, _ in expected if key not in seen]
         raise ValueError(f"{len(missing)} tests never finished; first: {missing[0]!r}")
+
+
+def apply_retries(rows, retries):
+    """The shard re-ran its failed tests once (backend-ci.yml, Run shard).
+
+    Each retry row replaces the failed row of the same test, and
+    check_terminals then judges the retry. Only a test whose first row has a
+    failed phase may have a retry row, and only one. A retry that skips at
+    run time did not pass: the step exits 0 for it, so it is refused here.
+    """
+    failed = {
+        key
+        for key, _, phases in rows
+        if any(status == "failed" for _, status, *_ in phases)
+    }
+    retried = {}
+    for row in retries:
+        key, label, phases = row
+        if key not in failed or key in retried:
+            raise ValueError(f"unexpected or repeated retry: {label!r}")
+        if any(status == "runtime-skip" for _, status, *_ in phases):
+            raise ValueError(f"a failed test skipped on its retry: {label!r}")
+        retried[key] = row
+    return [retried.get(row[0], row) for row in rows]
 
 
 RUNS = ("oss", "internal")
@@ -579,7 +742,7 @@ API_ATTEMPT_TIMEOUT_SECONDS = 60
 # The verdict makes many reads (both listings in each settle round, then up to
 # 42 downloads in 6 threads), so their budgets must not add up. Once
 # --terminal starts, no retry pause may end later than this many seconds on:
-# 90 s of settle pauses, a 300 s outage and 150 s of margin. After that a
+# 180 s of settle pauses, a 300 s outage and 60 s of margin. After that a
 # transient failure fails at once. retry_deadline holds that instant
 # (time.monotonic()); only the --terminal entry point sets it, so a lone read
 # (and a unit test) has no process cutoff.
@@ -617,13 +780,16 @@ class GhApiError(subprocess.CalledProcessError):
         )
 
 
-def gh_api(args, *, parse_json=True, check=None, run=None, pause=None, clock=None):
+def gh_api(
+    args, *, parse_json=True, check=None, run=None, pause=None, clock=None, once=False
+):
     """`gh api ARGS`: its parsed JSON, or its bytes when parse_json is false.
 
     check, if given, takes the result and says what is wrong with it (None when
     it is whole); a wrong result is read again, like one cut short, within the
-    same budget. run, pause and clock stand in for subprocess.run, time.sleep
-    and time.monotonic in tests.
+    same budget. once, if true, makes one try only: any failure (a 403 or 429
+    included) raises at once, never retried. run, pause and clock stand in for
+    subprocess.run, time.sleep and time.monotonic in tests.
     """
     cmd = ["gh", "api", *args]
     run = run or subprocess.run
@@ -660,6 +826,7 @@ def gh_api(args, *, parse_json=True, check=None, run=None, pause=None, clock=Non
         delay = api_backoff(attempt)
         if (
             not transient
+            or once
             or elapsed + delay > API_RETRY_BUDGET_SECONDS
             or (retry_deadline is not None and clock() + delay > retry_deadline)
         ):
@@ -700,13 +867,67 @@ def pages(endpoint, field):
 # The verdict knows every planned producer, so it reads both listings again,
 # in full, until each producer is listed as finished in this run attempt with
 # its artifact listed (the artifacts listing is held to the same rule), pausing
-# this many seconds between reads (90 in all). Then it judges what is listed:
+# this many seconds between reads (180 in all). Then it judges what is listed:
 # nothing missing is ever taken as present.
-SETTLE_PAUSES = (5, 10, 15, 30, 30)
+SETTLE_PAUSES = (5, 10, 15, 30, 30, 45, 45)
+# After a hosted rerun of preempted GCE shards, this run's listings are read
+# as well, but once: no settle rounds (each round is REST calls a routed group
+# spends that a hosted one does not; .github/scripts/gce_route.py
+# FOLLOW_ON_CALLS). The rerun jobs had finished before this job started, and
+# the GCE run's listings are read first; this wait (no call) before the one
+# read covers the seconds the jobs listing can lag. A producer still unlisted
+# then fails the verdict, naming it: red, never a pass.
+RERUN_SETTLE_PAUSES = ()
+RERUN_LISTING_WAIT = 30
 # The jobs listing is read 30 to a page. On a large run GitHub answered
 # per_page=100 with HTTP 502 three times in a row while per_page=30 returned
 # every job in under 3 s, so the smaller page is what makes retries useful.
 JOBS_PAGE_SIZE = 30
+# That one read of this run's listings after a hosted rerun: one REST call per
+# page, never retried, at most this many pages in all (CappedPages; the same
+# figure as .github/scripts/gce_route.py RERUN_PARITY_PAGES, pinned equal).
+# Any failure, a 403 or 429 included, fails the verdict at once: red, never
+# a pass. The jobs listing stays filter=all: producer_attempt finds the
+# producing attempt from the copies a later attempt lists, and filter=latest
+# would list only the copy, whose attempt is not the receipt's. On attempt 1
+# both listings fit in 3 jobs pages and 1 artifacts page; a later attempt lists
+# every attempt's jobs and is refused, red, once it needs more pages.
+RERUN_PAGE_CAP = 4
+
+
+class CappedPages:
+    """A listing reader that counts its REST calls: one try per page, never a
+    retry, and no page past `cap` pages in all. A listing's page count comes
+    from its first page's total_count; one that needs more pages than are left
+    is refused before they are read."""
+
+    def __init__(self, cap):
+        self.cap = cap
+        self.calls = 0
+
+    def page(self, endpoint, number):
+        if self.calls >= self.cap:
+            raise ValueError(f"{endpoint}: the {self.cap}-page read budget is spent")
+        self.calls += 1
+        return gh_api([f"{endpoint}&page={number}"], once=True)
+
+    def __call__(self, endpoint, field):
+        size = int(re.search(r"[?&]per_page=([0-9]+)", endpoint)[1])
+        first = self.page(endpoint, 1)
+        total = first.get("total_count")
+        if type(total) is not int or total < 0:
+            raise ValueError(f"{endpoint}: no total_count")
+        count = max(1, -(-total // size))
+        if self.calls + count - 1 > self.cap:
+            raise ValueError(
+                f"{endpoint}: {count} pages, past the {self.cap}-page read budget"
+                " after a hosted rerun (a later run attempt lists every attempt's"
+                " jobs); re-queue the group"
+            )
+        rows = list(first[field])
+        for number in range(2, count + 1):
+            rows += self.page(endpoint, number)[field]
+        return rows
 
 
 def run_attempt(environ):
@@ -715,7 +936,7 @@ def run_attempt(environ):
     return int(value) if value.isdigit() and int(value) >= 1 else None
 
 
-def unsettled(legs, prefix, jobs, artifacts, attempt):
+def unsettled(legs, prefix, jobs, artifacts, attempt, suffix=""):
     """The planned producers the listings do not show yet.
 
     A producer is shown once its job is listed as finished in this attempt
@@ -724,7 +945,7 @@ def unsettled(legs, prefix, jobs, artifacts, attempt):
     """
     missing = []
     for key, leg in legs.items():
-        name = f"{prefix}{leg['name']} shard {leg['group']}"
+        name = f"{prefix}{leg['name']} shard {leg['group']}{suffix}"
         listed = jobs.get(name, [])
         if attempt:
             current = [job for job in listed if job.get("run_attempt") == attempt]
@@ -747,17 +968,22 @@ def unsettled(legs, prefix, jobs, artifacts, attempt):
     return missing
 
 
-def listings(root, legs, prefix, attempt, *, pause=None):
-    """(jobs by name, collected-ids artifacts by name, producers still unlisted)."""
-    for wait in (*SETTLE_PAUSES, None):
+def listings(
+    root, legs, prefix, attempt, *, pause=None, suffix="", pauses=None, reader=None
+):
+    """(jobs by name, collected-ids artifacts by name, producers still unlisted).
+    Read again after each of `pauses` (default SETTLE_PAUSES) while a
+    producer is unlisted, with `reader` (default pages, which retries)."""
+    read = reader or pages
+    for wait in (*(SETTLE_PAUSES if pauses is None else pauses), None):
         jobs = collections.defaultdict(list)
-        for job in pages(f"{root}/jobs?filter=all&per_page={JOBS_PAGE_SIZE}", "jobs"):
+        for job in read(f"{root}/jobs?filter=all&per_page={JOBS_PAGE_SIZE}", "jobs"):
             jobs[job["name"]].append(job)
         artifacts = collections.defaultdict(list)
-        for artifact in pages(root + "/artifacts?per_page=100", "artifacts"):
+        for artifact in read(root + "/artifacts?per_page=100", "artifacts"):
             if artifact["name"].startswith("collected-ids-"):
                 artifacts[artifact["name"]].append(artifact)
-        missing = unsettled(legs, prefix, jobs, artifacts, attempt)
+        missing = unsettled(legs, prefix, jobs, artifacts, attempt, suffix)
         if not missing or wait is None:
             return jobs, artifacts, missing
         sys.stdout.write(
@@ -793,16 +1019,47 @@ def download_artifact(artifact, repo, *, run=None, pause=None, clock=None):
 def verify_artifact(artifact, repo):
     raw = download_artifact(artifact, repo)
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        names = set(archive.namelist())
         receipt = json.loads(archive.read("receipt.json"))
         records = [
             json.loads(line) for line in archive.read("terminal.jsonl").splitlines()
         ]
-        collection = hashlib.sha256(archive.read("collected-ids.txt")).hexdigest()
-        inventory = None
-        if receipt["group"] == 1:
+        if "terminal-retry.jsonl" in names:
+            records = apply_retries(
+                records,
+                [
+                    json.loads(line)
+                    for line in archive.read("terminal-retry.jsonl").splitlines()
+                ],
+            )
+        has_plan = "shard-plan.sha256" in names
+        has_shared = "collected-ids-shared.txt" in names
+        if has_shared and not has_plan:
+            raise ValueError("collected-ids-shared.txt without shard-plan.sha256")
+        if has_plan:
+            if not has_shared:
+                raise ValueError("shard-plan.sha256 without collected-ids-shared.txt")
+            plan_sha = archive.read("shard-plan.sha256").decode("utf-8").strip()
+            if not _HEX64.fullmatch(plan_sha):
+                raise ValueError("invalid shard-plan.sha256")
+            shared_sha = hashlib.sha256(
+                archive.read("collected-ids-shared.txt")
+            ).hexdigest()
+            collection = ("plan", plan_sha, shared_sha)
             if archive.read("inventory-exit.txt") != b"0\n":
-                raise ValueError(f"eligible inventory failed for {receipt['suite']}")
+                raise ValueError(
+                    f"eligible inventory failed for {receipt['suite']}/{receipt['group']}"
+                )
             inventory = json.loads(archive.read("eligible.json"))
+        else:
+            collection = hashlib.sha256(archive.read("collected-ids.txt")).hexdigest()
+            inventory = None
+            if receipt["group"] == 1:
+                if archive.read("inventory-exit.txt") != b"0\n":
+                    raise ValueError(
+                        f"eligible inventory failed for {receipt['suite']}"
+                    )
+                inventory = json.loads(archive.read("eligible.json"))
     return receipt, records, collection, inventory
 
 
@@ -821,6 +1078,67 @@ def job_prefix(environ):
     return "backend / " if environ["GITHUB_EVENT_NAME"] == "merge_group" else ""
 
 
+# Where the shard jobs ran. The hosted job (test) runs in this run under the
+# caller's names. On the GCE pool they run in a separate "Backend GCE shards"
+# run (backend-queue-gce.yml), dispatched for merge groups only, whose job
+# named "backend" calls the trusted shard workflow: their names are always
+# "backend / <suite> shard <n>", the same names the hosted shards have in a
+# merge group.
+GCE_SHARD_PREFIX = "backend / "
+
+
+def shard_prefix(environ):
+    """How the shard jobs that produced the receipts are named."""
+    runner = environ.get("BACKEND_SHARD_RUNNER", "") or "hosted"
+    if runner == "hosted":
+        return job_prefix(environ)
+    if runner == "gce":
+        caller = environ.get("BACKEND_JOB_PREFIX")
+        if environ["GITHUB_EVENT_NAME"] != "merge_group" or caller:
+            raise ValueError("GCE shards serve upstream merge groups only")
+        return GCE_SHARD_PREFIX
+    raise ValueError(f"invalid shard runner {runner!r}")
+
+
+def shard_run(environ):
+    """(run ID, attempt) of the run whose jobs produced the receipts: this run
+    and attempt for hosted shards, the GCE shard run's for the GCE pool."""
+    runner = environ.get("BACKEND_SHARD_RUNNER", "") or "hosted"
+    if runner != "gce":
+        return environ["GITHUB_RUN_ID"], run_attempt(environ)
+    run_id = environ.get("BACKEND_SHARD_RUN_ID", "")
+    attempt = environ.get("BACKEND_SHARD_RUN_ATTEMPT", "")
+    named = re.fullmatch(r"[1-9][0-9]{0,19}", run_id)
+    numbered = re.fullmatch(r"[1-9][0-9]{0,3}", attempt)
+    if not named or not numbered:
+        raise ValueError("the GCE shard run is not named")
+    if run_id == environ["GITHUB_RUN_ID"]:
+        raise ValueError("the GCE shard run cannot be this run")
+    return run_id, int(attempt)
+
+
+# A GCE shard whose runner was proven lost (spot preemption) ran again in this
+# run, on GitHub-hosted runners (backend-ci.yml gce-rerun), under the
+# caller's names plus this suffix.
+RERUN_SUFFIX = " (hosted rerun)"
+
+
+def rerun_keys(environ, wanted):
+    """The collected-ids keys of the shards re-run hosted in this run after
+    their GCE runner was lost (BACKEND_SHARD_RERUN: that rerun's matrix), or
+    none. Only the GCE leg has them, and only planned shards."""
+    raw = environ.get("BACKEND_SHARD_RERUN", "")
+    if not raw:
+        return set()
+    if (environ.get("BACKEND_SHARD_RUNNER", "") or "hosted") != "gce":
+        raise ValueError("a hosted rerun follows the GCE leg only")
+    legs = json.loads(raw)["include"]
+    keys = {f"collected-ids-{leg['suite']}-{leg['group']}" for leg in legs}
+    if not keys or len(keys) != len(legs) or not keys <= wanted.keys():
+        raise ValueError("invalid hosted rerun plan")
+    return keys
+
+
 def verify_run():
     run_id, repo = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_REPOSITORY"]
     root = f"repos/{repo}/actions/runs/{run_id}"
@@ -828,13 +1146,46 @@ def verify_run():
     wanted = {f"collected-ids-{leg['suite']}-{leg['group']}": leg for leg in legs}
     if not wanted or len(wanted) != len(legs):
         raise ValueError("empty or duplicated matrix")
-    prefix = job_prefix(os.environ)
-    by_job, by_name, unlisted = listings(root, wanted, prefix, run_attempt(os.environ))
+    prefix = shard_prefix(os.environ)
+    # Listings, producers and receipts belong to the run that ran the shards;
+    # the rule-expiry date stays this run's (every attempt shares it).
+    producer_run, attempt = shard_run(os.environ)
+    shard_root = f"repos/{repo}/actions/runs/{producer_run}"
+    # Shards re-run hosted after their GCE runner was lost: their producer is
+    # this run's "(hosted rerun)" job, every other shard's the GCE run's.
+    rerun = rerun_keys(os.environ, wanted)
+    pool = {key: leg for key, leg in wanted.items() if key not in rerun}
+    by_job, by_name, unlisted = listings(shard_root, pool, prefix, attempt)
+    sources = dict.fromkeys(pool, (producer_run, prefix, "", by_job, by_name))
+    own_unlisted = []
+    if rerun:
+        own_prefix = job_prefix(os.environ)
+        time.sleep(RERUN_LISTING_WAIT)
+        # One read, counted and capped: a 403, a 429 or any failure stops it.
+        own_jobs, own_names, own_unlisted = listings(
+            root,
+            {key: wanted[key] for key in rerun},
+            own_prefix,
+            run_attempt(os.environ),
+            suffix=RERUN_SUFFIX,
+            pauses=RERUN_SETTLE_PAUSES,
+            reader=CappedPages(RERUN_PAGE_CAP),
+        )
+        sources.update(
+            dict.fromkeys(
+                rerun, (run_id, own_prefix, RERUN_SUFFIX, own_jobs, own_names)
+            )
+        )
     problems = []
     if unlisted:
         problems.append(
             f"after {sum(SETTLE_PAUSES)} s of reading, the run's listings still"
             f" do not show {', '.join(unlisted)}"
+        )
+    if own_unlisted:
+        problems.append(
+            f"read once, {RERUN_LISTING_WAIT} s after the hosted rerun, this run's"
+            f" listings do not show {', '.join(own_unlisted)}"
         )
     # Rule expiry is judged on the run's creation date, which every attempt of
     # the run shares: re-running only this job cannot change the verdict.
@@ -849,51 +1200,64 @@ def verify_run():
     ) as exc:
         problems.append(f"the run date is unavailable: {exc}")
         today = None
-    if set(by_name) != wanted.keys():
+    if rerun:
+        # The GCE run may still list a lost shard's record; this run lists
+        # exactly the reruns'.
+        whole = pool.keys() <= set(by_name) <= wanted.keys()
+        if not whole or set(own_names) != rerun:
+            problems.append(
+                "the runs do not have exactly one artifact per planned shard"
+            )
+    elif set(by_name) != wanted.keys():
         problems.append("the run does not have exactly one artifact per planned shard")
     plan_digest = hashlib.sha256(os.environ["SHARDS"].encode()).hexdigest()
-    identities = set()
+    suite_counts = collections.Counter(leg["suite"] for leg in legs)
+    shared_inputs = set()
+    suite_collections = collections.defaultdict(set)
+    expected_parts = collections.defaultdict(list)
     expected = {}
     outcomes = collections.defaultdict(list)
     skips = []
     kinds = set()
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as workers:
         # Only count observations from authentic receipts of the latest
         # producers. A failed leg may have evidence, but can never qualify.
         futures = {}
         for key, leg in wanted.items():
             suite, group = leg["suite"], leg["group"]
-            name = f"{prefix}{leg['name']} shard {group}"
+            source_run, naming, suffix, jobs_by_name, artifacts_by_name = sources[key]
+            name = f"{naming}{leg['name']} shard {group}{suffix}"
             try:
-                latest, producer = producer_attempt(by_job.get(name, []), name)
+                latest, producer = producer_attempt(jobs_by_name.get(name, []), name)
             except ValueError as exc:
                 problems.append(str(exc))
                 continue
             if latest["conclusion"] != "success":
                 problems.append(f"unsuccessful producer for {suite}/{group}")
             # Strict within the producing attempt: exactly one artifact.
-            produced = shard_artifacts(by_name.get(key, []), latest)
-            if key in by_name and len(produced) != 1:
+            produced = shard_artifacts(artifacts_by_name.get(key, []), latest)
+            if key in artifacts_by_name and len(produced) != 1:
                 problems.append(
                     f"{suite}/{group}: {len(produced)} artifacts from the producing"
                     f" attempt {producer}, not exactly one"
                 )
             if len(produced) == 1:
                 artifact = produced[0]
-                futures[pool.submit(verify_artifact, artifact, repo)] = (
+                futures[workers.submit(verify_artifact, artifact, repo)] = (
                     artifact,
                     {**latest, "producer_attempt": producer},
                     suite,
                     group,
+                    source_run,
                 )
-        for future, (artifact, job, suite, group) in futures.items():
+        for future, (artifact, job, suite, group, source_run) in futures.items():
             try:
                 receipt, rows, collection, inventory = future.result()
                 if (
                     not rows
                     or receipt["suite"] != suite
                     or receipt["group"] != group
-                    or receipt["run"] != run_id
+                    or receipt["run"] != source_run
                     or receipt["sha"] != os.environ["GITHUB_SHA"]
                     or receipt["attempt"] != job["producer_attempt"]
                     or receipt["matrix"] != plan_digest
@@ -931,27 +1295,44 @@ def verify_run():
                 {"suite": suite, "group": group, "runs": runs, **row}
                 for row in observed
             )
-            identities.add(
+            shared_inputs.add(
                 (
-                    collection,
                     receipt["ee"],
                     receipt["db"],
                     receipt["durations"],
                     receipt["temporal"],
                 )
             )
+            suite_collections[suite].add(collection)
             if inventory is not None:
-                expected[suite] = inventory
+                expected_parts[suite].append((group, inventory))
             outcomes[suite].extend(rows)
             sys.stdout.write(
                 f"{suite}/{group}: attempt {job['producer_attempt']}, artifact {artifact['id']} {artifact['digest']}\n"
             )
+    for suite, parts in expected_parts.items():
+        expected[suite] = [
+            row for _, inv in sorted(parts, key=lambda pair: pair[0]) for row in inv
+        ]
     if not problems:
         try:
-            if len(identities) != 1:
+            if len(shared_inputs) != 1 or any(
+                len(collections_seen) != 1
+                for collections_seen in suite_collections.values()
+            ):
                 raise ValueError(
                     "shards disagree on inputs or collection order; rerun all jobs"
                 )
+            for suite, collections_seen in suite_collections.items():
+                only = next(iter(collections_seen))
+                parts = expected_parts.get(suite, [])
+                if isinstance(only, tuple):
+                    if len(parts) != suite_counts[suite]:
+                        raise ValueError(
+                            f"{suite}: expected {suite_counts[suite]} shard inventories, got {len(parts)}"
+                        )
+                elif [group for group, _ in parts] != [1]:
+                    raise ValueError(f"{suite}: missing group 1 eligible inventory")
             all_ids = [
                 key for inventory in expected.values() for key, _, _ in inventory
             ]

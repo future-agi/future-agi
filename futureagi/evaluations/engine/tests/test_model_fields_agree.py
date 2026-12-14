@@ -13,6 +13,7 @@ import uuid
 from unittest.mock import Mock, patch
 
 import pytest
+from django.test import override_settings
 
 from evaluations.decision_models import is_decision_model
 from evaluations.engine import instance
@@ -92,12 +93,13 @@ def refused(exc_info):
 # --- refused -----------------------------------------------------------------
 
 
+@pytest.mark.parametrize("enabled", [0, 1])
 @pytest.mark.parametrize(
     "version", [None, ""], ids=["no version", "version model empty"]
 )
 @pytest.mark.parametrize("decision_model", DECISION_MODELS)
 def test_agent_evaluator_with_disagreeing_model_fields_is_refused(
-    organization, workspace, decision_model, version, resolutions
+    organization, workspace, decision_model, version, enabled, resolutions
 ):
     template = saved_template(
         organization,
@@ -107,7 +109,10 @@ def test_agent_evaluator_with_disagreeing_model_fields_is_refused(
         config={"model": ORDINARY, "agent_mode": "quick"},
     )
     eval_class = Mock(name="AgentEvaluator")
-    with pytest.raises(conflict_error()) as exc_info:
+    with (
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled),
+        pytest.raises(conflict_error()) as exc_info,
+    ):
         create_eval_instance(
             eval_class,
             template,
@@ -116,9 +121,8 @@ def test_agent_evaluator_with_disagreeing_model_fields_is_refused(
         )
     refused(exc_info)
     eval_class.assert_not_called()
-    # The real resolver ran once. With a version saved, it is the template's
-    # live default, so the refusal holds whether or not the resolver uses it.
-    assert len(resolutions) == 1
+    # The resolver runs only when building from saved versions is enabled.
+    assert len(resolutions) == (1 if enabled else 0)
     default = EvalTemplateVersion.objects.get_default(template)
     if version is None:
         assert default is None
@@ -198,6 +202,74 @@ def test_futureagi_template_whose_model_column_disagrees_is_refused_before_the_m
         )
     refused(exc_info)
     eval_class.assert_not_called()
+
+
+# A user-owned FutureAGI template takes its own model column over the binding's
+# model. Its default version's config is the row's, unchanged; only the version's
+# model column differs from the row's.
+COLUMN_MODEL = "turing_small"
+BINDING_MODEL = "turing_large"
+
+
+def build_futureagi(eval_class, template, enabled):
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled):
+        create_eval_instance(
+            eval_class,
+            template,
+            model=BINDING_MODEL,
+            runtime_config={"model": BINDING_MODEL},
+            is_futureagi=True,
+        )
+
+
+@pytest.mark.parametrize("enabled", [0, 1])
+@pytest.mark.parametrize("decision_model", DECISION_MODELS)
+def test_futureagi_template_whose_version_model_column_disagrees_is_refused_when_built_from_its_version(
+    organization, workspace, decision_model, enabled, resolutions
+):
+    template = saved_template(
+        organization,
+        workspace,
+        "DeterministicEvaluator",
+        model=COLUMN_MODEL,
+        version=decision_model,
+    )
+    assert EvalTemplateVersion.objects.get_default(template).model == decision_model
+    eval_class = Mock(name="DeterministicEvaluator")
+    if enabled:
+        with pytest.raises(conflict_error()) as exc_info:
+            build_futureagi(eval_class, template, enabled)
+        refused(exc_info)
+        eval_class.assert_not_called()
+    else:
+        build_futureagi(eval_class, template, enabled)
+        assert eval_class.call_args.kwargs["model_type"] == COLUMN_MODEL
+    assert len(resolutions) == (1 if enabled else 0)
+
+
+@pytest.mark.parametrize("enabled", [0, 1])
+@pytest.mark.parametrize("decision_model", DECISION_MODELS)
+def test_futureagi_template_whose_row_model_column_disagrees_is_built_on_its_version_model(
+    organization, workspace, decision_model, enabled, resolutions
+):
+    template = saved_template(
+        organization,
+        workspace,
+        "DeterministicEvaluator",
+        model=decision_model,
+        version=COLUMN_MODEL,
+    )
+    assert EvalTemplateVersion.objects.get_default(template).model == COLUMN_MODEL
+    eval_class = Mock(name="DeterministicEvaluator")
+    if enabled:
+        build_futureagi(eval_class, template, enabled)
+        assert eval_class.call_args.kwargs["model_type"] == COLUMN_MODEL
+    else:
+        with pytest.raises(conflict_error()) as exc_info:
+            build_futureagi(eval_class, template, enabled)
+        refused(exc_info)
+        eval_class.assert_not_called()
+    assert len(resolutions) == (1 if enabled else 0)
 
 
 @pytest.mark.parametrize("field", ["model", "model_type"])

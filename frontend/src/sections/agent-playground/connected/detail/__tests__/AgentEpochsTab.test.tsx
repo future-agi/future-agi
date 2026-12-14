@@ -63,12 +63,14 @@ vi.mock("../useAgentRoute", () => ({
 let served: AgentFixRunApi[];
 let menu: (typeof SUPPORT)[];
 let loadError: Error | null;
+let runsLoading = false;
 const refetch = vi.fn();
 const asked: {
   envId: string;
   agentDefinitionId: string;
   search: string;
   states: string[];
+  enabled?: boolean;
 }[] = [];
 
 vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
@@ -78,13 +80,15 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
     agentDefinitionId = "",
     search = "",
     states = [],
+    enabled,
   }: {
     envId?: string;
     agentDefinitionId?: string;
     search?: string;
     states?: string[];
+    enabled?: boolean;
   }) => {
-    asked.push({ envId, agentDefinitionId, search, states });
+    asked.push({ envId, agentDefinitionId, search, states, enabled });
     const fixes = served.filter(
       (f) =>
         (!envId || f.environment_id === envId) &&
@@ -104,7 +108,7 @@ vi.mock("src/api/simulate-environments/fixRuns", async (importOriginal) => ({
       count: fixes.length,
       environmentCounts,
       environments: menu,
-      isLoading: false,
+      isLoading: runsLoading,
       error: loadError,
       refetch,
     };
@@ -181,6 +185,7 @@ describe("AgentEpochsTab", () => {
     served = ALL;
     menu = [SUPPORT, BILLING];
     loadError = null;
+    runsLoading = false;
     refetch.mockReset();
     asked.length = 0;
     openedWith.length = 0;
@@ -330,5 +335,27 @@ describe("AgentEpochsTab", () => {
       ),
     ).toBeInTheDocument();
     expect(rowIds()).toEqual(["fix-s2", "fix-s1"]);
+  });
+
+  it("shows empty state instead of 6 skeleton rows when the agent has 0 environments", () => {
+    currentAgent = {
+      id: AGENT_ID,
+      name: "Unread Agent",
+      agentType: "voice",
+      inbound: true,
+      source: "github",
+      environmentCount: 0,
+    };
+    served = [];
+    menu = [];
+    runsLoading = true;
+    const { container } = renderTab();
+
+    expect(asked.at(-1)?.enabled).toBe(false);
+    expect(
+      screen.getByText("No epochs for this agent yet"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(container.querySelectorAll(".MuiSkeleton-root")).toHaveLength(0);
   });
 });

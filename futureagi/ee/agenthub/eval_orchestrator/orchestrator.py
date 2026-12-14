@@ -27,6 +27,7 @@ from typing import Any, Optional
 
 import structlog
 
+from agentic_eval.core.llm.completion_result import is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 from ee.turing.client import TuringClient
@@ -37,6 +38,7 @@ from ee.agenthub.eval_orchestrator.tools import (
     TOOL_GET_FEEDBACK_EXAMPLES,
     TOOL_CALL_MCP,
 )
+from ee.agenthub.eval_orchestrator.usage import usage_entry
 from ee.agenthub.eval_orchestrator.utils import (
     build_trace_outline,
     serialize_span_full,
@@ -85,6 +87,7 @@ class EvalConfig:
     # workspace instead of the organization the source belongs to.
     organization_id: str | None = None
     workspace: Any = None  # accounts.models.Workspace
+    user: Any = None  # accounts.models.User
 
 
 class InputResolver:
@@ -194,6 +197,9 @@ class EvalOrchestrator:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
+        # Formalization and run_eval tokens by model, for billing: run_eval
+        # can use a different model on each call.
+        self._model_token_usage: dict[str, dict] = {}
         # Auto-detected media — pre-populated at init from the source data,
         # also updated by inspect_data calls. Used as fallback in run_eval
         # when the agent doesn't explicitly pass the `media` parameter.
@@ -768,11 +774,18 @@ class EvalOrchestrator:
             elif any(seg in lower for seg in ("/documents/", ".pdf")):
                 self._collect_media("document", url)
 
-    def _tool_search_data(self, keyword: str, scope: str = "all") -> dict:
+    def _tool_search_data(self, keyword: str = "", scope: str = "all") -> dict:
         """
         Search across input data for a keyword.
         Mirrors JudgeAgent._tool_search_spans() but scope-aware.
         """
+        if not isinstance(keyword, str) or not keyword.strip():
+            return {
+                "error": "Provide a non-blank string for keyword.",
+                "matches": [],
+                "count": 0,
+            }
+
         from tracer.models.observation_span import ObservationSpan
 
         results = []
@@ -1084,6 +1097,29 @@ class EvalOrchestrator:
         )
         return {"fewshots": fewshots, "count": count}
 
+    def _check_mcp_attempt(
+        self,
+        connector_id: Any,
+        organization_id: Any,
+        tool_name: str,
+        expected_target: tuple[str, str],
+    ) -> None:
+        """Recheck connector settings and caller access before an outbound
+        MCP request; raises ``AttemptRefused`` when unavailable."""
+        from ee.falcon_ai.mcp_proxy import AttemptRefused
+        from ee.falcon_ai.mcp_tools import check_connector_tool_attempt
+
+        error = check_connector_tool_attempt(
+            connector_id=connector_id,
+            tool_name=tool_name,
+            caller=self.eval_config.user,
+            workspace=self.eval_config.workspace,
+            organization_id=organization_id,
+            expected_target=expected_target,
+        )
+        if error:
+            raise AttemptRefused(error)
+
     def _tool_call_mcp(self, tool_name: str, params: dict) -> dict:
         """Invoke an external MCP tool via Falcon AI connectors."""
         # Verify tool is in the available resources
@@ -1095,37 +1131,77 @@ class EvalOrchestrator:
                 "error": f"MCP tool '{tool_name}' is not available. Available: {sorted(known_names)}"
             }
 
+        unavailable = {
+            "tool_name": tool_name,
+            "result": {
+                "content": f"Tool '{tool_name}' is no longer available",
+                "is_error": True,
+            },
+        }
+
         try:
-            from ee.falcon_ai.models import MCPConnector
             from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+            from ee.falcon_ai.mcp_tools import (
+                _caller_has_connector_access,
+                _enabled_tool_schemas,
+            )
+            from ee.falcon_ai.models import MCPConnector
 
             org_id = self._resolve_organization_id()
-            # Find the connector that has this tool
+            caller = self.eval_config.user
+            if not org_id or getattr(caller, "pk", None) is None:
+                return unavailable
+
+            workspace = self.eval_config.workspace
+            # Find an accessible connector that currently exposes this tool
             connectors = MCPConnector.objects.filter(
                 organization_id=org_id,
                 is_active=True,
                 is_verified=True,
-            )
-            connector = None
-            for c in connectors:
-                discovered = c.discovered_tools or []
-                enabled = c.enabled_tool_names or []
-                for tool_schema in discovered:
-                    name = tool_schema.get("name", "")
-                    if name == tool_name:
-                        if not enabled or name in enabled:
-                            connector = c
-                            break
-                if connector:
+            ).select_related("organization")
+            if workspace is not None:
+                from model_hub.utils.workspace_scope import workspace_filter
+
+                connectors = connectors.filter(
+                    workspace_filter(workspace, field_name="workspace")
+                )
+
+            connector: MCPConnector | None = None
+            for candidate in connectors:
+                has_tool = any(
+                    schema.get("name") == tool_name
+                    for schema in _enabled_tool_schemas(candidate)
+                )
+                if not has_tool:
+                    continue
+                if _caller_has_connector_access(candidate, caller, workspace):
+                    connector = candidate
                     break
 
-            if not connector:
-                return {"error": f"No connector found with tool '{tool_name}'"}
+            if connector is None:
+                return unavailable
+
+            connector_id = connector.id
+            connector_org_id = connector.organization_id
+            expected_target = (connector.server_url, connector.transport)
+            sent = False
+
+            def before_send() -> None:
+                nonlocal sent
+                self._check_mcp_attempt(
+                    connector_id,
+                    connector_org_id,
+                    tool_name,
+                    expected_target,
+                )
+                sent = True
 
             proxy = MCPConnectorProxy()
-            result = proxy.execute_tool_sync(connector, tool_name, params)
+            result = proxy.execute_tool_sync(
+                connector, tool_name, params, before_send=before_send
+            )
 
-            if "mcp" not in self._resources_used:
+            if sent and "mcp" not in self._resources_used:
                 self._resources_used.append("mcp")
             return {"tool_name": tool_name, "result": result}
         except Exception as e:
@@ -1217,6 +1293,7 @@ Respond with ONLY the JSON object, no markdown fences."""
             self._formalization_token_usage["completion_tokens"] += usage.get(
                 "completion_tokens", 0
             )
+            self._add_model_usage(flash_config.model_name, usage)
 
             return self._parse_json_response(response)
         except Exception as e:
@@ -1307,6 +1384,7 @@ Respond with ONLY the JSON object, no markdown fences."""
         else:
             eval_turing_client = None
             eval_llm = LLM(
+                is_judge=True,
                 provider=model_config.provider,
                 model_name=model_config.model_name,
                 temperature=0.1,
@@ -1353,12 +1431,20 @@ Respond with ONLY the JSON object, no markdown fences."""
         except Exception as e:
             logger.error("_tool_run_eval LLM call failed", model=model, error=str(e))
             return {"error": f"Eval LLM call failed: {e}"}
+        # No verdict: never let the choice fallback below turn it into a pass.
+        # A reply with a missing, null or blank "result" carries no verdict either.
+        parsed = {} if is_blank(response) else self._parse_json_response(response)
+        verdict = parsed.get("result") if isinstance(parsed, dict) else None
+        if verdict is None or (isinstance(verdict, str) and not verdict.strip()):
+            logger.error("_tool_run_eval empty judge response", model=model)
+            return {"error": "Eval LLM call failed: Empty response from model"}
 
         # Track eval call stats
         self._eval_calls += 1
         self._model_used = model  # last model used wins
         self._eval_token_usage["prompt_tokens"] += usage.get("prompt_tokens", 0)
         self._eval_token_usage["completion_tokens"] += usage.get("completion_tokens", 0)
+        self._add_model_usage(model_config.model_name, usage)
 
         result = self._parse_eval_response(response, choices)
         result["model_used"] = model_config.model_name
@@ -1593,6 +1679,43 @@ Respond with ONLY the JSON object, no markdown fences."""
                         self._execute_tool("submit_result", tc2.get("params", {}))
         except Exception as e:
             logger.error("_force_final_submission failed", error=str(e))
+
+    # ------------------------------------------------------------------
+    # Billable usage
+    # ------------------------------------------------------------------
+
+    def _add_model_usage(self, model_name: str, usage: Any) -> None:
+        """Add one formalization or run_eval call's tokens to its model."""
+        entry = usage_entry(model_name, usage)
+        if entry is None:
+            return
+        totals = self._model_token_usage.setdefault(
+            model_name, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        )
+        for key in totals:
+            totals[key] += entry[key]
+
+    def billable_usage(self) -> list[dict]:
+        """Tokens this run's model calls used so far, by model (usage.py).
+
+        The orchestrator turns are read from their client, which keeps the
+        run's running total; ``_orchestrator_token_usage`` adds that total
+        again on every turn, so it is not used here. The scout's call is
+        not included: the caller made it.
+        """
+        if self._orchestrator_is_turing:
+            client_usage = getattr(self.turing_client, "token_usage", None)
+        else:
+            client_usage = getattr(self.llm, "token_usage", None)
+        entries = []
+        entry = usage_entry(self._orchestrator_model, client_usage)
+        if entry:
+            entries.append(entry)
+        for model_name, usage in self._model_token_usage.items():
+            entry = usage_entry(model_name, usage)
+            if entry:
+                entries.append(entry)
+        return entries
 
     # ------------------------------------------------------------------
     # Final result builder

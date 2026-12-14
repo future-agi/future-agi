@@ -1,8 +1,8 @@
 """Client address resolution through configured proxies (AUTH_TRUSTED_PROXY_CIDRS).
 
-With the setting empty, every caller resolves exactly as before. With it set,
-every caller takes the client address from X-Forwarded-For only through the
-listed proxies.
+With it set, every caller takes the client address from X-Forwarded-For only
+through the listed proxies. With it empty, every caller uses the connection's
+address, whatever the header.
 """
 
 from types import SimpleNamespace
@@ -254,7 +254,7 @@ def test_activation_limit_keys_on_the_client_behind_a_listed_proxy(settings):
     assert cache.get("activate_account_rate:198.51.100.7") == 1
 
 
-# --- unset: resolution as before -------------------------------------------
+# --- unset: no proxy is listed ---------------------------------------------
 
 
 @pytest.fixture
@@ -330,39 +330,30 @@ def test_empty_values_count_as_unset(settings, monkeypatch, value):
     settings.AUTH_TRUSTED_PROXY_CIDRS = value
     assert not client_ip.trusted_proxies_configured()
     request = _request("10.0.0.1", "198.51.100.10, 10.0.0.2")
-    assert client_ip.get_client_ip(request) == ("198.51.100.10", True)
+    assert client_ip.get_client_ip(request) == ("10.0.0.1", False)
 
 
+@pytest.mark.parametrize("caller", sorted(CALLERS))
 @pytest.mark.parametrize(
-    "caller,forwarded,real_ip,expected",
-    [
-        ("authentication", "not-an-ip, 1.2.3.4, 10.0.0.2", None, "1.2.3.4"),
-        ("authentication", "", None, "203.0.113.7"),
-        ("monitoring", "1.2.3.4, 10.0.0.2", None, "1.2.3.4"),
-        ("monitoring", "", None, "203.0.113.7"),
-        ("general_methods", "1.2.3.4, 10.0.0.2", None, "1.2.3.4"),
-        ("telemetry", " 1.2.3.4 , 10.0.0.2", None, "1.2.3.4"),
-        ("telemetry", "", "9.9.9.9", "9.9.9.9"),
-        # These two key on the connection unless proxies are configured.
-        ("mcp", "1.2.3.4", None, "203.0.113.7"),
-        ("webhook", "1.2.3.4", None, "203.0.113.7"),
-        # DRF's own identity: the whole header without spaces.
-        ("totp", "1.2.3.4, 10.0.0.2", None, "1.2.3.4,10.0.0.2"),
-    ],
+    "forwarded",
+    ["", "1.2.3.4", "not-an-ip, 1.2.3.4, 10.0.0.2", " 1.2.3.4 , 10.0.0.2"],
 )
-def test_unset_callers_resolve_as_before(unset, caller, forwarded, real_ip, expected):
-    request = _request("203.0.113.7", forwarded, real_ip=real_ip)
-    assert CALLERS[caller](request) == expected
+def test_unset_callers_use_the_connection(unset, caller, forwarded):
+    request = _request("203.0.113.7", forwarded, real_ip="9.9.9.9")
+    assert CALLERS[caller](request) == "203.0.113.7"
 
 
-def test_unset_activation_limit_keys_on_the_first_forwarded_entry(unset):
+def test_unset_activation_limit_keys_on_the_connection(unset):
     from accounts.views.signup import activate_account
 
-    request = APIRequestFactory().get(
-        "/accounts/activate/x/y/",
-        REMOTE_ADDR="10.0.0.1",
-        HTTP_X_FORWARDED_FOR=" 198.51.100.7 , 10.0.0.2",
-    )
+    factory = APIRequestFactory()
     with patch("accounts.views.signup.is_oss", return_value=False):
-        activate_account(request, "x", "y")
-    assert cache.get("activate_account_rate:198.51.100.7") == 1
+        for i in range(3):
+            request = factory.get(
+                "/accounts/activate/x/y/",
+                REMOTE_ADDR="10.0.0.1",
+                HTTP_X_FORWARDED_FOR=f" 198.51.100.{i + 7} , 10.0.0.2",
+            )
+            activate_account(request, "x", "y")
+    assert cache.get("activate_account_rate:10.0.0.1") == 3
+    assert cache.get("activate_account_rate:198.51.100.7") is None

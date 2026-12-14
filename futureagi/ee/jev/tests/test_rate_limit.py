@@ -107,3 +107,57 @@ def test_runs_are_logged_under_the_model_that_runs(model, kwargs, expected):
     from sdk.utils.helpers import _get_api_call_type
 
     assert _get_api_call_type(model, **kwargs) == expected
+
+
+@pytest.mark.parametrize(
+    "model,kwargs,expected",
+    [
+        # The run setting names an ordinary model: the run is labelled by it,
+        # whatever the column says. The ordinary label still comes from the
+        # caller's model, which has no mapping of its own here.
+        (
+            "jev-latest",
+            {
+                "template": _template(model="jev-latest"),
+                "runtime_config": {"run_config": {"model": "gpt-4o"}},
+            },
+            "turing_large_evaluator",
+        ),
+        (
+            "jev-1.13.0",
+            {
+                "template": _template(config_model="gpt-4o"),
+                "runtime_config": {"model": "turing_small"},
+            },
+            "turing_large_evaluator",
+        ),
+        # A model the run is configured with that runs Jev keeps the Jev label:
+        # by its run setting, its configured model, the column alone, and the
+        # template alone when the caller names no model.
+        (
+            "turing_large",
+            {
+                "template": _template(model="turing_large"),
+                "runtime_config": {"run_config": {"model": "jev-latest"}},
+            },
+            "jev_evaluator",
+        ),
+        (
+            "turing_large",
+            {
+                "template": _template(model="turing_large"),
+                "runtime_config": {"model": "jev-1.13.0"},
+            },
+            "jev_evaluator",
+        ),
+        ("jev-latest", {"template": _template(config_model="gpt-4o")}, "jev_evaluator"),
+        ("", {"template": _template(model="jev-1.13.0")}, "jev_evaluator"),
+        # With no template the caller's model is all there is.
+        ("jev-latest", {}, "jev_evaluator"),
+        ("turing_small", {}, "turing_small_evaluator"),
+    ],
+)
+def test_a_run_is_labelled_by_the_model_it_is_configured_with(model, kwargs, expected):
+    from sdk.utils.helpers import _get_api_call_type
+
+    assert _get_api_call_type(model, **kwargs) == expected
