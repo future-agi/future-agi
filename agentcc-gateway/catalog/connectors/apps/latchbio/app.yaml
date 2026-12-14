@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "latchbio"
+version: "1.0.0"
+name: "LatchBio"
+description: "Launch cloud bioinformatics workflows, Latch Data buckets, and scRNA tables on LatchBio."
+vendor:
+  name: "LatchBio"
+  domains:
+    - "latch.bio"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "biotech"
+  - "bioinformatics"
+  - "pipelines"
+tags:
+  - "latch"
+  - "scrna"
+  - "genomics"
+  - "cloud-compute"
+docsUrl: "https://docs.latch.bio/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.latch.bio/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

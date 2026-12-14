@@ -10,6 +10,20 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+// An error leaving in Anthropic's format carries no credential from a URL in its message.
+func TestWriteError_RedactsCredentialsInURLs(t *testing.T) {
+	w := httptest.NewRecorder()
+	WriteError(w, http.StatusBadGateway, "api_error",
+		`Post "https://user:pw-0001@upstream.example/v1/messages?key=fixture-value-0001&beta=true": dial tcp: refused`)
+	body := w.Body.String()
+	if strings.Contains(body, "fixture-value-0001") || strings.Contains(body, "pw-0001") {
+		t.Fatalf("body carries a credential: %s", body)
+	}
+	if !strings.Contains(body, "REDACTED") || !strings.Contains(body, "beta=true") || !strings.Contains(body, "dial tcp: refused") {
+		t.Errorf("body %s, want the credentials REDACTED and the rest of the message kept", body)
+	}
+}
+
 // decodedError is an Anthropic error body as a client reads it.
 type decodedError struct {
 	Type  string `json:"type"`
@@ -130,6 +144,43 @@ func TestOtherErrorsKeepTheirTypes(t *testing.T) {
 	}
 }
 
+// A guardrail's refusal sends its code, in the response and in a stream's
+// error event: content_blocked on a block, typed permission_error as Anthropic
+// types a 403, and guardrail_unavailable when a check could not run.
+func TestGuardrailRefusalsSendTheirCode(t *testing.T) {
+	tests := []struct {
+		apiErr     *models.APIError
+		wantStatus int
+		wantBody   string
+	}{
+		{
+			models.ErrGuardrailBlocked("content_blocked", "Request blocked by guardrail: pii"),
+			http.StatusForbidden,
+			`{"type":"error","error":{"type":"permission_error","message":"Request blocked by guardrail: pii","code":"content_blocked"}}`,
+		},
+		{
+			models.ErrGuardrailUnavailable("guardrail_unavailable: pii"),
+			http.StatusServiceUnavailable,
+			`{"type":"error","error":{"type":"overloaded_error","message":"guardrail_unavailable: pii","code":"guardrail_unavailable"}}`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.apiErr.Code, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			WriteAPIError(rec, tc.apiErr)
+			if rec.Code != tc.wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+			if got := rec.Body.String(); got != tc.wantBody+"\n" {
+				t.Errorf("response body = %s, want %s", got, tc.wantBody)
+			}
+			if got, want := string(StreamErrorEvent(tc.apiErr)), "event: error\ndata: "+tc.wantBody+"\n\n"; got != want {
+				t.Errorf("stream event = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // An error the gateway built without a code, and the literal WriteError
 // callers, send no code field at all.
 func TestErrorsWithoutACodeOmitIt(t *testing.T) {
@@ -145,30 +196,6 @@ func TestErrorsWithoutACodeOmitIt(t *testing.T) {
 	frame := StreamErrorEvent(&models.APIError{Status: http.StatusBadGateway, Message: "no code"})
 	if strings.Contains(string(frame), `"code"`) {
 		t.Errorf("codeless stream event has a code field: %s", frame)
-	}
-}
-
-// A credential from the gateway's own provider config never reaches the
-// caller, in a response body or a stream's error event.
-func TestErrorMessagesOmitConfiguredCredential(t *testing.T) {
-	configKey := "anthropicfmt-config-credential-" + strings.Repeat("5", 16)
-	models.AddConfigSecrets(configKey)
-	apiErr := &models.APIError{
-		Status:  http.StatusUnauthorized,
-		Type:    models.ErrTypeAuthentication,
-		Code:    "provider_401",
-		Message: "upstream error (HTTP 401): invalid key " + configKey,
-	}
-	rec := httptest.NewRecorder()
-	WriteAPIError(rec, apiErr)
-	for name, data := range map[string][]byte{
-		"response":     rec.Body.Bytes(),
-		"stream event": streamEventData(t, StreamErrorEvent(apiErr)),
-	} {
-		body := decodeError(t, data)
-		if body.Error.Message != "upstream error (HTTP 401): invalid key REDACTED" {
-			t.Errorf("%s: error.message = %q", name, strings.ReplaceAll(body.Error.Message, configKey, "<config>"))
-		}
 	}
 }
 

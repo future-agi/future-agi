@@ -117,8 +117,16 @@ export default function JwtLoginView() {
 
   // Only apply OSS treatment on a confirmed "oss" response; a failed
   // deployment-info read falls back to the full login (social/SSO shown).
-  const { isOSS, isCloud, isSuccess: modeConfirmed } = useDeploymentMode();
+  const {
+    isOSS,
+    isCloud,
+    accountExists,
+    publicSignupOpen,
+    isSuccess: modeConfirmed,
+  } = useDeploymentMode();
   const showSocial = !(modeConfirmed && isOSS);
+  const selfHostedSignupClosed =
+    modeConfirmed && isOSS && accountExists && !publicSignupOpen;
   const requireWorkEmail = modeConfirmed && isCloud;
 
   const [inviteFailed, setInviteFailed] = useState(false);
@@ -773,11 +781,15 @@ export default function JwtLoginView() {
         autoComplete="email"
         error={
           noAccount ? (
-            <>
-              No account found with this email. Please{" "}
-              <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
-              to create one.
-            </>
+            selfHostedSignupClosed ? (
+              "No account found with this email. Ask your workspace admin for an invite."
+            ) : (
+              <>
+                No account found with this email. Please{" "}
+                <LinkBtn to={paths.auth.jwt.register + search}>sign up</LinkBtn>{" "}
+                to create one.
+              </>
+            )
           ) : undefined
         }
       />
@@ -806,14 +818,19 @@ export default function JwtLoginView() {
       <Button type="submit" busy={isSubmitting} busyLabel="Logging in">
         Log in
       </Button>
-      {!marketplaceRefusal && (
-        <p className="sg-foot">
-          New to Future AGI?{" "}
-          <LinkBtn to={paths.auth.jwt.register + search}>
-            Create an account
-          </LinkBtn>
-        </p>
-      )}
+      {!marketplaceRefusal &&
+        (selfHostedSignupClosed ? (
+          <p className="sg-foot">
+            Need an account? Ask your workspace admin for an invite.
+          </p>
+        ) : (
+          <p className="sg-foot">
+            New to Future AGI?{" "}
+            <LinkBtn to={paths.auth.jwt.register + search}>
+              Create an account
+            </LinkBtn>
+          </p>
+        ))}
     </>
   );
 

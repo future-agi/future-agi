@@ -19,6 +19,10 @@ import {
   VALUE_REASON,
 } from "src/sections/simulate/environments/buildDrawer/forms/refusedValues";
 import { changeBody, rejectedOnSave, stillRejected } from "./agentValues";
+import {
+  choiceKey,
+  missingChoiceText,
+} from "src/sections/agent-playground/connect/envChoices";
 
 const CHECK_LIMIT_MS = 3 * 60 * 1000;
 const CHECK_OUTCOMES = ["pending", "passed", "failed"];
@@ -30,6 +34,7 @@ export default function AgentKeysForm({
   disabled,
   savesOn,
   missingOptional = false,
+  choiceGroups = [],
   saveLabel = "Save to the agent and continue",
   onSaved,
 }) {
@@ -76,19 +81,30 @@ export default function AgentKeysForm({
     missingOptional && row.reason === VALUE_REASON.MISSING;
   const filled = (row) =>
     isFile(row) ? !!files[row.name] : !!values[row.name]?.trim();
+  const choiceFilled = (name) => !!values[name]?.trim();
+  const groupFilled = (group) => group.names.some(choiceFilled);
   const complete =
-    rows.every((row) => optional(row) || filled(row)) && rows.some(filled);
-  const allRejected = rows.every((row) => row.reason === VALUE_REASON.REJECTED);
+    rows.every((row) => optional(row) || filled(row)) &&
+    choiceGroups.every((group) => missingOptional || groupFilled(group)) &&
+    (rows.some(filled) || choiceGroups.some(groupFilled));
+  const allRejected =
+    rows.length > 0 &&
+    !choiceGroups.length &&
+    rows.every((row) => row.reason === VALUE_REASON.REJECTED);
 
   const save = (event) => {
     event.preventDefault();
     if (!complete || busy) return;
     const given = rows.filter(filled);
-    const sent = Object.fromEntries(
-      given
+    const sent = Object.fromEntries([
+      ...given
         .filter((row) => !isFile(row))
         .map((row) => [row.name, values[row.name].trim()]),
-    );
+      ...choiceGroups
+        .flatMap((group) => group.names)
+        .filter(choiceFilled)
+        .map((name) => [name, values[name].trim()]),
+    ]);
     const sentFiles = Object.fromEntries(
       given.filter(isFile).map((row) => [row.name, files[row.name]]),
     );
@@ -259,6 +275,70 @@ export default function AgentKeysForm({
               </Box>
             );
           })}
+          {choiceGroups.map((group) => (
+            <Box
+              key={choiceKey(group)}
+              data-testid={`agent-key-choice-${group.names.join("-")}`}
+            >
+              <Stack
+                direction="row"
+                spacing={1}
+                alignItems="baseline"
+                sx={{ mb: 0.5 }}
+              >
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    fontWeight: 600,
+                    fontFamily: MONO,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {missingChoiceText(group)}
+                </Typography>
+                <Typography
+                  sx={{
+                    typography: "s2",
+                    color: "status.danger.fg",
+                    flexShrink: 0,
+                  }}
+                >
+                  {REASON_TEXT[VALUE_REASON.MISSING]}
+                </Typography>
+              </Stack>
+              <Stack spacing={0.75}>
+                {group.names.map((name) => (
+                  <TextField
+                    key={name}
+                    id={`agent-key-${name}`}
+                    fullWidth
+                    size="small"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={`New value for ${name}`}
+                    disabled={busy}
+                    error={stillRejected(rejected, draft, name)}
+                    value={values[name] || ""}
+                    onChange={(e) =>
+                      setValues((current) => ({
+                        ...current,
+                        [name]: e.target.value,
+                      }))
+                    }
+                    inputProps={{ spellCheck: false, "aria-label": name }}
+                  />
+                ))}
+              </Stack>
+              {missingOptional && (
+                <Typography
+                  sx={{ typography: "s2", color: "text.secondary", mt: 0.5 }}
+                >
+                  Leave them empty if the agent&apos;s Compose file or the test
+                  environment supplies one.
+                </Typography>
+              )}
+            </Box>
+          ))}
         </Stack>
         {error && (
           <Typography
@@ -323,6 +403,12 @@ AgentKeysForm.propTypes = {
   disabled: PropTypes.bool,
   savesOn: PropTypes.string,
   missingOptional: PropTypes.bool,
+  choiceGroups: PropTypes.arrayOf(
+    PropTypes.shape({
+      names: PropTypes.arrayOf(PropTypes.string).isRequired,
+      label: PropTypes.string,
+    }),
+  ),
   saveLabel: PropTypes.string,
   onSaved: PropTypes.func,
 };

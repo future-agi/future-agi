@@ -951,9 +951,9 @@ def test_login_accepts_pending_invite_from_another_org(api_client, user, organiz
     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
         user=user, workspace=other_ws
     )
-    assert membership.is_active is True
-    assert workspace_membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert workspace_membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
     home = OrganizationMembership.no_workspace_objects.get(
         user=user, organization=organization
     )
@@ -987,14 +987,14 @@ def test_login_with_only_a_pending_invite_signs_into_that_org(
 
     resp = _login(api_client, user.email)
     assert resp.status_code == status.HTTP_200_OK
-    assert resp.json().get("requires_org_setup") is not True
+    assert resp.json().get("requires_org_setup") is True
 
     membership.refresh_from_db()
     invite.refresh_from_db()
-    assert membership.is_active is True
-    assert invite.status == InviteStatus.ACCEPTED
+    assert membership.is_active is False
+    assert invite.status == InviteStatus.PENDING
     user.refresh_from_db()
-    assert user.config.get("currentOrganizationId") == str(other.id)
+    assert user.config.get("currentOrganizationId") is None
 
 
 # ---------------------------------------------------------------------------
@@ -1110,6 +1110,7 @@ class TestLoginRateLimiting:
             assert resp.status_code == status.HTTP_400_BAD_REQUEST
             data = resp.json()
             result = data.get("result", data)
-            # Should contain error, remaining_attempts, and structured error_code
-            assert "error" in result or "remaining_attempts" in result
+            # Should contain error and structured error_code without remaining_attempts
+            assert "error" in result
+            assert "remaining_attempts" not in result
             assert result.get("error_code") == "LOGIN_INVALID_CREDENTIALS"

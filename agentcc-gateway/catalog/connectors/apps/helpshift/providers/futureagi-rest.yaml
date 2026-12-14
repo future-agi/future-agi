@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "helpshift"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/helpshift/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Helpshift API key"
+      help: "API credential from your Helpshift developer settings."
+      helpUrl: "https://apidocs.helpshift.com/"
+  verify:
+    tool: "list_inapp_issues"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://apidocs.helpshift.com/"
+    format: "openapi-3"
+    sha256: "09a4c506b3a5930bef2c917ea1e0bc1b827685c41f7c5faf9dabae1b3d99e24b"
+    licence: "Vendor API specification at helpshift.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://apidocs.helpshift.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

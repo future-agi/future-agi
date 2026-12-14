@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "transistor-fm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/transistor-fm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "Transistor API key"
+      help: "API credential from your Transistor developer settings."
+      helpUrl: "https://developers.transistor.fm/"
+  verify:
+    tool: "list_podcast_shows"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.transistor.fm/"
+    format: "openapi-3"
+    sha256: "51cd092719ecdfd7a1ad228f1a4b8b06879c793de29fd5d7f496dbb629f52b50"
+    licence: "Vendor API specification at transistor.fm"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.transistor.fm/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

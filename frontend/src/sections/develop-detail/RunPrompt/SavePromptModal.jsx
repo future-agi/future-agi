@@ -1,6 +1,5 @@
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,6 +12,7 @@ import {
   Typography,
   Box,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import React, { useEffect } from "react";
 import { useForm, Controller } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -64,7 +64,7 @@ export default function SavePromptModal() {
   const handleSavePrompt = () => {};
 
   return (
-    <Dialog
+    <ClosableDialog
       open={true}
       PaperProps={{
         sx: {
@@ -253,6 +253,6 @@ export default function SavePromptModal() {
           </Typography>
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }

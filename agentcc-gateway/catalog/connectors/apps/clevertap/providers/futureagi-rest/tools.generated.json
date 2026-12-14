@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.clevertap.com/docs/api-overview",
+    "sha256": "e4d30f42dfcfb6c6c8fcb53e5599db203d81a9932fd91166dcfa757a0be82f3e"
+  },
+  "tools": [
+    {
+      "name": "list_ct_profiles",
+      "title": "List CleverTap ct profiles",
+      "description": "Retrieve a paginated list of ct profiles from CleverTap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ct profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ct_profile",
+      "title": "Get CleverTap ct profile",
+      "description": "Fetch full details for one CleverTap ct profile by identity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/profiles/{identity}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "description": "CleverTap ct profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "identity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ct_profile",
+      "title": "Create CleverTap ct profile",
+      "description": "Create a new ct profile record in CleverTap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/profiles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "description": "Customer identity key"
+          },
+          "profile_data": {
+            "type": "object",
+            "description": "User profile attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "identity",
+          "profile_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ct_profile",
+      "title": "Update CleverTap ct profile",
+      "description": "Update fields on an existing CleverTap ct profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1/profiles/{identity}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "description": "Customer identity key"
+          },
+          "profile_data": {
+            "type": "object",
+            "description": "User profile attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "identity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ct_profile",
+      "title": "Delete CleverTap ct profile",
+      "description": "Permanently delete a ct profile from CleverTap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1/profiles/{identity}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "description": "CleverTap ct profile identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "identity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ct_targets",
+      "title": "List CleverTap ct targets",
+      "description": "Retrieve a paginated list of ct targets from CleverTap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ct targets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ct_target",
+      "title": "Get CleverTap ct target",
+      "description": "Fetch full details for one CleverTap ct target by target_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/targets/{target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "description": "CleverTap ct target identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ct_target",
+      "title": "Create CleverTap ct target",
+      "description": "Create a new ct target record in CleverTap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/targets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Target campaign title"
+          },
+          "channel": {
+            "type": "string",
+            "description": "push, email, or sms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "name",
+          "channel"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ct_target",
+      "title": "Update CleverTap ct target",
+      "description": "Update fields on an existing CleverTap ct target.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1/targets/{target_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "description": "CleverTap ct target identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Target campaign title"
+          },
+          "channel": {
+            "type": "string",
+            "description": "push, email, or sms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "target_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_retention_cohorts",
+      "title": "List CleverTap retention cohorts",
+      "description": "Retrieve a paginated list of retention cohorts from CleverTap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum retention cohorts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_retention_cohort",
+      "title": "Get CleverTap retention cohort",
+      "description": "Fetch full details for one CleverTap retention cohort by cohort_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/cohorts/{cohort_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "string",
+            "description": "CleverTap retention cohort identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "cohort_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_retention_cohort",
+      "title": "Create CleverTap retention cohort",
+      "description": "Create a new retention cohort record in CleverTap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/cohorts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "User retention cohort name"
+          },
+          "event_name": {
+            "type": "string",
+            "description": "Qualifying action"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "name",
+          "event_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_retention_cohort",
+      "title": "Delete CleverTap retention cohort",
+      "description": "Permanently delete a retention cohort from CleverTap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1/cohorts/{cohort_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cohort_id": {
+            "type": "string",
+            "description": "CleverTap retention cohort identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "cohort_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_product_experiences",
+      "title": "List CleverTap product experiences",
+      "description": "Retrieve a paginated list of product experiences from CleverTap.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/remote-config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum product experiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_product_experience",
+      "title": "Get CleverTap product experience",
+      "description": "Fetch full details for one CleverTap product experience by config_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1/remote-config/{config_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_key": {
+            "type": "string",
+            "description": "CleverTap product experience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "config_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_product_experience",
+      "title": "Create CleverTap product experience",
+      "description": "Create a new product experience record in CleverTap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/remote-config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Experience config key"
+          },
+          "default_value": {
+            "type": "string",
+            "description": "Default value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "key",
+          "default_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_product_experience",
+      "title": "Update CleverTap product experience",
+      "description": "Update fields on an existing CleverTap product experience.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1/remote-config/{config_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "config_key": {
+            "type": "string",
+            "description": "CleverTap product experience identifier"
+          },
+          "key": {
+            "type": "string",
+            "description": "Experience config key"
+          },
+          "default_value": {
+            "type": "string",
+            "description": "Default value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "config_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upload_clevertap_events",
+      "title": "Upload CleverTap behavioral events",
+      "description": "Batch upload customer purchase or engagement events into CleverTap.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/upload"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "d": {
+            "type": "array",
+            "description": "Array of profile/event objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "d"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_clevertap_push",
+      "title": "Send CleverTap targeted push",
+      "description": "Trigger an immediate push notification campaign to a target identity list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1/send/push.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "object",
+            "description": "Target identities or segments"
+          },
+          "content": {
+            "type": "object",
+            "description": "Title and body payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clevertap.com",
+        "required": [
+          "to",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

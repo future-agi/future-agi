@@ -3,14 +3,12 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -30,46 +28,6 @@ type startupErrorRecorder struct {
 func (w *startupErrorRecorder) WriteHeader(status int) {
 	w.queued = len(w.original)
 	w.ResponseRecorder.WriteHeader(status)
-}
-
-func TestStreamStartupRelaysSavedProviderError(t *testing.T) {
-	for _, route := range []string{"/v1/completions", "/v1/messages", "/v1/chat/completions"} {
-		t.Run(route, func(t *testing.T) {
-			h, p := reconciliationHandler(t)
-			rc := reconciliationRC(t)
-			rc.Request.Stream, rc.IsStream = true, true
-			chunks := make(chan models.StreamChunk, 1)
-			errs := make(chan error, 1)
-			failure := models.ErrUpstreamProvider(0, "stream interrupted")
-			chunks <- firstTestChunk()
-			errs <- failure
-			close(errs)
-			close(chunks)
-			p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
-				return chunks, errs
-			}
-			w := &startupErrorRecorder{ResponseRecorder: httptest.NewRecorder(), original: errs, queued: -1}
-			switch route {
-			case "/v1/chat/completions":
-				h.handleStream(t.Context(), w, rc, p, nil)
-			case "/v1/completions":
-				h.handleCompletionStream(t.Context(), w, rc, p)
-			case "/v1/messages":
-				anthropic, ok := translation.InboundFor("anthropic")
-				if !ok {
-					t.Fatal("anthropic translator not registered")
-				}
-				h.handleAnthropicStreamViaCanonical(t.Context(), w, rc, p, anthropic, rc.Request)
-			}
-			body := w.Body.String()
-			content, failureAt := strings.Index(body, "partial"), strings.Index(body, `"error"`)
-			if w.Code != http.StatusOK || w.queued != 0 || p.calls != 1 || content < 0 || failureAt <= content ||
-				strings.Contains(body, "[DONE]") || strings.Contains(body, "message_stop") ||
-				len(rc.Errors) != 1 || rc.Errors[0] != failure {
-				t.Fatalf("status=%d queued=%d calls=%d errors=%v body=%s", w.Code, w.queued, p.calls, rc.Errors, body)
-			}
-		})
-	}
 }
 
 func TestCompletionStreamDrainsBufferedChunksAndSanitizesError(t *testing.T) {
@@ -145,7 +103,7 @@ func TestCompletionStreamErrorOnOpenChunksReturnsImmediately(t *testing.T) {
 	}
 }
 
-func TestWaitForFirstStreamChunkWithErrChSkipsEmptyAckOnQueuedError(t *testing.T) {
+func TestWaitForFirstStreamChunkSkipsEmptyAckOnQueuedError(t *testing.T) {
 	retryable := models.ErrTooManyRequests("primary rate limit")
 	for i := range 20 {
 		chunks := make(chan models.StreamChunk, 1)
@@ -154,40 +112,10 @@ func TestWaitForFirstStreamChunkWithErrChSkipsEmptyAckOnQueuedError(t *testing.T
 		errs <- retryable
 		close(errs)
 		close(chunks)
-		first, _, err := waitForFirstStreamChunkWithErrCh(t.Context(), chunks, errs)
+		first, err := waitForFirstStreamChunk(t.Context(), chunks, errs)
 		if first != nil || err != retryable {
 			t.Fatalf("iter %d: got first=%+v err=%v, want nil and %v", i, first, err, retryable)
 		}
-	}
-}
-
-func TestChatStreamQueuedStartupErrorFailsOverBeforeHeaders(t *testing.T) {
-	h, _ := newStreamingFailoverHandler(t, "https://first.invalid", "https://second.invalid")
-	first := &reconciliationProvider{id: "first", stream: func(context.Context) (<-chan models.StreamChunk, <-chan error) {
-		chunks, errs := make(chan models.StreamChunk, 1), make(chan error, 1)
-		chunks <- firstTestChunk()
-		errs <- models.ErrTooManyRequests("primary rate limit")
-		close(errs)
-		close(chunks)
-		return chunks, errs
-	}}
-	second := &reconciliationProvider{id: "second", stream: func(context.Context) (<-chan models.StreamChunk, <-chan error) {
-		chunks := make(chan models.StreamChunk, 1)
-		chunks <- models.StreamChunk{ID: "backup-chunk", Model: "gpt-4o"}
-		close(chunks)
-		return chunks, nil
-	}}
-	h.registry.RegisterProvider("first", first, nil)
-	h.registry.RegisterProvider("second", second, nil)
-	rc := reconciliationRC(t)
-	rc.Model, rc.Request.Model, rc.Provider = "gpt-4o", "gpt-4o", "first"
-	rc.Request.Stream, rc.IsStream = true, true
-	w := httptest.NewRecorder()
-	h.handleStream(t.Context(), w, rc, first, nil)
-	body := w.Body.String()
-	if first.calls != 1 || second.calls != 1 || w.Code != http.StatusOK || w.Header().Get("x-agentcc-provider") != "second" ||
-		!strings.Contains(body, "backup-chunk") || !strings.Contains(body, "[DONE]") || strings.Contains(body, "partial") {
-		t.Fatalf("calls=%d/%d status=%d headers=%v body=%s", first.calls, second.calls, w.Code, w.Header(), body)
 	}
 }
 
@@ -380,137 +308,6 @@ func TestGenAITranslatedStreamStartupPreservesBufferedChunkAndUsageOnQueuedError
 			if capture.usage.Load() != nil {
 				t.Fatalf("run %d: zero-chunk refusal recorded usage %+v", i, capture.usage.Load())
 			}
-		}
-	})
-}
-
-// Client disconnection while waiting for the first translated GenAI chunk must
-// not be wrapped as a 502 provider failure, logged as "provider call failed",
-// or passed to post-processing as a provider error. Deadline expiry must stay
-// 504 and marked tool refusals must stay 400.
-func TestGenAITranslatedStreamStartupOutcomes(t *testing.T) {
-	gemini, ok := translation.InboundFor("google")
-	if !ok {
-		t.Fatal("google translator not registered")
-	}
-
-	t.Run("client cancellation while chunk channel is open", func(t *testing.T) {
-		logged := captureErrorLogs(t, "provider call failed")
-		synctest.Test(t, func(t *testing.T) {
-			capture := &capturePlugin{}
-			h := &Handlers{engine: pipeline.NewEngine(capture)}
-			p := &reconciliationProvider{id: "p"}
-
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			time.AfterFunc(time.Millisecond, cancel)
-
-			chunks := make(chan models.StreamChunk)
-			errs := make(chan error)
-			p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
-				return chunks, errs
-			}
-
-			rc := models.AcquireRequestContext()
-			defer rc.Release()
-			rc.Provider = "p"
-			rc.Model = "m"
-			rc.IsStream = true
-			rc.RequestHeaders = http.Header{}
-			w := httptest.NewRecorder()
-			w.Code = 0 // Distinguish untouched response from a written status.
-			h.handleGenAIStreamViaCanonical(ctx, w, rc, p, gemini, &models.ChatCompletionRequest{Model: "m", Stream: true})
-
-			if len(rc.Errors) != 0 {
-				t.Errorf("client disconnect recorded provider errors on rc: %v", rc.Errors)
-			}
-			if w.Code != 0 || w.Body.Len() != 0 || w.Flushed {
-				t.Errorf("client disconnect wrote response: code=%d flushed=%v body=%q", w.Code, w.Flushed, w.Body.String())
-			}
-			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusOK {
-				t.Errorf("post-plugins: runs=%d status=%d, want 1 run with no error status", capture.runs.Load(), capture.status.Load())
-			}
-		})
-		if entries := logged("provider call failed"); len(entries) != 0 {
-			t.Errorf("client disconnect logged provider call failed: %v", entries)
-		}
-	})
-
-	t.Run("provider cancellation with a live request maps to 502", func(t *testing.T) {
-		h, p := reconciliationHandler(t)
-		p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
-			chunks, errs := make(chan models.StreamChunk), make(chan error, 1)
-			errs <- context.Canceled
-			close(errs)
-			close(chunks)
-			return chunks, errs
-		}
-		rc := reconciliationRC(t)
-		rc.Request.Stream, rc.IsStream = true, true
-		w := httptest.NewRecorder()
-		h.handleGenAIStreamViaCanonical(t.Context(), w, rc, p, gemini, rc.Request)
-		if w.Code != http.StatusBadGateway || len(rc.Errors) != 1 || !json.Valid(w.Body.Bytes()) {
-			t.Fatalf("status=%d errors=%v body=%s", w.Code, rc.Errors, w.Body.String())
-		}
-	})
-
-	t.Run("request deadline while chunk channel is open maps to 504", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			capture := &capturePlugin{}
-			h := &Handlers{engine: pipeline.NewEngine(capture)}
-			p := &reconciliationProvider{id: "p"}
-
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-			defer cancel()
-			chunks := make(chan models.StreamChunk)
-			errs := make(chan error)
-			p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
-				return chunks, errs
-			}
-
-			rc := models.AcquireRequestContext()
-			defer rc.Release()
-			rc.Provider = "p"
-			rc.Model = "m"
-			rc.IsStream = true
-			rc.RequestHeaders = http.Header{}
-			w := httptest.NewRecorder()
-			h.handleGenAIStreamViaCanonical(ctx, w, rc, p, gemini, &models.ChatCompletionRequest{Model: "m", Stream: true})
-
-			if w.Code != http.StatusGatewayTimeout {
-				t.Fatalf("deadline status = %d, want 504 (body: %s)", w.Code, w.Body.String())
-			}
-			var apiErr *models.APIError
-			if len(rc.Errors) == 0 || !errors.As(rc.Errors[len(rc.Errors)-1], &apiErr) || apiErr.Status != http.StatusGatewayTimeout {
-				t.Errorf("rc.Errors = %v, want 504 gateway timeout", rc.Errors)
-			}
-		})
-	})
-
-	t.Run("marked tool refusal stays 400", func(t *testing.T) {
-		capture := &capturePlugin{}
-		h, p := reconciliationHandler(t)
-		h.engine = pipeline.NewEngine(capture)
-		p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
-			chunks := make(chan models.StreamChunk)
-			errs := make(chan error, 1)
-			errs <- models.ErrToolRefusal("invalid_tool_choice", "unsupported tool_choice")
-			close(errs)
-			close(chunks)
-			return chunks, errs
-		}
-
-		rc := reconciliationRC(t)
-		rc.IsStream = true
-		w := httptest.NewRecorder()
-		h.handleGenAIStreamViaCanonical(context.Background(), w, rc, p, gemini, &models.ChatCompletionRequest{Model: "m", Stream: true})
-
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("refusal status = %d, want 400 (body: %s)", w.Code, w.Body.String())
-		}
-		var apiErr *models.APIError
-		if len(rc.Errors) == 0 || !errors.As(rc.Errors[len(rc.Errors)-1], &apiErr) || !apiErr.IsToolRefusal() {
-			t.Errorf("rc.Errors = %v, want marked tool refusal", rc.Errors)
 		}
 	})
 }

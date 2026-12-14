@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "sap-s4hana"
+version: "1.0.0"
+name: "SAP S/4HANA Cloud"
+description: "Enterprise cloud ERP managing universal journal GL postings, procurement, and business partners."
+vendor:
+  name: "SAP"
+  domains:
+    - "sap.com"
+    - "cloud.sap"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "erp"
+  - "accounting"
+  - "enterprise"
+tags:
+  - "sap"
+  - "s4hana"
+  - "odata"
+  - "gl"
+  - "procurement"
+docsUrl: "https://api.sap.com/products/SAPS4HANACloud/apis/all"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.sap.com/products/SAPS4HANACloud/apis/all"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

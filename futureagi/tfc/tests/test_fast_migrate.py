@@ -343,7 +343,7 @@ class FastMigrateLifecycleTest(unittest.TestCase):
         stock_apply = Migration.apply
 
         with (
-            mock.patch.object(django, "VERSION", (5, 2, 0, "final", 0)),
+            mock.patch.object(django, "VERSION", (6, 0, 0, "final", 0)),
             self.assertLogs(fast_migrate.logger.name, level="WARNING") as logs,
         ):
             self.assertFalse(fast_migrate.install_fast_migrate())

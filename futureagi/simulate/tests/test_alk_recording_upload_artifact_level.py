@@ -46,10 +46,9 @@ def _attach_harness_job(
 
 @pytest.mark.django_db
 class TestALKRecordingUploadArtifactLevel:
-    @pytest.mark.parametrize(
-        "artifact_level",
-        ["metadata-only", "traces", "unknown-level", ""],
-    )
+    # An unknown or empty level counts as keeping recordings (legacy jobs keep
+    # the offer they had; harness_evals.recordings_kept), as on every read path.
+    @pytest.mark.parametrize("artifact_level", ["metadata-only", "traces"])
     def test_recording_upload_is_refused_when_environment_does_not_keep_recordings(
         self, auth_client, run_test, artifact_level
     ):

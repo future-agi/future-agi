@@ -882,9 +882,7 @@ class TargetMilestone(SnapshotMilestone):
                 cwd=str(self.root),env=env,capture_output=True,timeout=180)
             row = self._json('inspect',cid)[0]
             if result.returncode or row['State'].get('OOMKilled'):
-                self._diagnostic_data['product_operations'].append(dict(
-                    operation='offline_target_loader',exit_code=result.returncode,
-                    stderr=self._redact(result.stderr,4096)))
+                self._record_product_failure('offline_target_loader', result)
             p.need(result.returncode==0 and not row['State']['Running'] and
                    row['State']['ExitCode']==0 and not row['State'].get('OOMKilled'),
                    'target loader failed')
@@ -1182,7 +1180,7 @@ class RestoreMilestone(TargetMilestone):
         namespace = self.project+'-target-only-'+uuid.uuid4().hex
         account = dict(email=namespace+'@example.test', full_name=namespace, company_name=namespace,
             password=secrets.token_urlsafe(32))
-        self._secret_values.add(account['password'])
+        self._secret_values.update((namespace, account['email'], account['password']))
         self.witnesses._http('/accounts/signup/', payload=account)
         exists = self.app_python(DJANGO_PREFIX+'''
 from django.contrib.auth import get_user_model
@@ -1493,8 +1491,13 @@ print(json.dumps({'exists':get_user_model().objects.filter(email=a['email']).exi
         p = producer()
         original_output=self.output
         results=[]
+        cases = getattr(self, 'executed_cases', None)
         try:
             for boundary in INTERRUPTION_BOUNDARIES:
+                self.interruption_boundary = boundary
+                if cases is not None:
+                    # One executed check spans all these independent attempts.
+                    cases.interruption_boundary = boundary
                 # Reserve the complete remaining matrix before starting another
                 # independent attempt; partial boundary coverage is never green.
                 remaining_count = len(INTERRUPTION_BOUNDARIES)-len(results)
@@ -1724,15 +1727,13 @@ def run(args):
         diagnosed = p.failure_diagnostics(exc)
         code = diagnosed['refusal_code']
         failure = dict(stage=phase,reason=code,exception_type=type(exc).__name__)
+        boundary = getattr(driver, 'interruption_boundary', None)
+        if phase == 'interruption_restore' and boundary in INTERRUPTION_BOUNDARIES:
+            failure['interruption_boundary'] = boundary
+            driver._diagnostic_data['interruption_boundary'] = boundary
         if 'refusal_site' in diagnosed: failure['refusal_site'] = diagnosed['refusal_site']
         # Only fixed producer assertions, never raw product/subprocess errors.
         if isinstance(exc,p.RehearsalError): failure['detail'] = str(exc)[:512]
-        # Updater-side install/process refusals name the failing step; a CI run
-        # cannot be inspected afterwards, so keep them, with generated secrets
-        # and credential shapes redacted.
-        from deploy.update.install import InstallError
-        if isinstance(exc,InstallError) and driver is not None:
-            failure['detail'] = driver._redact(str(exc),1024)
     finally:
         signal.signal(signal.SIGTERM,previous_term)
         if driver is not None:

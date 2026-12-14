@@ -32,6 +32,7 @@ Returns:
 import contextlib
 import ctypes
 import json
+import logging
 import os
 import shutil
 import signal
@@ -74,10 +75,23 @@ MAX_TIMEOUT = 60
 MB = 1024 * 1024
 MAX_OUTPUT_BYTES = 1 * MB
 
+# Outbound network access is disabled by default so untrusted code evals cannot
+# reach cloud metadata (169.254.169.254), loopback, or internal services.
+CODE_EXECUTOR_ALLOW_NETWORK = os.environ.get(
+    "CODE_EXECUTOR_ALLOW_NETWORK", ""
+).strip().lower() in ("1", "true", "yes")
+
 # Fallback (no nsjail) limits, the same budget the nsjail flags below set.
 # RLIMIT_NPROC counts every process and thread of this uid (the server's own
 # included), so it bounds what a run can fork rather than being per run.
 FALLBACK_MAX_PROCESSES = int(os.environ.get("CODE_EXECUTOR_MAX_PROCESSES", "64"))
+# Linux exempts real uid 0 from RLIMIT_NPROC, so nsjail runs must map to a
+# non-zero uid/gid (default 65534:65534) so the process cap is actually enforced.
+_raw_jail_uid = int(os.environ.get("CODE_EXECUTOR_JAIL_UID", "65534"))
+_raw_jail_gid = int(os.environ.get("CODE_EXECUTOR_JAIL_GID", "65534"))
+NSJAIL_RUN_UID = _raw_jail_uid if _raw_jail_uid > 0 else 65534
+NSJAIL_RUN_GID = _raw_jail_gid if _raw_jail_gid > 0 else 65534
+CGROUPV2_MOUNT = os.environ.get("CODE_EXECUTOR_CGROUPV2_MOUNT", "/sys/fs/cgroup")
 FALLBACK_MAX_FILE_BYTES = 1 * MB
 FALLBACK_MAX_OPEN_FILES = 64
 FALLBACK_PYTHON_AS_MB = 1024  # nltk/numpy/scipy reserve lots of VM
@@ -180,7 +194,7 @@ if sys.argv[7] != "-":
     # landlock_create_ruleset: handled_access_fs 0, handled_access_net
     attr = struct.pack("QQ", 0, BIND_TCP | CONNECT_TCP)
     ruleset = syscall(444, attr, len(attr), 0)
-    for port in sys.argv[7].split(","):
+    for port in (p for p in sys.argv[7].split(",") if p.strip()):
         # landlock_add_rule
         syscall(445, ruleset, RULE_NET_PORT, struct.pack("QQ", CONNECT_TCP, int(port)), 0)
     no_new_privs = [ctypes.c_ulong(value) for value in (1, 0, 0, 0)]
@@ -205,9 +219,76 @@ def _private_run_dir() -> Iterator[str]:
 
 def _write_script(run_dir: str, name: str, script: str) -> str:
     """Write the run's script into its directory; return its path in the jail."""
-    with open(os.path.join(run_dir, name), "w") as f:
+    path = os.path.join(run_dir, name)
+    with open(path, "w") as f:
         f.write(script)
+    if os.geteuid() == 0:
+        try:
+            os.chown(run_dir, NSJAIL_RUN_UID, NSJAIL_RUN_GID)
+            os.chown(path, NSJAIL_RUN_UID, NSJAIL_RUN_GID)
+        except OSError:
+            pass
     return f"{JAIL_SANDBOX_DIR}/{name}"
+
+
+def _ensure_cgroupv2_pids_ready(mount: str) -> bool:
+    """Return True only when ``mount`` can accept per-jail cgroup v2 pids limits
+    without failing with EBUSY (e.g. root cgroup still containing server PIDs)."""
+    controllers = os.path.join(mount, "cgroup.controllers")
+    if not (os.path.isfile(controllers) and os.access(mount, os.W_OK)):
+        return False
+    try:
+        with open(controllers) as f:
+            if "pids" not in f.read().split():
+                return False
+    except OSError:
+        return False
+
+    subtree_control = os.path.join(mount, "cgroup.subtree_control")
+    try:
+        if os.path.isfile(subtree_control):
+            with open(subtree_control) as f:
+                if "pids" in f.read().split():
+                    return True
+            # If the cgroup still contains live processes (such as the server),
+            # enabling +pids directly would fail with EBUSY unless we move them
+            # into a leaf cgroup first.
+            procs_path = os.path.join(mount, "cgroup.procs")
+            if os.path.isfile(procs_path):
+                with open(procs_path) as f:
+                    pids = [p.strip() for p in f.read().splitlines() if p.strip()]
+                if pids:
+                    leaf = os.path.join(mount, "server")
+                    os.makedirs(leaf, exist_ok=True)
+                    leaf_procs = os.path.join(leaf, "cgroup.procs")
+                    for pid in pids:
+                        with open(leaf_procs, "w") as lf:
+                            lf.write(pid)
+            with open(subtree_control, "w") as sf:
+                sf.write("+pids")
+            with open(subtree_control) as f:
+                return "pids" in f.read().split()
+    except OSError as exc:
+        logging.warning(
+            "cgroup v2 pids delegation unavailable at %s (%s); relying on non-root RLIMIT_NPROC",
+            mount,
+            exc,
+        )
+        return False
+    return True
+
+
+def _cgroupv2_pids_flags() -> list[str]:
+    """Return per-jail cgroup v2 pids limit flags when cgroup v2 pids is ready."""
+    if not _ensure_cgroupv2_pids_ready(CGROUPV2_MOUNT):
+        return []
+    return [
+        "--use_cgroupv2",
+        "--cgroupv2_mount",
+        CGROUPV2_MOUNT,
+        "--cgroup_pids_max",
+        str(FALLBACK_MAX_PROCESSES),
+    ]
 
 
 def _allow_network_setting() -> bool:
@@ -218,17 +299,27 @@ def _allow_network_setting() -> bool:
     internal datastores, DB proxies, or cloud metadata endpoints.
     """
     raw = (os.environ.get("CODE_EXECUTOR_ALLOW_NETWORK") or "").strip().lower()
-    return raw in {"1", "true", "yes", "on"}
+    if raw:
+        return raw in {"1", "true", "yes", "on"}
+    return bool(CODE_EXECUTOR_ALLOW_NETWORK)
 
 
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
     flags, `argv` the interpreter command run inside the jail."""
+    # Map inside:outside explicitly to a real non-root uid/gid so the kernel
+    # enforces RLIMIT_NPROC (skipped for kernel uid 0) and chowned run_dir
+    # files remain readable inside the jail.
     network_flags = ["-N"] if _allow_network_setting() else []
     return [
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
         "-Q",  # Really quiet (only fatal logs)
+        "-u",
+        f"{NSJAIL_RUN_UID}:{NSJAIL_RUN_UID}",
+        "-g",
+        f"{NSJAIL_RUN_GID}:{NSJAIL_RUN_GID}",
+        *_cgroupv2_pids_flags(),
         *limits,
         *network_flags,
         "-R",
@@ -262,6 +353,8 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                     "1",  # 1 MB file writes
                     "--rlimit_nofile",
                     "64",  # Max open files (needs more for network)
+                    "--rlimit_nproc",
+                    str(FALLBACK_MAX_PROCESSES),  # Process/thread budget
                     "--time_limit",
                     str(timeout),  # Wall clock limit
                 ],
@@ -344,7 +437,11 @@ def _run_contained(
                 [PYTHON_PATH, "-I", "-c", _LIMITS_LAUNCHER]
                 + [str(limit) for limit in limits]
                 + [
-                    ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
+                    (
+                        ",".join(str(port) for port in FALLBACK_EGRESS_PORTS)
+                        if CODE_EXECUTOR_ALLOW_NETWORK
+                        else ""
+                    )
                     if LANDLOCK_TCP_RULES
                     else "-"
                 ]
@@ -425,6 +522,8 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                     str(timeout),
                     "--rlimit_nofile",
                     "64",
+                    "--rlimit_nproc",
+                    str(FALLBACK_MAX_PROCESSES),
                     "--time_limit",
                     str(timeout),
                 ],
@@ -462,11 +561,93 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
         return {"status": "error", "data": f"Error: {e}"}
 
 
+_PYTHON_NETWORK_AUDIT_GUARD = """
+def _install_network_guard(allow_public_egress: bool = False):
+    import ipaddress as _ipaddress
+    import sys as _sys
+
+    _BLOCKED_HOSTS = frozenset({
+        "localhost",
+        "localhost.localdomain",
+        "metadata.google.internal",
+        "metadata.goog",
+        "metadata",
+        "instance-data",
+    })
+
+    def _is_blocked_ip(host: str) -> bool:
+        h = host.strip().strip("[]").split("%", 1)[0].lower()
+        if not h or h in _BLOCKED_HOSTS or h.endswith(".internal") or h.endswith(".local"):
+            return True
+        try:
+            ip = _ipaddress.ip_address(h)
+        except ValueError:
+            # Single-label hostnames (postgres, redis, clickhouse, temporal, gateway)
+            return "." not in h
+        if isinstance(ip, _ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+            or str(ip) in ("169.254.169.254", "fd00:ec2::254")
+        )
+
+    def _extract_host(event: str, args: tuple) -> str:
+        if event in ("socket.connect", "socket.bind") and len(args) >= 2:
+            addr = args[1]
+            if isinstance(addr, tuple) and addr:
+                return str(addr[0])
+            return str(addr)
+        if event in ("socket.sendto", "socket.sendmsg") and args:
+            addr = args[-1]
+            if isinstance(addr, tuple) and addr:
+                return str(addr[0])
+        if event == "socket.getaddrinfo" and args:
+            return str(args[0] or "")
+        if event == "http.client.connect" and len(args) >= 2:
+            return str(args[1] or "")
+        if event == "urllib.Request" and args:
+            from urllib.parse import urlparse
+            return urlparse(str(args[0])).hostname or ""
+        return ""
+
+    _NET_EVENTS = frozenset({
+        "socket.connect",
+        "socket.bind",
+        "socket.sendto",
+        "socket.sendmsg",
+        "socket.getaddrinfo",
+        "http.client.connect",
+        "urllib.Request",
+    })
+
+    def _audit_hook(event, args):
+        if event not in _NET_EVENTS:
+            return
+        if not allow_public_egress:
+            raise PermissionError("Outbound network access is disabled in code evaluation")
+        host = _extract_host(event, args)
+        if _is_blocked_ip(host):
+            raise PermissionError(
+                f"Outbound network access to restricted host {host!r} is blocked in code evaluation"
+            )
+
+    _sys.addaudithook(_audit_hook)
+"""
+
+
 def _build_python_script(code: str, input_data: dict) -> str:
     """Build self-contained Python eval script."""
     input_json = json.dumps(input_data, default=str)
+    allow_net = bool(CODE_EXECUTOR_ALLOW_NETWORK)
     return f"""
 import json, sys, inspect
+{_PYTHON_NETWORK_AUDIT_GUARD}
+_install_network_guard(allow_public_egress={allow_net!r})
 
 def main():
     input_data = json.loads({repr(input_json)})

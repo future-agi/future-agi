@@ -1,0 +1,675 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.manh.com/",
+    "sha256": "3d66ca322d24e5b1ca5b9442e95655d3fe1b935ef7237778c03efcd8c35f2ddc"
+  },
+  "tools": [
+    {
+      "name": "list_wave_runs",
+      "title": "List Manhattan Active WMS wave runs",
+      "description": "Retrieve a paginated list of wave runs from Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/pickpack/wave"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum wave runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_wave_run",
+      "title": "Get Manhattan Active WMS wave run",
+      "description": "Fetch full details for one Manhattan Active WMS wave run by wave_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/pickpack/wave/{wave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_id": {
+            "type": "string",
+            "description": "Manhattan Active WMS wave run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "wave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_wave_run",
+      "title": "Create Manhattan Active WMS wave run",
+      "description": "Create a new wave run record in Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wms/api/pickpack/wave"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_template_id": {
+            "type": "string",
+            "description": "Distribution wave template code"
+          },
+          "facility_id": {
+            "type": "string",
+            "description": "DC facility ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "wave_template_id",
+          "facility_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_wave_run",
+      "title": "Update Manhattan Active WMS wave run",
+      "description": "Update fields on an existing Manhattan Active WMS wave run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/wms/api/pickpack/wave/{wave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_id": {
+            "type": "string",
+            "description": "Manhattan Active WMS wave run identifier"
+          },
+          "wave_template_id": {
+            "type": "string",
+            "description": "Distribution wave template code"
+          },
+          "facility_id": {
+            "type": "string",
+            "description": "DC facility ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "wave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_wave_run",
+      "title": "Delete Manhattan Active WMS wave run",
+      "description": "Permanently delete a wave run from Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/wms/api/pickpack/wave/{wave_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_id": {
+            "type": "string",
+            "description": "Manhattan Active WMS wave run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "wave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ilpn_containers",
+      "title": "List Manhattan Active WMS ilpn containers",
+      "description": "Retrieve a paginated list of ilpn containers from Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/dcinventory/ilpn"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ilpn containers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ilpn_container",
+      "title": "Get Manhattan Active WMS ilpn container",
+      "description": "Fetch full details for one Manhattan Active WMS ilpn container by container_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/dcinventory/ilpn/{container_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_uid": {
+            "type": "string",
+            "description": "Manhattan Active WMS ilpn container identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "container_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ilpn_containers",
+      "title": "Search Manhattan Active WMS ilpn containers",
+      "description": "Search and filter Manhattan Active WMS ilpn containers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/dcinventory/ilpn/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ilpn containers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ilpn_container",
+      "title": "Create Manhattan Active WMS ilpn container",
+      "description": "Create a new ilpn container record in Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wms/api/dcinventory/ilpn"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ilpn_id": {
+            "type": "string",
+            "description": "Inbound license plate barcode"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Reserve rack location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "ilpn_id",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ilpn_container",
+      "title": "Update Manhattan Active WMS ilpn container",
+      "description": "Update fields on an existing Manhattan Active WMS ilpn container.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/wms/api/dcinventory/ilpn/{container_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "container_uid": {
+            "type": "string",
+            "description": "Manhattan Active WMS ilpn container identifier"
+          },
+          "ilpn_id": {
+            "type": "string",
+            "description": "Inbound license plate barcode"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Reserve rack location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "container_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_asn_shipments",
+      "title": "List Manhattan Active WMS asn shipments",
+      "description": "Retrieve a paginated list of asn shipments from Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/receiving/asn"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum asn shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_asn_shipment",
+      "title": "Get Manhattan Active WMS asn shipment",
+      "description": "Fetch full details for one Manhattan Active WMS asn shipment by asn_uid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/receiving/asn/{asn_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asn_uid": {
+            "type": "string",
+            "description": "Manhattan Active WMS asn shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "asn_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_asn_shipment",
+      "title": "Create Manhattan Active WMS asn shipment",
+      "description": "Create a new asn shipment record in Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wms/api/receiving/asn"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asn_id": {
+            "type": "string",
+            "description": "Advanced Shipping Notice ID"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Supplier code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "asn_id",
+          "vendor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_asn_shipment",
+      "title": "Update Manhattan Active WMS asn shipment",
+      "description": "Update fields on an existing Manhattan Active WMS asn shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/wms/api/receiving/asn/{asn_uid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asn_uid": {
+            "type": "string",
+            "description": "Manhattan Active WMS asn shipment identifier"
+          },
+          "asn_id": {
+            "type": "string",
+            "description": "Advanced Shipping Notice ID"
+          },
+          "vendor_id": {
+            "type": "string",
+            "description": "Supplier code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "asn_uid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dock_doors",
+      "title": "List Manhattan Active WMS dock doors",
+      "description": "Retrieve a paginated list of dock doors from Manhattan Active WMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/yard/dockdoor"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dock doors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dock_door",
+      "title": "Get Manhattan Active WMS dock door",
+      "description": "Fetch full details for one Manhattan Active WMS dock door by door_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/yard/dockdoor/{door_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "door_id": {
+            "type": "string",
+            "description": "Manhattan Active WMS dock door identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "door_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dock_door",
+      "title": "Update Manhattan Active WMS dock door",
+      "description": "Update fields on an existing Manhattan Active WMS dock door.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/wms/api/yard/dockdoor/{door_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "door_id": {
+            "type": "string",
+            "description": "Manhattan Active WMS dock door identifier"
+          },
+          "status": {
+            "type": "string",
+            "description": "AVAILABLE, OCCUPIED, or CLOSED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "door_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "release_dc_wave",
+      "title": "Release Manhattan DC pick wave",
+      "description": "Release planned wave tasks to RF scanners and goods-to-person robots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/wms/api/pickpack/wave/{wave_id}/release"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "wave_id": {
+            "type": "string",
+            "description": "Wave identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "wave_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_labor_kpis",
+      "title": "Fetch Manhattan DC labor productivity",
+      "description": "Retrieve shift pick rates and engineered labor standards attainment.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/wms/api/labor/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "facility_id": {
+            "type": "string",
+            "description": "DC facility code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.manh.com",
+        "required": [
+          "facility_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

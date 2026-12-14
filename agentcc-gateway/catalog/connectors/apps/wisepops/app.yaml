@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "wisepops"
+version: "1.0.0"
+name: "Wisepops"
+description: "Onsite marketing suite delivering targeted website popups, bars, and embedded notification feeds."
+vendor:
+  name: "Wisepops"
+  domains:
+    - "wisepops.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "onsite-marketing"
+  - "popups"
+  - "notifications"
+tags:
+  - "popups"
+  - "notification-feed"
+  - "cro"
+  - "leads"
+docsUrl: "https://support.wisepops.com/en/articles/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.wisepops.com/en/articles/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

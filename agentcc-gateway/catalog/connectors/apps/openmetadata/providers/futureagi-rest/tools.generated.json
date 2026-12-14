@@ -1,0 +1,663 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.open-metadata.org",
+    "sha256": "7cba863dc180128ad0b2744431612944d5e1119246a881f74de87395a6c944f6"
+  },
+  "tools": [
+    {
+      "name": "list_database_tables",
+      "title": "List OpenMetadata database tables",
+      "description": "Retrieve a paginated list of database tables from OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum database tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_database_table",
+      "title": "Get OpenMetadata database table",
+      "description": "Fetch full details for one OpenMetadata database table by database_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tables/{database_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_table_id": {
+            "type": "string",
+            "description": "OpenMetadata database table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "database_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_database_table",
+      "title": "Create OpenMetadata database table",
+      "description": "Create a new database table record in OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "database_schema": {
+            "type": "string",
+            "description": "Schema FQN"
+          },
+          "columns": {
+            "type": "array",
+            "description": "Column schema definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "name",
+          "database_schema",
+          "columns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_database_table",
+      "title": "Update OpenMetadata database table",
+      "description": "Update fields on an existing OpenMetadata database table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tables/{database_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_table_id": {
+            "type": "string",
+            "description": "OpenMetadata database table identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Table name"
+          },
+          "database_schema": {
+            "type": "string",
+            "description": "Schema FQN"
+          },
+          "columns": {
+            "type": "array",
+            "description": "Column schema definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "database_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_database_table",
+      "title": "Delete OpenMetadata database table",
+      "description": "Permanently delete a database table from OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tables/{database_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_table_id": {
+            "type": "string",
+            "description": "OpenMetadata database table identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "database_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_quality_test_suites",
+      "title": "List OpenMetadata quality test suites",
+      "description": "Retrieve a paginated list of quality test suites from OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dataQuality/testSuites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum quality test suites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_quality_test_suite",
+      "title": "Get OpenMetadata quality test suite",
+      "description": "Fetch full details for one OpenMetadata quality test suite by quality_test_suite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/dataQuality/testSuites/{quality_test_suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quality_test_suite_id": {
+            "type": "string",
+            "description": "OpenMetadata quality test suite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "quality_test_suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_quality_test_suite",
+      "title": "Create OpenMetadata quality test suite",
+      "description": "Create a new quality test suite record in OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/dataQuality/testSuites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Test suite name"
+          },
+          "executable_entity_ref": {
+            "type": "string",
+            "description": "Table FQN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "name",
+          "executable_entity_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_quality_test_suite",
+      "title": "Update OpenMetadata quality test suite",
+      "description": "Update fields on an existing OpenMetadata quality test suite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/dataQuality/testSuites/{quality_test_suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quality_test_suite_id": {
+            "type": "string",
+            "description": "OpenMetadata quality test suite identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test suite name"
+          },
+          "executable_entity_ref": {
+            "type": "string",
+            "description": "Table FQN"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "quality_test_suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ingestion_pipelines",
+      "title": "List OpenMetadata ingestion pipelines",
+      "description": "Retrieve a paginated list of ingestion pipelines from OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/services/ingestionPipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ingestion pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ingestion_pipeline",
+      "title": "Get OpenMetadata ingestion pipeline",
+      "description": "Fetch full details for one OpenMetadata ingestion pipeline by ingestion_pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/services/ingestionPipelines/{ingestion_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingestion_pipeline_id": {
+            "type": "string",
+            "description": "OpenMetadata ingestion pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "ingestion_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ingestion_pipeline",
+      "title": "Create OpenMetadata ingestion pipeline",
+      "description": "Create a new ingestion pipeline record in OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/services/ingestionPipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "pipeline_type": {
+            "type": "string",
+            "description": "metadata, profiler, or lineage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "name",
+          "pipeline_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ingestion_pipeline",
+      "title": "Update OpenMetadata ingestion pipeline",
+      "description": "Update fields on an existing OpenMetadata ingestion pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/services/ingestionPipelines/{ingestion_pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ingestion_pipeline_id": {
+            "type": "string",
+            "description": "OpenMetadata ingestion pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline name"
+          },
+          "pipeline_type": {
+            "type": "string",
+            "description": "metadata, profiler, or lineage"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "ingestion_pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_classification_tags",
+      "title": "List OpenMetadata classification tags",
+      "description": "Retrieve a paginated list of classification tags from OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum classification tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_classification_tags_item",
+      "title": "Get OpenMetadata classification tags item",
+      "description": "Fetch full details for one OpenMetadata classification tags item by classification_tags_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tags/{classification_tags_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "classification_tags_item_id": {
+            "type": "string",
+            "description": "OpenMetadata classification tags item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "classification_tags_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_classification_tags_item",
+      "title": "Create OpenMetadata classification tags item",
+      "description": "Create a new classification tags item record in OpenMetadata.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tag name"
+          },
+          "classification": {
+            "type": "string",
+            "description": "Parent classification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "name",
+          "classification"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_table_profiler",
+      "title": "Run OpenMetadata table profiler",
+      "description": "Trigger column distribution and null-rate profiling on a table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tables/{table_id}/profiler/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "add_table_lineage_edge",
+      "title": "Add OpenMetadata lineage edge",
+      "description": "Register an upstream-to-downstream table or pipeline lineage edge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/api/v1/lineage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_entity": {
+            "type": "string",
+            "description": "Upstream entity UUID"
+          },
+          "to_entity": {
+            "type": "string",
+            "description": "Downstream entity UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.open-metadata.org",
+        "required": [
+          "from_entity",
+          "to_entity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

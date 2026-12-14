@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "sap-concur"
+version: "1.0.0"
+name: "SAP Concur"
+description: "Enterprise travel, expense, and invoice management platform with automated audit and ERP posting."
+vendor:
+  name: "SAP"
+  domains:
+    - "concur.com"
+    - "concursolutions.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "expense-mgmt"
+  - "travel"
+  - "accounting"
+tags:
+  - "concur"
+  - "sap"
+  - "t-and-e"
+  - "receipts"
+docsUrl: "https://developer.concur.com/api-reference/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.concur.com/api-reference/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

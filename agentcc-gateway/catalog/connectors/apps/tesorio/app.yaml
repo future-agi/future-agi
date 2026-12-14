@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tesorio"
+version: "1.0.0"
+name: "Tesorio"
+description: "Connected FinOps platform for AR collections automation, cash application, and forecasting."
+vendor:
+  name: "Tesorio"
+  domains:
+    - "tesorio.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ar-automation"
+  - "cash-flow"
+  - "accounting"
+tags:
+  - "tesorio"
+  - "collections"
+  - "dso"
+  - "cash-forecasting"
+docsUrl: "https://docs.tesorio.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.tesorio.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

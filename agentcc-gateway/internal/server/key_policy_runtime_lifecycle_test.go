@@ -52,7 +52,7 @@ func TestKeyPolicyRuntimeSplitStreamHTTP(t *testing.T) {
 					}
 				}))
 				defer upstream.Close()
-				cfg := &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", tc.mode, "block", true, nil)}}
+				cfg := &tenant.GuardrailConfig{FailOpen: boolPtr(true), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", tc.mode, "block", true, nil)}}
 				srv, audit := runtimePolicyServer(t, upstream.URL, cfg, nil)
 				w := runtimePolicySend(srv, rt, true, tc.key)
 				if w.Code != tc.want {

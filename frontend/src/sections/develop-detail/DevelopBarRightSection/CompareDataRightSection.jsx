@@ -231,9 +231,6 @@ const CompareDataRightSection = ({
         variant="contained"
         color="primary"
         size="small"
-        sx={{
-          color: "common.white",
-        }}
         startIcon={<Iconify width={16} icon="solar:check-circle-linear" />}
         onClick={() =>
           onRunEvaluation({

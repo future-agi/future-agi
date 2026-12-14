@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "neo4j-aura"
+version: "1.0.0"
+name: "Neo4j Aura"
+description: "Manage Neo4j AuraDB graph database instances, snapshots, tenants, and Cypher query endpoints."
+vendor:
+  name: "Neo4j"
+  domains:
+    - "neo4j.com"
+    - "neo4j.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "graph-db"
+  - "databases"
+  - "knowledge-graph"
+tags:
+  - "neo4j"
+  - "cypher"
+  - "graph"
+  - "aura"
+docsUrl: "https://neo4j.com/docs/aura/platform/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://neo4j.com/docs/aura/platform/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

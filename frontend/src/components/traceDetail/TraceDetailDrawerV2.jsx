@@ -35,6 +35,8 @@ import { useCreatePromptDraft } from "src/api/develop/prompt";
 import { getOutputFormatFromCatalogType } from "src/sections/develop-detail/RunPrompt/common";
 import logger from "src/utils/logger";
 import DrawerHeader from "./DrawerHeader";
+import DeleteTracesDialog from "./DeleteTracesDialog";
+import { TRACE_DELETE_NOTICE, useCanDeleteTraces } from "./traceDelete";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
@@ -535,6 +537,8 @@ const TraceDetailDrawerV2 = ({
   sharedToken = null,
 }) => {
   const navigate = useNavigate();
+  const canDeleteTraces = useCanDeleteTraces();
+  const [deleteTraceDialogOpen, setDeleteTraceDialogOpen] = useState(false);
 
   const { mutate: createPromptDraft, isPending: isCreatingDraft } =
     useCreatePromptDraft({
@@ -1402,6 +1406,13 @@ const TraceDetailDrawerV2 = ({
             }
           }}
           onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
+          onDelete={
+            !readOnly && traceId && projectId
+              ? () => setDeleteTraceDialogOpen(true)
+              : undefined
+          }
+          canDelete={canDeleteTraces}
+          deleteDisabledReason={TRACE_DELETE_NOTICE}
         />
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
@@ -1637,10 +1648,19 @@ const TraceDetailDrawerV2 = ({
         >
           {isError ? (
             <Box sx={{ p: 3, width: "100%" }}>
+              {(() => {
+                const statusCode = error?.statusCode;
+                const isRetryableError =
+                  !accessDenied &&
+                  statusCode !== 400 &&
+                  statusCode !== 401 &&
+                  statusCode !== 403 &&
+                  statusCode !== 404;
+                return (
               <Alert
                 severity="error"
                 action={
-                  !accessDenied && (
+                  isRetryableError && (
                     <Button
                       color="inherit"
                       size="small"
@@ -1653,16 +1673,18 @@ const TraceDetailDrawerV2 = ({
                 }
               >
                 <AlertTitle>Unable to load trace</AlertTitle>
-                {error?.statusCode === 401
+                {statusCode === 401
                   ? "Sign in again to view this trace."
-                  : error?.statusCode === 403
+                  : statusCode === 403
                     ? "You do not have permission to view this trace. Ask your workspace administrator for access."
-                    : error?.statusCode === 404
+                    : statusCode === 404
                       ? "This trace is no longer available or cannot be accessed from this view. Return to the trace list and select another trace."
-                      : error?.statusCode === 503
+                      : statusCode === 503
                         ? "The trace service is unavailable. Try again. If this continues, ask your administrator to check service availability and trace size limits."
                         : "The trace could not be loaded. Try again, or contact your administrator if the problem continues."}
               </Alert>
+                );
+              })()}
             </Box>
           ) : isImagineActive ? (
             <ImagineTab
@@ -2118,6 +2140,18 @@ const TraceDetailDrawerV2 = ({
               Delete
             </Button>
           }
+        />
+        <DeleteTracesDialog
+          open={deleteTraceDialogOpen}
+          onClose={() => setDeleteTraceDialogOpen(false)}
+          projectId={projectId}
+          traceIds={traceId ? [traceId] : []}
+          traceName={data?.name || undefined}
+          onDeleted={() => {
+            setDeleteTraceDialogOpen(false);
+            refreshParentGrid?.();
+            onClose();
+          }}
         />
       </Drawer>
     </Portal>

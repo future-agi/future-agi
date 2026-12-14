@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "future-agi-traceai"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/future-agi-traceai/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "x-api-key"
+      secret: true
+      label: "Future AGI TraceAI API credential"
+      help: "Credential from your Future AGI TraceAI developer dashboard."
+      helpUrl: "https://docs.futureagi.com"
+  verify:
+    tool: "list_eval_templates"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.futureagi.com"
+    format: "openapi-3"
+    sha256: "a22451b1ab19024ca53327533b7744afae78b5fff254ff5ed6d11dcac9a6dc6b"
+    licence: "Vendor API specification at futureagi.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.futureagi.com"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

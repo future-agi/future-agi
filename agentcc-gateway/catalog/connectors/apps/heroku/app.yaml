@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "heroku"
+version: "1.0.0"
+name: "Heroku"
+description: "Manage Heroku apps, dynos, releases, and config vars via the Heroku Platform REST API v3."
+vendor:
+  name: "Heroku"
+  domains:
+    - "heroku.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-infrastructure"
+tags:
+  - "cloud-infrastructure"
+  - "engineering"
+docsUrl: "https://devcenter.heroku.com/articles/platform-api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://devcenter.heroku.com/articles/platform-api-reference"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://devcenter.heroku.com/articles/platform-api-reference"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

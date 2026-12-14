@@ -1,0 +1,591 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ui-dev.headspin.io/docs/api",
+    "sha256": "ca557ac2d667ca3272bfa301a62fa27dce800ff2a80142a1dd9228e5d78e6ab9"
+  },
+  "tools": [
+    {
+      "name": "list_hs_devices",
+      "title": "List HeadSpin hs devices",
+      "description": "Retrieve a paginated list of hs devices from HeadSpin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_device",
+      "title": "Get HeadSpin hs device",
+      "description": "Fetch full details for one HeadSpin hs device by device_address.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/devices/{device_address}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_address": {
+            "type": "string",
+            "description": "HeadSpin hs device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "device_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hs_sessions",
+      "title": "List HeadSpin hs sessions",
+      "description": "Retrieve a paginated list of hs sessions from HeadSpin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_session",
+      "title": "Get HeadSpin hs session",
+      "description": "Fetch full details for one HeadSpin hs session by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "HeadSpin hs session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hs_session",
+      "title": "Update HeadSpin hs session",
+      "description": "Update fields on an existing HeadSpin hs session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v0/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "HeadSpin hs session identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Performance session name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Test annotations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hs_session",
+      "title": "Delete HeadSpin hs session",
+      "description": "Permanently delete a hs session from HeadSpin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/sessions/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "HeadSpin hs session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hs_apps",
+      "title": "List HeadSpin hs apps",
+      "description": "Retrieve a paginated list of hs apps from HeadSpin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_app",
+      "title": "Get HeadSpin hs app",
+      "description": "Fetch full details for one HeadSpin hs app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "HeadSpin hs app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hs_app",
+      "title": "Delete HeadSpin hs app",
+      "description": "Permanently delete a hs app from HeadSpin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "HeadSpin hs app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hs_user_flows",
+      "title": "List HeadSpin hs user flows",
+      "description": "Retrieve a paginated list of hs user flows from HeadSpin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/perftests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hs user flows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hs_user_flow",
+      "title": "Get HeadSpin hs user flow",
+      "description": "Fetch full details for one HeadSpin hs user flow by flow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/perftests/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "HeadSpin hs user flow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hs_user_flow",
+      "title": "Create HeadSpin hs user flow",
+      "description": "Create a new hs user flow record in HeadSpin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/perftests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "User flow benchmark name"
+          },
+          "description": {
+            "type": "string",
+            "description": "KPI tracking scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hs_user_flow",
+      "title": "Delete HeadSpin hs user flow",
+      "description": "Permanently delete a hs user flow from HeadSpin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v0/perftests/{flow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_id": {
+            "type": "string",
+            "description": "HeadSpin hs user flow identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "flow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lock_hs_device",
+      "title": "Lock HeadSpin physical device",
+      "description": "Reserve a remote physical iOS or Android device for automation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/devices/lock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_address": {
+            "type": "string",
+            "description": "Device address slug"
+          },
+          "idleTimeout": {
+            "type": "integer",
+            "description": "Idle timeout seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "device_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unlock_hs_device",
+      "title": "Unlock HeadSpin physical device",
+      "description": "Release a reserved HeadSpin physical mobile device back to the pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/devices/unlock"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_address": {
+            "type": "string",
+            "description": "Device address slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "device_address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_hs_capture",
+      "title": "Start HeadSpin session capture",
+      "description": "Begin packet, video, CPU, and frame-rate telemetry capture on a device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v0/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_address": {
+            "type": "string",
+            "description": "Device address slug"
+          },
+          "session_type": {
+            "type": "string",
+            "description": "capture"
+          },
+          "capture_video": {
+            "type": "boolean",
+            "description": "Record screen video"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "device_address",
+          "session_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_hs_session_issues",
+      "title": "Fetch HeadSpin AI performance issues",
+      "description": "Retrieve detected UX regressions, slow endpoints, and frame drops.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v0/sessions/analysis/status/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-dev.headspin.io",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -270,6 +270,7 @@ function TraceRowsSkeleton({
   selectable,
   groups,
   evalMenus,
+  isBenchmark = false,
 }) {
   const keys = TRACE_CELL_KEYS.filter((key) => columns.has(key));
   // The band's segments, as the real table groups its columns.
@@ -290,7 +291,7 @@ function TraceRowsSkeleton({
   return (
     <Box
       aria-busy="true"
-      aria-label="Loading scenarios"
+      aria-label={isBenchmark ? "Loading tasks" : "Loading scenarios"}
       sx={{ height: "100%", overflow: "hidden" }}
     >
       <Table size="small" aria-hidden sx={skeletonTableSx}>
@@ -397,6 +398,7 @@ TraceRowsSkeleton.propTypes = {
   // "open" or "closed" while grouped, as the real table's groups are.
   groups: PropTypes.oneOf(["open", "closed"]),
   evalMenus: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 // The calls a re-run can take: only those that carry their scenario.
@@ -422,6 +424,7 @@ export default function RunTraceTable({
   askDisabledReason = null,
   onTickableChange,
   onLoadErrorChange,
+  isBenchmark = false,
 }) {
   const [groupBy, setGroupBy] = useState("goal");
   // The eval column whose ⋮ menu is open: { evalId, name, anchorEl } or null.
@@ -672,6 +675,8 @@ export default function RunTraceTable({
   // back: before reading when the ticked rows already pass it (for "all
   // matching", the scenarios alone do: each ran at least once), after reading
   // when their trials do.
+  const unitSingular = isBenchmark ? "task" : "scenario";
+  const unitPlural = isBenchmark ? "tasks" : "scenarios";
   const askLimitText = (calls, what = "") =>
     `A question reads up to ${MAX_ASK_CALLS} calls; ${calls.toLocaleString()} ${what}are selected.`;
   const tickedCalls = allMatching
@@ -682,7 +687,7 @@ export default function RunTraceTable({
       );
   const askLimitReason =
     tickedCalls > MAX_ASK_CALLS
-      ? askLimitText(tickedCalls, allMatching ? "scenarios " : "")
+      ? askLimitText(tickedCalls, allMatching ? `${unitPlural} ` : "")
       : null;
   // Which selection a read is for: a read that ends after the selection
   // changed, or after the table went away, hands nothing over.
@@ -724,7 +729,7 @@ export default function RunTraceTable({
   const banner = !hasSelection ? null : allMatching ? (
     <>
       <span>
-        {`All ${count.toLocaleString()} matching scenarios are selected${
+        {`All ${count.toLocaleString()} matching ${unitPlural} are selected${
           selection.idList.length
             ? ` except ${selection.idList.length} you unticked`
             : ""
@@ -738,15 +743,15 @@ export default function RunTraceTable({
     <>
       <span>
         {pageIds.length === 1
-          ? "The 1 scenario on this page is selected."
-          : `All ${pageIds.length} scenarios on this page are selected.`}
+          ? `The 1 ${unitSingular} on this page is selected.`
+          : `All ${pageIds.length} ${unitPlural} on this page are selected.`}
       </span>
       <Button
         size="small"
         onClick={selection.selectAllMatching}
         sx={bannerButtonSx}
       >
-        {`Select all ${count.toLocaleString()} matching scenarios`}
+        {`Select all ${count.toLocaleString()} matching ${unitPlural}`}
       </Button>
     </>
   ) : null;
@@ -1155,6 +1160,7 @@ export default function RunTraceTable({
                 }
                 selectable={!!tableSelection}
                 evalMenus={!!evalActions}
+                isBenchmark={isBenchmark}
                 groups={
                   !groupBy
                     ? undefined
@@ -1172,7 +1178,11 @@ export default function RunTraceTable({
             ) : tasks.length === 0 ? (
               <EmptyState
                 icon="solar:filter-linear"
-                title="No scenarios match that filter"
+                title={
+                  isBenchmark
+                    ? "No tasks match that filter"
+                    : "No scenarios match that filter"
+                }
                 action={
                   filterCount > 0 && (
                     <Button
@@ -1205,6 +1215,8 @@ export default function RunTraceTable({
                 activeCallId={activeCallId}
                 scrollRef={tableScrollRef}
                 runActive={runActive}
+                chatRun={chatRun}
+                isBenchmark={isBenchmark}
                 renderEvalHeaderAction={
                   evalActions
                     ? (e) => (
@@ -1333,4 +1345,5 @@ RunTraceTable.propTypes = {
   onTickableChange: PropTypes.func,
   // Told the calls request's error, or null once it loads or the table unmounts.
   onLoadErrorChange: PropTypes.func,
+  isBenchmark: PropTypes.bool,
 };

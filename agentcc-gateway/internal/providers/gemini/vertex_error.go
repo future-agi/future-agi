@@ -3,13 +3,16 @@ package gemini
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
 // minVertexSecretLen matches models.minSecretLen so trivial short strings do
@@ -29,9 +32,9 @@ func vertexRefusalStatus(status int) bool {
 // access token or a configured Authorization header), either an HTTP or a
 // mapped 401/403 calls for a gateway-owned message. The mapped status still
 // determines the public error code, including for mid-stream events.
-func (p *Provider) parseError(status int, body []byte, sentSecret string) *models.APIError {
+func (p *Provider) withheldVertexError(status int, body []byte, sentSecret string) *models.APIError {
 	if strings.TrimSpace(sentSecret) == "" {
-		return parseGeminiError(status, body)
+		return nil
 	}
 	oversized := p.vertexAI && len(body) > maxVertexErrorInspectionBytes
 	if oversized {
@@ -46,7 +49,17 @@ func (p *Provider) parseError(status int, body []byte, sentSecret string) *model
 		)
 		return models.UpstreamRejection(effectiveStatus)
 	}
-	return parseGeminiError(status, body)
+	return nil
+}
+
+func (p *Provider) parseError(status int, body []byte, sentSecret string) *models.APIError {
+	if withheld := p.withheldVertexError(status, body, sentSecret); withheld != nil {
+		return withheld
+	}
+	if strings.TrimSpace(sentSecret) == "" {
+		return parseGeminiError(status, body, p.apiKey)
+	}
+	return parseGeminiError(status, body, p.apiKey, sentSecret)
 }
 
 // effectiveGeminiErrorStatus maps a Gemini/Vertex error status when present in
@@ -154,4 +167,69 @@ func jsonContainsSecret(raw []byte, forms []string) bool {
 		}
 	}
 	return false
+}
+
+// vertexNativeStreamFilter wraps a native GenAI SSE body when the request
+// carried a Vertex bearer credential. Any mid-stream error event that is a
+// Vertex 401/403 refusal, oversized, or echoes the sent credential is replaced
+// with a fixed gateway-owned error event so neither the caller nor server logs
+// can see the echoed credential or upstream diagnostic.
+type vertexNativeStreamFilter struct {
+	p          *Provider
+	req        *http.Request
+	sentSecret string
+	src        io.ReadCloser
+	events     *streaming.EventReader
+	buf        []byte
+	err        error
+}
+
+func (p *Provider) filterNativeStream(req *http.Request, body io.ReadCloser, sentSecret string) io.ReadCloser {
+	if strings.TrimSpace(sentSecret) == "" {
+		return body
+	}
+	return &vertexNativeStreamFilter{
+		p:          p,
+		req:        req,
+		sentSecret: sentSecret,
+		src:        body,
+		events:     streaming.NewEventReader(body),
+	}
+}
+
+func (f *vertexNativeStreamFilter) Read(b []byte) (int, error) {
+	for len(f.buf) == 0 {
+		if f.err != nil {
+			return 0, f.err
+		}
+		ev, err := f.events.Next()
+		if len(ev.Raw) > 0 {
+			data := bytes.TrimSpace(ev.Data())
+			if bytes.HasPrefix(data, []byte(`{"error"`)) {
+				if withheld := f.p.withheldVertexError(http.StatusBadGateway, data, f.sentSecret); withheld != nil {
+					if withheld.Status == http.StatusUnauthorized && f.p.tokenProvider != nil {
+						f.p.tokenProvider.Invalidate(sentToken(f.req))
+					}
+					f.buf = genaifmt.StreamErrorEvent(models.ErrUpstreamProvider(0, "upstream reported an error in the stream"))
+				} else {
+					f.buf = ev.Raw
+				}
+			} else {
+				f.buf = ev.Raw
+			}
+		}
+		if err != nil {
+			f.err = err
+		}
+	}
+	n := copy(b, f.buf)
+	f.buf = f.buf[n:]
+	if len(f.buf) == 0 && f.err != nil {
+		return n, f.err
+	}
+	return n, nil
+}
+
+func (f *vertexNativeStreamFilter) Close() error {
+	return f.src.Close()
 }

@@ -1,0 +1,656 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.relay.app",
+    "sha256": "7cdcd752e623f8498bfc67759b4b94a29f5ed9af2494f18ce2dc50c86c212440"
+  },
+  "tools": [
+    {
+      "name": "list_relay_playbooks",
+      "title": "List Relay.app relay playbooks",
+      "description": "Retrieve a paginated list of relay playbooks from Relay.app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum relay playbooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_relay_playbook",
+      "title": "Get Relay.app relay playbook",
+      "description": "Fetch full details for one Relay.app relay playbook by relay_playbook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/playbooks/{relay_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relay_playbook_id": {
+            "type": "string",
+            "description": "Relay.app relay playbook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "relay_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_relay_playbook",
+      "title": "Create Relay.app relay playbook",
+      "description": "Create a new relay playbook record in Relay.app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Playbook name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Playbook active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_relay_playbook",
+      "title": "Update Relay.app relay playbook",
+      "description": "Update fields on an existing Relay.app relay playbook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/playbooks/{relay_playbook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relay_playbook_id": {
+            "type": "string",
+            "description": "Relay.app relay playbook identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Playbook name"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Playbook active flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "relay_playbook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_relay_runs",
+      "title": "List Relay.app relay runs",
+      "description": "Retrieve a paginated list of relay runs from Relay.app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum relay runs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_relay_run",
+      "title": "Get Relay.app relay run",
+      "description": "Fetch full details for one Relay.app relay run by relay_run_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/runs/{relay_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relay_run_id": {
+            "type": "string",
+            "description": "Relay.app relay run identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "relay_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_relay_run",
+      "title": "Create Relay.app relay run",
+      "description": "Create a new relay run record in Relay.app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/runs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Playbook ID"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Trigger inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "playbook_id",
+          "inputs"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_relay_run",
+      "title": "Update Relay.app relay run",
+      "description": "Update fields on an existing Relay.app relay run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/runs/{relay_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relay_run_id": {
+            "type": "string",
+            "description": "Relay.app relay run identifier"
+          },
+          "playbook_id": {
+            "type": "string",
+            "description": "Playbook ID"
+          },
+          "inputs": {
+            "type": "object",
+            "description": "Trigger inputs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "relay_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_relay_run",
+      "title": "Delete Relay.app relay run",
+      "description": "Permanently delete a relay run from Relay.app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/runs/{relay_run_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relay_run_id": {
+            "type": "string",
+            "description": "Relay.app relay run identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "relay_run_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hitl_approvals",
+      "title": "List Relay.app hitl approvals",
+      "description": "Retrieve a paginated list of hitl approvals from Relay.app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hitl approvals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hitl_approval",
+      "title": "Get Relay.app hitl approval",
+      "description": "Fetch full details for one Relay.app hitl approval by hitl_approval_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/approvals/{hitl_approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hitl_approval_id": {
+            "type": "string",
+            "description": "Relay.app hitl approval identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "hitl_approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hitl_approval",
+      "title": "Create Relay.app hitl approval",
+      "description": "Create a new hitl approval record in Relay.app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/approvals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "APPROVED or REJECTED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "run_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hitl_approval",
+      "title": "Update Relay.app hitl approval",
+      "description": "Update fields on an existing Relay.app hitl approval.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/approvals/{hitl_approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hitl_approval_id": {
+            "type": "string",
+            "description": "Relay.app hitl approval identifier"
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Run ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "APPROVED or REJECTED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "hitl_approval_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_relay_knowledge_files",
+      "title": "List Relay.app relay knowledge files",
+      "description": "Retrieve a paginated list of relay knowledge files from Relay.app.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/knowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum relay knowledge files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_relay_knowledge_file",
+      "title": "Get Relay.app relay knowledge file",
+      "description": "Fetch full details for one Relay.app relay knowledge file by relay_knowledge_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/knowledge/{relay_knowledge_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "relay_knowledge_file_id": {
+            "type": "string",
+            "description": "Relay.app relay knowledge file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "relay_knowledge_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_relay_knowledge_file",
+      "title": "Create Relay.app relay knowledge file",
+      "description": "Create a new relay knowledge file record in Relay.app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/knowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reference doc name"
+          },
+          "content": {
+            "type": "string",
+            "description": "Markdown reference text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "name",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_relay_playbook",
+      "title": "Trigger Relay.app playbook",
+      "description": "Start a Relay.app workflow playbook run via webhook trigger.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/playbooks/{playbook_id}/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "playbook_id": {
+            "type": "string",
+            "description": "Playbook ID"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Webhook trigger payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "playbook_id",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "decide_relay_approval",
+      "title": "Approve Relay.app HITL step",
+      "description": "Submit a human-in-the-loop decision to resume a paused Relay run.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/approvals/{approval_id}/decide"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "approval_id": {
+            "type": "string",
+            "description": "Approval step ID"
+          },
+          "approved": {
+            "type": "boolean",
+            "description": "Approval decision"
+          },
+          "feedback": {
+            "type": "string",
+            "description": "Optional reviewer note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.relay.app",
+        "required": [
+          "approval_id",
+          "approved"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

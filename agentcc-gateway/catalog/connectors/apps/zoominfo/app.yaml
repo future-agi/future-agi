@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: zoominfo
+version: 1.0.0
+name: ZoomInfo
+description: "B2B company and contact intelligence from ZoomInfo."
+vendor:
+  name: ZoomInfo
+  domains: [zoominfo.com]
+eeCategory: research
+group: other
+categories: [research, sales]
+tags: [contacts, companies]
+docsUrl: https://docs.zoominfo.com/docs/connect-to-zoominfo-mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.zoominfo.com/docs/connect-to-zoominfo-mcp
+    fetchedAt: 2026-11-20

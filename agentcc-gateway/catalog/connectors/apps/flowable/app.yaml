@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "flowable"
+version: "1.0.0"
+name: "Flowable"
+description: "Open-core BPMN, CMMN case management, and DMN decision automation engine MCP."
+vendor:
+  name: "Flowable"
+  domains:
+    - "flowable.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bpm"
+  - "cmmn"
+  - "dmn"
+tags:
+  - "flowable"
+  - "bpmn"
+  - "cmmn"
+  - "dmn"
+docsUrl: "https://documentation.flowable.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.flowable.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

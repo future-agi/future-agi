@@ -1,0 +1,192 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://auth0.com/docs/api/management/v2",
+    "sha256": "ff6b373ed004e4a633b7b356200e21bc6f05efe1b96e3c25abb11939c2475674"
+  },
+  "tools": [
+    {
+      "name": "list_users",
+      "title": "Search Auth0 users",
+      "description": "Search Auth0 customer identity users using Lucene query syntax.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Lucene query string"
+          },
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-tenant.us.auth0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_user",
+      "title": "Get Auth0 user",
+      "description": "Retrieve identity profile, app_metadata, and logins_count for an Auth0 user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/users/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Auth0 user_id (e.g. auth0|...)"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "x-origin": "https://your-tenant.us.auth0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_user",
+      "title": "Create Auth0 user",
+      "description": "Create a new database user in Auth0.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection": {
+            "type": "string",
+            "description": "Auth0 connection name"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          },
+          "password": {
+            "type": "string",
+            "description": "Password"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full name"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "connection",
+          "email"
+        ],
+        "x-origin": "https://your-tenant.us.auth0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_roles",
+      "title": "List Auth0 RBAC roles",
+      "description": "List RBAC authorization roles defined in Auth0.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-tenant.us.auth0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_logs",
+      "title": "Query Auth0 tenant logs",
+      "description": "Query authentication and security events from Auth0 tenant logs.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Lucene log filter"
+          },
+          "per_page": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-tenant.us.auth0.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

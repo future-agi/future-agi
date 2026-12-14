@@ -19,6 +19,7 @@ from mcp_server.exceptions import RateLimitBackendUnavailableError
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
+from mcp_server.oauth_provider import _principal_is_active
 from mcp_server.oauth_revocation import (
     connection_api_key_is_usable,
     connection_generation_matches,
@@ -63,6 +64,21 @@ from mcp_server.throttles import (
 from tfc.utils.api_contracts import validated_request
 
 logger = structlog.get_logger(__name__)
+
+
+def _refresh_grant_usable(user_id, org_id, workspace_id) -> bool:
+    """Whether an access token minted for this grant would be accepted at /mcp:
+    the user is active and still a member of the grant's organization, and a
+    grant bound to a workspace still names an active workspace of it."""
+    from accounts.models.workspace import Workspace
+
+    if not _principal_is_active(user_id, org_id):
+        return False
+    if workspace_id is None:
+        return True
+    return Workspace.objects.filter(
+        id=workspace_id, organization_id=org_id, is_active=True
+    ).exists()
 
 
 def _client_registry_unavailable_response(protocol="management"):
@@ -835,6 +851,23 @@ class MCPOAuthTokenView(APIView):
                 request,
                 "mcp_oauth_refresh_revoked",
                 reason="connection_missing_workspace",
+            )
+            return Response(
+                {
+                    "error": "invalid_grant",
+                    "error_description": "Authorize again to renew this grant",
+                },
+                status=400,
+            )
+
+        # A token /mcp would refuse is not minted: the client is told to
+        # authorize again, and the stored tokens stay as they are so the same
+        # refresh token works once the account is usable again.
+        if not _refresh_grant_usable(user_id, org_id, str(connection.workspace_id)):
+            log_token_warning(
+                request,
+                "mcp_oauth_token_reauthorization_required",
+                reason="refresh_account_unusable",
             )
             return Response(
                 {

@@ -564,14 +564,16 @@ describe("eval-owned source host", () => {
     },
   );
 
-  // A missing trace answers 404; older servers answered 400.
-  const missingTraceCases = [404, 400].flatMap((code) =>
-    ["unavailable", "ambiguous_reference", "ready"].map((s) => [code, s]),
-  );
-
-  it.each(missingTraceCases)(
-    "S05 revalidates a missing trace (%i) and renders %s correctly",
-    async (code, status) => {
+  it.each(
+    [400, 404].flatMap((statusCode) =>
+      ["unavailable", "ambiguous_reference", "ready"].map((status) => [
+        statusCode,
+        status,
+      ]),
+    ),
+  )(
+    "S05 revalidates trace %s and renders %s correctly",
+    async (statusCode, status) => {
       axios.get.mockImplementation(async (url) => {
         if (url === endpoints.develop.eval.getEvalLogs)
           return enriched(
@@ -579,7 +581,7 @@ describe("eval-owned source host", () => {
               ? { status }
               : ready,
           );
-        throw { statusCode: code };
+        throw { statusCode };
       });
       mount();
       await activate();
@@ -591,6 +593,13 @@ describe("eval-owned source host", () => {
             : "Source details could not be loaded. Try again.";
       expect(await screen.findByText(expected)).toBeInTheDocument();
       expect(enrichmentCalls()).toHaveLength(3);
+      if (status === "ready") {
+        expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+      } else {
+        expect(
+          screen.queryByRole("button", { name: "Retry" }),
+        ).not.toBeInTheDocument();
+      }
       expect(mocks.trace).not.toHaveBeenCalled();
     },
   );
@@ -826,19 +835,22 @@ describe("eval-owned source host", () => {
     "S3 keeps the host's own failed %s read in its row, with no toast",
     async (kind) => {
       nav = { ...ready, kind };
-      // A trace read's 404 means the source moved and is revalidated (S05),
-      // so the trace's own failure here is a refused read.
-      destination =
-        kind === "trace"
-          ? { statusCode: 403, result: "You do not have access." }
-          : { statusCode: 404, result: "Trace not found." };
+      destination = { statusCode: 404, result: "Trace not found." };
       mount();
       await activate(kind);
-      expect(await screen.findByText(unavailable)).toBeInTheDocument();
+      const expected =
+        kind === "trace"
+          ? "Source details could not be loaded. Try again."
+          : unavailable;
+      expect(await screen.findByText(expected)).toBeInTheDocument();
+      if (kind === "trace") {
+        expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+        expect(enrichmentCalls()).toHaveLength(3);
+      }
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 50));
       });
-      expect(screen.queryByText(destination.result)).not.toBeInTheDocument();
+      expect(screen.queryByText("Trace not found.")).not.toBeInTheDocument();
       expect(
         screen.queryByText("Something went wrong"),
       ).not.toBeInTheDocument();

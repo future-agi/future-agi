@@ -1,0 +1,70 @@
+schema: "connector-manifest/v1#provider"
+app: "zoho-crm"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zoho-crm/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "user"
+auth:
+  kind: "oauth2"
+  help: "Supply a Zoho CRM OAuth2 access token."
+  oauth2:
+    authorizeUrl: "https://accounts.zoho.com/oauth/v2/auth"
+    tokenUrl: "https://accounts.zoho.com/oauth/v2/token"
+    scopes:
+      - "ZohoCRM.modules.ALL"
+    pkce: true
+    tokenBody: "form"
+    clientAuth: "body"
+  verify:
+    tool: "list_records"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.zoho.com/crm/developer/docs/api/v6/"
+    format: "openapi-3"
+    sha256: "4a890dbd2024101629abbe0d512ade240d051d4dd4c30efb937334d0b958781a"
+    licence: "Vendor API specification at zohoapis.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.zoho.com/crm/developer/docs/api/v6/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.authorizeUrl"
+    url: "https://www.zoho.com/crm/developer/docs/api/v6/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.tokenUrl"
+    url: "https://www.zoho.com/crm/developer/docs/api/v6/"
+    fetchedAt: "2026-12-03"
+  - fact: "auth.oauth2.scopes"
+    url: "https://www.zoho.com/crm/developer/docs/api/v6/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pulumi-mcp"
+version: "1.0.0"
+name: "Pulumi Cloud MCP Server"
+description: "Remote MCP server for Pulumi Cloud stacks, preview diffs, ESC environments, and Neo policies."
+vendor:
+  name: "Pulumi"
+  domains:
+    - "pulumi.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iac"
+  - "cloud-infra"
+  - "mcp"
+tags:
+  - "pulumi"
+  - "stacks"
+  - "esc"
+  - "mcp"
+docsUrl: "https://www.pulumi.com/docs/iac/guides/ai/mcp-server/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.pulumi.com/docs/iac/guides/ai/mcp-server/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

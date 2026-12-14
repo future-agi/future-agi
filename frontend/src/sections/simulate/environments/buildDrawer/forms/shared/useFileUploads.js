@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUploadDesignDocument } from "src/api/simulate-environments/designDocuments";
+import { useReportUpload } from "../../../components/uploadLock";
 
 // Refusals Retry can fix: a dropped upload, or a name freed since.
 export const RETRYABLE_UPLOADS = ["upload_failed", "duplicate_name"];
@@ -129,6 +130,8 @@ export function useFileUploads() {
     const entries = live.current;
     return () => entries.forEach((e) => e.controller?.abort());
   }, []);
+  // Leaving aborts these, so the drawer holding them stays open meanwhile.
+  useReportUpload(files.some((f) => f.status === "uploading"));
 
   return useMemo(
     () => ({

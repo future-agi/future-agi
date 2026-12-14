@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "growthbook"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/growthbook/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "GrowthBook API key"
+      help: "API credential from your GrowthBook developer settings."
+      helpUrl: "https://docs.growthbook.io"
+  verify:
+    tool: "list_gb_experiments"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.growthbook.io"
+    format: "openapi-3"
+    sha256: "edc975eeae7a9fb95036185a70a8b39bef6cb3f37ad324ee8e51e092a5aeee97"
+    licence: "Vendor API specification at growthbook.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.growthbook.io"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

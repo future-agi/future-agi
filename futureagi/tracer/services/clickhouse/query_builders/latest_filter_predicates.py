@@ -2234,6 +2234,41 @@ def _system_metric_plan(
             scope="any" if trace_mode else "span",
         )
 
+    if key in ("input", "output"):
+        io_expr = (
+            f"if(startsWith({key}, '\"') "
+            f"AND endsWith({key}, '\"') "
+            f"AND JSONType({key}) = 'String', "
+            f"JSONExtractString({key}), {key})"
+        )
+        return _expression_plan(
+            item,
+            index=index,
+            expression=io_expr,
+            value_type="text",
+            nullable=True,
+            scope="any" if trace_mode else "span",
+        )
+
+    if key in ("environment", "release"):
+        from tracer.services.clickhouse.v2.query_builders.filters import (
+            ClickHouseFilterBuilderV2,
+        )
+
+        env_rel_expr = (
+            ClickHouseFilterBuilderV2._environment_expr()
+            if key == "environment"
+            else ClickHouseFilterBuilderV2._release_expr()
+        )
+        return _expression_plan(
+            item,
+            index=index,
+            expression=env_rel_expr,
+            value_type="text",
+            nullable=True,
+            scope="any" if trace_mode else "span",
+        )
+
     column = filter_builder_cls.SYSTEM_METRIC_MAP.get(key)
     if column is None:
         # This is the legacy compiler's documented fallback.  Keep the real

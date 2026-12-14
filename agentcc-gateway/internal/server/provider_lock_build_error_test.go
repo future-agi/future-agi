@@ -142,6 +142,7 @@ func TestProviderLockOrgBuildErrorSyncHTTP(t *testing.T) {
 				"a": {
 					Enabled:   true,
 					APIKey:    "synthetic-org-a",
+					BaseURL:   "https://1.1.1.1/v1",
 					APIFormat: "unsupported-format",
 					Models:    []string{"primary-model", "backup-model"},
 				},
@@ -239,6 +240,7 @@ func TestProviderLockOrgBuildErrorAsyncWorkerHTTP(t *testing.T) {
 				"a": {
 					Enabled:   true,
 					APIKey:    "synthetic-org-a",
+					BaseURL:   "https://1.1.1.1/v1",
 					APIFormat: "unsupported-format",
 					Models:    []string{"primary-model", "backup-model"},
 				},
@@ -317,6 +319,7 @@ func TestQueuedOrgProviderPopulatesModelOnBuildError(t *testing.T) {
 		"a": {
 			Enabled:   true,
 			APIKey:    "synthetic-org-a",
+			BaseURL:   "https://1.1.1.1/v1",
 			APIFormat: "unsupported-format",
 			Models:    []string{"backup-model"},
 		},

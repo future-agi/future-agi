@@ -6,14 +6,21 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
-from accounts.models import User
+from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges, refuse_org_api_key_change
+from accounts.permissions import (
+    MemberWorkspaceScope,
+    RefuseOrgApiKeyChanges,
+    refuse_org_api_key_change,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     WorkspaceCreateRequestSerializer,
@@ -51,7 +58,7 @@ from tfc.permissions.rbac import (
     _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
-from tfc.permissions.utils import can_invite_at_level
+from tfc.permissions.utils import can_invite_at_level, get_org_membership
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -68,6 +75,94 @@ logger = structlog.get_logger(__name__)
 # link, and a mail error can quote either.
 INVITE_FAILED_MESSAGE = "Could not send the invitation."
 ADD_FAILED_MESSAGE = "Could not add this user."
+
+
+def _check_workspace_plan_limit(organization) -> dict | None:
+    """Return a 402 error payload if creating another workspace would exceed the
+    organization's plan or active contract workspace limit, or None if allowed."""
+    try:
+        from ee.usage.deployment import DeploymentMode
+
+        # Count limits are a cloud-plan concept (see Entitlements.can_create):
+        # OSS and self-hosted EE deployments are uncapped.
+        if not DeploymentMode.is_cloud():
+            return None
+    except ImportError:
+        return None
+
+    org_id = str(organization.id)
+    current_count = Workspace.objects.filter(
+        organization=organization, is_active=True
+    ).count()
+
+    # 1. Prefer Pricing V2 cloud entitlement check (honors active custom contracts
+    #    and V2 plan ladder: Developer=1, Team=3, Business=10, Enterprise=unlimited).
+    try:
+        from ee.cloud.billing import entitlements_v2 as ev2
+
+        result = ev2.check_v2_limit(
+            organization,
+            "workspaces",
+            current_or_requested=current_count,
+            increment=1,
+        )
+        if isinstance(result, dict) and not result.get("allowed", True):
+            limit_val = result.get("limit")
+            upgrade_plan = result.get("upgrade_plan") or "team"
+            return {
+                "status": False,
+                "error_code": result.get("error_code") or "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    result.get("reason")
+                    or f"Workspace limit reached ({current_count}/{limit_val}). "
+                    f"Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": upgrade_plan,
+                "upgrade_url": result.get("upgrade_url")
+                or "/dashboard/settings/pricing",
+            }
+        if isinstance(result, dict) and result.get("allowed", False):
+            return None
+    except Exception:
+        logger.debug(
+            "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
+        )
+
+    # 2. Fallback to Entitlements.get_entitlement("workspaces") when ee.cloud is absent.
+    try:
+        from ee.usage.services.entitlements import Entitlements
+
+        limit_val = Entitlements.get_entitlement(org_id, "workspaces")
+        if (
+            not isinstance(limit_val, bool)
+            and isinstance(limit_val, int)
+            and limit_val >= 0
+            and current_count >= limit_val
+        ):
+            return {
+                "status": False,
+                "error_code": "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    f"Workspace limit reached ({current_count}/{limit_val}). "
+                    "Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": "team",
+                "upgrade_url": "/dashboard/settings/pricing",
+            }
+    except Exception:
+        logger.debug(
+            "workspace_entitlement_limit_check_unavailable",
+            org_id=org_id,
+            exc_info=True,
+        )
+
+    return None
 
 
 class WorkspaceManagementView(APIView):
@@ -221,6 +316,11 @@ class WorkspaceManagementView(APIView):
         ).exists():
             return self._gm.bad_request("Workspace with this name already exists")
 
+        # Enforce plan / custom contract workspace limit on Cloud billing orgs.
+        limit_denial = _check_workspace_plan_limit(organization)
+        if limit_denial is not None:
+            return Response(limit_denial, status=status.HTTP_402_PAYMENT_REQUIRED)
+
         # Validate emails and role
         emails = request.validated_data.get("emails", [])
         role = request.validated_data.get("role", "")
@@ -278,14 +378,30 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
-            # Create new workspace
-            workspace = Workspace.objects.create(
-                name=workspace_name,
-                display_name=request.validated_data.get("display_name", workspace_name),
-                description=request.validated_data.get("description", ""),
-                organization=organization,
-                created_by=user,
-            )
+            # Create new workspace under a per-org row lock so concurrent
+            # requests cannot race past the active workspace plan limit.
+            with transaction.atomic():
+                Organization.objects.select_for_update().get(pk=organization.pk)
+                if Workspace.objects.filter(
+                    name=workspace_name, organization=organization
+                ).exists():
+                    return self._gm.bad_request(
+                        "Workspace with this name already exists"
+                    )
+                limit_denial = _check_workspace_plan_limit(organization)
+                if limit_denial is not None:
+                    return Response(
+                        limit_denial, status=status.HTTP_402_PAYMENT_REQUIRED
+                    )
+                workspace = Workspace.objects.create(
+                    name=workspace_name,
+                    display_name=request.validated_data.get(
+                        "display_name", workspace_name
+                    ),
+                    description=request.validated_data.get("description", ""),
+                    organization=organization,
+                    created_by=user,
+                )
 
             # Add creator as workspace admin
             create_workspace_membership(
@@ -648,20 +764,44 @@ class WorkspaceManagementView(APIView):
         if workspace.is_default:
             return self._gm.bad_request("Cannot delete default workspace")
 
-        # Soft delete workspace
-        workspace.is_active = False
-        workspace.save()
+        # The workspace's gateway keys are revoked first, each recorded as soon as
+        # the gateway confirms it, so none keeps working once the workspace is gone.
+        # When the gateway does not confirm one, nothing below runs and the delete
+        # can be retried.
+        from agentcc.services.auth_bridge import retire_workspace_keys
+        from agentcc.services.gateway_client import GatewayClientError
 
-        # Remove all workspace memberships
-        WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
-            is_active=False
-        )
+        try:
+            retire_workspace_keys(workspace)
+        except GatewayClientError as e:
+            logger.warning(
+                "workspace_delete_gateway_keys_not_revoked",
+                workspace_id=str(workspace.id),
+                status_code=e.status_code,
+            )
+            return self._gm.bad_request(
+                "The workspace's gateway keys could not be revoked, so the "
+                "workspace was not deleted. Try again."
+            )
+
+        # Both writes land together or not at all, so a failure part way never
+        # leaves active memberships in an inactive workspace.
+        with transaction.atomic():
+            # Soft delete workspace
+            workspace.is_active = False
+            workspace.save()
+
+            # Remove all workspace memberships
+            WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
+                is_active=False
+            )
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
 
 class WorkspaceMembershipView(APIView):
-    permission_classes = [IsAuthenticated, RefuseOrgApiKeyChanges]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -686,12 +826,18 @@ class WorkspaceMembershipView(APIView):
         except Workspace.DoesNotExist:
             return self._gm.not_found("Workspace not found")
 
-        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-        org_role = resolve_org_role(user, organization)
-        has_org_permission = org_role and org_role in [
-            OrganizationRoles.OWNER,
-            OrganizationRoles.ADMIN,
-        ]
+        # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN,
+        # by the caller's stored levels; role text only where no membership
+        # row exists.
+        caller_membership = get_org_membership(user, organization=organization)
+        if caller_membership is not None:
+            has_org_permission = caller_membership.level_or_legacy >= Level.ADMIN
+        else:
+            org_role = resolve_org_role(user, organization)
+            has_org_permission = bool(
+                org_role
+                and org_role in [OrganizationRoles.OWNER, OrganizationRoles.ADMIN]
+            )
 
         has_workspace_permission = False
         if not has_org_permission:
@@ -700,7 +846,7 @@ class WorkspaceMembershipView(APIView):
                     workspace=workspace, user=user, is_active=True
                 )
                 has_workspace_permission = (
-                    workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                    workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
                 )
             except WorkspaceMembership.DoesNotExist:
                 pass
@@ -1037,11 +1183,28 @@ class WorkspaceMembershipView(APIView):
 
                 if existing_membership:
                     # Update role if different; the level is written with it
+                    old_role = existing_membership.role
+                    old_level = existing_membership.level
                     role_changed = existing_membership.role != stored_role
                     if role_changed or existing_membership.level != stored_level:
                         existing_membership.role = stored_role
                         existing_membership.level = stored_level
                         existing_membership.save()
+                        from accounts.models.audit_log import AuditAction, AuditScope
+                        from tfc.utils.audit import log_audit
+
+                        log_audit(
+                            organization=workspace.organization,
+                            action=AuditAction.WS_MEMBER_ROLE_UPDATED,
+                            scope=AuditScope.WORKSPACE,
+                            target_id=target_user.id,
+                            changes={
+                                "workspace_id": str(workspace.id),
+                                "role": {"old": old_role, "new": stored_role},
+                                "level": {"old": old_level, "new": stored_level},
+                            },
+                            actor=user,
+                        )
                     added_users.append(
                         {
                             "email": target_user.email,
@@ -1060,6 +1223,21 @@ class WorkspaceMembershipView(APIView):
                         role=stored_role,
                         level=stored_level,
                         invited_by=user,
+                    )
+                    from accounts.models.audit_log import AuditAction, AuditScope
+                    from tfc.utils.audit import log_audit
+
+                    log_audit(
+                        organization=workspace.organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=target_user.id,
+                        changes={
+                            "workspace_id": str(workspace.id),
+                            "role": stored_role,
+                            "level": stored_level,
+                        },
+                        actor=user,
                     )
                     added_users.append(
                         {

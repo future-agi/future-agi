@@ -31,12 +31,17 @@ class _Sandbox:
     def __init__(self, exit_code, body, stderr=""):
         self.downloads = 0
         self.deleted = False
+        self.exec_calls = []
         self._body = body
-        run = SimpleNamespace(exit_code=exit_code, stderr=stderr)
+        self._run = SimpleNamespace(exit_code=exit_code, stderr=stderr)
         self.fs = SimpleNamespace(
             upload_file=lambda data, path: None, download_file=self._download
         )
-        self.process = SimpleNamespace(exec=lambda command, env=None, timeout=0: run)
+        self.process = SimpleNamespace(exec=self._exec)
+
+    def _exec(self, command, env=None, timeout=0):
+        self.exec_calls.append((command, env, timeout))
+        return self._run
 
     def _download(self, path, timeout):
         self.downloads += 1
@@ -131,3 +136,35 @@ def test_a_good_response_is_returned_and_nothing_is_logged(run_processor, caplog
 
     assert response["ok"] is True
     assert _failure_logs(caplog) == []
+
+
+@pytest.mark.parametrize("exit_code", [124, 137])
+def test_a_processor_over_its_time_limit_fails_with_a_timeout_reason(
+    run_processor, caplog, exit_code
+):
+    sandbox = run_processor(exit_code, b"", stderr="still parsing")
+
+    with pytest.raises(HostedHarnessError) as caught:
+        alk_source_bridge.execute_source_request(PAYLOAD)
+
+    assert caught.value.code == "source_read_timed_out"
+    assert caught.value.status_code == 504
+    assert caught.value.retryable is False
+    [message] = _failure_logs(caplog)
+    assert "exceeded its time limit" in message
+    assert f"exit code {exit_code}" in message
+    assert sandbox.downloads == 0
+    assert sandbox.deleted
+
+
+def test_the_processor_command_has_a_time_limit(run_processor):
+    sandbox = run_processor(0, GOOD_RESPONSE)
+
+    alk_source_bridge.execute_source_request(PAYLOAD)
+
+    assert len(sandbox.exec_calls) == 1
+    command, _env, exec_timeout = sandbox.exec_calls[0]
+    assert command.startswith(
+        f"timeout --kill-after=10 {alk_source_bridge.READ_LIMIT_SECONDS} "
+    )
+    assert alk_source_bridge.READ_LIMIT_SECONDS < exec_timeout

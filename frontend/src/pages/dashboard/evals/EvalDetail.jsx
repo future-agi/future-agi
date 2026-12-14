@@ -16,9 +16,12 @@ const EvalDetail = () => {
         sx={{
           backgroundColor: "background.paper",
           height: "100%",
+          flex: 1,
+          minHeight: 0,
           p: 2,
           display: "flex",
           flexDirection: "column",
+          overflow: "auto",
         }}
       >
         <EvalDetailPage key={evalId} />

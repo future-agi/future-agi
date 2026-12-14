@@ -59,6 +59,8 @@ from simulate.serializers.agent_fix import (
     AgentFixAttemptVerdictSerializer,
     AgentFixCandidateCreatedSerializer,
     AgentFixCandidateUploadSerializer,
+    AgentFixCheckRunCancelRequestSerializer,
+    AgentFixCheckRunCancelResponseSerializer,
     AgentFixCheckRunCreatedSerializer,
     AgentFixCheckRunRequestSerializer,
     AgentFixCodingAgentAttemptSerializer,
@@ -824,6 +826,7 @@ class AgentFixRunViewSet(viewsets.ViewSet):
         response["Content-Disposition"] = (
             f'attachment; filename="fix-{candidate.fix_run_id}-attempt-{candidate.attempt}.patch"'
         )
+        response["X-Content-Type-Options"] = "nosniff"
         return response
 
     @validated_request(
@@ -939,6 +942,27 @@ class AgentFixEngineViewSet(viewsets.ViewSet):
         if run is None:
             return _not_found()
         return Response(check_run_status(run, self._fix_run).model_dump(mode="json"))
+
+    @validated_request(
+        request_serializer=AgentFixCheckRunCancelRequestSerializer,
+        responses={200: AgentFixCheckRunCancelResponseSerializer},
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"check-runs/(?P<run_id>[0-9a-f-]{36})/cancel",
+    )
+    def cancel_check_run(self, request, pk=None, run_id=None):
+        run = agent_fix_engine.cancel_check_run(
+            self._fix_run,
+            run_id,
+            reason=request.validated_data.get("reason") or "",
+        )
+        return Response(
+            AgentFixCheckRunCancelResponseSerializer(
+                {"run_id": run.id, "state": run.state}
+            ).data
+        )
 
     @validated_request(
         request_serializer=AgentFixEngineReportSerializer,

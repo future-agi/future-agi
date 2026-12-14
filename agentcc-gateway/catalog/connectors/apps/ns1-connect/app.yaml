@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "ns1-connect"
+version: "1.0.0"
+name: "IBM NS1 Connect"
+description: "Automate IBM NS1 Connect DNS zones, Filter Chain records, data feeds, and monitoring jobs."
+vendor:
+  name: "IBM"
+  domains:
+    - "ns1.com"
+    - "nsone.net"
+    - "ibm.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "dns"
+  - "traffic-steering"
+  - "networking"
+tags:
+  - "ns1"
+  - "dns"
+  - "filter-chain"
+  - "monitors"
+docsUrl: "https://www.ibm.com/docs/en/ns1-connect"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.ibm.com/docs/en/ns1-connect"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

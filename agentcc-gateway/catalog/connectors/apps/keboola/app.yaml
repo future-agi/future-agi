@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "keboola"
+version: "1.0.0"
+name: "Keboola"
+description: "End-to-end DataOps platform for storage buckets, extractors, and sandboxes."
+vendor:
+  name: "Keboola"
+  domains:
+    - "keboola.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "dataops"
+  - "etl"
+  - "data-pipelines"
+tags:
+  - "keboola"
+  - "buckets"
+  - "transformations"
+  - "dataops"
+docsUrl: "https://developers.keboola.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.keboola.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

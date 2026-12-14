@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "contentstack"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/contentstack/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "authorization"
+      secret: true
+      label: "Contentstack API key"
+      help: "API credential from your Contentstack developer settings."
+      helpUrl: "https://www.contentstack.com/docs/developers/apis/content-management-api/"
+  verify:
+    tool: "list_cs_entries"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.contentstack.com/docs/developers/apis/content-management-api/"
+    format: "openapi-3"
+    sha256: "564754fd980ee192bbc2f825e480867f359f1d5ac26d97eea14edf9e22b1821d"
+    licence: "Vendor API specification at contentstack.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.contentstack.com/docs/developers/apis/content-management-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

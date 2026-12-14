@@ -1,16 +1,14 @@
 import asyncio
-import gzip
-import io
 import json
 import os
 import threading
-import time
 import traceback
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any
 
 import requests  # type: ignore[import-not-found]
 import structlog
@@ -250,7 +248,7 @@ class VapiService(VoiceServiceBlueprint):
             response_body=response_text,
         )
 
-    def _resolve_background_sound(self, voice_settings: Dict[str, Any] | None) -> str:
+    def _resolve_background_sound(self, voice_settings: dict[str, Any] | None) -> str:
         """
         Determine the backgroundSound value with validation.
         Falls back to 'office' for invalid/unreachable URLs, 'off' when explicitly disabled.
@@ -750,13 +748,13 @@ class VapiService(VoiceServiceBlueprint):
         self,
         limit: int = 20,
         offset: int = 0,
-        assistant_id: Optional[str] = None,
-        call_type: Optional[str] = None,
-        created_at_gt: Optional[str] = None,
-        created_at_lt: Optional[str] = None,
-        created_at_ge: Optional[str] = None,
-        created_at_le: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        assistant_id: str | None = None,
+        call_type: str | None = None,
+        created_at_gt: str | None = None,
+        created_at_lt: str | None = None,
+        created_at_ge: str | None = None,
+        created_at_le: str | None = None,
+    ) -> dict[str, Any]:
         """
         List calls from Vapi with optional filtering
 
@@ -1198,7 +1196,7 @@ class VapiService(VoiceServiceBlueprint):
         except Exception:
             return False
 
-    def get_phone_number_id_by_number(self, phone_number: str) -> Optional[str]:
+    def get_phone_number_id_by_number(self, phone_number: str) -> str | None:
         """
         Find phone number ID in VAPI account by phone number
         Uses cache to avoid repeated API calls for the same phone number.
@@ -1243,7 +1241,7 @@ class VapiService(VoiceServiceBlueprint):
 
     def assign_assistant_to_phone(
         self, phone_number_id: str, assistant_id: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Assign an assistant to a phone number in VAPI
 
@@ -1283,8 +1281,8 @@ class VapiService(VoiceServiceBlueprint):
         assistant_id: str,
         from_phone_number: str,
         to_phone_number: str,
-        metadata: Optional[Dict[str, Any]] = None,
-    ) -> Dict[str, Any]:
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """
         Create an outbound call where the assistant calls the customer
         Used for outbound simulation where user's agent calls simulation customer
@@ -1357,7 +1355,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
-    ) -> Iterable[Dict[str, Any]]:
+    ) -> Iterable[dict[str, Any]]:
         """Yield parsed log entries from a call's gzipped JSONL log file."""
         from tracer.utils.vapi_recording import VapiRecordingService
 
@@ -1380,7 +1378,7 @@ class VapiService(VoiceServiceBlueprint):
         *,
         call_id: str | None = None,
         api_key: str | None = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Download gzipped call logs from the given URL, decompress the JSONL content,
         and persist it to disk.
@@ -1405,7 +1403,7 @@ class VapiService(VoiceServiceBlueprint):
         logger.info("Downloading call logs from VAPI")
 
         record_count = 0
-        first_record: Dict[str, Any] | str | None = None
+        first_record: dict[str, Any] | str | None = None
 
         with output_path.open("w", encoding="utf-8") as file_handle:
             for record in self.iter_call_log_entries(
@@ -1431,7 +1429,7 @@ class VapiService(VoiceServiceBlueprint):
         self,
         assistant_id: str,
         name: str,
-        initial_message: Optional[ChatMessage] = None,
+        initial_message: ChatMessage | None = None,
     ) -> ChatSessionResponse | None:
         """
         Create a chat session
@@ -1521,7 +1519,7 @@ class VapiService(VoiceServiceBlueprint):
     def send_message_to_chat(
         self,
         chat_session_id: str,
-        messages: List[ChatMessage],
+        messages: list[ChatMessage],
     ) -> ChatSessionSendMessageResponse:
         """
         Send a message to a chat session
@@ -1574,8 +1572,8 @@ class VapiService(VoiceServiceBlueprint):
             raise Exception(f"Error sending message to chat session: {str(e)}")
 
     def parse_user_message_for_vapi(
-        self, user_messages: List[ChatMessage]
-    ) -> List[Dict]:
+        self, user_messages: list[ChatMessage]
+    ) -> list[dict]:
         """
         Parse a user message for VAPI
         """

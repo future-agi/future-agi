@@ -62,15 +62,28 @@ _SETTLED_EXECUTION_STATUSES = frozenset(
 logger = logging.getLogger(__name__)
 
 
+SIMULATION_CREDIT_USD = Decimal("0.01")
+SIMULATION_CREDITS_PER_USD = Decimal("100")
+
+
 def credits_decimal(usd: Decimal | int | float | None) -> Decimal:
-    """Convert list-rate US dollars to credits as an exact 2-decimal Decimal (1 credit = $0.01)."""
+    """Convert US dollars to simulation credits as an exact 2-decimal Decimal (1 simulation credit = $0.01; 100 simulation credits = $1.00)."""
     quantized_usd = Decimal(str(usd or 0)).quantize(Decimal("0.0001"))
-    return (quantized_usd * Decimal("100")).quantize(Decimal("0.01"))
+    return (quantized_usd * SIMULATION_CREDITS_PER_USD).quantize(Decimal("0.01"))
 
 
 def credits_of(usd: Decimal | int | float | None) -> float:
-    """Convert list-rate US dollars to credits at list rates (1 credit = $0.01)."""
+    """Convert US dollars to simulation credits (1 simulation credit = $0.01; 100 simulation credits = $1.00)."""
     return float(credits_decimal(usd))
+
+
+def usd_from_simulation_credits(
+    credits: Decimal | int | float | None,
+) -> Decimal:
+    """Convert simulation credits ($0.01 each) back to exact US dollars (Pricing V2 $1.00 credit scale)."""
+    return (Decimal(str(credits or 0)) * SIMULATION_CREDIT_USD).quantize(
+        Decimal("0.0001")
+    )
 
 
 def workspace_max_run_credits(workspace_id: Any) -> int | None:
@@ -712,6 +725,18 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
     _require_harness_action(str(job.organization_id), action)
 
 
+def refuse_call_run_over_usage(job: HostedHarnessJob) -> None:
+    """``require_harness_call_usage``, refusing as a 402 ``usage_limit`` harness error
+    for a rerun or resume path that answers harness errors as they are stated."""
+    try:
+        require_harness_call_usage(job)
+    except Exception as exc:
+        refusal = usage_limit_error(exc)
+        if refusal is None:
+            raise
+        raise refusal from exc
+
+
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:
     """Check authoring and any call rail that the submitted connector identifies."""
 
@@ -791,8 +816,9 @@ def record_harness_usage(
                     )
                 normalized = old
         new_record_ids = frozenset(by_id) - frozenset(previous)
-        current.usage_report = normalized
-        current.save(update_fields=["usage_report", "updated_at"])
+        if current.usage_report != normalized:
+            current.usage_report = normalized
+            current.save(update_fields=["usage_report", "updated_at"])
         if emit:
             transaction.on_commit(
                 lambda: emit_harness_usage(
@@ -801,6 +827,7 @@ def record_harness_usage(
                     record_ids=new_record_ids,
                 )
             )
+    attempt.usage_report = normalized
     return {"accepted": True}
 
 
@@ -877,6 +904,14 @@ def _bounded_usage_timestamp(attempt: HostedHarnessAttempt, occurred_at: str):
     return min(max(timestamp, lower), max(lower, upper))
 
 
+def usage_event_id(attempt_id: UUID | str, item_id: str) -> UUID:
+    """Return the deterministic billing ``event_id`` for one usage record on an attempt."""
+    return uuid5(UUID(str(attempt_id)), str(item_id))
+
+
+billable_records = _billable_records
+
+
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,
@@ -890,7 +925,7 @@ def emit_harness_usage(
 
     job = attempt.job
     for item in _billable_records(attempt, report, record_ids=record_ids):
-        event_id = uuid5(UUID(str(attempt.id)), str(item["id"]))
+        event_id = usage_event_id(attempt.id, str(item["id"]))
         emit(
             UsageEvent(
                 event_id=str(event_id),
@@ -1042,6 +1077,31 @@ def record_harness_authoring_usage(attempt: HostedHarnessAttempt, spend: dict) -
 
 
 def emit_harness_authoring_usage(attempt: HostedHarnessAttempt, report: dict) -> None:
+    from simulate.services.harness_failure_attribution import (
+        Attribution,
+        attribution_enabled,
+    )
+
+    if (
+        attempt.failure_attribution == Attribution.PLATFORM_INTERNAL
+        and (attempt.terminal_failure or {}).get("evidence_source") == "platform"
+    ):
+        logger.info(
+            "uncharged authoring attempt=%s incident=%s",
+            attempt.id,
+            attempt.incident_ref,
+        )
+        return
+    if (
+        attribution_enabled()
+        and (
+            attempt.state == HostedHarnessAttempt.State.FAILED
+            or attempt.terminal_stage == "failed"
+        )
+        and attempt.failure_attribution is None
+        and attempt.cleanup_verified_at is None
+    ):
+        return
     _emit_authoring_records(
         attempt.job,
         report,
@@ -1241,6 +1301,8 @@ def record_agent_reading_usage(
 
 
 def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
+    from simulate.services.harness_failure_attribution import attribution_enabled
+
     current = HostedHarnessAttempt.no_workspace_objects.get(id=attempt.id)
     job = HostedHarnessJob.all_objects.only("payload").get(id=current.job_id)
     metadata = job.payload.get("metadata") or {}
@@ -1249,7 +1311,18 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
         report = (metadata.get(_REPORT_KEY) or {}).get(str(current.id))
     if report is not None:
         emit_harness_usage(current, report)
-    if not metadata.get("simulation_only"):
+    # Defer authoring usage only while a failed attempt is still in-flight (before
+    # cleanup_verified_at) and awaiting attribution; once settled, never drop billing.
+    authoring_deferred = (
+        attribution_enabled()
+        and (
+            current.state == HostedHarnessAttempt.State.FAILED
+            or current.terminal_stage == "failed"
+        )
+        and current.failure_attribution is None
+        and current.cleanup_verified_at is None
+    )
+    if not metadata.get("simulation_only") and not authoring_deferred:
         authoring = current.authoring_usage_report
         if authoring is None:
             authoring = (metadata.get(_AUTHORING_REPORT_KEY) or {}).get(str(current.id))
@@ -1711,11 +1784,12 @@ def harness_consumption(
     runtimes = {
         attempt_id: (
             attempt.sandbox_runtime
-            if attempt.sandbox_runtime
+            if _has_runtime_observation(attempt.sandbox_runtime)
             else legacy_runtimes.get(attempt_id)
         )
         for attempt_id, attempt in attempts.items()
-        if attempt.sandbox_runtime or attempt_id in legacy_runtimes
+        if _has_runtime_observation(attempt.sandbox_runtime)
+        or attempt_id in legacy_runtimes
     }
     # Builder turns after a build, each billed on its own outside any attempt: a selected
     # run's chat turn is billed too, so it is counted too.
@@ -1772,9 +1846,15 @@ def harness_consumption(
     if authoring_estimate_unavailable:
         consumption["ai_credits"] = None
     consumption["sandbox_seconds"] = sum(
-        observation["seconds"] for observation in runtimes.values()
+        observation.get("seconds", 0.0)
+        for observation in runtimes.values()
+        if observation is not None
     )
     return consumption
+
+
+def _has_runtime_observation(runtime: Any) -> bool:
+    return isinstance(runtime, dict) and "seconds" in runtime
 
 
 def record_sandbox_runtime(
@@ -1786,7 +1866,9 @@ def record_sandbox_runtime(
             id=attempt.id
         )
         observation = dict(current.sandbox_runtime or {})
-        if observation.get("ended_at") or (not observation and not started):
+        if observation.get("ended_at") or (
+            not observation.get("started_at") and not started
+        ):
             return
         now = timezone.now()
         observation.setdefault("started_at", now.isoformat())

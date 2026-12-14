@@ -712,9 +712,13 @@ class SOSLoginAdmin(admin.ModelAdmin):
         users, total_count = [], 0
 
         if query:
+            # Support sessions never target staff or superuser accounts
+            # (sos_service.start_sos_session), so the search never lists them.
+            matches = User.objects.filter(
+                is_active=True, is_staff=False, is_superuser=False
+            )
             matches = (
-                User.objects.filter(is_active=True, is_staff=False, is_superuser=False)
-                .filter(
+                matches.filter(
                     Q(email__icontains=query)
                     | Q(name__icontains=query)
                     | Q(organization__name__icontains=query)

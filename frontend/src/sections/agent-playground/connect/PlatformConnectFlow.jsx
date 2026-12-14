@@ -62,6 +62,29 @@ const PLATFORMS = {
     promptHelper:
       "We can't read the prompt of an agent behind a phone number, so paste it here. It seeds scenarios only; it never changes the live agent.",
   },
+  chat_endpoint: {
+    provider: "others",
+    chatEndpoint: true,
+    needsPrompt: true,
+    keyLabel: "API key (optional)",
+    keyPlaceholder: "Bearer token or leave blank if unauthenticated",
+    promptHelper:
+      "Describe how this chat agent behaves so scenarios can test it. It never changes the live endpoint.",
+  },
+};
+
+const httpUrlErrorOf = (raw) => {
+  const value = String(raw || "").trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "Use an http:// or https:// endpoint URL";
+    }
+    return null;
+  } catch {
+    return "Enter a valid http:// or https:// URL";
+  }
 };
 
 const DEFAULT_CONCURRENCY = 5;
@@ -110,7 +133,7 @@ const refusalOf = (error) => {
  * embedded callers receive the mapped saved agent via `onConnected`.
  *
  * @param {Object} props
- * @param {"vapi" | "retell" | "livekit" | "phone"} props.platform
+ * @param {"vapi" | "retell" | "livekit" | "phone" | "chat_endpoint"} props.platform
  * @param {"voice" | "text"} [props.agentType]
  * @param {"voice" | "text"} [props.modality]
  * @param {(agent: ReturnType<typeof import("src/api/agents/connectedAgents").mapConnectedAgent>) => void} [props.onConnected]
@@ -140,20 +163,25 @@ export default function PlatformConnectFlow({
     ((canPickRetellChannel ? selectedModality : modality) === "text"
       ? AGENT_TYPES.CHAT
       : AGENT_TYPES.VOICE);
-  const chat = resolvedType === AGENT_TYPES.CHAT && platform === "retell";
-  const spec = chat
-    ? {
-        ...PLATFORMS.retell,
-        ...HOSTED_PLATFORMS_BY_TYPE[AGENT_TYPES.CHAT].find(
-          (entry) => entry.id === "retell_chat",
-        ),
-      }
-    : PLATFORMS[platform];
+  const isChatEndpoint = platform === "chat_endpoint";
+  const chat =
+    isChatEndpoint || (resolvedType === AGENT_TYPES.CHAT && platform === "retell");
+  const spec =
+    chat && platform === "retell"
+      ? {
+          ...PLATFORMS.retell,
+          ...HOSTED_PLATFORMS_BY_TYPE[AGENT_TYPES.CHAT].find(
+            (entry) => entry.id === "retell_chat",
+          ),
+        }
+      : PLATFORMS[platform];
   const isHostedPlatform = platform === "vapi" || platform === "retell";
   const isPhone = platform === "phone";
   const [form, setForm] = useState({
     name: "",
     agentId: "",
+    endpointUrl: "",
+    modelName: "",
     apiKey: "",
     livekitUrl: "",
     apiSecret: "",
@@ -193,6 +221,9 @@ export default function PlatformConnectFlow({
   const livekitUrlError = spec.livekit
     ? livekitUrlErrorOf(form.livekitUrl)
     : null;
+  const endpointUrlError = spec.chatEndpoint
+    ? httpUrlErrorOf(form.endpointUrl)
+    : null;
   // A blank prompt is asked for below; past the limit the server refuses it.
   const promptTooLong =
     spec.needsPrompt && form.systemPrompt.trim()
@@ -204,10 +235,14 @@ export default function PlatformConnectFlow({
     !tracingProject.projectId;
   const missing = [
     !form.name.trim() && "Name the agent",
+    spec.chatEndpoint && !form.endpointUrl.trim() && "Add the endpoint URL",
+    endpointUrlError,
     !spec.phoneOnly &&
+      !spec.chatEndpoint &&
       !form.agentId.trim() &&
       `Add the ${(spec.idLabel || "agent ID").toLowerCase()}`,
     !spec.phoneOnly &&
+      !spec.chatEndpoint &&
       !form.apiKey.trim() &&
       `Add the ${spec.keyLabel || "API key"}`,
     spec.livekit && !form.livekitUrl.trim() && "Add the LiveKit URL",
@@ -237,7 +272,21 @@ export default function PlatformConnectFlow({
         languages: ["en"],
         commit_message: COMMIT_MESSAGE,
         ...calls,
-        system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
+        ...(spec.chatEndpoint
+          ? {
+              description: form.systemPrompt.trim(),
+              websocket_url: form.endpointUrl.trim(),
+              ...(form.modelName.trim() ? { model: form.modelName.trim() } : {}),
+              ...(form.apiKey.trim()
+                ? {
+                    authentication_method: "api_key",
+                    api_key: form.apiKey.trim(),
+                  }
+                : {}),
+            }
+          : {
+              system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
+            }),
         ...(isHostedPlatform
           ? { observability_enabled: form.observabilityEnabled }
           : {}),
@@ -254,7 +303,7 @@ export default function PlatformConnectFlow({
               livekit_max_concurrency: DEFAULT_CONCURRENCY,
             }
           : {}),
-        ...(!spec.livekit && !spec.phoneOnly
+        ...(!spec.livekit && !spec.phoneOnly && !spec.chatEndpoint
           ? {
               authentication_method: "api_key",
               api_key: form.apiKey.trim(),
@@ -359,7 +408,7 @@ export default function PlatformConnectFlow({
           onChange={set("name")}
           inputProps={{ "aria-label": "Agent name" }}
         />
-        {!spec.phoneOnly && (
+        {!spec.phoneOnly && !spec.chatEndpoint && (
           <Field
             label={spec.idLabel || "Agent ID"}
             required
@@ -372,6 +421,29 @@ export default function PlatformConnectFlow({
             error={fieldError("agentId")}
             inputProps={{ "aria-label": spec.idLabel || "Agent ID" }}
           />
+        )}
+        {spec.chatEndpoint && (
+          <>
+            <Field
+              label="Endpoint URL"
+              required
+              placeholder="https://your-agent.example.com/v1/chat/completions"
+              value={form.endpointUrl}
+              onChange={set("endpointUrl")}
+              error={endpointUrlError || fieldError("endpointUrl")}
+              mono
+              helper="OpenAI-compatible or HTTP chat endpoint URL reachable from this workspace."
+              inputProps={{ "aria-label": "Endpoint URL" }}
+            />
+            <Field
+              label="Model name (optional)"
+              placeholder="gpt-4o-mini"
+              value={form.modelName}
+              onChange={set("modelName")}
+              mono
+              inputProps={{ "aria-label": "Model name (optional)" }}
+            />
+          </>
         )}
         {spec.livekit && (
           <Field
@@ -388,7 +460,7 @@ export default function PlatformConnectFlow({
         {!spec.phoneOnly && (
           <Field
             label={spec.keyLabel || "API key"}
-            required
+            required={!spec.chatEndpoint}
             placeholder={spec.keyPlaceholder || "sk-…"}
             value={form.apiKey}
             onChange={set("apiKey")}
@@ -398,7 +470,9 @@ export default function PlatformConnectFlow({
             helper={
               isHostedPlatform && form.observabilityEnabled
                 ? "Used to call the agent and pull its production calls."
-                : "Used only to call the agent on your behalf."
+                : spec.chatEndpoint
+                  ? "Optional bearer token or API key if your chat endpoint requires authentication."
+                  : "Used only to call the agent on your behalf."
             }
             error={fieldError("apiKey")}
             inputProps={{ "aria-label": spec.keyLabel || "API key" }}
@@ -537,7 +611,13 @@ export default function PlatformConnectFlow({
 }
 
 PlatformConnectFlow.propTypes = {
-  platform: PropTypes.oneOf(["vapi", "retell", "livekit", "phone"]).isRequired,
+  platform: PropTypes.oneOf([
+    "vapi",
+    "retell",
+    "livekit",
+    "phone",
+    "chat_endpoint",
+  ]).isRequired,
   agentType: PropTypes.oneOf([AGENT_TYPES.VOICE, AGENT_TYPES.CHAT]),
   modality: PropTypes.oneOf(["voice", "text"]),
   // Embedded drawers take the new agent back instead of opening it.

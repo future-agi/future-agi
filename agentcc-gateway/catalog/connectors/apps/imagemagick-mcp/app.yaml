@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "imagemagick-mcp"
+version: "1.0.0"
+name: "ImageMagick Local MCP"
+description: "Batch resize, crop, convert color spaces, and composite local raster images via ImageMagick MCP."
+vendor:
+  name: "ImageMagick Studio"
+  domains:
+    - "imagemagick.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "imaging"
+  - "batch-photo"
+  - "mcp-local"
+tags:
+  - "imagemagick"
+  - "thumbnails"
+  - "webp"
+  - "stdio"
+docsUrl: "https://imagemagick.org/script/command-line-processing.php"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://imagemagick.org/script/command-line-processing.php"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

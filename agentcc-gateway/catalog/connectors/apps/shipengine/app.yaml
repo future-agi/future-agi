@@ -1,0 +1,23 @@
+schema: "connector-manifest/v1#app"
+id: shipengine
+version: 1.0.0
+name: ShipEngine
+description: "Look up carriers, shipments, rates, labels and tracking."
+vendor:
+  name: ShipEngine
+  domains: [shipengine.com]
+  githubOrgs: [ShipEngine]
+eeCategory: productivity
+group: other
+categories: [productivity]
+tags: [automation]
+docsUrl: https://www.shipengine.com/docs/
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.shipengine.com/docs/auth/
+    fetchedAt: 2026-11-19
+  - fact: vendor.githubOrgs
+    url: https://github.com/ShipEngine/shipengine-openapi
+    fetchedAt: 2026-11-19

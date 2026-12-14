@@ -173,6 +173,7 @@ from model_hub.utils.function_eval_params import (
 )
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
+    EVALUATION_FAILED_REASON,
     PLAYGROUND_CALL_ID_LOG_KEY,
     run_eval_func,
     run_eval_func_task,
@@ -3694,6 +3695,27 @@ class EvalTemplateCreateV2View(APIView):
             if jev_error is not None:
                 return jev_error
 
+            from model_hub.services.knowledge_base_scope import KnowledgeBaseUnavailable
+            from model_hub.utils.eval_knowledge_base import (
+                validate_eval_config_knowledge_bases,
+                validate_eval_knowledge_base_ids,
+            )
+
+            try:
+                if req.knowledge_bases:
+                    validate_eval_knowledge_base_ids(
+                        req.knowledge_bases,
+                        organization=organization,
+                        workspace=workspace,
+                    )
+                validate_eval_config_knowledge_bases(
+                    config,
+                    organization=organization,
+                    workspace=workspace,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
+
             # Build eval_tags — category tags only (not type)
             eval_tags = list(req.tags) if req.tags else []
 
@@ -4435,6 +4457,23 @@ class EvalTemplateUpdateView(APIView):
                 )
                 if jev_error is not None:
                     return jev_error
+
+                if req.knowledge_bases is not None:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_eval_knowledge_base_ids,
+                    )
+
+                    try:
+                        validate_eval_knowledge_base_ids(
+                            req.knowledge_bases,
+                            organization=organization,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 # Publish draft → make visible in UI
                 if req.publish:
@@ -7601,6 +7640,7 @@ class TraceEvalView(APIView):
                     organization,
                     model=req.model,
                     resolved_version=resolved_version,
+                    user=getattr(request, "user", None),
                 )
 
                 output = result.get("output", {}) if isinstance(result, dict) else {}
@@ -8334,7 +8374,8 @@ class EvalPlayGroundAPIView(APIView):
                     error_localizer=error_localizer,
                     source=SourceChoices.EVAL_PLAYGROUND.value,
                     kb_id=kb_id,
-                    workspace=request.workspace,
+                    workspace=getattr(request, "workspace", None),
+                    user=request.user,
                     input_data_types=input_data_types,
                     row_context=row_context,
                     span_context=span_context,
@@ -8379,9 +8420,21 @@ class EvalPlayGroundAPIView(APIView):
                 if jev_error is not None:
                     return jev_error
                 # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text.
-                return self._gm.bad_request(exc.user_message)
+                # template rather than the exception text, pointing to AI Gateway
+                # > Providers as well as Settings > AI Providers.
+                msg = exc.user_message.replace(
+                    "in settings.",
+                    "in AI Gateway > Providers or Settings > AI Providers.",
+                )
+                return self._gm.bad_request(msg)
             except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+                if isinstance(exc, ProviderKeyMissingError):
+                    return self._gm.bad_request(
+                        f"No API key configured for provider '{exc.provider}'. "
+                        "Add a key in AI Gateway > Providers or Settings > AI Providers."
+                    )
                 if isinstance(exc, EvaluationDenied):
                     logger.warning(
                         "eval_playground_usage_limit",
@@ -8398,14 +8451,21 @@ class EvalPlayGroundAPIView(APIView):
                         "eval_playground_jev_error", code=jev_error.data["code"]
                     )
                     return jev_error
+                status_code = getattr(exc, "status_code", None)
+                if status_code in (401, 403):
+                    return self._gm.bad_request(
+                        "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
+                    )
+                if status_code == 429:
+                    return self._gm.bad_request(
+                        "Provider rate limit or quota exceeded. Check your provider account and retry."
+                    )
                 logger.error(
                     "eval_playground_execution_failed",
                     error_type=type(exc).__name__,
                     exception_traceback=sanitized_exception_traceback(exc),
                 )
-                return self._gm.bad_request(
-                    "Evaluation could not be completed. Please retry."
-                )
+                return self._gm.bad_request(EVALUATION_FAILED_REASON)
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
@@ -8808,6 +8868,24 @@ class UpdateEvalTemplateView(APIView):
                         "config"
                     )
                     config = configuration
+
+                if function_eval or "config" in raw_data:
+                    from model_hub.services.knowledge_base_scope import (
+                        KnowledgeBaseUnavailable,
+                    )
+                    from model_hub.utils.eval_knowledge_base import (
+                        validate_added_eval_config_knowledge_bases,
+                    )
+
+                    try:
+                        validate_added_eval_config_knowledge_bases(
+                            validated_data.get("config"),
+                            eval_template.config,
+                            organization=org,
+                            workspace=getattr(request, "workspace", None),
+                        )
+                    except KnowledgeBaseUnavailable as exc:
+                        return self._gm.bad_request(str(exc))
 
                 if "eval_type_id" in raw_data:
                     config["eval_type_id"] = eval_type_id
@@ -9220,6 +9298,7 @@ class TestEvaluationTemplateAPIView(APIView):
                 test=True,
                 source="eval_playground_test",
                 workspace=workspace,
+                user=request.user,
             )
 
             return self._gm.success_response(response)

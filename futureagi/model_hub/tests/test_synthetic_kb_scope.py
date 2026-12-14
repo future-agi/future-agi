@@ -58,6 +58,7 @@ def knowledge_bases(organization, workspace, user):
     )
 
     def make(name, **fields):
+        fields.setdefault("status", "Completed")
         return KnowledgeBaseFile.no_workspace_objects.create(
             name=name, created_by="Test User", **fields
         )

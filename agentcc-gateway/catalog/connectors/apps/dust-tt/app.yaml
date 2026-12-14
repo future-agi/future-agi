@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dust-tt"
+version: "1.0.0"
+name: "Dust"
+description: "Custom enterprise AI assistants grounded in live company docs, Slack, and data."
+vendor:
+  name: "Dust"
+  domains:
+    - "dust.tt"
+eeCategory: "research"
+group: "other"
+categories:
+  - "work-ai"
+  - "ai-agents"
+  - "enterprise-search"
+tags:
+  - "dust"
+  - "assistants"
+  - "data-sources"
+  - "workspace"
+docsUrl: "https://docs.dust.tt"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dust.tt"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

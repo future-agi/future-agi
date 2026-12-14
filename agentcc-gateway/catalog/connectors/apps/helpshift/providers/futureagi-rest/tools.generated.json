@@ -1,0 +1,806 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.helpshift.com/",
+    "sha256": "09a4c506b3a5930bef2c917ea1e0bc1b827685c41f7c5faf9dabae1b3d99e24b"
+  },
+  "tools": [
+    {
+      "name": "list_inapp_issues",
+      "title": "List Helpshift inapp issues",
+      "description": "Retrieve a paginated list of inapp issues from Helpshift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inapp issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inapp_issue",
+      "title": "Get Helpshift inapp issue",
+      "description": "Fetch full details for one Helpshift inapp issue by issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Helpshift inapp issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_inapp_issue",
+      "title": "Create Helpshift inapp issue",
+      "description": "Create a new inapp issue record in Helpshift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{domain_slug}/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "message_body": {
+            "type": "string",
+            "description": "Player or user message"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Mobile app ID"
+          },
+          "platform_type": {
+            "type": "string",
+            "description": "ios, android, or web"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "message_body",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_inapp_issue",
+      "title": "Update Helpshift inapp issue",
+      "description": "Update fields on an existing Helpshift inapp issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{domain_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Helpshift inapp issue identifier"
+          },
+          "message_body": {
+            "type": "string",
+            "description": "Player or user message"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Mobile app ID"
+          },
+          "platform_type": {
+            "type": "string",
+            "description": "ios, android, or web"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_inapp_issue",
+      "title": "Delete Helpshift inapp issue",
+      "description": "Permanently delete a inapp issue from Helpshift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{domain_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Helpshift inapp issue identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_faq_sections",
+      "title": "List Helpshift faq sections",
+      "description": "Retrieve a paginated list of faq sections from Helpshift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/faqs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum faq sections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_faq_section",
+      "title": "Get Helpshift faq section",
+      "description": "Fetch full details for one Helpshift faq section by faq_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/faqs/{faq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "faq_id": {
+            "type": "string",
+            "description": "Helpshift faq section identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "faq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_faq_section",
+      "title": "Create Helpshift faq section",
+      "description": "Create a new faq section record in Helpshift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{domain_slug}/faqs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "FAQ title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML answer body"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "FAQ section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "title",
+          "body",
+          "section_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_faq_section",
+      "title": "Update Helpshift faq section",
+      "description": "Update fields on an existing Helpshift faq section.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{domain_slug}/faqs/{faq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "faq_id": {
+            "type": "string",
+            "description": "Helpshift faq section identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "FAQ title"
+          },
+          "body": {
+            "type": "string",
+            "description": "HTML answer body"
+          },
+          "section_id": {
+            "type": "string",
+            "description": "FAQ section ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "faq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_views",
+      "title": "List Helpshift smart views",
+      "description": "Retrieve a paginated list of smart views from Helpshift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/smart-views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_view",
+      "title": "Get Helpshift smart view",
+      "description": "Fetch full details for one Helpshift smart view by view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/smart-views/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "view_id": {
+            "type": "string",
+            "description": "Helpshift smart view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_view",
+      "title": "Create Helpshift smart view",
+      "description": "Create a new smart view record in Helpshift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{domain_slug}/smart-views"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support queue view name"
+          },
+          "filter_rules": {
+            "type": "object",
+            "description": "Issue filter criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "name",
+          "filter_rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smart_view",
+      "title": "Update Helpshift smart view",
+      "description": "Update fields on an existing Helpshift smart view.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/{domain_slug}/smart-views/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "view_id": {
+            "type": "string",
+            "description": "Helpshift smart view identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Support queue view name"
+          },
+          "filter_rules": {
+            "type": "object",
+            "description": "Issue filter criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_support_apps",
+      "title": "List Helpshift support apps",
+      "description": "Retrieve a paginated list of support apps from Helpshift.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum support apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_support_app",
+      "title": "Get Helpshift support app",
+      "description": "Fetch full details for one Helpshift support app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{domain_slug}/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Helpshift support app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_support_app",
+      "title": "Create Helpshift support app",
+      "description": "Create a new support app record in Helpshift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{domain_slug}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "title": {
+            "type": "string",
+            "description": "Mobile application title"
+          },
+          "platform": {
+            "type": "string",
+            "description": "Target OS platform"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "title",
+          "platform"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_support_app",
+      "title": "Delete Helpshift support app",
+      "description": "Permanently delete a support app from Helpshift.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/{domain_slug}/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Helpshift support app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_helpshift_message",
+      "title": "Send Helpshift agent message",
+      "description": "Post an agent reply or bot handoff message into an active in-app issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/{domain_slug}/issues/{issue_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Issue ID"
+          },
+          "message_body": {
+            "type": "string",
+            "description": "Reply content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "issue_id",
+          "message_body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_helpshift_issue",
+      "title": "Resolve Helpshift issue",
+      "description": "Mark an in-app Helpshift issue resolved and trigger CSAT survey delivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/{domain_slug}/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain_slug": {
+            "type": "string",
+            "description": "Helpshift domain slug parameter"
+          },
+          "issue_id": {
+            "type": "string",
+            "description": "Issue ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "resolved or rejected"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.helpshift.com",
+        "required": [
+          "domain_slug",
+          "issue_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

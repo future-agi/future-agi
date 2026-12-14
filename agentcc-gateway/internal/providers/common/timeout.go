@@ -35,6 +35,11 @@ func TimedOut(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || timedOut(err)
 }
 
+// ReadTimedOut reports whether an error alone indicates a timeout.
+func ReadTimedOut(err error) bool {
+	return timedOut(err)
+}
+
 // timedOut asks the error alone, which is all there is to ask once a response
 // has started: a body or a stream that stalls fails on a deadline the error
 // carries, and the request context may still be live.
@@ -57,7 +62,15 @@ func ReadError(err error, status int, label string) *models.APIError {
 	if timedOut(err) {
 		return models.ErrGatewayTimeout(label + " timed out")
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
+	// A transport error names the request URL (configured credentials and
+	// all) and the dial address: it is told by its fixed category
+	// (TransportCause). Any other read error, such as a body over its size
+	// limit, keeps its own text.
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
+	}
+	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %v", label, err))
 }
 
 // TransportCause maps a provider transport or read error to a fixed failure

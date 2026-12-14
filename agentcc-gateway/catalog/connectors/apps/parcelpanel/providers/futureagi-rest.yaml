@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "parcelpanel"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/parcelpanel/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "ParcelPanel API key"
+      help: "API credential from your ParcelPanel developer settings."
+      helpUrl: "https://docs.parcelpanel.com/"
+  verify:
+    tool: "list_pp_trackings"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.parcelpanel.com/"
+    format: "openapi-3"
+    sha256: "74bb3316ec1f32f52d7302d1cc5b924e5bced0be68e7c3d79cd90045c4834673"
+    licence: "Vendor API specification at parcelpanel.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.parcelpanel.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

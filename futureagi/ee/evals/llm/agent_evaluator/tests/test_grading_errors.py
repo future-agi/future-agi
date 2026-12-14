@@ -18,6 +18,13 @@ from ee.evals.llm.agent_evaluator.evaluator import (
 )
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.llm_client import FalconLLMClient
+from evaluations.engine.registry import list_registered
+
+# Several tests here patch agentic_eval's LLM base class around run_eval. The
+# evaluator registry imports its evaluator modules on first use and keeps them
+# for the whole worker, so it is built here, from the real base class, before
+# any of those patches are active.
+list_registered()
 
 TRUNCATED = '{"result": "Pass", "explanation": "The response is correct but'
 VALID = '{"result": "Pass", "explanation": "The response is correct."}'
@@ -979,6 +986,7 @@ def sdk_protect_post(monkeypatch, protect_engine):
         call_type = "protect_flash" if protect_flash else "protect"
         request = SimpleNamespace(
             method="POST",
+            headers={},
             user=SimpleNamespace(
                 id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
             ),

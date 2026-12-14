@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spline-3d"
+version: "1.0.0"
+name: "Spline"
+description: "Manage interactive browser-native 3D scenes, WebGL exports, variables, and textures in Spline."
+vendor:
+  name: "Spline"
+  domains:
+    - "spline.design"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "spatial-3d"
+  - "webgl"
+  - "interactive-ui"
+tags:
+  - "spline"
+  - "scenes-3d"
+  - "materials"
+  - "embeds"
+docsUrl: "https://docs.spline.design/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.spline.design/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

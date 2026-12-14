@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
@@ -13,10 +14,10 @@ func TestReadyHandler_StateStoreDurabilityDetail(t *testing.T) {
 	s := &Server{}
 	s.ready.Store(true)
 
-	// Without durability probe set: preserves legacy minimal response.
+	// Without a durability probe the answer carries no state_store.
 	w := httptest.NewRecorder()
 	s.readyHandler(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if w.Code != http.StatusOK || w.Body.String() != `{"status":"ready"}` {
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "state_store") {
 		t.Fatalf("default /readyz = %d %q", w.Code, w.Body.String())
 	}
 

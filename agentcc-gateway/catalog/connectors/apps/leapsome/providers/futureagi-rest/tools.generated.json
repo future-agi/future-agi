@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.leapsome.com",
+    "sha256": "ca13b33e33bdd9ad76a780ade3f1ef52e097e49ef8622025f543f5a27242b188"
+  },
+  "tools": [
+    {
+      "name": "list_lp_users",
+      "title": "List Leapsome lp users",
+      "description": "Retrieve a paginated list of lp users from Leapsome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_user",
+      "title": "Get Leapsome lp user",
+      "description": "Fetch full details for one Leapsome lp user by lp_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/users/{lp_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_user_id": {
+            "type": "string",
+            "description": "Leapsome lp user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_user",
+      "title": "Create Leapsome lp user",
+      "description": "Create a new lp user record in Leapsome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "title": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "email",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lp_user",
+      "title": "Update Leapsome lp user",
+      "description": "Update fields on an existing Leapsome lp user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/users/{lp_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_user_id": {
+            "type": "string",
+            "description": "Leapsome lp user identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "title": {
+            "type": "string",
+            "description": "Role title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lp_user",
+      "title": "Delete Leapsome lp user",
+      "description": "Permanently delete a lp user from Leapsome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/users/{lp_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_user_id": {
+            "type": "string",
+            "description": "Leapsome lp user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lp_teams",
+      "title": "List Leapsome lp teams",
+      "description": "Retrieve a paginated list of lp teams from Leapsome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp teams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_team",
+      "title": "Get Leapsome lp team",
+      "description": "Fetch full details for one Leapsome lp team by lp_team_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/teams/{lp_team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_team_id": {
+            "type": "string",
+            "description": "Leapsome lp team identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_team",
+      "title": "Create Leapsome lp team",
+      "description": "Create a new lp team record in Leapsome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/teams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "lead_ids": {
+            "type": "array",
+            "description": "Team lead user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lp_team",
+      "title": "Update Leapsome lp team",
+      "description": "Update fields on an existing Leapsome lp team.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/teams/{lp_team_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_team_id": {
+            "type": "string",
+            "description": "Leapsome lp team identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Team name"
+          },
+          "lead_ids": {
+            "type": "array",
+            "description": "Team lead user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_team_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lp_okrs",
+      "title": "List Leapsome lp okrs",
+      "description": "Retrieve a paginated list of lp okrs from Leapsome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp okrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_okr",
+      "title": "Get Leapsome lp okr",
+      "description": "Fetch full details for one Leapsome lp okr by lp_okr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/goals/{lp_okr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_okr_id": {
+            "type": "string",
+            "description": "Leapsome lp okr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_okr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_okr",
+      "title": "Create Leapsome lp okr",
+      "description": "Create a new lp okr record in Leapsome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Objective title"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Owner ID"
+          },
+          "cycle_id": {
+            "type": "string",
+            "description": "OKR cycle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "title",
+          "owner_id",
+          "cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lp_okr",
+      "title": "Update Leapsome lp okr",
+      "description": "Update fields on an existing Leapsome lp okr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/goals/{lp_okr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_okr_id": {
+            "type": "string",
+            "description": "Leapsome lp okr identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Objective title"
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "Owner ID"
+          },
+          "cycle_id": {
+            "type": "string",
+            "description": "OKR cycle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_okr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lp_praises",
+      "title": "List Leapsome lp praises",
+      "description": "Retrieve a paginated list of lp praises from Leapsome.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedback/praise"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lp praises per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lp_praise",
+      "title": "Get Leapsome lp praise",
+      "description": "Fetch full details for one Leapsome lp praise by lp_praise_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/feedback/praise/{lp_praise_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lp_praise_id": {
+            "type": "string",
+            "description": "Leapsome lp praise identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "lp_praise_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lp_praise",
+      "title": "Create Leapsome lp praise",
+      "description": "Create a new lp praise record in Leapsome.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/feedback/praise"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receiver_ids": {
+            "type": "array",
+            "description": "Recipient user IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "message": {
+            "type": "string",
+            "description": "Praise message"
+          },
+          "company_value_id": {
+            "type": "string",
+            "description": "Linked value badge ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "receiver_ids",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enroll_lp_learning_path",
+      "title": "Enroll in Leapsome learning path",
+      "description": "Assign an onboarding or compliance training path to an employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/learning/paths/{path_id}/enrollments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path_id": {
+            "type": "string",
+            "description": "Learning path ID"
+          },
+          "user_ids": {
+            "type": "array",
+            "description": "Employee user IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "path_id",
+          "user_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lp_review_scores",
+      "title": "Fetch Leapsome review scores",
+      "description": "Retrieve competency scores and cycle completion statuses.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/reviews/{cycle_id}/scores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "description": "Review cycle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.leapsome.com",
+        "required": [
+          "cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

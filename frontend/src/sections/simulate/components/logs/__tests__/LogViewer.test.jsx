@@ -1066,6 +1066,55 @@ describe("LogViewer", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("loads a step's lines from later pages when the reader opens it", () => {
+    const onLoadMore = vi.fn();
+    const base = makeSampleLog();
+    const world = (lines) => ({
+      id: "world",
+      label: "Build world",
+      status: "done",
+      startMs: 0,
+      ms: 1000,
+      lines,
+    });
+    const page = (cursor, lines) =>
+      makeSampleLog({
+        nextCursor: cursor,
+        steps: [...base.steps, world(lines)],
+      });
+    const { rerender } = render(
+      <LogViewer log={page("c2", [])} onLoadMore={onLoadMore} />,
+    );
+    expect(onLoadMore).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /Build world/ }));
+    expect(onLoadMore).toHaveBeenCalledTimes(1);
+    rerender(
+      <LogViewer log={page("c2", [])} onLoadMore={onLoadMore} loadingMore />,
+    );
+    expect(screen.getAllByTestId("step-lines-loading")).toHaveLength(3);
+
+    // The next page still has none of its lines: keep paging.
+    rerender(<LogViewer log={page("c3", [])} onLoadMore={onLoadMore} />);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    const line = {
+      id: "w-1",
+      t: 10,
+      level: "info",
+      source: "world",
+      text: "seeded db",
+    };
+    rerender(<LogViewer log={page(null, [line])} onLoadMore={onLoadMore} />);
+    expect(screen.getAllByText("seeded db").length).toBeGreaterThan(0);
+    expect(onLoadMore).toHaveBeenCalledTimes(2);
+
+    rerender(<LogViewer log={page(null, [])} onLoadMore={onLoadMore} />);
+    expect(
+      screen.getByText("No lines were logged for this step."),
+    ).toBeInTheDocument();
+  });
+
   it("shows honest 4 MiB / 50k lines Download tooltip in compact mode", async () => {
     const log = makeSampleLog();
     render(<LogViewer log={log} compact hideFacts />);

@@ -49,6 +49,9 @@ async def test_new_and_legacy_handshakes_deliver_the_same_scope(
         await socket.wait()
         validate.assert_awaited_once_with("padded==")
         validate.reset_mock()
+        support.assert_awaited_once_with(user, "padded==")
+        support.reset_mock()
+        assert scopes[-1]["support_session"] is False
         assert scopes[-1]["user"] is user
         assert scopes[-1]["auth_scope"] is identity
         assert scopes[-1]["auth_token_id"] == "id"

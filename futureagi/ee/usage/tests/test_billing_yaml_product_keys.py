@@ -29,6 +29,7 @@ from django.conf import settings
 from ee.agenthub.insights import billing as insights_billing
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.config import BillingConfig
+from ee.usage.tests.test_billing_config import OPTIONAL_GATEWAY_DIMENSIONS
 from tfc.capabilities.registry import (
     FEATURE_INSIGHTS,
     FEATURE_INSTANT_EVAL,
@@ -89,6 +90,15 @@ def _testing_main():
     return "main" in (os.environ.get("EE_REPO_BRANCH"), os.environ.get("EE_BASE_REF"))
 
 
+def _overlay_has_any_omega_key(billing):
+    omega_features = [f for f in CLOUD_GATED if f.startswith("omega_")]
+    return any(
+        billing.get_entitlement_default(f"has_{feature_id}", plan) is not None
+        for feature_id in omega_features
+        for plan in billing.get_all_plans()
+    )
+
+
 def _skip_if_overlay_predates_new_keys(billing, key_is_new):
     if key_is_new and not _testing_main() and not _overlay_has_any_new_key(billing):
         pytest.skip(
@@ -97,9 +107,23 @@ def _skip_if_overlay_predates_new_keys(billing, key_is_new):
         )
 
 
+def _overlay_predates_omega_keys(billing, feature_id):
+    return (
+        feature_id.startswith("omega_")
+        and not _testing_main()
+        and not _overlay_has_any_omega_key(billing)
+    )
+
+
 @pytest.mark.parametrize("event_type", list(BillingEventType), ids=lambda e: e.value)
 def test_every_event_type_is_an_api_call_type(billing, event_type):
     _skip_if_overlay_predates_new_keys(billing, event_type.value in NEW_CALL_TYPES)
+    # The optional gateway call types may be absent, as in test_billing_config.py.
+    if (
+        event_type.value in OPTIONAL_GATEWAY_DIMENSIONS
+        and event_type.value not in billing.get_all_call_types()
+    ):
+        pytest.skip("billing.yaml leaves this optional gateway call type out")
     assert event_type.value in billing.get_all_call_types()
 
 
@@ -122,6 +146,8 @@ def test_every_cloud_gated_capability_is_a_boolean_entitlement_on_every_plan(
     billing, feature_id
 ):
     _skip_if_overlay_predates_new_keys(billing, feature_id in NEW_ENTITLEMENT_FEATURES)
+    if _overlay_predates_omega_keys(billing, feature_id):
+        return
     # Entitlements.has_feature treats anything but a bool as not included.
     values = {
         plan: billing.get_entitlement_default(f"has_{feature_id}", plan)

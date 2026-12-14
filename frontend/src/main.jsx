@@ -23,6 +23,16 @@ import {
   SENTRY_DSN,
 } from "./config-global";
 import * as Sentry from "@sentry/react";
+import { guardSentryTransport } from "./sections/omega/embed/telemetry/sentry-replay-transport";
+import {
+  redactEmbedSecrets,
+  scrubEmbedSecrets,
+} from "./sections/omega/embed/telemetry/guard";
+import {
+  sentryBeforeBreadcrumb,
+  sentryScrubEvent,
+  sentryShouldTraceRequest,
+} from "./sections/omega/embed/telemetry/sdk-guards";
 import {
   noteSentryReplayPath,
   samlUrlPrivacyIntegration,
@@ -108,6 +118,8 @@ const SENTRY_IGNORE_ERRORS = [
 
 Sentry.init({
   dsn: SENTRY_DSN,
+  transport: (options) =>
+    guardSentryTransport(Sentry.makeFetchTransport(options)),
   // Do not attach IP/user PII automatically; user context is set explicitly
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
@@ -115,13 +127,19 @@ Sentry.init({
   release: import.meta.env.VITE_APP_VERSION || undefined,
   integrations: [
     Sentry.browserTracingIntegration({
+      enableInp: false,
+      beforeStartSpan: (options) => ({
+        ...options,
+        name: redactEmbedSecrets(options.name),
+      }),
       // Don't instrument third-party marketing/analytics beacons (Google Ads,
       // GTM, GA, Reddit/Twitter pixels) — their repeated conversion pings get
       // flagged as N+1 API-call perf issues even though they aren't app fetches.
+      // Nor requests to a local Studio/Console server on loopback.
       shouldCreateSpanForRequest: (url) =>
         !/(?:googleadservices|googletagmanager|google-analytics|doubleclick|googlesyndication|redditstatic|reddit\.com|ads-twitter|t\.co|analytics\.twitter)\.com/i.test(
           url,
-        ),
+        ) && sentryShouldTraceRequest(url),
     }),
     samlUrlPrivacyIntegration(),
     insightsUrlPrivacyIntegration(),
@@ -140,18 +158,25 @@ Sentry.init({
   // or key breadcrumb then loses what an element inside a replay block shows
   // (scrubBlockedUiBreadcrumb). Events, transactions and spans then lose the
   // address of a previewed document (withoutDocumentAddresses); breadcrumbs
-  // lose it inside the events that send them.
+  // lose it inside the events that send them. The Omega embed scrubber runs
+  // last.
   beforeBreadcrumb: (breadcrumb, hint) =>
-    scrubBlockedUiBreadcrumb(
-      scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
-      hint,
+    sentryBeforeBreadcrumb(
+      scrubBlockedUiBreadcrumb(
+        scrubInsightsBreadcrumb(scrubSamlBreadcrumb(breadcrumb), hint),
+        hint,
+      ),
     ),
   // Standalone SDK span envelopes are sent without beforeSendTransaction.
   beforeSendSpan: (span) =>
-    withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
+    scrubEmbedSecrets(
+      withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
+    ),
   beforeSendTransaction: (event) =>
-    withoutDocumentAddresses(
-      scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    sentryScrubEvent(
+      withoutDocumentAddresses(
+        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+      ),
     ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
   // .vite/deps it forces a reload, and an in-flight dep chunk can transiently
@@ -177,8 +202,10 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return withoutDocumentAddresses(
-      scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    return sentryScrubEvent(
+      withoutDocumentAddresses(
+        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+      ),
     );
   },
 });
@@ -323,7 +350,10 @@ bootstrapSamlSession();
 root.render(
   <HelmetProvider>
     <AfterFirstPaint />
-    <BrowserRouter>
+    {/* Apply location updates synchronously, as react-router 6 did. URL-backed
+        state (useUrlState) writes window.location and compares it with the
+        router's searchParams; both change in the same render. */}
+    <BrowserRouter useTransitions={false}>
       <ReplayRoute />
       <GoogleReCaptchaProvider reCaptchaKey={GOOGLE_SITE_KEY}>
         <Suspense fallback={<SplashScreen />}>

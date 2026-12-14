@@ -18,6 +18,11 @@ export const apiMetricsOf = (data) => ({
   avgStopTimeAfterInterruptionMs: data?.avg_stop_time_after_interruption,
   // A chat call's length; its turns carry no times to work it out from.
   durationSeconds: data?.duration_seconds,
+  ttfwMs: data?.ttfw_ms ?? data?.call_metadata?.ttfw_ms ?? null,
+  mediaConnectedOffsetMs:
+    data?.media_connected_offset_ms ??
+    data?.call_metadata?.media_connected_offset_ms ??
+    null,
 });
 
 // The analytics of a simulated call, from its call-execution detail.

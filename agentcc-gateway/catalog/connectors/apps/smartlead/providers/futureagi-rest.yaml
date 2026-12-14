@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "smartlead"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/smartlead/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Smartlead API key"
+      help: "API credential from your Smartlead developer settings."
+      helpUrl: "https://api.smartlead.ai/reference/welcome"
+  verify:
+    tool: "list_smartlead_campaigns"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api.smartlead.ai/reference/welcome"
+    format: "openapi-3"
+    sha256: "5b4e9bda990574ba1a022217e8026d730cd39e6cce663e6049e94a42ab060a67"
+    licence: "Vendor API specification at smartlead.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api.smartlead.ai/reference/welcome"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

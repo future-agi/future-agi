@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
 import * as linkEvents from "../replay-link-events";
+import * as embedGuard from "src/sections/omega/embed/telemetry/guard";
+import * as embedGuards from "src/sections/omega/embed/telemetry/sdk-guards";
+import { guardSentryTransport } from "src/sections/omega/embed/telemetry/sentry-replay-transport";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -22,12 +25,18 @@ function sentryOptions(hooks = {}) {
     ...projection,
     ...insights,
     ...linkEvents,
+    // The Omega embed scrubbers main.jsx chains after these, as in
+    // saml-telemetry-bootstrap.test.js.
+    ...embedGuard,
+    ...embedGuards,
+    guardSentryTransport,
     ...hooks,
     Sentry: {
       init(value) {
         options = value;
       },
       browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
+      makeFetchTransport: (value) => value,
     },
     SENTRY_DSN: "",
     CURRENT_ENVIRONMENT: "local",

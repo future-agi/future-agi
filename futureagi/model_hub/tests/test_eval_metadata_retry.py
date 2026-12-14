@@ -47,7 +47,8 @@ class ReadFault:
         if self.table == "model_hub_column":
             # Do not fault later full-model reads made by cell persistence.
             is_metadata = is_metadata and sql.startswith(
-                'SELECT "model_hub_column"."id", "model_hub_column"."data_type"'
+                'SELECT "model_hub_column"."id" AS "id", '
+                '"model_hub_column"."data_type" AS "data_type" FROM '
             )
         if is_metadata:
             self.calls += 1

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "plangrid-build"
+version: "1.0.0"
+name: "Fieldwire"
+description: "Coordinate construction blueprints, field tasks, inspection checklists, and photos in Fieldwire."
+vendor:
+  name: "Hilti Fieldwire"
+  domains:
+    - "fieldwire.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "construction"
+  - "blueprints"
+  - "field-ops"
+tags:
+  - "fieldwire"
+  - "hilti"
+  - "plans"
+  - "checklists"
+docsUrl: "https://developers.fieldwire.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.fieldwire.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

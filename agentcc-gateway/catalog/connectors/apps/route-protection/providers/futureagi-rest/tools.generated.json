@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.route.com/",
+    "sha256": "beecf530c150469d611afaf873bc123d909bb808dcb7e4769a723fe7f85faea9"
+  },
+  "tools": [
+    {
+      "name": "list_route_orders",
+      "title": "List Route route orders",
+      "description": "Retrieve a paginated list of route orders from Route.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum route orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_route_order",
+      "title": "Get Route route order",
+      "description": "Fetch full details for one Route route order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Route route order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_route_order",
+      "title": "Create Route route order",
+      "description": "Create a new route order record in Route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_order_id": {
+            "type": "string",
+            "description": "Store order ID"
+          },
+          "insured": {
+            "type": "boolean",
+            "description": "Package protection elected"
+          },
+          "subtotal": {
+            "type": "number",
+            "description": "Order subtotal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "source_order_id",
+          "insured",
+          "subtotal"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_route_order",
+      "title": "Update Route route order",
+      "description": "Update fields on an existing Route route order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Route route order identifier"
+          },
+          "source_order_id": {
+            "type": "string",
+            "description": "Store order ID"
+          },
+          "insured": {
+            "type": "boolean",
+            "description": "Package protection elected"
+          },
+          "subtotal": {
+            "type": "number",
+            "description": "Order subtotal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_route_order",
+      "title": "Delete Route route order",
+      "description": "Permanently delete a route order from Route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/orders/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Route route order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_route_shipments",
+      "title": "List Route route shipments",
+      "description": "Retrieve a paginated list of route shipments from Route.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum route shipments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_route_shipment",
+      "title": "Get Route route shipment",
+      "description": "Fetch full details for one Route route shipment by shipment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Route route shipment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_route_shipment",
+      "title": "Create Route route shipment",
+      "description": "Create a new route shipment record in Route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/shipments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Carrier tracking code"
+          },
+          "courier_id": {
+            "type": "string",
+            "description": "Courier code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "source_order_id",
+          "tracking_number",
+          "courier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_route_shipment",
+      "title": "Update Route route shipment",
+      "description": "Update fields on an existing Route route shipment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/shipments/{shipment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shipment_id": {
+            "type": "string",
+            "description": "Route route shipment identifier"
+          },
+          "source_order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Carrier tracking code"
+          },
+          "courier_id": {
+            "type": "string",
+            "description": "Courier code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "shipment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_protection_claims",
+      "title": "List Route protection claims",
+      "description": "Retrieve a paginated list of protection claims from Route.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum protection claims per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_protection_claim",
+      "title": "Get Route protection claim",
+      "description": "Fetch full details for one Route protection claim by claim_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Route protection claim identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_protection_claim",
+      "title": "Create Route protection claim",
+      "description": "Create a new protection claim record in Route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/claims"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Protected order ID"
+          },
+          "issue_type": {
+            "type": "string",
+            "description": "lost, stolen, or damaged"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "order_id",
+          "issue_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_protection_claim",
+      "title": "Update Route protection claim",
+      "description": "Update fields on an existing Route protection claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/claims/{claim_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Route protection claim identifier"
+          },
+          "order_id": {
+            "type": "string",
+            "description": "Protected order ID"
+          },
+          "issue_type": {
+            "type": "string",
+            "description": "lost, stolen, or damaged"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "claim_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_route_products",
+      "title": "List Route route products",
+      "description": "Retrieve a paginated list of route products from Route.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum route products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_route_product",
+      "title": "Get Route route product",
+      "description": "Fetch full details for one Route route product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Route route product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_route_product",
+      "title": "Create Route route product",
+      "description": "Create a new route product record in Route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/products"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_product_id": {
+            "type": "string",
+            "description": "Store product ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "source_product_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_route_product",
+      "title": "Delete Route route product",
+      "description": "Permanently delete a route product from Route.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/products/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "Route route product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "quote_route_protection",
+      "title": "Quote Route checkout protection fee",
+      "description": "Calculate the exact Route shipping protection premium for a shopper's cart subtotal.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subtotal": {
+            "type": "number",
+            "description": "Cart subtotal"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "subtotal",
+          "currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resolve_route_claim",
+      "title": "Approve Route reorder or refund claim",
+      "description": "Trigger instant replacement reorder or refund payout for a verified shipping claim.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/claims/{claim_id}/resolve"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "claim_id": {
+            "type": "string",
+            "description": "Claim ID"
+          },
+          "resolution": {
+            "type": "string",
+            "description": "reorder or refund"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.route.com",
+        "required": [
+          "claim_id",
+          "resolution"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

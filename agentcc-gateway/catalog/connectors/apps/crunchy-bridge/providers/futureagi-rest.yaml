@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "crunchy-bridge"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/crunchy-bridge/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Crunchy Bridge API key"
+      help: "API credential from your Crunchy Bridge developer settings."
+      helpUrl: "https://docs.crunchybridge.com/api/"
+  verify:
+    tool: "list_crunchy_clusters"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.crunchybridge.com/api/"
+    format: "openapi-3"
+    sha256: "333634bdf32cc6cec89bd6c4dd26ca69faf707074957cde5e11091c753d65fee"
+    licence: "Vendor API specification at crunchydata.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.crunchybridge.com/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "gitpod"
+version: "1.0.0"
+name: "Gitpod"
+description: "Manage Gitpod ephemeral cloud development environments, projects, self-hosted runners, and secrets."
+vendor:
+  name: "Gitpod"
+  domains:
+    - "gitpod.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-ide"
+  - "dev-environments"
+  - "devops"
+tags:
+  - "gitpod"
+  - "cde"
+  - "runners"
+  - "environments"
+docsUrl: "https://www.gitpod.io/docs/references/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.gitpod.io/docs/references/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

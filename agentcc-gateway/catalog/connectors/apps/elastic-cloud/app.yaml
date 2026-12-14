@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "elastic-cloud"
+version: "1.0.0"
+name: "Elastic Cloud Observability"
+description: "Provision Elastic Cloud Observability deployments, Kibana APM, traffic filters, and snapshots."
+vendor:
+  name: "Elastic"
+  domains:
+    - "elastic.co"
+    - "elastic-cloud.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "observability"
+  - "log-management"
+  - "apm"
+tags:
+  - "elastic-cloud"
+  - "kibana"
+  - "deployments"
+  - "apm"
+docsUrl: "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.elastic.co/guide/en/cloud/current/ec-restful-api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
