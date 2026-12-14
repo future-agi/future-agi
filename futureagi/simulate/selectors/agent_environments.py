@@ -23,6 +23,7 @@ from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
 
 from simulate.models import HostedHarnessJob
+from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 
 # Automatic adaptations are the pending run until the worker records an execution.
 # They remain visible on failure; inspection and browser lifetime do not own dispatch.
@@ -57,6 +58,8 @@ OWNER = Case(
 
 def in_scope(workspace: Any) -> Q:
     """The tenant scope a request sees: exactly its workspace, or no workspace when it has none."""
+    if workspace is None and withholds_workspace_rows():
+        return no_rows_q()
     return Q(workspace__isnull=True) if workspace is None else Q(workspace=workspace)
 
 

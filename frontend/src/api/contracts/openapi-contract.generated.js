@@ -44974,7 +44974,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {
           project_id: {
-            required: true,
+            required: false,
             schema: {
               type: "string",
               format: "uuid",
@@ -44984,7 +44984,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
-              default: "",
+            },
+          },
+          dataset_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
             },
           },
         },
@@ -108162,16 +108168,30 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     ImportedSourcesResponse: {
-      required: ["statuses"],
+      required: ["statuses", "truncated", "limit"],
       type: "object",
       properties: {
         statuses: {
           title: "Statuses",
+          description:
+            "Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.",
           type: "object",
           additionalProperties: {
             type: "string",
             enum: ["added", "drafted"],
           },
+        },
+        truncated: {
+          title: "Truncated",
+          description:
+            "More ids were asked, or more rows are added or drafted, than limit: the rest are left out.",
+          type: "boolean",
+        },
+        limit: {
+          title: "Limit",
+          description:
+            "The most one answer covers: 100 Observe ids asked, or 2000 dataset rows.",
+          type: "integer",
         },
       },
     },

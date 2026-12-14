@@ -705,7 +705,7 @@ jobs:
     needs: [guard, approve, standalone]
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -719,7 +719,9 @@ jobs:
           set -euo pipefail
           cp .env.example .env
           env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
-          deadline=$(( $(date +%s) + 600 ))
+          # A fresh install migrates an empty database first; give it the
+          # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).
+          deadline=$(( $(date +%s) + 1200 ))
           while true; do
             app_logs=$(docker compose logs --no-color app 2>&1 || true)
             if printf '%s\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
@@ -1224,6 +1226,10 @@ jobs:
       - simulation-runner
       - helm-chart
       - build-digests
+      # The signed manifest is published only for a release whose default
+      # Standalone install becomes ready: a failed smoke makes `failure()`
+      # true below, and a run that does not publish Standalone skips it.
+      - standalone-release-smoke
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
     permissions:
       contents: write # Release assets
