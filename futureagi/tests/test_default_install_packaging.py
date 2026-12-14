@@ -138,7 +138,12 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    assert app["image"] == "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"
+    manifest_version = json.loads(
+        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+    )["."]
+    assert app["image"] == (
+        f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
@@ -807,6 +812,9 @@ STANDALONE_OWN_BACKEND_ENV = {
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
+    "FUTURE_AGI_VERSION": (
+        "Standalone pins its default tag to the release manifest version"
+    ),
 }
 
 

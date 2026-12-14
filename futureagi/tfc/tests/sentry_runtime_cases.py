@@ -137,16 +137,9 @@ def test_registered_activity(monkeypatch):
     [task_log] = [
         e for e in events if e.get("logger") == "tracer.utils.trace_ingestion"
     ]
-    assert any(
-        error["type"] == "ValueError"
-        and any(
-            f.get("module") == "tracer.utils.trace_ingestion"
-            and f.get("function") == "bulk_create_observation_span_task"
-            and f.get("lineno", 0) > 0
-            for f in error["stacktrace"]["frames"]
-        )
-        for error in task_log["exception"]["values"]
-    )
+    assert task_log["level"] == "error"
+    assert "exception" not in task_log
+    assert task_log["logentry"] == {"message": "Structured log"}
     assert any(
         error["type"] == "RuntimeError"
         and error["value"] == sentry._REDACTED
@@ -879,6 +872,58 @@ def test_structured_provider_log(monkeypatch, pipeline):
     assert any(b.get("message") == "next diagnostic" for b in events)
     for value in (marker, unknown_name):
         assert all(value.encode() not in packet for packet in wire.raw)
+
+
+def test_retell_poll_alerts(monkeypatch):
+    stale, waiting, failing = uuid4(), uuid4(), uuid4()
+    marker = uuid4().hex
+    with provider_capture(monkeypatch, "production") as wire:
+        from tracer.utils import observability_provider as op
+
+        now = op.timezone.now()
+        created = now - timedelta(days=8)
+        op._log_watermark_age(uuid4(), now, now, created, None)
+        op._log_watermark_age(stale, now, now - timedelta(days=7), created, None)
+        provider = SimpleNamespace(
+            id=waiting,
+            poll_state={
+                "retell": {
+                    "backoff_until": (now + timedelta(hours=1)).isoformat(),
+                    "total_page_failures": op.RETELL_MAX_FAILED_RUNS,
+                }
+            },
+        )
+        with structlog.contextvars.bound_contextvars(detail=marker):
+            op._poll_retell_provider(provider)
+            op._log_incomplete(failing, [0, 0, 1, 0, 0, 0], op.RETELL_MAX_FAILED_RUNS)
+
+    expected = {
+        "retell_watermark_stale": stale,
+        "retell_poll_backoff": waiting,
+        "retell_store_incomplete": failing,
+    }
+    alerts = [
+        body
+        for _, kind, body in wire.items
+        if kind == "event" and body.get("logger") == op.__name__
+    ]
+    assert [alert["logentry"] for alert in alerts] == [
+        {"message": title} for title in expected
+    ]
+    for alert, (title, pid) in zip(alerts, expected.items(), strict=True):
+        assert alert["level"] == "error"
+        assert not alert.get("extra")
+        local_fields = {} if pid == stale else {"detail": marker}
+        assert_local_error(
+            "production",
+            op.__name__,
+            str(pid),
+            event=title,
+            provider_id=str(pid),
+            **local_fields,
+        )
+    for value in (marker, stale, waiting, failing):
+        assert all(str(value).encode() not in packet for packet in wire.raw)
 
 
 @pytest.mark.parametrize("pipeline", ["django", "local", "production"])

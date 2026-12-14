@@ -925,4 +925,16 @@ describe("AgentDefinitionTab", () => {
     // The refetched agent still says false (no observe project yet).
     await waitFor(() => expect(toggle).not.toBeChecked());
   });
+
+  it("disables observability toggle and link-project button for environment-managed agents", async () => {
+    const managedHosted = {
+      ...HOSTED_AGENT_DETAIL,
+      managed_by_environment: true,
+    };
+    serve(managedHosted, { "v2-id": HOSTED_VERSION_DETAIL });
+    renderAt(managedHosted);
+    expect(
+      await screen.findByRole("checkbox", { name: "Observability" }),
+    ).toBeDisabled();
+  });
 });

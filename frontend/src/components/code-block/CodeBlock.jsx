@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, IconButton, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 
 // Design System code block: monospace 12/18 on bg.muted with a hairline,
 // a copy control floating top-right. `wrap` for prose (prompts), off for code.
@@ -115,7 +116,9 @@ export default function CodeBlock({
   hangingIndent = false,
   quietScrollbar = false,
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState("idle");
+  const copied = copyState === "copied";
+  const copyFailed = copyState === "failed";
   const [reserve, setReserve] = useState(null);
   const [more, setMore] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -147,12 +150,12 @@ export default function CodeBlock({
     };
   }, [quietScrollbar, code]);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const copy = () => {
-    navigator.clipboard?.writeText(copyText ?? code);
-    onCopy?.();
-    setCopied(true);
+  const copy = async () => {
+    const ok = await copyToClipboard(copyText ?? code);
+    if (ok) onCopy?.();
+    setCopyState(ok ? "copied" : "failed");
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setCopied(false), 1500);
+    timer.current = setTimeout(() => setCopyState("idle"), 1500);
   };
   const floating = Boolean(action || copyLabel);
   // A narrow block with only the copy icon keeps it beside the code: a header
@@ -231,6 +234,7 @@ export default function CodeBlock({
       <Button
         variant="outlined"
         size="small"
+        color={copyFailed ? "error" : "inherit"}
         onClick={copy}
         aria-label={ariaLabel}
         startIcon={
@@ -241,16 +245,20 @@ export default function CodeBlock({
         }
         sx={{ bgcolor: "background.paper" }}
       >
-        {copied ? "Copied" : copyLabel}
+        {copied ? "Copied" : copyFailed ? "Couldn't copy" : copyLabel}
       </Button>
     );
   else
     control = (
-      <Tooltip title={copied ? "Copied" : "Copy"}>
+      <Tooltip
+        title={copied ? "Copied" : copyFailed ? "Couldn't copy" : "Copy"}
+      >
         <IconButton
           size="small"
+          color={copyFailed ? "error" : "default"}
           onClick={copy}
           aria-label={ariaLabel || "Copy code"}
+          data-copy-status={copyState}
         >
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}

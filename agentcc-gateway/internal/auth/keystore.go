@@ -628,7 +628,7 @@ func (ks *KeyStore) SyncFromHashes(keys []SyncedKey) int {
 
 	// A direct sync is not a pull that was out while keys were revoked, so
 	// every revocation so far is already reflected in keys.
-	loaded, _ := ks.syncFromHashesLocked(keys, refused, ks.revocationSeq)
+	loaded, _ := ks.syncFromHashesLocked(keys, refused, nil, ks.revocationSeq)
 	return loaded
 }
 
@@ -672,7 +672,7 @@ func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int
 	if ks.pullSupersededLocked(p) {
 		return 0, false
 	}
-	loaded, replaced := ks.syncFromHashesLocked(keys, refused, p.revSeq)
+	loaded, replaced := ks.syncFromHashesLocked(keys, refused, &p, p.revSeq)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
@@ -680,11 +680,14 @@ func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int
 }
 
 // syncFromHashesLocked is SyncFromHashes. refused names the ids that must not
-// load (legacyBalanceRefusals, read before the lock). snapshotRevSeq is the
-// revocation sequence when the snapshot was taken: a key revoked after it is
-// left out, so a stale snapshot cannot reactivate it. replaced is false when
-// the guard refused an empty set. The caller holds ks.mu.
-func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, snapshotRevSeq uint64) (loaded int, replaced bool) {
+// load (legacyBalanceRefusals, read before the lock). pull is the key sync
+// pull the set came from (nil for a direct sync): synced keys it must keep
+// (added after it started, or within the new-key grace) survive the
+// replacement. snapshotRevSeq is the revocation sequence when the snapshot
+// was taken: a key revoked after it is left out, so a stale snapshot cannot
+// reactivate it. replaced is false when the guard refused an empty set. The
+// caller holds ks.mu.
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, pull *KeySyncPull, snapshotRevSeq uint64) (loaded int, replaced bool) {
 	// Guard: refuse to wipe all keys when the control plane returns an
 	// empty set. This protects against transient errors (DB timeout,
 	// partial response) that would otherwise cause a full blackout. Only a
@@ -696,10 +699,18 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		return 0, false
 	}
 
-	// Remove all previously synced keys (not from config).
+	// Remove all previously synced keys (not from config), preserving keys
+	// added after the pull started or within the new-key grace window so a
+	// newly minted key is not dropped before the control plane persists it.
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" {
-			delete(ks.byHash, hash)
+		if key.Source != "sync" {
+			continue
+		}
+		if pull != nil && ks.keptThroughPullLocked(key, *pull) {
+			continue
+		}
+		delete(ks.byHash, hash)
+		if byIDKey, ok := ks.byID[key.ID]; ok && byIDKey == key {
 			delete(ks.byID, key.ID)
 		}
 	}
@@ -713,7 +724,8 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 			continue
 		}
 		// Skip if hash belongs to a config key (config.yaml wins).
-		if existing, exists := ks.byHash[sk.KeyHash]; exists && existing.Source == "config" {
+		existing, exists := ks.byHash[sk.KeyHash]
+		if exists && existing.Source == "config" {
 			continue
 		}
 
@@ -735,6 +747,14 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 
 		if refused[id] || idTaken(ks.byID, id, sk) {
 			continue
+		}
+
+		// If a preserved newly added key is now present in the control-plane
+		// snapshot under a different ID, remove the stale local ID entry.
+		if exists && existing.Source == "sync" && existing.ID != id {
+			if byIDKey, ok := ks.byID[existing.ID]; ok && byIDKey == existing {
+				delete(ks.byID, existing.ID)
+			}
 		}
 
 		key := syncedKeyToAPIKey(sk, id)
@@ -801,7 +821,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 	ks.pruneRevocationsLocked(p.revSeq, nil, nil)
 
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" && !ks.keptThroughEmptyPullLocked(key, p) {
+		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
 			delete(ks.byHash, hash)
 		}
 	}
@@ -809,7 +829,7 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 		if key.Source != "sync" {
 			continue
 		}
-		if ks.keptThroughEmptyPullLocked(key, p) {
+		if ks.keptThroughPullLocked(key, p) {
 			kept++
 			continue
 		}
@@ -819,10 +839,10 @@ func (ks *KeyStore) ApplyCompleteEmptyPull(p KeySyncPull) (removed, kept int, ok
 	return removed, kept, true
 }
 
-// keptThroughEmptyPullLocked reports whether a synced key stays through pull
+// keptThroughPullLocked reports whether a synced key stays through pull
 // p's complete, empty response. A key with no add mark came from the control
 // plane, which no longer lists it. The caller holds ks.mu.
-func (ks *KeyStore) keptThroughEmptyPullLocked(key *APIKey, p KeySyncPull) bool {
+func (ks *KeyStore) keptThroughPullLocked(key *APIKey, p KeySyncPull) bool {
 	if key.Status == "revoked" || key.addedSeq == 0 {
 		return false
 	}

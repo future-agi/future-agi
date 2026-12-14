@@ -1,4 +1,7 @@
+from functools import partial
+
 from django.contrib import admin
+from django.db import transaction
 from django.utils import timezone
 
 from agentcc.models import (
@@ -14,7 +17,7 @@ from agentcc.models import (
     AgentccWebhook,
     AgentccWebhookEvent,
 )
-from agentcc.services.auth_bridge import revoke_key
+from agentcc.services import auth_bridge
 
 
 @admin.register(AgentccProject)
@@ -31,18 +34,51 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     search_fields = ("name", "owner", "key_prefix")
     readonly_fields = ("created_at", "updated_at")
 
+    def save_model(self, request, obj, form, change):
+        previous_gateway_key_id = None
+        if change and obj.pk:
+            previous_gateway_key_id = (
+                AgentccAPIKey._base_manager.filter(pk=obj.pk)
+                .values_list("gateway_key_id", flat=True)
+                .first()
+            )
+        super().save_model(request, obj, form, change)
+        if previous_gateway_key_id and previous_gateway_key_id != obj.gateway_key_id:
+            transaction.on_commit(
+                partial(
+                    auth_bridge.notify_gateway_key_change,
+                    key_pk=obj.pk,
+                    gateway_key_id=previous_gateway_key_id,
+                )
+            )
+        if obj.gateway_key_id:
+            transaction.on_commit(
+                partial(
+                    auth_bridge.notify_gateway_key_change,
+                    key_pk=obj.pk,
+                    gateway_key_id=obj.gateway_key_id,
+                )
+            )
+
     def _soft_delete_key(self, obj: AgentccAPIKey) -> None:
-        revoke_key(obj)
-        now = timezone.now()
-        update_fields = ["updated_at"]
-        if not obj.deleted:
-            obj.deleted = True
-            update_fields.append("deleted")
+        """Revoke and soft-delete ``obj`` locally; the gateway hears after commit.
+
+        The row is kept (REVOKED, deleted) so the key stays out of gateway
+        bulk sync even when the gateway cannot be reached right now.
+        """
+        obj.status = AgentccAPIKey.REVOKED
+        obj.deleted = True
         if obj.deleted_at is None:
-            obj.deleted_at = now
-            update_fields.append("deleted_at")
-        if len(update_fields) > 1:
-            obj.save(update_fields=update_fields)
+            obj.deleted_at = timezone.now()
+        obj.save(update_fields=["status", "deleted", "deleted_at", "updated_at"])
+        if obj.gateway_key_id:
+            transaction.on_commit(
+                partial(
+                    auth_bridge.notify_gateway_key_change,
+                    key_pk=obj.pk,
+                    gateway_key_id=obj.gateway_key_id,
+                )
+            )
 
     def delete_model(self, request, obj):
         self._soft_delete_key(obj)

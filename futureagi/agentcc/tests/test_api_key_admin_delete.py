@@ -1,4 +1,8 @@
-"""Django admin deletes on AgentccAPIKey soft-revoke instead of hard-deleting."""
+"""Django admin deletes on AgentccAPIKey soft-revoke instead of hard-deleting.
+
+The gateway is told only after the transaction commits, so each admin call
+runs under ``django_capture_on_commit_callbacks(execute=True)``.
+"""
 
 from unittest.mock import MagicMock, patch
 
@@ -26,16 +30,19 @@ def _make_key(organization, workspace, gateway_key_id, key_hash):
 @pytest.mark.django_db
 class TestAgentccAPIKeyAdminDelete:
     def test_delete_model_soft_revokes_and_notifies_gateway(
-        self, organization, workspace
+        self, organization, workspace, django_capture_on_commit_callbacks
     ):
         key = _make_key(organization, workspace, "gw-admin-single", "a" * 64)
         model_admin = AgentccAPIKeyAdmin(AgentccAPIKey, AdminSite())
         request = RequestFactory().post("/admin/agentcc/agentccapikey/")
 
         mock_client = MagicMock()
-        with patch(
-            "agentcc.services.auth_bridge.get_gateway_client",
-            return_value=mock_client,
+        with (
+            patch(
+                "agentcc.services.auth_bridge.get_gateway_client",
+                return_value=mock_client,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
         ):
             model_admin.delete_model(request, key)
 
@@ -52,7 +59,7 @@ class TestAgentccAPIKeyAdminDelete:
         assert not gateway_loadable_keys().filter(pk=key.pk).exists()
 
     def test_delete_model_still_disables_for_sync_when_gateway_unreachable(
-        self, organization, workspace
+        self, organization, workspace, django_capture_on_commit_callbacks
     ):
         key = _make_key(organization, workspace, "gw-admin-offline", "b" * 64)
         model_admin = AgentccAPIKeyAdmin(AgentccAPIKey, AdminSite())
@@ -60,9 +67,12 @@ class TestAgentccAPIKeyAdminDelete:
 
         mock_client = MagicMock()
         mock_client.revoke_key.side_effect = GatewayClientError("unreachable")
-        with patch(
-            "agentcc.services.auth_bridge.get_gateway_client",
-            return_value=mock_client,
+        with (
+            patch(
+                "agentcc.services.auth_bridge.get_gateway_client",
+                return_value=mock_client,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
         ):
             model_admin.delete_model(request, key)
 
@@ -73,7 +83,7 @@ class TestAgentccAPIKeyAdminDelete:
         assert not gateway_loadable_keys().filter(pk=key.pk).exists()
 
     def test_delete_queryset_soft_revokes_all_selected_keys(
-        self, organization, workspace
+        self, organization, workspace, django_capture_on_commit_callbacks
     ):
         key1 = _make_key(organization, workspace, "gw-admin-bulk-1", "c" * 64)
         key2 = _make_key(organization, workspace, "gw-admin-bulk-2", "d" * 64)
@@ -83,9 +93,12 @@ class TestAgentccAPIKeyAdminDelete:
 
         qs = AgentccAPIKey.objects.filter(pk__in=[key1.pk, key2.pk])
         mock_client = MagicMock()
-        with patch(
-            "agentcc.services.auth_bridge.get_gateway_client",
-            return_value=mock_client,
+        with (
+            patch(
+                "agentcc.services.auth_bridge.get_gateway_client",
+                return_value=mock_client,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
         ):
             model_admin.delete_queryset(request, qs)
 
