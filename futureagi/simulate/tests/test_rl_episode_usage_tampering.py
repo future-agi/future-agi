@@ -58,6 +58,12 @@ def _emitted_for(record) -> list[dict]:
             "_emit_usage_event",
             side_effect=lambda *, session, record: emitted.append(record),
         ),
+        # A fake session has no gateway log rows to read.
+        patch.object(
+            rl_sessions,
+            "_resolve_platform_gateway_usage",
+            return_value=rl_sessions._PlatformGatewayUsage(),
+        ),
     ):
         rl_sessions._emit_episode_usage(session, record)
     return emitted

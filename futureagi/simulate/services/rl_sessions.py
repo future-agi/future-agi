@@ -3331,7 +3331,7 @@ def _emit_episode_usage(
     session: RlSession,
     record: Any,
     *,
-    billable: bool = False,
+    billable: bool = True,
     server_move_count: int = 0,
     server_platform_failure: bool = False,
 ) -> None:
