@@ -293,13 +293,23 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 }
 
 func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
-	// The check outlives the request, so it runs on its own snapshot.
+	// Async observers can outlive a rewrite or the request itself. Snapshot
+	// caller metadata and deep-clone the input before the next rule mutates it.
 	owned, err := asyncCheckInput(input)
 	if err != nil {
 		e.handleError(rule, err)
 		return
 	}
-	input = owned
+	if !input.InspectionOnly {
+		meta, callerKeys := owned.Metadata, owned.CallerMetadataKeys
+		owned, err = cloneCheckInput(owned)
+		if err != nil {
+			e.handleError(rule, err)
+			return
+		}
+		owned.Metadata = meta
+		owned.CallerMetadataKeys = callerKeys
+	}
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:
