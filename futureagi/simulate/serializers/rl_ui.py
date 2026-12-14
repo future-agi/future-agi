@@ -46,8 +46,18 @@ class RlUiLockRefSerializer(serializers.Serializer):
     unlocked_at = serializers.DateTimeField(allow_null=True)
 
 
+class RlUiLockListItemSerializer(RlUiLockRefSerializer):
+    stale = serializers.BooleanField(
+        help_text="The environment's scenario or environment version is no longer the one this lock froze."
+    )
+    changed_at = serializers.DateTimeField(
+        allow_null=True,
+        help_text="When the environment's current versions became its default, if after the lock; else null.",
+    )
+
+
 class RlUiLockListSerializer(serializers.Serializer):
-    results = RlUiLockRefSerializer(many=True)
+    results = RlUiLockListItemSerializer(many=True)
 
 
 class RlUiRunRowSerializer(serializers.Serializer):
@@ -76,7 +86,12 @@ class RlUiRunRowSerializer(serializers.Serializer):
 
 
 class RlUiRunListSerializer(serializers.Serializer):
-    count = serializers.IntegerField()
+    count = serializers.IntegerField(
+        help_text="Every row, the untagged bucket included when there is one."
+    )
+    named_count = serializers.IntegerField(
+        help_text="The named runs only: ``count`` without the untagged bucket."
+    )
     page = serializers.IntegerField()
     page_size = serializers.IntegerField()
     results = RlUiRunRowSerializer(many=True)
@@ -191,11 +206,27 @@ class RlUiCompareRunSerializer(serializers.Serializer):
     training_pass_rate = serializers.FloatField(allow_null=True)
 
 
+class RlUiCompareTrainingSerializer(serializers.Serializer):
+    delta = serializers.FloatField(
+        allow_null=True,
+        help_text="Last run's training pass rate minus the first's; null when either has none scored.",
+    )
+    verdict = serializers.ChoiceField(
+        choices=("improved", "worse", "not enough to tell"),
+        help_text="A change of 10 points or more with 3 or more scored on each side is a call.",
+    )
+
+
 class RlUiCompareHeadlineSerializer(serializers.Serializer):
     basis = serializers.CharField()
     baseline = serializers.CharField()
     delta = serializers.FloatField(allow_null=True)
-    verdict = serializers.CharField()
+    verdict = serializers.CharField(
+        help_text='The call on ``delta``: "no_held_out" when the basis is training.'
+    )
+    training = RlUiCompareTrainingSerializer(
+        help_text="The training change and its own call, whichever basis the headline takes."
+    )
 
 
 class RlUiCompareCountsSerializer(serializers.Serializer):

@@ -52,6 +52,7 @@ from simulate.services.harness_versioning.ready_splits import (
 from simulate.services.harness_versioning.versions import (
     DefaultPair,
     _conflict,
+    _pair_name,
     actors_enabled,
     default_pair,
     lock_environment,
@@ -1172,6 +1173,49 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
         )
         preview["comparable_with_ready"] = line.comparable
     return preview
+
+
+class LockDrift(TypedDict):
+    """Whether a lock's environment has moved on since it was locked."""
+
+    stale: bool
+    changed_at: str | None
+
+
+def lock_drift(
+    lock: HarnessLockedVersion,
+    environment: HostedHarnessJob,
+    current: DefaultPair | None,
+) -> LockDrift:
+    """Stale when ``current``, the environment's default_pair (the environment and suite
+    versions a lock freezes), is no longer the pair ``lock`` froze: a new scenario version
+    or a new environment version. A rename or any other edit that leaves the pair alone is
+    not a change, and neither is an environment with no default pair to compare. The caller
+    reads ``current`` once for every lock of the environment.
+
+    ``changed_at`` is when the current pair became the default, as the environment's pair
+    log records it, else the environment's last content change (an environment started
+    from a prebuilt one keeps no pair log); null when neither is after the lock."""
+    if current is None or (
+        current.environment.id == lock.environment_version_id
+        and current.suite.id == lock.suite_version_id
+    ):
+        return LockDrift(stale=False, changed_at=None)
+    metadata = (environment.payload or {}).get("metadata") or {}
+    entry = (metadata.get("default_pairs") or {}).get(
+        _pair_name(current.environment, current.suite)
+    )
+    changed: datetime | None = None
+    if isinstance(entry, dict) and entry.get("at"):
+        try:
+            changed = datetime.fromisoformat(str(entry["at"]))
+        except ValueError:
+            changed = None
+    if changed is None or changed.tzinfo is None:
+        changed = environment.content_updated_at
+    if changed is None or changed <= lock.locked_at:
+        return LockDrift(stale=True, changed_at=None)
+    return LockDrift(stale=True, changed_at=changed.isoformat())
 
 
 class SplitBoardTask(TypedDict):

@@ -37,7 +37,7 @@ from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import requests
 import structlog
@@ -67,7 +67,11 @@ from simulate.services.harness_usage import (
     require_harness_call_usage,
     usage_limit_error,
 )
-from simulate.services.harness_versioning.locked_versions import locked_version_splits
+from simulate.services.harness_versioning.locked_versions import (
+    lock_drift,
+    locked_version_splits,
+)
+from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
@@ -3603,7 +3607,9 @@ def rl_api_base_url(request: HttpRequest) -> str:
 
     When ``RL_API_HOSTS`` is configured, return ``<scheme>://<first RL host>``
     using the scheme from ``BASE_URL`` (preserving any non-default port from
-    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1``.
+    ``request.get_host()``); otherwise fall back to ``/simulate/api/rl/v1`` on the
+    request's host, again with the ``BASE_URL`` scheme: behind a TLS-terminating proxy
+    the request itself arrives as plain http.
     """
     rl_hosts = getattr(settings, "RL_API_HOSTS", ()) or ()
     for raw_host in rl_hosts:
@@ -3614,7 +3620,8 @@ def rl_api_base_url(request: HttpRequest) -> str:
         _, req_port = split_domain_port(request.get_host())
         netloc = f"{rl_domain}:{req_port}" if req_port else rl_domain
         return f"{_rl_base_scheme(request)}://{netloc}"
-    return request.build_absolute_uri("/simulate/api/rl/v1")
+    absolute = urlsplit(request.build_absolute_uri("/simulate/api/rl/v1"))
+    return urlunsplit(absolute._replace(scheme=_rl_base_scheme(request)))
 
 
 def trainer_key_of(environment: HostedHarnessJob) -> dict[str, Any] | None:
@@ -3714,6 +3721,9 @@ def rl_access(
         "id": str(lock.id),
         "label": lock.label,
         "locked_at": lock.locked_at.isoformat(),
+        # Whether the environment has a newer scenario or environment version than the
+        # lock froze, and since when.
+        **lock_drift(lock, environment, default_pair(environment)),
         "train_tasks": splits.count("train"),
         "test_tasks": splits.count("test"),
         "servable_train_tasks": len(train_tasks),

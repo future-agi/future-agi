@@ -33,6 +33,8 @@ from simulate.services import (
     rl_sessions,
 )
 from simulate.services.harness_environment import environment_name
+from simulate.services.harness_versioning.locked_versions import lock_drift
+from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.middleware.workspace_context import get_current_workspace
 
@@ -750,9 +752,13 @@ def list_runs(
             ).first()
         if lock is None:
             raise _refuse("lock_not_found", "No such lock on this environment.", 404)
-    paged = paginate_items(
-        _build_run_entries(target, lock=lock, all_locks=lock is None), page, page_size
-    )
+    entries = _build_run_entries(target, lock=lock, all_locks=lock is None)
+    # The untagged bucket heads page 1 whatever its oldest attempt's date, so it never
+    # sinks to a later page; the named runs keep their newest-first order after it. The
+    # sort is stable, so only the bucket moves.
+    entries.sort(key=lambda e: e["kind"] != "untagged")
+    paged = paginate_items(entries, page, page_size)
+    paged["named_count"] = sum(1 for e in entries if e["kind"] != "untagged")
     paged["results"] = [_run_row(e) for e in paged["results"]]
     return paged
 
@@ -766,7 +772,13 @@ def list_locks(request, environment_id: uuid.UUID) -> dict[str, Any]:
     locks = HarnessLockedVersion.no_workspace_objects.filter(
         environment=environment
     ).order_by("-locked_at")
-    return {"results": [lock_ref(lock) for lock in locks]}
+    current = default_pair(environment)
+    return {
+        "results": [
+            {**(lock_ref(lock) or {}), **lock_drift(lock, environment, current)}
+            for lock in locks
+        ]
+    }
 
 
 def list_workspace_runs(
@@ -1076,6 +1088,23 @@ def _scenario_title_map(target: UiTarget) -> dict[str, str]:
     }
 
 
+_MIN_SCORED_TO_CALL = 3
+_MIN_DELTA_TO_CALL = 0.10
+
+
+def _verdict(delta: float | None, baseline_scored: int, target_scored: int) -> str:
+    """One check for every compared score: a change of 10 points or more, with at least
+    three scored on each side, is a call; anything less is not enough to tell."""
+    if (
+        delta is not None
+        and baseline_scored >= _MIN_SCORED_TO_CALL
+        and target_scored >= _MIN_SCORED_TO_CALL
+        and abs(delta) >= _MIN_DELTA_TO_CALL
+    ):
+        return "improved" if delta > 0 else "worse"
+    return "not enough to tell"
+
+
 def compare_runs(
     request,
     target: UiTarget,
@@ -1118,6 +1147,7 @@ def compare_runs(
                     "training_pass_rate": round(passed / scored, 4)
                     if scored > 0
                     else None,
+                    "training_scored": scored,
                     "points": pts,
                 }
             )
@@ -1144,12 +1174,30 @@ def compare_runs(
                     "held_out": held_out,
                     "held_out_graded": held_out_graded,
                     "training_pass_rate": e["training_pass_rate"],
+                    "training_scored": e["scored"],
                     "points": e["points"],
                 }
             )
 
     baseline = compared[0]
     target_item = compared[-1]
+    base_tr = baseline["training_pass_rate"]
+    tgt_tr = target_item["training_pass_rate"]
+    training_delta = (
+        round(tgt_tr - base_tr, 4)
+        if base_tr is not None and tgt_tr is not None
+        else None
+    )
+    # The training row's own delta and call, the same check as held-out, whichever basis
+    # the headline takes.
+    training = {
+        "delta": training_delta,
+        "verdict": _verdict(
+            training_delta,
+            baseline["training_scored"],
+            target_item["training_scored"],
+        ),
+    }
     base_ho = baseline["held_out"]
     tgt_ho = target_item["held_out"]
     if (
@@ -1161,29 +1209,24 @@ def compare_runs(
         and tgt_ho["ci95"] is not None
     ):
         delta = round(tgt_ho["pass_rate"] - base_ho["pass_rate"], 4)
-        enough_scored = (
-            baseline["held_out_graded"] >= 3 and target_item["held_out_graded"] >= 3
-        )
-        if enough_scored and abs(delta) >= 0.10:
-            verdict = "improved" if delta > 0 else "worse"
-        else:
-            verdict = "not enough to tell"
         headline = {
             "basis": "held_out",
             "baseline": baseline["run_ref"],
             "delta": delta,
-            "verdict": verdict,
+            "verdict": _verdict(
+                delta, baseline["held_out_graded"], target_item["held_out_graded"]
+            ),
+            "training": training,
         }
     else:
-        base_tr = baseline["training_pass_rate"]
-        tgt_tr = target_item["training_pass_rate"]
+        # ``verdict`` stays "no_held_out" here for existing readers; the call on the
+        # training change is ``training.verdict``.
         headline = {
             "basis": "training",
             "baseline": baseline["run_ref"],
-            "delta": round(tgt_tr - base_tr, 4)
-            if base_tr is not None and tgt_tr is not None
-            else None,
+            "delta": training_delta,
             "verdict": "no_held_out",
+            "training": training,
         }
 
     stats_by_item = [_scenario_stats(c["points"]) for c in compared]

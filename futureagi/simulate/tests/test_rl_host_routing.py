@@ -373,3 +373,36 @@ def test_rl_api_base_url_uses_base_url_scheme_behind_proxy():
         req = RequestFactory().get("/", HTTP_HOST="api.futureagi.com", secure=False)
         assert req.scheme == "http"
         assert rl_api_base_url(req) == "https://rl.futureagi.com"
+
+
+@pytest.mark.parametrize(
+    "base_url, host, expected",
+    [
+        (
+            "https://api.example.com",
+            "dev-api.example.com",
+            "https://dev-api.example.com/simulate/api/rl/v1",
+        ),
+        (
+            "https://api.example.com",
+            "dev-api.example.com:8443",
+            "https://dev-api.example.com:8443/simulate/api/rl/v1",
+        ),
+        (
+            "http://localhost:8000",
+            "localhost:8000",
+            "http://localhost:8000/simulate/api/rl/v1",
+        ),
+    ],
+)
+def test_rl_api_base_url_without_rl_host_uses_base_url_scheme(base_url, host, expected):
+    """With no RL host configured the address stays on the request's host, but its scheme
+    comes from BASE_URL: a TLS-terminating proxy forwards the request as plain http."""
+    from django.test import RequestFactory
+
+    with override_settings(
+        BASE_URL=base_url, RL_API_HOSTS=[], ALLOWED_HOSTS=[host.split(":")[0]]
+    ):
+        req = RequestFactory().get("/", HTTP_HOST=host, secure=False)
+        assert req.scheme == "http"
+        assert rl_api_base_url(req) == expected

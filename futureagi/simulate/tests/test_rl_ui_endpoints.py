@@ -488,6 +488,12 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert no_ho.status_code == 200
     assert no_ho.json()["headline"]["verdict"] == "no_held_out"
+    # Training 1/4 -> 3/3: 75 points with 4 and 3 scored is a call of its own.
+    assert no_ho.json()["headline"]["delta"] == 0.75
+    assert no_ho.json()["headline"]["training"] == {
+        "delta": 0.75,
+        "verdict": "improved",
+    }
     assert no_ho.json()["counts"]["better"] >= 1
     assert no_ho.json()["counts"]["too_few"] >= 1
 
@@ -550,6 +556,9 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     imp_body = improved.json()
     assert imp_body["headline"]["basis"] == "held_out"
     assert imp_body["headline"]["verdict"] == "improved"
+    assert imp_body["headline"]["delta"] == 0.8
+    # The held-out basis no longer hides the training change.
+    assert imp_body["headline"]["training"] == {"delta": 0.75, "verdict": "improved"}
     assert all(
         s["scenario"] != "secret-test-only-scenario" for s in imp_body["scenarios"]
     )
@@ -568,6 +577,11 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert ckpt_cmp.status_code == 200
     assert [r["run_ref"] for r in ckpt_cmp.json()["runs"]] == ["c1", "c2"]
+    # tr_a never trained on c2, so there is no training change to call.
+    assert ckpt_cmp.json()["headline"]["training"] == {
+        "delta": None,
+        "verdict": "not enough to tell",
+    }
 
 
 def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
@@ -576,8 +590,20 @@ def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
     runs = signed_in_client.get(_ui_url(env_id, "runs/"))
     assert runs.status_code == 200
     runs_body = runs.json()
-    assert set(runs_body.keys()) == {"count", "page", "page_size", "results"}
-    assert runs_body == {"count": 0, "page": 1, "page_size": 50, "results": []}
+    assert set(runs_body.keys()) == {
+        "count",
+        "named_count",
+        "page",
+        "page_size",
+        "results",
+    }
+    assert runs_body == {
+        "count": 0,
+        "named_count": 0,
+        "page": 1,
+        "page_size": 50,
+        "results": [],
+    }
 
     assert signed_in_client.get(_ui_url(env_id, "runs/untagged/")).status_code == 404
     missing_run = signed_in_client.get(_ui_url(env_id, "runs/tr_999999/"))
@@ -953,7 +979,9 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "baseline",
         "delta",
         "verdict",
+        "training",
     }
+    assert set(cmp_body["headline"]["training"].keys()) == {"delta", "verdict"}
     assert set(cmp_body["counts"].keys()) == {"better", "worse", "same", "too_few"}
     assert len(cmp_body["scenarios"]) >= 1
     assert set(cmp_body["scenarios"][0].keys()) == {"scenario", "title", "by_run"}
@@ -2382,7 +2410,11 @@ def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
 
     locks = signed_in_client.get(_ui_url(env.id, "locks/"))
     assert locks.status_code == 200
-    assert locks.json() == {"results": [_lock_ref(second), _lock_ref(lock)]}
+    # A relock of the same versions: neither lock is behind the environment.
+    fresh = {"stale": False, "changed_at": None}
+    assert locks.json() == {
+        "results": [{**_lock_ref(second), **fresh}, {**_lock_ref(lock), **fresh}]
+    }
 
     # Earlier locks stay listed while the environment is unlocked.
     HarnessLockedVersion.no_workspace_objects.filter(id=second.id).update(
@@ -2534,3 +2566,175 @@ def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(
     # The owner still reads both.
     assert signed_in_client.get(WORKSPACE_RUNS).json()["count"] == 1
     assert len(signed_in_client.get(locks_url).json()["results"]) == 1
+
+
+@pytest.mark.parametrize(
+    "delta, baseline_scored, target_scored, expected",
+    [
+        (0.10, 3, 3, "improved"),
+        (-0.10, 3, 3, "worse"),
+        (0.0999, 50, 50, "not enough to tell"),
+        (0.50, 2, 10, "not enough to tell"),
+        (-0.50, 10, 2, "not enough to tell"),
+        (None, 10, 10, "not enough to tell"),
+    ],
+)
+def test_one_verdict_check_for_held_out_and_training(
+    delta, baseline_scored, target_scored, expected
+):
+    from simulate.services.rl_ui_runs import _verdict
+
+    assert _verdict(delta, baseline_scored, target_scored) == expected
+
+
+def test_compare_calls_the_training_change_worse_or_too_few(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    base = _training_run(env, key, "base")
+    worse = _training_run(env, key, "worse")
+    thin = _training_run(env, key, "thin")
+    for _ in range(3):
+        _make_session(lock, api_key=key, training_run=base, reward=1.0)
+        _make_session(lock, api_key=key, training_run=worse, reward=0.0)
+    # Two scored only: a 100-point drop is still too few to call.
+    for _ in range(2):
+        _make_session(lock, api_key=key, training_run=thin, reward=0.0)
+
+    went_worse = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{base.id},tr_{worse.id}")
+    ).json()["headline"]
+    assert went_worse["basis"] == "training"
+    assert went_worse["verdict"] == "no_held_out"
+    assert went_worse["delta"] == -1.0
+    assert went_worse["training"] == {"delta": -1.0, "verdict": "worse"}
+
+    too_few = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{base.id},tr_{thin.id}")
+    ).json()["headline"]
+    assert too_few["verdict"] == "no_held_out"
+    assert too_few["training"] == {"delta": -1.0, "verdict": "not enough to tell"}
+
+
+def test_runs_list_puts_the_untagged_bucket_first_and_counts_named_runs(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    now = timezone.now()
+    older = _training_run(env, key, "older")
+    newer = _training_run(env, key, "newer")
+    RlTrainingRun.no_workspace_objects.filter(id=older.id).update(
+        created_at=now - timedelta(days=2)
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=newer.id).update(
+        created_at=now - timedelta(days=1)
+    )
+    _make_session(lock, api_key=key, training_run=older, round_num=1)
+    _make_session(lock, api_key=key, training_run=newer, round_num=1)
+    # The untagged bucket's oldest attempt predates both runs: newest-first alone would
+    # put it last, on page 2 at a page size of 2.
+    _make_session(lock, api_key=key, created_at=now - timedelta(days=5))
+
+    first = signed_in_client.get(_ui_url(env.id, "runs/?page_size=2")).json()
+    assert first["count"] == 3
+    assert first["named_count"] == 2
+    assert [row["run_ref"] for row in first["results"]] == [
+        "untagged",
+        f"tr_{newer.id}",
+    ]
+    second = signed_in_client.get(_ui_url(env.id, "runs/?page_size=2&page=2")).json()
+    assert [row["run_ref"] for row in second["results"]] == [f"tr_{older.id}"]
+    assert second["named_count"] == 2
+    # The lock filter keeps the same order and counts.
+    on_lock = signed_in_client.get(
+        _ui_url(env.id, f"runs/?lock={lock.id}&page_size=2")
+    ).json()
+    assert on_lock["count"] == 3 and on_lock["named_count"] == 2
+    assert on_lock["results"][0]["run_ref"] == "untagged"
+
+
+def test_runs_list_named_count_without_untagged_attempts(signed_in_client, user, lock):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    run = _training_run(env, key, "only")
+    _make_session(lock, api_key=key, training_run=run, round_num=1)
+
+    body = signed_in_client.get(_ui_url(env.id, "runs/")).json()
+    assert body["count"] == 1
+    assert body["named_count"] == 1
+    assert [row["run_ref"] for row in body["results"]] == [f"tr_{run.id}"]
+
+
+def _rl_access_lock(client, environment):
+    body = client.get(f"/simulate/api/rl-access/{environment.id}/").json()
+    return body.get("result", body)["lock"]
+
+
+def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
+    signed_in_client, user, workspace, storage
+):
+    from simulate.models import HostedHarnessJob
+    from simulate.services.harness_versioning.locked_versions import lock_drift
+    from simulate.services.harness_versioning.versions import default_pair
+    from simulate.tests.test_harness_locked_versions import _scenarios, _suite
+
+    lock = _locked_environment(user, workspace, storage, "drift")
+    environment = lock.environment
+    locks_url = _ui_url(environment.id, "locks/")
+
+    def listed():
+        [one] = signed_in_client.get(locks_url).json()["results"]
+        return {"stale": one["stale"], "changed_at": one["changed_at"]}
+
+    fresh = {"stale": False, "changed_at": None}
+    assert listed() == fresh
+    access = _rl_access_lock(signed_in_client, environment)
+    assert {"stale": access["stale"], "changed_at": access["changed_at"]} == fresh
+
+    # A rename bumps the content date but leaves the pair alone: not a change.
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        name="Renamed", content_updated_at=timezone.now() + timedelta(seconds=1)
+    )
+    assert listed() == fresh
+
+    # A new scenario version becomes the default after the lock.
+    moved_at = timezone.now() + timedelta(minutes=5)
+    _suite(environment, _scenarios(20, prefix="n"))
+    environment.refresh_from_db()
+    metadata = (environment.payload or {}).get("metadata") or {}
+    metadata["default_pairs"] = {
+        f"{environment.environment_version_id}:{environment.suite_version_id}": {
+            "at": moved_at.isoformat()
+        }
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload={**(environment.payload or {}), "metadata": metadata}
+    )
+    environment.refresh_from_db()
+
+    stale = {"stale": True, "changed_at": moved_at.isoformat()}
+    assert listed() == stale
+    access = _rl_access_lock(signed_in_client, environment)
+    assert {"stale": access["stale"], "changed_at": access["changed_at"]} == stale
+
+    # No pair log entry: the environment's last content change dates it, if after the lock.
+    content_at = timezone.now() + timedelta(minutes=10)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload={**(environment.payload or {}), "metadata": {}},
+        content_updated_at=content_at,
+    )
+    environment.refresh_from_db()
+    current = default_pair(environment)
+    assert lock_drift(lock, environment, current) == {
+        "stale": True,
+        "changed_at": content_at.isoformat(),
+    }
+    environment.content_updated_at = lock.locked_at - timedelta(days=1)
+    assert lock_drift(lock, environment, current) == {
+        "stale": True,
+        "changed_at": None,
+    }
+    # No default pair to compare with: never stale.
+    assert lock_drift(lock, environment, None) == fresh
