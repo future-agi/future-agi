@@ -671,7 +671,10 @@ if [ "$1" = "compose" ]; then
       exit 0 ;;
     logs)
       [ "$3" = "2000" ] || exit 0
-      polls=$(bump migration_polls)
+      # Start with one attempt and advance once per health poll. Bootstrap
+      # and migration checks can read the same log more than once per poll.
+      polls=$(cat "$state/health_polls" 2>/dev/null || echo 0)
+      polls=$((polls + 1))
       if [ "$FAGI_STUB_MIGRATIONS" = "climbing" ]; then
         line=1
         while [ "$line" -le "$polls" ]; do
@@ -723,7 +726,7 @@ case "$1" in
     case "${last_arg#cid-}" in
       property-catalog-kafka)
         printf 'running|0|0|%s|%s\n' "$FAGI_STUB_KAFKA_HEALTH" "$started" ;;
-      fi-collector|fi-property-catalog-consumer)
+      backend|fi-collector|fi-property-catalog-consumer)
         printf 'running|0|0|none|%s\n' "$started" ;;
       app)
         restarts=0
@@ -807,13 +810,13 @@ case "$url" in
   http://localhost:*/) [ "$FAGI_STUB_UI" = "ok" ] && exit 0; exit 1 ;;
   *) exit 1 ;;
 esac
+file="$FAGI_STUB_STATE/health_polls"
+polls=$(cat "$file" 2>/dev/null || echo 0)
+polls=$((polls + 1))
+printf '%s\n' "$polls" > "$file"
 case "$FAGI_STUB_HEALTH" in
   ok) exit 0 ;;
   after:*)
-    file="$FAGI_STUB_STATE/health_polls"
-    polls=$(cat "$file" 2>/dev/null || echo 0)
-    polls=$((polls + 1))
-    printf '%s\n' "$polls" > "$file"
     [ "$polls" -gt "${FAGI_STUB_HEALTH#after:}" ] && exit 0
     exit 1 ;;
 esac
@@ -2903,7 +2906,7 @@ def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -
 def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     tmp_path: Path,
 ) -> None:
-    """The first account's email is part of the registration."""
+    """Telemetry status is shown before the first account's email is asked."""
     script, environment, _ = _installer_sandbox(tmp_path)
 
     # A blank email skips the account; "n" declines the automatic-update opt-in.
@@ -2912,7 +2915,7 @@ def test_the_telemetry_notice_comes_before_the_admin_email_is_asked(
     )
 
     assert code == 0, stderr
-    notice = stdout.index("this install registers with api.futureagi.com")
+    notice = stdout.index("Off by default (nothing is sent).")
     assert notice < stdout.index("Email    : ")
     # Worded as the telemetry page (https://docs.futureagi.com/docs/self-hosting/configuration/telemetry).
     for fact in (
