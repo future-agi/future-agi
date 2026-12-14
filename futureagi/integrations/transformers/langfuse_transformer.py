@@ -1,6 +1,7 @@
 import logging
 import math
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 from integrations.transformers.base import BaseTraceTransformer, register_transformer
@@ -63,6 +64,7 @@ class LangfuseTransformer(BaseTraceTransformer):
             metadata = {"integration_source": "langfuse", "original_metadata": metadata}
 
         metadata.pop("fi.external.langfuse", None)
+        metadata.pop("fi.external.langfuse.status", None)
         tags = list(raw_trace.get("tags") or [])
         if "langfuse" not in tags:
             tags.append("langfuse")
@@ -107,9 +109,11 @@ class LangfuseTransformer(BaseTraceTransformer):
         *,
         source_origin: str | None = None,
         source_project_id: str | None = None,
+        redacted_observation_ids: Iterable[str] = (),
     ) -> list[dict[str, Any]]:
         """Transform observations; only connector-owned inputs attest external lineage."""
         observations = raw_trace.get("observations") or []
+        redacted_obs_ids = frozenset(redacted_observation_ids)
         result = []
 
         for obs in observations:
@@ -180,7 +184,16 @@ class LangfuseTransformer(BaseTraceTransformer):
             # A posted metadata field is not a connector attestation. The real
             # connector supplies its configured host and provider-returned project ID.
             metadata.pop("fi.external.langfuse", None)
-            if source_origin is not None and source_project_id is not None:
+            metadata.pop("fi.external.langfuse.status", None)
+            if (
+                source_origin is not None
+                and source_project_id is not None
+                and str(obs["id"]) in redacted_obs_ids
+            ):
+                # Redaction replaced the provider's observation ID, so the
+                # stored ID is not an upstream Langfuse link target.
+                metadata["fi.external.langfuse.status"] = "redacted_source_identity"
+            elif source_origin is not None and source_project_id is not None:
                 from model_hub.services.skills_hub.r3.external_trace_capture import (
                     retained_external_lineage,
                 )

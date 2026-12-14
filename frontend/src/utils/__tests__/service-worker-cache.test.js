@@ -81,6 +81,58 @@ function loadWorker({ cacheControl = "", fetchFails = false } = {}) {
   return { get, activate, stored, deleted };
 }
 
+function okResponse() {
+  return {
+    ok: true,
+    headers: new Map(),
+    clone() {
+      return this;
+    },
+  };
+}
+
+// Run the shipped worker with its browser globals stubbed, send it one
+// successful same-origin navigation for `address`, and return the cache keys
+// stored.
+async function storedKeysFor(address) {
+  const listeners = {};
+  const stored = [];
+  const cache = {
+    put(request) {
+      stored.push(request.url);
+      return Promise.resolve();
+    },
+  };
+  runInNewContext(source, {
+    URL,
+    self: {
+      location: { origin: ORIGIN },
+      addEventListener(type, listener) {
+        listeners[type] = listener;
+      },
+      skipWaiting() {},
+      clients: { claim: () => Promise.resolve() },
+    },
+    caches: {
+      open: () => Promise.resolve(cache),
+      match: () => Promise.resolve(undefined),
+      keys: () => Promise.resolve([]),
+    },
+    fetch: () => Promise.resolve(okResponse()),
+    Response: function Response() {},
+  });
+
+  let pending = null;
+  listeners.fetch({
+    request: { method: "GET", url: address, mode: "navigate" },
+    respondWith(promise) {
+      pending = promise;
+    },
+  });
+  if (pending) await pending;
+  return { stored, handled: pending !== null };
+}
+
 describe("service worker cache", () => {
   it("caches the app shell and static assets without a query string", async () => {
     const sw = loadWorker();
@@ -132,4 +184,21 @@ describe("service worker cache", () => {
     expect((await sw.get("/dashboard")).body).toBe("cached");
     expect((await sw.get("/other")).status).toBe(503);
   });
+});
+
+describe("service worker marketplace hand-off", () => {
+  it("stores an ordinary page for offline use", async () => {
+    const page = `${ORIGIN}/auth/jwt/login`;
+
+    expect((await storedKeysFor(page)).stored).toEqual([page]);
+  });
+
+  it.each(["aws_link_code", "onboarding_token", "onboarding_gcp_token"])(
+    "leaves a page whose address carries %s to the browser and never stores it",
+    async (name) => {
+      const page = `${ORIGIN}/auth/jwt/login?returnTo=%2Fdashboard&${name}=synthetic-code`;
+
+      expect(await storedKeysFor(page)).toEqual({ stored: [], handled: false });
+    },
+  );
 });

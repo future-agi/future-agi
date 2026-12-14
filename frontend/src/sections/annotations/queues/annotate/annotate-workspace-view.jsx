@@ -1386,6 +1386,8 @@ export default function AnnotateWorkspaceView() {
   const footerProgress = resolveAnnotationFooterProgress({
     progress: detail?.progress,
     isReviewMode: isReviewWorkspaceMode,
+    hasPrev: canNavigatePrev,
+    hasNext: canNavigateNext,
   });
 
   const handleFocusCommentScope = useCallback(

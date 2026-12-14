@@ -1487,6 +1487,7 @@ class DatasetStatus(Enum):
     COMPLETED = "Completed"
     PARTIAL_UPLOAD = "PartialUploadProgress"
     RUNNING = "Running"
+    FAILED = "Failed"
 
     @classmethod
     def get_choices(cls):
