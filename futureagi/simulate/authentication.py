@@ -7,7 +7,6 @@ import secrets
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import UUID
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
