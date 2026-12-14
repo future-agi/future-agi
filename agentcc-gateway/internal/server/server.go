@@ -51,34 +51,35 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
-	videoAudit          *audit.Logger
-	videoAuditOnce      sync.Once
-	cfg                 *config.Config
-	adminMu             sync.RWMutex // snapshots the admin token pair across config reloads
-	configPath          string
-	httpServer          *http.Server
-	registry            *providers.Registry
-	engine              *pipeline.Engine
-	handlers            *Handlers
-	catalogue           *modeldb.Catalogue
-	keyStore            *auth.KeyStore
-	keyHandlers         *KeyHandlers
-	metricsRegistry     *metrics.Registry
-	batchProcessor      *batch.Processor
-	clusterMgr          *cluster.Manager
-	TenantStore         *tenant.Store
-	OrgProviderCache    *providers.OrgProviderCache
-	asyncWorker         *async.Worker
-	videoWorker         *lifecycle.Worker
-	videoExporter       otel.SpanExporter
-	videoInitErr        error
-	shadowFlusher       *routing.ShadowFlusher
-	scheduler           *scheduled.Scheduler
-	closeMCP            func()
-	onCloseStep         func(name string) // tests: called after each close step of Shutdown
-	router              *Router
-	internalInspections []RouteInspection
-	ready               atomic.Bool
+	videoAudit           *audit.Logger
+	videoAuditOnce       sync.Once
+	cfg                  *config.Config
+	adminMu              sync.RWMutex // snapshots the admin token pair across config reloads
+	configPath           string
+	httpServer           *http.Server
+	registry             *providers.Registry
+	engine               *pipeline.Engine
+	handlers             *Handlers
+	catalogue            *modeldb.Catalogue
+	keyStore             *auth.KeyStore
+	keyHandlers          *KeyHandlers
+	metricsRegistry      *metrics.Registry
+	batchProcessor       *batch.Processor
+	clusterMgr           *cluster.Manager
+	TenantStore          *tenant.Store
+	OrgProviderCache     *providers.OrgProviderCache
+	asyncWorker          *async.Worker
+	videoWorker          *lifecycle.Worker
+	videoExporter        otel.SpanExporter
+	videoInitErr         error
+	shadowFlusher        *routing.ShadowFlusher
+	scheduler            *scheduled.Scheduler
+	closeMCP             func()
+	onCloseStep          func(name string) // tests: called after each close step of Shutdown
+	router               *Router
+	internalInspections  []RouteInspection
+	ready                atomic.Bool
+	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 
 	// httpsServer serves the same handler over TLS when server.tls is on;
 	// certs feeds it the certificate and reloads it when its files change.
@@ -657,7 +658,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			batchPrefix = "agentcc:"
 		}
 		s.batchProcessor = batch.NewSharedProcessor(batchHandler, batch.NewRedisStore(redisClient, batchPrefix+"batch:v1:"))
-		warnIfRedisEvicts(redisClient, "batch")
 	} else {
 		s.batchProcessor = batch.NewProcessor(batchHandler)
 		slog.Info("batches are kept in this replica's memory; enable redis so every replica can read and cancel them")
@@ -1388,15 +1388,43 @@ func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"ok"}`))
 }
 
+// SetStateStoreDurability records the startup Redis durability probe result so
+// GET /readyz can include it without querying Redis on each readiness poll.
+func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
+	if report == nil {
+		s.stateStoreDurability.Store(nil)
+		return
+	}
+	cp := *report
+	cp.Stores = append([]string(nil), report.Stores...)
+	s.stateStoreDurability.Store(&cp)
+}
+
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	status := "not_ready"
+	code := http.StatusServiceUnavailable
 	if s.ready.Load() {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ready"}`))
-	} else {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready"}`))
+		status = "ready"
+		code = http.StatusOK
 	}
+	report := s.stateStoreDurability.Load()
+	w.WriteHeader(code)
+	if report == nil {
+		if code == http.StatusOK {
+			w.Write([]byte(`{"status":"ready"}`))
+		} else {
+			w.Write([]byte(`{"status":"not_ready"}`))
+		}
+		return
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Status     string                       `json:"status"`
+		StateStore *redisstate.DurabilityReport `json:"state_store"`
+	}{
+		Status:     status,
+		StateStore: report,
+	})
 }
 
 func (s *Server) reloadHandler(w http.ResponseWriter, r *http.Request) {

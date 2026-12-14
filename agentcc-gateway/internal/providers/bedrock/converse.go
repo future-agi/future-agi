@@ -204,7 +204,7 @@ func buildConverseRequest(req *models.ChatCompletionRequest) (*converseRequest, 
 	if len(req.Tools) > 0 {
 		tc := &converseToolConfig{}
 		for _, t := range req.Tools {
-			if t.Type != "function" {
+			if !t.IsFunction() {
 				continue
 			}
 			tc.Tools = append(tc.Tools, converseTool{

@@ -116,7 +116,7 @@ func prepareToolPolicy(req *models.ChatCompletionRequest) (*models.ChatCompletio
 	}
 	if mode == "required" || mode == "function" {
 		for _, tool := range prepared.Tools {
-			if tool.Type == "function" && tool.Function.Name != "" && (mode == "required" || name == tool.Function.Name) {
+			if tool.IsFunction() && (mode == "required" || name == tool.Function.Name) {
 				return prepared, nil
 			}
 		}
