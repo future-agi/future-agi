@@ -1,6 +1,7 @@
 import os
 
 import structlog
+from django.db.models import Q
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -375,15 +376,30 @@ class LiteLLMModelManager:
                 return provider
 
         try:
+            scope = (
+                Q(workspace=workspace_id) | Q(workspace__isnull=True)
+                if workspace_id is not None
+                else Q(workspace__isnull=True)
+            )
             custom_models = CustomAIModel.objects.get(
+                scope,
                 organization=organization_id,
-                workspace=workspace_id,
                 user_model_id=model_name,
+                deleted=False,
             )
 
             return custom_models.provider
 
         except CustomAIModel.MultipleObjectsReturned:
+            if workspace_id is not None:
+                workspace_model = CustomAIModel.objects.filter(
+                    organization=organization_id,
+                    workspace=workspace_id,
+                    user_model_id=model_name,
+                    deleted=False,
+                ).first()
+                if workspace_model is not None:
+                    return workspace_model.provider
             raise ValueError(
                 f"Multiple custom models found for {model_name} for organization {organization_id} and workspace {workspace_id}"
             ) from None
