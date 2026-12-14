@@ -320,7 +320,7 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         v2_result = _check_cloud_v2_usage_admission(
             org_id, dimension, resolved_amount, period
         )
-        if v2_result is not None and not v2_result.allowed:
+        if v2_result is not None:
             return v2_result
 
         dim_config = config.get_dimension(dimension)

@@ -761,7 +761,8 @@ export default function PricingPage() {
           unavailable: false,
         });
       } catch (err) {
-        const status = err?.response?.status ?? err?.status;
+        const status =
+          err?.statusCode ?? err?.response?.status ?? err?.status;
         if (status === 404 || status === 501) {
           setPreviewState({
             loading: false,
@@ -775,6 +776,7 @@ export default function PricingPage() {
           loading: false,
           data: null,
           error:
+            err?.result ||
             err?.response?.data?.result ||
             err?.message ||
             "Could not calculate proration preview.",

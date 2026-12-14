@@ -925,9 +925,12 @@ describe("PricingPage", () => {
     });
     mockPost.mockImplementation((url) => {
       if (String(url).includes("preview")) {
-        const err = new Error("Not Found");
-        err.response = { status: 404 };
-        return Promise.reject(err);
+        // Real frontend/src/utils/axios.js interceptor rejects with { statusCode, ...errData }
+        return Promise.reject({
+          statusCode: 404,
+          result: "Not Found",
+          transportCode: "ERR_BAD_REQUEST",
+        });
       }
       return Promise.resolve({
         data: { result: { checkout_url: "https://checkout.stripe.com/test" } },
@@ -953,5 +956,42 @@ describe("PricingPage", () => {
         /The exact amount, including any proration, is shown by Stripe before you pay\./i,
       ),
     ).toBeInTheDocument();
+  });
+
+  it("allows upgrade confirmation when preview endpoint rejects with axios interceptor { statusCode: 501 }", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: {
+          ...MOCK_PLANS_RESPONSE.data.result,
+          current_plan: "free",
+        },
+      },
+    });
+    mockPost.mockImplementation((url) => {
+      if (String(url).includes("preview")) {
+        return Promise.reject({
+          statusCode: 501,
+          result: "Not Implemented",
+        });
+      }
+      return Promise.resolve({
+        data: { result: { checkout_url: "https://checkout.stripe.com/test" } },
+      });
+    });
+
+    const { default: PricingPage } = await import("../PricingPage");
+    renderWithQuery(<PricingPage />);
+
+    const upgradeBtn = await screen.findByRole("button", {
+      name: /Upgrade to PAYG/i,
+    });
+    fireEvent.click(upgradeBtn);
+
+    const confirmBtn = await screen.findByRole("button", {
+      name: /Confirm upgrade/i,
+    });
+    await waitFor(() => {
+      expect(confirmBtn).toBeEnabled();
+    });
   });
 });

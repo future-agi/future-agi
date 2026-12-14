@@ -510,7 +510,7 @@ def continue_fix_run(
             f"Add between 1 and {MAX_MINUTES_MAX:,} minutes.",
             status_code=400,
         )
-    max_total_usd = Decimal(BUDGET_CREDITS_MAX) / Decimal(100)
+    max_total_usd = Decimal(BUDGET_CREDITS_MAX)
     if budget_credits is not None:
         if budget_credits < 1:
             raise HostedHarnessError(
@@ -518,7 +518,7 @@ def continue_fix_run(
                 "Choose a positive credit budget.",
                 status_code=400,
             )
-        if Decimal(budget_credits) / Decimal(100) > max_total_usd:
+        if Decimal(budget_credits) > max_total_usd:
             raise HostedHarnessError(
                 "fix_budget_cap_exceeded",
                 f"Total budget across continuations cannot exceed {BUDGET_CREDITS_MAX:,}"
@@ -601,7 +601,7 @@ def continue_fix_run(
                         "Raise the budget to continue an epoch that stopped at budget.",
                         status_code=400,
                     )
-                new_total_usd = Decimal(budget_credits) / Decimal(100)
+                new_total_usd = Decimal(budget_credits)
                 if (
                     new_total_usd <= prev_budget_usd
                     or new_total_usd <= prior_committed_usd
@@ -609,7 +609,7 @@ def continue_fix_run(
                     min_needed = max(prev_budget_usd, prior_committed_usd)
                     raise HostedHarnessError(
                         "fix_budget_too_low",
-                        f"Choose a budget higher than {math.ceil(float(min_needed) * 100):,} credits.",
+                        f"Choose a budget higher than {math.ceil(float(min_needed)):,} credits.",
                         status_code=400,
                     )
             else:
@@ -620,7 +620,7 @@ def continue_fix_run(
                         status_code=400,
                     )
                 if budget_credits is not None:
-                    new_total_usd = Decimal(budget_credits) / Decimal(100)
+                    new_total_usd = Decimal(budget_credits)
                     if (
                         new_total_usd < prev_budget_usd
                         or new_total_usd < prior_committed_usd
@@ -628,7 +628,7 @@ def continue_fix_run(
                         min_needed = max(prev_budget_usd, prior_committed_usd)
                         raise HostedHarnessError(
                             "fix_budget_too_low",
-                            f"Choose a budget of at least {math.ceil(float(min_needed) * 100):,} credits.",
+                            f"Choose a budget of at least {math.ceil(float(min_needed)):,} credits.",
                             status_code=400,
                         )
                 else:
@@ -642,7 +642,7 @@ def continue_fix_run(
                 min_needed = max(prev_budget_usd, prior_committed_usd)
                 raise HostedHarnessError(
                     "fix_budget_too_low",
-                    f"Choose a budget higher than {math.ceil(float(min_needed) * 100):,} credits.",
+                    f"Choose a budget higher than {math.ceil(float(min_needed)):,} credits.",
                     status_code=400,
                 )
 

@@ -11,6 +11,7 @@ from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
 from agentcc.views.guardrail_feedback import AgentccGuardrailFeedbackViewSet
 from agentcc.views.guardrail_policy import AgentccGuardrailPolicyViewSet
+from agentcc.views.managed_tool_pricing import ManagedToolPriceCardsInternalView
 from agentcc.views.org_config import AgentccOrgConfigViewSet
 from agentcc.views.org_config_bulk import OrgConfigBulkView
 from agentcc.views.provider_credential import AgentccProviderCredentialViewSet
@@ -95,5 +96,6 @@ urlpatterns = [
     ),
     path("api-keys/bulk/", APIKeyBulkView.as_view(), name="agentcc-api-key-bulk"),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
+    path("internal/mcp/tool-price-cards/", ManagedToolPriceCardsInternalView.as_view(), name="agentcc-internal-mcp-tool-price-cards"),
     *router.urls,
 ]

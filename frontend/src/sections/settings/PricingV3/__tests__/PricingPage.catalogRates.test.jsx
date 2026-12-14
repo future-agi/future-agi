@@ -22,7 +22,7 @@ describe("Billing & Pricing customer-facing safety", () => {
     // PricingPage rate-card builder excludes rl_environment_model_usd even if present in catalog
     const rows = buildCatalogUsageRateRows({
       rl_environment_model_usd: {
-        display_name: "RL Environments (1.2× model usage)",
+        display_name: "RL Environment Model Usage",
         display_unit: "usd",
         tiers: [{ up_to: null, price_per_unit: 1.2 }],
       },

@@ -3628,12 +3628,16 @@ def sessions_of(
     return rows
 
 
-_DEFAULT_RL_SANDBOX_VCPU = 2.0
-_DEFAULT_RL_SANDBOX_RAM_GIB = 4.0
+def _default_rl_sandbox_shape() -> tuple[float, float]:
+    """Derive default RL sandbox shape from the same settings _boot launches with."""
+    default_vcpu = float(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4) or 4)
+    default_ram_mb = float(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192) or 8192)
+    return default_vcpu, round(default_ram_mb / 1024.0, 4)
 
 
 def _rl_sandbox_allocated_shape(session: RlSession) -> tuple[float, float]:
     """Return (vcpu, ram_gib) allocated for this RL session sandbox."""
+    default_vcpu, default_ram_gib = _default_rl_sandbox_shape()
     vcpu = getattr(session, "sandbox_vcpu", None)
     ram_gib = getattr(session, "sandbox_ram_gib", None)
     if vcpu is None or ram_gib is None:
@@ -3651,18 +3655,18 @@ def _rl_sandbox_allocated_shape(session: RlSession) -> tuple[float, float]:
         vcpu_f = (
             float(vcpu)
             if vcpu is not None and float(vcpu) > 0
-            else _DEFAULT_RL_SANDBOX_VCPU
+            else default_vcpu
         )
     except (TypeError, ValueError):
-        vcpu_f = _DEFAULT_RL_SANDBOX_VCPU
+        vcpu_f = default_vcpu
     try:
         ram_f = (
             float(ram_gib)
             if ram_gib is not None and float(ram_gib) > 0
-            else _DEFAULT_RL_SANDBOX_RAM_GIB
+            else default_ram_gib
         )
     except (TypeError, ValueError):
-        ram_f = _DEFAULT_RL_SANDBOX_RAM_GIB
+        ram_f = default_ram_gib
     return vcpu_f, ram_f
 
 
@@ -3709,7 +3713,7 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
                 org_id=str(org_id),
                 event_type=event_type,
                 amount=amount,
-                event_id=f"rl-sandbox:{session.id}:{event_type.value}",
+                event_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"rl-sandbox:{session.id}:{event_type.value}")),
                 properties=dict(base_props),
             )
         )

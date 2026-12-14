@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
+	"strings"
 	"maps"
 	"math"
 	"slices"
@@ -328,6 +330,30 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		id = newKeyID()
 	}
 
+	now := time.Now()
+	var expiresAt *time.Time
+	if metadata != nil {
+		if rawExp := strings.TrimSpace(metadata["expires_at"]); rawExp != "" {
+			if parsed, err := time.Parse(time.RFC3339Nano, rawExp); err == nil {
+				expiresAt = &parsed
+			} else if parsed, err := time.Parse(time.RFC3339, rawExp); err == nil {
+				expiresAt = &parsed
+			}
+		}
+		if expiresAt == nil {
+			if rawTTL := strings.TrimSpace(metadata["ttl_seconds"]); rawTTL != "" {
+				if ttlSec, err := strconv.Atoi(rawTTL); err == nil && ttlSec > 0 {
+					t := now.Add(time.Duration(ttlSec) * time.Second)
+					expiresAt = &t
+				}
+			}
+		}
+	}
+	source := "sync"
+	if (metadata != nil && strings.EqualFold(strings.TrimSpace(metadata["ephemeral"]), "true")) || expiresAt != nil {
+		source = "ephemeral"
+	}
+
 	key := &APIKey{
 		keyUsage:         &keyUsage{},
 		ID:               id,
@@ -336,12 +362,13 @@ func (ks *KeyStore) Create(name, owner string, models, providers []string, metad
 		Name:             name,
 		Owner:            owner,
 		Status:           "active",
-		Source:           "sync", // mark as sync-sourced so periodic SyncFromHashes can manage lifecycle
+		Source:           source,
 		AllowedModels:    models,
 		AllowedProviders: providers,
 		Metadata:         metadata,
-		CreatedAt:        time.Now(),
-		UpdatedAt:        time.Now(),
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		ExpiresAt:        expiresAt,
 	}
 	ks.markAddedLocked(key)
 
@@ -668,9 +695,14 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 		return 0, false
 	}
 
-	// Remove all previously synced keys (not from config).
+	// Remove previously synced keys (preserving config keys and active ephemeral
+	// sandbox keys while pruning expired ephemeral keys).
+	nowSync := time.Now()
 	for hash, key := range ks.byHash {
 		if key.Source == "sync" {
+			delete(ks.byHash, hash)
+			delete(ks.byID, key.ID)
+		} else if key.Source == "ephemeral" && key.ExpiresAt != nil && nowSync.After(*key.ExpiresAt) {
 			delete(ks.byHash, hash)
 			delete(ks.byID, key.ID)
 		}

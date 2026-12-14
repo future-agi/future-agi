@@ -68,7 +68,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "search",
         "0.005",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-11",
         "https://docs.parallel.ai/pricing",
     ),
     ManagedToolPriceCard(
@@ -76,18 +76,18 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "task",
         "0.025",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-11",
         "https://docs.parallel.ai/pricing",
     ),
     ManagedToolPriceCard(
-        "exa", "search", "0.005", 0, LAST_VERIFIED_DATE, "https://exa.ai/pricing"
+        "exa", "search", "0.004", 0, "2026-12-14", "https://exa.ai/pricing"
     ),
     ManagedToolPriceCard(
         "firecrawl",
         "page",
         "0.001",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://www.firecrawl.dev/pricing",
     ),
     ManagedToolPriceCard(
@@ -95,7 +95,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "query",
         "0.005",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://docs.perplexity.ai/guides/pricing",
     ),
     ManagedToolPriceCard(
@@ -103,7 +103,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "search",
         "0.008",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://tavily.com/#pricing",
     ),
     ManagedToolPriceCard(
@@ -111,7 +111,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "search",
         "0.005",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://brave.com/search/api/",
     ),
     ManagedToolPriceCard(
@@ -119,29 +119,29 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "page",
         "0.001",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://jina.ai/reader/#pricing",
     ),
     ManagedToolPriceCard(
-        "serper", "search", "0.001", 0, LAST_VERIFIED_DATE, "https://serper.dev/"
+        "serper", "search", "0.001", 0, "2026-12-12", "https://serper.dev/"
     ),
     ManagedToolPriceCard(
         "serpapi",
         "search",
         "0.015",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://serpapi.com/pricing",
     ),
     ManagedToolPriceCard(
-        "apify", "call", "0.010", 0, LAST_VERIFIED_DATE, "https://apify.com/pricing"
+        "apify", "call", "0.010", 0, "2026-12-14", "https://apify.com/pricing"
     ),
     ManagedToolPriceCard(
         "browserbase",
         "session",
         "0.020",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://www.browserbase.com/pricing",
     ),
     ManagedToolPriceCard(
@@ -149,7 +149,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "page",
         "0.010",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://scrapegraphai.com/pricing",
     ),
     ManagedToolPriceCard(
@@ -157,7 +157,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "page",
         "0.0005",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://spider.cloud/pricing",
     ),
     ManagedToolPriceCard(
@@ -165,7 +165,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "query",
         "0.005",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-11",
         "https://products.wolframalpha.com/api/pricing",
     ),
     ManagedToolPriceCard(
@@ -173,7 +173,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "call",
         "0.0015",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-11",
         "https://openweathermap.org/price",
     ),
     ManagedToolPriceCard(
@@ -181,7 +181,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "query",
         "0",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-13",
         "https://www.sec.gov/edgar/sec-api-documentation",
     ),
     ManagedToolPriceCard(
@@ -189,7 +189,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "search",
         "0.025",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://help.kagi.com/kagi/api/search.html",
     ),
     ManagedToolPriceCard(
@@ -197,15 +197,15 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "search",
         "0.005",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://documentation.you.com/api-reference/pricing",
     ),
     ManagedToolPriceCard(
         "diffbot",
-        "page",
-        "0.010",
+        "credit",
+        "0.001",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://www.diffbot.com/pricing/",
     ),
     ManagedToolPriceCard(
@@ -213,7 +213,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "page",
         "0.002",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://www.scrapingbee.com/pricing/",
     ),
     ManagedToolPriceCard(
@@ -221,7 +221,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "page",
         "0.002",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://www.zenrows.com/pricing",
     ),
     ManagedToolPriceCard(
@@ -229,7 +229,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "search",
         "0.005",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-14",
         "https://www.linkup.so/pricing",
     ),
     ManagedToolPriceCard(
@@ -237,7 +237,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "search",
         "0.006",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-12",
         "https://www.valyu.network/pricing",
     ),
     ManagedToolPriceCard(
@@ -245,7 +245,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "query",
         "0",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-13",
         "https://info.arxiv.org/help/api/index.html",
     ),
     ManagedToolPriceCard(
@@ -253,7 +253,7 @@ VERIFIED_MANAGED_TOOL_CARDS: tuple[ManagedToolPriceCard, ...] = (
         "query",
         "0",
         0,
-        LAST_VERIFIED_DATE,
+        "2026-12-13",
         "https://www.weather.gov/documentation/services-web-api",
     ),
 )
@@ -346,4 +346,40 @@ def sync_managed_tool_price_cards(*, cache_backend: Any = None) -> dict[str, Any
         "card_count": len(VERIFIED_MANAGED_TOOL_CARDS),
         "default_markup_bps": DEFAULT_MANAGED_TOOL_MARKUP_BPS,
         "synced_at": synced_at,
+    }
+
+
+def resolve_managed_tool_rate(
+    app_id: str,
+    tool_name: str = "",
+    *,
+    at: Any = None,
+) -> dict[str, Any] | None:
+    """Resolve the active managed-tool rate for ``ee.usage.services.tool_credit_settlement``."""
+    del tool_name, at
+    card = get_managed_tool_price_card(app_id)
+    if card is None:
+        return None
+    from decimal import Decimal
+
+    upstream_usd = Decimal(str(card.upstream_usd_per_unit))
+    upstream_micros = int((upstream_usd * Decimal("1000000")).quantize(Decimal("1")))
+    billed_micros = int(
+        (
+            upstream_usd
+            * (Decimal("1") + Decimal(card.markup_bps) / Decimal("10000"))
+            * Decimal("1000000")
+        ).quantize(Decimal("1"))
+    )
+    return {
+        "app_id": card.app_id,
+        "unit": card.unit,
+        "upstream_usd_per_unit": str(upstream_usd),
+        "upstream_micros_per_unit": upstream_micros,
+        "billed_micros_per_unit": billed_micros,
+        "markup_bps": int(card.markup_bps),
+        "free_on_failure": True,
+        "cost_source": "verified_catalog",
+        "last_verified_at": card.last_verified_at,
+        "source_url": card.source_url,
     }

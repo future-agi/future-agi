@@ -34,8 +34,8 @@ func TestDefaultManagedToolPriceTableZeroMarkupAndVerifiedMetadata(t *testing.T)
 		t.Fatalf("missing exa card")
 	}
 	up, billed, markup := exa.ComputeCosts(1)
-	if up != 5000 || billed != 5000 || markup != 0 {
-		t.Fatalf("exa ComputeCosts(1) = (%d,%d,%d), want (5000,5000,0)", up, billed, markup)
+	if up != 4000 || billed != 4000 || markup != 0 {
+		t.Fatalf("exa ComputeCosts(1) = (%d,%d,%d), want (4000,4000,0)", up, billed, markup)
 	}
 }
 
@@ -54,7 +54,7 @@ func TestRateMCPCallExecutionSeparatesBYOAndManagedFees(t *testing.T) {
 
 	// Managed OAuth paid-tool call emits 1 mcp_managed_calls unit (1,500 micros after allowance) + 5,000 micros vendor cost.
 	managedPaid := RateMCPCallExecution(table, "exa", true, 1, true)
-	if managedPaid.Dimension != DimensionMCPManagedCalls || managedPaid.Units != 1 || managedPaid.ExecutionFeeMicros != 1500 || managedPaid.UpstreamCostMicros != 5000 || managedPaid.TotalBilledMicros != 6500 {
+	if managedPaid.Dimension != DimensionMCPManagedCalls || managedPaid.Units != 1 || managedPaid.ExecutionFeeMicros != 1500 || managedPaid.UpstreamCostMicros != 4000 || managedPaid.TotalBilledMicros != 5500 {
 		t.Fatalf("unexpected managed post-allowance record: %+v", managedPaid)
 	}
 }

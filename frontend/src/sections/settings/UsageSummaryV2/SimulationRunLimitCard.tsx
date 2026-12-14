@@ -207,7 +207,7 @@ export default function SimulationRunLimitCard() {
                 }}
               >
                 {policy.max_run_credits != null
-                  ? `${policy.max_run_credits.toLocaleString("en-US")} credits`
+                  ? `${policy.max_run_credits.toLocaleString("en-US")} credits ($1/credit)`
                   : "No limit"}
               </Typography>
               <Typography sx={{ typography: "s3", color: "text.tertiary" }}>

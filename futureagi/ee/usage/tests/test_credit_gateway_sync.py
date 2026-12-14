@@ -1,8 +1,12 @@
-"""Tests for OME-2226 (granted credit -> gateway sync) & OME-2052 guards."""
+"""Tests for OME-2226 (granted credit -> gateway sync) & OME-2052 guards against REAL Redis."""
 
 from __future__ import annotations
 
+import os
+from uuid import uuid4
+
 import pytest
+import redis
 
 from ee.usage.services.credit_gateway_sync import (
     MAX_CREDIT_SYNC_BATCH,
@@ -14,53 +18,62 @@ from ee.usage.services.credit_gateway_sync import (
 )
 
 
-class _FakeEvalRedis:
-    def __init__(self):
-        self.data = {}
-
-    def eval(self, _script, _numkeys, grant_key, ver_key, new_total_s, new_ver_s):
-        new_total = int(new_total_s)
-        new_ver = int(new_ver_s)
-        cur_ver = int(self.data.get(ver_key, 0))
-        cur_total = int(self.data.get(grant_key, 0))
-        if new_ver < cur_ver or (new_ver == cur_ver and new_total <= cur_total):
-            return [0, cur_total, cur_ver]
-        self.data[grant_key] = new_total
-        self.data[ver_key] = new_ver
-        return [1, new_total, new_ver]
+def _real_redis_or_skip():
+    url = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/14")
+    client = redis.Redis.from_url(url, decode_responses=False)
+    try:
+        client.ping()
+    except Exception as exc:
+        pytest.skip(f"Real Redis unavailable: {exc}")
+    return client
 
 
 def test_monotonic_org_credit_push_and_bounded_sweep():
-    redis_client = _FakeEvalRedis()
+    redis_client = _real_redis_or_skip()
     svc = CreditGatewaySyncService(redis_client)
+    org_id = f"org-sync-test-{uuid4().hex[:8]}"
+    hash_key = f"credits:org:{org_id}"
+    redis_client.delete(hash_key)
 
-    r1 = svc.push_org_credits("org-1", granted_total_micros=25_000_000, version=1)
-    assert r1.applied is True
-    assert r1.granted_total_micros == 25_000_000
-    assert r1.version == 1
+    try:
+        r1 = svc.push_org_credits(org_id, granted_total_micros=25_000_000, version=1)
+        assert r1.applied is True
+        assert r1.granted_total_micros == 25_000_000
+        assert r1.version == 1
+        # Verify exact Redis hash schema matching agentcc-gateway org_sync.go
+        assert int(redis_client.hget(hash_key, "granted_micros")) == 25_000_000
+        assert int(redis_client.hget(hash_key, "version")) == 1
 
-    # Stale version must never roll back granted credits.
-    stale = svc.push_org_credits("org-1", granted_total_micros=5_000_000, version=0)
-    assert stale.applied is False
-    assert stale.granted_total_micros == 25_000_000
-    assert stale.version == 1
+        # Stale version must never roll back granted credits.
+        stale = svc.push_org_credits(org_id, granted_total_micros=5_000_000, version=0)
+        assert stale.applied is False
+        assert stale.granted_total_micros == 25_000_000
+        assert stale.version == 1
 
-    # Higher version applies monotonically.
-    r2 = svc.push_org_credits("org-1", granted_total_micros=50_000_000, version=2)
-    assert r2.applied is True
-    assert r2.granted_total_micros == 50_000_000
+        # Higher version applies monotonically.
+        r2 = svc.push_org_credits(org_id, granted_total_micros=50_000_000, version=2)
+        assert r2.applied is True
+        assert r2.granted_total_micros == 50_000_000
+        assert int(redis_client.hget(hash_key, "granted_micros")) == 50_000_000
+        assert int(redis_client.hget(hash_key, "version")) == 2
 
-    # Bounded batch sweep respects MAX_CREDIT_SYNC_BATCH (100M+ scale safety #4178).
-    acked = []
-    items = [
-        OrgCreditPushItem(f"org-{i}", 1_000_000, 1)
-        for i in range(MAX_CREDIT_SYNC_BATCH + 25)
-    ]
-    res = svc.sweep_pending_pushes(
-        items, on_ack=acked.append, batch_limit=MAX_CREDIT_SYNC_BATCH + 100
-    )
-    assert len(res) == MAX_CREDIT_SYNC_BATCH
-    assert len(acked) == MAX_CREDIT_SYNC_BATCH
+        # Bounded batch sweep respects MAX_CREDIT_SYNC_BATCH (100M+ scale safety #4178).
+        prefix = f"org-batch-{uuid4().hex[:6]}"
+        acked = []
+        items = [
+            OrgCreditPushItem(f"{prefix}-{i}", 1_000_000, 1)
+            for i in range(MAX_CREDIT_SYNC_BATCH + 25)
+        ]
+        res = svc.sweep_pending_pushes(
+            items, on_ack=acked.append, batch_limit=MAX_CREDIT_SYNC_BATCH + 100
+        )
+        assert len(res) == MAX_CREDIT_SYNC_BATCH
+        assert len(acked) == MAX_CREDIT_SYNC_BATCH
+        # Clean up batch keys
+        for it in acked:
+            redis_client.delete(f"credits:org:{it.org_id}")
+    finally:
+        redis_client.delete(hash_key)
 
 
 def test_auto_reload_fail_closed_invoice_org_and_no_zero_stub():

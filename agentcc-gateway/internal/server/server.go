@@ -36,6 +36,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	"github.com/futureagi/agentcc-gateway/internal/plugins/credits"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 	"github.com/futureagi/agentcc-gateway/internal/realtime"
@@ -62,6 +63,7 @@ type Server struct {
 	catalogue            *modeldb.Catalogue
 	keyStore             *auth.KeyStore
 	keyHandlers          *KeyHandlers
+	orgCreditSync        *credits.OrgCreditSyncStore
 	metricsRegistry      *metrics.Registry
 	batchProcessor       *batch.Processor
 	clusterMgr           *cluster.Manager
@@ -692,6 +694,14 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		router.Handle("POST", "/-/orgs/configs/bulk", orgHandlers.BulkLoadOrgConfigs)
 	}
 
+	// Per-org monotonic credit sync admin endpoints (OME-2226).
+	if redisClient != nil {
+		s.orgCreditSync = credits.NewOrgCreditSyncStore(redisClient.Redis())
+	} else {
+		s.orgCreditSync = credits.NewOrgCreditSyncStore(nil)
+	}
+	s.registerCreditsAdminRoutes(router)
+
 	// Key rotation admin endpoints.
 	{
 		drainPeriod := 30 * time.Second                 // default
@@ -760,6 +770,26 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		})
 
 		s.closeMCP = sync.OnceFunc(mcpServer.Close)
+		var mcpOutboxStore mcp.DurableOutboxStore
+		if redisClient != nil {
+			mcpOutboxStore = mcp.NewRedisOutboxStore(redisClient.Redis(), cfg.Redis.Prefix+"mcp:billing:outbox")
+		} else {
+			mcpOutboxStore = mcp.NewMemoryOutboxStore()
+		}
+		mcpBillingOutbox := mcp.NewDurableBillingOutbox(&orgCreditMCPAdapter{store: s.orgCreditSync}, mcpOutboxStore, slog.Default())
+		mcpServer.SetBilling(mcpBillingOutbox, mcp.DefaultManagedToolPriceTable())
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-startup.Done():
+					return
+				case <-ticker.C:
+					_, _ = mcpBillingOutbox.FlushPending(startup, 64)
+				}
+			}
+		}()
 
 		// Attach per-key tool filtering if auth is configured.
 		if authEnabled && authKeyStore != nil {

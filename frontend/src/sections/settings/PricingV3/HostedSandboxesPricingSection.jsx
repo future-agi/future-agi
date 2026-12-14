@@ -297,7 +297,7 @@ function GatewayAndMcpTab() {
       </Box>
       <Box>
         <Typography variant="subtitle2" fontWeight={600} mb={1}>
-          Connectors &amp; Managed MCP (~20% below Composio)
+          Connectors &amp; Managed MCP
         </Typography>
         <RateTable
           rows={MCP_RATE_ROWS}

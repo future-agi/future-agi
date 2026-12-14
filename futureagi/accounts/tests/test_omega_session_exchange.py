@@ -118,3 +118,81 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
         )
         assert r_bad.status_code in (401, 403)
         assert "accessToken" not in (r_bad.data or {})
+
+        # 4. Disabled org API key MUST be refused (401) and mint nothing (QA Blocker #3)
+        api_key.enabled = False
+        api_key.save(update_fields=["enabled"])
+        r_disabled = client.post(
+            url,
+            {"audience": AUDIENCE},
+            format="json",
+            HTTP_X_API_KEY=api_key.api_key,
+            HTTP_X_SECRET_KEY=api_key.secret_key,
+            HTTP_X_ORGANIZATION_ID=str(org.pk),
+            HTTP_X_WORKSPACE_ID=str(ws.pk),
+        )
+        assert r_disabled.status_code == 401, r_disabled.data
+        assert "accessToken" not in (r_disabled.data or {})
+
+        # 5. Soft-deleted/revoked org API key MUST be refused (401)
+        api_key.enabled = True
+        api_key.deleted = True
+        api_key.save(update_fields=["enabled", "deleted"])
+        r_deleted = client.post(
+            url,
+            {"audience": AUDIENCE},
+            format="json",
+            HTTP_X_API_KEY=api_key.api_key,
+            HTTP_X_SECRET_KEY=api_key.secret_key,
+            HTTP_X_ORGANIZATION_ID=str(org.pk),
+            HTTP_X_WORKSPACE_ID=str(ws.pk),
+        )
+        assert r_deleted.status_code == 401, r_deleted.data
+        assert "accessToken" not in (r_deleted.data or {})
+
+        # 6. Expired org API key MUST be refused (401) and disabled
+        from datetime import timedelta
+        expired_key = OrgApiKey.objects.create(
+            organization=org,
+            workspace=ws,
+            user=user,
+            api_key="fi_test_pub_key_expired",
+            secret_key="fi_test_sec_key_expired_value",
+            name="Expired Key",
+            enabled=True,
+            expires_at=timezone.now() - timedelta(minutes=5),
+        )
+        r_expired = client.post(
+            url,
+            {"audience": AUDIENCE},
+            format="json",
+            HTTP_X_API_KEY=expired_key.api_key,
+            HTTP_X_SECRET_KEY=expired_key.secret_key,
+            HTTP_X_ORGANIZATION_ID=str(org.pk),
+            HTTP_X_WORKSPACE_ID=str(ws.pk),
+        )
+        assert r_expired.status_code == 401, r_expired.data
+        expired_key.refresh_from_db()
+        assert expired_key.enabled is False
+
+        # 7. Multi-org user exchanging in secondary org (different from legacy user.organization) -> 200!
+        org2 = Organization.objects.create(name="Secondary Omega Org")
+        ws2 = Workspace.objects.create(
+            organization=org2, name="Secondary WS", created_by=user, is_active=True
+        )
+        OrganizationMembership.objects.create(
+            user=user, organization=org2, role="owner", level=15, is_active=True
+        )
+        WorkspaceMembership.objects.create(
+            user=user, workspace=ws2, role="admin", level=8, is_active=True
+        )
+        r_multi = client.post(
+            url,
+            {"audience": AUDIENCE},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {bearer}",
+            HTTP_X_ORGANIZATION_ID=str(org2.pk),
+            HTTP_X_WORKSPACE_ID=str(ws2.pk),
+        )
+        assert r_multi.status_code == 200, r_multi.data
+        assert r_multi.data["accessToken"]

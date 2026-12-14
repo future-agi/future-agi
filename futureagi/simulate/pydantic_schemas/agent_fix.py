@@ -11,7 +11,7 @@ from simulate.pydantic_schemas.evidence_import import ImportKind
 
 # What one fix may ask for; the launch form shows the same limits.
 SCENARIOS_MAX = 200
-BUDGET_CREDITS_MAX = 50_000
+BUDGET_CREDITS_MAX = 500
 MAX_MINUTES_MAX = 24 * 60
 # Held-back cases a fix needs to count as verified. On a failure that fails every baseline
 # run, 4 pass a large real fix 87% of the time and 2 only 56%.
@@ -29,7 +29,7 @@ ALLOWED_MODELS_MAX = 50
 # counts attempts on the run, however they are linked.
 OUTSIDE_ATTEMPTS_MAX = 4
 OUTSIDE_SUMMARY_MAX = 2000
-DEFAULT_AGENT_BUDGET_CREDITS = 1500
+DEFAULT_AGENT_BUDGET_CREDITS = 15
 LOCKED_PATHS_MAX = 200
 
 
@@ -244,7 +244,7 @@ class FixRequest(BaseModel):
     failing_sub_goals: list[str] = Field(min_length=1)
     surfaces: list[Surface] = Field(min_length=1)
     locked_paths: list[str] = Field(default_factory=list)
-    budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX / 100)
+    budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX)
     # Cumulative time limit across in-place extensions; each segment caps at MAX_MINUTES_MAX.
     max_minutes: int = Field(gt=0)
     # Set at launch on a run with too few failing cases: the fix's first step writes

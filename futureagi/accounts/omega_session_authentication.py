@@ -40,6 +40,11 @@ def _check_selection_headers(request):
                 ) from exc
 
 
+_DISALLOWED_OMEGA_KEY_TYPES = frozenset(
+    {"ingest", "platform_emit", "coding_agent", "rl_trainer"}
+)
+
+
 def _authenticate_org_api_key(api_key: str, secret_key: str) -> OrgApiKey:
     if "\x00" in api_key or "\x00" in secret_key:
         raise AuthenticationFailed("Invalid API key")
@@ -54,9 +59,14 @@ def _authenticate_org_api_key(api_key: str, secret_key: str) -> OrgApiKey:
     )
     if key is None or not stored_secret or not matched:
         raise AuthenticationFailed("Invalid API key")
+    if not getattr(key, "enabled", True):
+        raise AuthenticationFailed("API key is disabled")
     expires_at = getattr(key, "expires_at", None)
     if expires_at is not None and expires_at <= timezone.now():
+        OrgApiKey.objects.filter(pk=key.pk, enabled=True).update(enabled=False)
         raise AuthenticationFailed("API key has expired")
+    if getattr(key, "type", None) in _DISALLOWED_OMEGA_KEY_TYPES:
+        raise AuthenticationFailed("This API key type cannot exchange Omega sessions")
     user = getattr(key, "user", None)
     if user is None or not getattr(user, "is_active", False):
         raise AuthenticationFailed("API key owner is inactive")

@@ -111,6 +111,7 @@ def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
     sync_billing_config_if_installed(log)
+    call("migrate_simulate_credit_caps", log)
     call("seed_system_evals", log)
     call("seed_system_personas", log)
     seed_ready_environments(log)

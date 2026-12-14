@@ -68,6 +68,16 @@ SIMULATION_CREDIT_USD = Decimal("1.00")
 SIMULATION_CREDITS_PER_USD = Decimal("1")
 
 
+
+
+def json_credit_value(value: Any) -> int | float | None:
+    """Convert Decimal/numeric credit cap into JSON-safe int or float."""
+    if value is None:
+        return None
+    dec = Decimal(str(value))
+    return int(dec) if dec == dec.to_integral_value() else float(dec)
+
+
 def credits_decimal(usd: Decimal | int | float | None) -> Decimal:
     """Convert US dollars to simulation credits as an exact 2-decimal Decimal (1 credit = $1.00, unified with Pricing V2 and Billing)."""
     quantized_usd = Decimal(str(usd or 0)).quantize(Decimal("0.0001"))
@@ -88,15 +98,20 @@ def usd_from_simulation_credits(
     )
 
 
-def workspace_max_run_credits(workspace_id: Any) -> int | None:
-    """The workspace's configured per-run credit ceiling, or None when unset."""
+def workspace_max_run_credits(workspace_id: Any) -> Decimal | None:
+    """The workspace's configured per-run credit ceiling ($1/credit), or None when unset."""
     if not workspace_id:
         return None
-    return (
+    row = (
         SimulationRunPolicy.no_workspace_objects.filter(workspace_id=workspace_id)
-        .values_list("max_run_credits", flat=True)
+        .values_list("max_run_credits", "credit_unit_migrated")
         .first()
     )
+    if not row:
+        return None
+    from simulate.services.credit_cap_migration import effective_dollar_cap
+
+    return effective_dollar_cap(row[0], migrated=bool(row[1]))
 
 
 _V2_DIMENSION_ALIASES = {
@@ -159,13 +174,6 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
     if base_usd is None:
         return None
 
-    # Preserve Founder's 1.2x RL/Simulate pricing multiplier when declared
-    # on the rate or catalog without overriding explicit plan_usd rates.
-    multiplier = getattr(rate_cfg, "rl_simulate_markup", None)
-    if multiplier is None and not (plan_usd and v2_plan in plan_usd):
-        multiplier = getattr(cat, "rl_simulate_markup", None)
-    if multiplier is not None:
-        return base_usd * Decimal(str(multiplier))
     return base_usd
 
 
@@ -1215,6 +1223,26 @@ def emit_harness_usage(
             )
             continue
 
+        raw_provider_cost = item.get("provider_cost_usd")
+        if (
+            raw_provider_cost is not None
+            and str(item.get("funding") or "").lower() != "byok"
+            and Decimal(str(raw_provider_cost)) > 0
+        ):
+            # Platform-funded RL model call with measured provider cost: emit
+            # rl_environment_model_micros only so the call is never double-billed
+            # as both text_call tokens and RL environment model usage.
+            emit_rl_environment_model_usage(
+                org_id=job.organization_id,
+                provider_cost_usd=raw_provider_cost,
+                event_id=str(usage_event_id(attempt.id, f"rl-model:{item['id']}")),
+                workspace_id=job.workspace_id,
+                harness_job_id=job.id,
+                attempt_id=attempt.id,
+                properties=common_props,
+            )
+            continue
+
         emit(
             UsageEvent(
                 event_id=str(event_id),
@@ -1225,20 +1253,6 @@ def emit_harness_usage(
                 properties=common_props,
             )
         )
-        raw_provider_cost = item.get("provider_cost_usd")
-        if (
-            raw_provider_cost is not None
-            and str(item.get("funding") or "").lower() != "byok"
-        ):
-            emit_rl_environment_model_usage(
-                org_id=job.organization_id,
-                provider_cost_usd=raw_provider_cost,
-                event_id=str(usage_event_id(attempt.id, f"rl-model:{item['id']}")),
-                workspace_id=job.workspace_id,
-                harness_job_id=job.id,
-                attempt_id=attempt.id,
-                properties=common_props,
-            )
 
 
 def _authoring_stage_record(item: dict) -> dict | None:
@@ -1779,7 +1793,6 @@ def is_cloud_billing_active() -> bool:
     return bool(DeploymentMode.is_cloud())
 
 
-RL_ENVIRONMENT_MODEL_MULTIPLIER = Decimal("1.2")
 SANDBOX_FINAL_TICK_GRACE_SECONDS = 120
 
 _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
@@ -1787,7 +1800,6 @@ _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
     "sandbox_ram_gib_hours": Decimal("0.015"),
     "sandbox_vcpu_seconds": Decimal("0.048") / Decimal("3600"),
     "sandbox_ram_gib_seconds": Decimal("0.015") / Decimal("3600"),
-    "rl_environment_model_usd": RL_ENVIRONMENT_MODEL_MULTIPLIER,
 }
 
 
@@ -1800,15 +1812,6 @@ def billed_ai_usd(usd: Decimal) -> Decimal:
     return usd * BillingConfig.get().get_ai_cost_markup()
 
 
-def billed_rl_environment_model_usd(usd: Decimal) -> Decimal:
-    """What an RL Environment / Simulate model call bills the organization (1.2x)."""
-    if is_oss():
-        return usd
-    return (Decimal(str(usd)) * RL_ENVIRONMENT_MODEL_MULTIPLIER).quantize(
-        Decimal("0.000001")
-    )
-
-
 def emit_rl_environment_model_usage(
     org_id: Any,
     provider_cost_usd: Decimal | float | int,
@@ -1819,7 +1822,7 @@ def emit_rl_environment_model_usage(
     attempt_id: Any = None,
     properties: dict[str, Any] | None = None,
 ) -> bool:
-    """Emit raw RL environment model provider cost in micros so Pricing V2 rates it at 1.2x."""
+    """Emit RL environment model provider cost in micros for billing catalog rating."""
     if is_oss():
         return False
     cost_usd = Decimal(str(provider_cost_usd or 0))

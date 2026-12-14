@@ -106,7 +106,7 @@ class OmegaSessionExchangeView(APIView):
         req_ser.is_valid(raise_exception=True)
         validated_data = req_ser.validated_data
 
-        organization = getattr(request.user, "organization", None)
+        organization = getattr(request, "organization", None) or getattr(request.user, "organization", None)
         workspace = getattr(request, "workspace", None)
         if organization is None or workspace is None:
             raise PermissionDenied(
@@ -125,16 +125,23 @@ class OmegaSessionExchangeView(APIView):
                 raise PermissionDenied("This purpose requires a browser session")
             api_key_id = getattr(request, "omega_api_key_id", None)
             key = (
-                OrgApiKey.objects.filter(
+                OrgApiKey.objects.select_related("organization")
+                .filter(
                     pk=api_key_id,
                     user=request.user,
                     deleted=False,
-                ).first()
+                    enabled=True,
+                )
+                .first()
                 if api_key_id is not None
                 else None
             )
             if key is None:
-                raise AuthenticationFailed("Invalid API key")
+                raise AuthenticationFailed("API key is disabled or invalid")
+            if key.organization_id is not None and key.organization_id != organization.pk:
+                raise PermissionDenied(
+                    "This API key's organization does not match the selected organization"
+                )
             if key.workspace_id is not None and key.workspace_id != workspace.pk:
                 raise PermissionDenied(
                     "This API key's workspace is unavailable to its owner"

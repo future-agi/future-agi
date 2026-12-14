@@ -31,12 +31,14 @@ type RedisBudgetBackend interface {
 // Plugin enforces hierarchical spend budgets as a pipeline plugin.
 // Priority 90: runs after auth (100) and RBAC (95).
 type Plugin struct {
-	tracker     *budgetpkg.Tracker
-	pricing     *PricingLookup
-	enabled     bool
-	tenantStore *tenant.Store
-	redisBudget RedisBudgetBackend // nil = local-only
-	orgCounters sync.Map           // orgID -> *orgHierarchyCounters
+	tracker       *budgetpkg.Tracker
+	pricing       *PricingLookup
+	enabled       bool
+	tenantStore   *tenant.Store
+	redisBudget   RedisBudgetBackend             // nil = local-only
+	sharedHolds   *budgetpkg.SharedBudgetHoldStore // cross-replica holds + ephemeral key caps
+	localKeyHolds *budgetpkg.SharedBudgetHoldStore
+	orgCounters   sync.Map // orgID -> *orgHierarchyCounters
 
 	unpricedWarned      sync.Map     // model -> struct{}: models already warned about
 	unpricedWarnedCount atomic.Int32 // size of unpricedWarned, for the cap
@@ -51,6 +53,49 @@ const maxUnpricedWarnings = 1024
 // ShareGlobalBudgets is also called.
 func (p *Plugin) SetRedisBudget(rb RedisBudgetBackend) {
 	p.redisBudget = rb
+}
+
+// SetSharedHoldStore attaches the cross-replica SharedBudgetHoldStore (OME-1885).
+func (p *Plugin) SetSharedHoldStore(sh *budgetpkg.SharedBudgetHoldStore) {
+	p.sharedHolds = sh
+}
+
+func (p *Plugin) holdStore() *budgetpkg.SharedBudgetHoldStore {
+	if p.sharedHolds != nil {
+		return p.sharedHolds
+	}
+	if p.localKeyHolds == nil {
+		p.localKeyHolds = budgetpkg.NewSharedBudgetHoldStore(nil)
+	}
+	return p.localKeyHolds
+}
+
+func ephemeralKeyBudgetCap(rc *models.RequestContext) (string, float64, bool) {
+	if rc == nil || rc.Metadata == nil {
+		return "", 0, false
+	}
+	keyID := rc.Metadata["auth_key_id"]
+	if keyID == "" {
+		keyID = rc.Metadata["key_run_id"]
+	}
+	if keyID == "" {
+		return "", 0, false
+	}
+	rawCap := rc.Metadata["key_budget_limit_usd"]
+	if rawCap == "" {
+		rawCap = rc.Metadata["key_max_spend_usd"]
+	}
+	if rawCap == "" {
+		rawCap = rc.Metadata["budget_limit_usd"]
+	}
+	if rawCap == "" {
+		return "", 0, false
+	}
+	capUSD, err := strconv.ParseFloat(rawCap, 64)
+	if err != nil || capUSD <= 0 {
+		return "", 0, false
+	}
+	return keyID, capUSD, true
 }
 
 // ShareGlobalBudgets makes the config-file global levels read and write the
@@ -231,7 +276,30 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		data, _ := json.Marshal(scopes)
 		rc.Metadata[models.MetadataVideoGlobalScopes] = string(data)
 	}
-	// Per-org hierarchical budget check.
+	// Enforce ephemeral / per-key spend cap (metadata budget_limit_usd / max_spend_usd).
+	if keyID, capUSD, hasCap := ephemeralKeyBudgetCap(rc); hasCap {
+		holdID := rc.RequestID
+		if holdID == "" {
+			holdID = fmt.Sprintf("keyhold-%d", time.Now().UnixNano())
+		}
+		estHold := 0.01
+		if capUSD < estHold {
+			estHold = capUSD
+		}
+		ok, err := p.holdStore().AcquireHold(context.Background(), "key:"+keyID, "grant", holdID, estHold, capUSD, 5*time.Minute)
+		if err != nil || !ok {
+			return pipeline.ResultError(&models.APIError{
+				Status:  http.StatusPaymentRequired,
+				Type:    models.ErrTypeRateLimit,
+				Code:    "ephemeral_key_budget_exceeded",
+				Message: fmt.Sprintf("Ephemeral key spend cap ($%.2f) exceeded", capUSD),
+			})
+		}
+		rc.Metadata["_budget_ephemeral_hold_key"] = keyID
+		rc.Metadata["_budget_ephemeral_hold_id"] = holdID
+	}
+
+	// Per-org hierarchical budget check + cross-replica hold reservation.
 	if p.tenantStore != nil {
 		orgID := rc.Metadata[tenant.MetadataKeyOrgID]
 		if orgID != "" {
@@ -239,6 +307,35 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 			if orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled {
 				if err := p.checkOrgHierarchicalBudgets(orgCfg.Budgets, orgID, rc); err != nil {
 					return pipeline.ResultError(err)
+				}
+				if p.sharedHolds != nil && orgCfg.Budgets.OrgLimit > 0 && orgCfg.Budgets.HardLimit {
+					period := orgCfg.Budgets.OrgPeriod
+					if period == "" {
+						period = orgCfg.Budgets.DefaultPeriod
+					}
+					if period == "" {
+						period = "monthly"
+					}
+					holdID := rc.RequestID
+					if holdID == "" {
+						holdID = fmt.Sprintf("orghold-%d", time.Now().UnixNano())
+					}
+					estHold := 0.01
+					if orgCfg.Budgets.OrgLimit < estHold {
+						estHold = orgCfg.Budgets.OrgLimit
+					}
+					ok, err := p.sharedHolds.AcquireHold(context.Background(), orgID, period, holdID, estHold, orgCfg.Budgets.OrgLimit, 2*time.Minute)
+					if err == nil && !ok {
+						return pipeline.ResultError(&models.APIError{
+							Status:  http.StatusTooManyRequests,
+							Type:    models.ErrTypeRateLimit,
+							Code:    "org_budget_exceeded",
+							Message: fmt.Sprintf("Organization budget hard limit ($%.2f) reached across replicas", orgCfg.Budgets.OrgLimit),
+						})
+					}
+					rc.Metadata["_budget_org_hold_org"] = orgID
+					rc.Metadata["_budget_org_hold_period"] = period
+					rc.Metadata["_budget_org_hold_id"] = holdID
 				}
 			}
 		}
@@ -516,6 +613,23 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			orgCfg := p.tenantStore.Get(orgID)
 			if orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled {
 				p.recordOrgHierarchicalSpend(orgCfg.Budgets, orgID, rc, cost)
+			}
+		}
+	}
+
+	if rc.Metadata != nil {
+		if eKey := rc.Metadata["_budget_ephemeral_hold_key"]; eKey != "" {
+			if eHold := rc.Metadata["_budget_ephemeral_hold_id"]; eHold != "" {
+				_ = p.holdStore().ReleaseHold(context.Background(), "key:"+eKey, "grant", eHold, cost)
+				delete(rc.Metadata, "_budget_ephemeral_hold_id")
+			}
+		}
+		if p.sharedHolds != nil {
+			if oID := rc.Metadata["_budget_org_hold_org"]; oID != "" {
+				if oHold := rc.Metadata["_budget_org_hold_id"]; oHold != "" {
+					_ = p.sharedHolds.ReleaseHold(context.Background(), oID, rc.Metadata["_budget_org_hold_period"], oHold, cost)
+					delete(rc.Metadata, "_budget_org_hold_id")
+				}
 			}
 		}
 	}

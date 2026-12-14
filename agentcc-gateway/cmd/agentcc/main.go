@@ -185,6 +185,9 @@ func main() {
 		sharedGlobal := false
 		if redisBudgetStore != nil {
 			budgetPlugin.SetRedisBudget(redisBudgetStore)
+			if redisClient != nil {
+				budgetPlugin.SetSharedHoldStore(budgetpkg.NewSharedBudgetHoldStore(redisClient.Redis()))
+			}
 			// Global levels join the shared ledger only when video is on, so
 			// video reservations and ordinary spend count against one ceiling.
 			// Without video, global levels stay pod-local as before.
@@ -613,6 +616,9 @@ func main() {
 	costPlugin.SetPriceTables(srv.ServedPriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	srv.SetCatalogue(catalogue)
+	if redisClient != nil {
+		srv.SetOrgCreditSyncStore(creditsplugin.NewOrgCreditSyncStore(redisClient.Redis()))
+	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
 	}

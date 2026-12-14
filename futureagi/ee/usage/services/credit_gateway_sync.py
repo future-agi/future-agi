@@ -15,25 +15,24 @@ logger = structlog.get_logger(__name__)
 # Bounded batch limit for 100M+ scale-readiness (#4178).
 MAX_CREDIT_SYNC_BATCH = 500
 
-# Atomic Lua matching agentcc-gateway/internal/plugins/credits/org_sync.go.
+# Atomic Lua matching agentcc-gateway/internal/plugins/credits/org_sync.go
+# (single Redis hash ``credits:org:{org_id}`` with fields ``granted_micros`` and ``version``).
 _PUSH_GRANTED_LUA = """
-local grant_key = KEYS[1]
-local ver_key   = KEYS[2]
+local key       = KEYS[1]
 local new_total = tonumber(ARGV[1])
 local new_ver   = tonumber(ARGV[2])
 
-local cur_ver = tonumber(redis.call(GET, ver_key) or 0)
+local cur_ver = tonumber(redis.call('HGET', key, 'version') or '0')
 if new_ver < cur_ver then
-    return {0, tonumber(redis.call(GET, grant_key) or 0), cur_ver}
+    return {0, tonumber(redis.call('HGET', key, 'granted_micros') or '0'), cur_ver}
 end
 if new_ver == cur_ver then
-    local cur_total = tonumber(redis.call(GET, grant_key) or 0)
+    local cur_total = tonumber(redis.call('HGET', key, 'granted_micros') or '0')
     if new_total <= cur_total then
         return {0, cur_total, cur_ver}
     end
 end
-redis.call(SET, grant_key, tostring(new_total))
-redis.call(SET, ver_key, tostring(new_ver))
+redis.call('HSET', key, 'granted_micros', tostring(new_total), 'version', tostring(new_ver))
 return {1, new_total, new_ver}
 """
 
@@ -54,13 +53,31 @@ class OrgCreditPushResult:
 
 
 def is_auto_reload_available(*, env: dict[str, str] | None = None) -> bool:
-    """OME-2052 / OME-1959: Fail-closed automatic reload availability check."""
-    source = env if env is not None else os.environ
-    return (source.get("BILLING_V2_AUTO_RELOAD_ENABLED") or "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
-    )
+    """OME-2052 / OME-1959: Fail-closed automatic reload availability check.
+
+    Shares the canonical switch with ``agentcc.views.managed_credits`` and
+    ``ee.cloud.billing.billing_v2_views.is_auto_reload_available``.
+    """
+    if env is not None:
+        return (env.get("BILLING_V2_AUTO_RELOAD_ENABLED") or "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+    try:
+        from agentcc.views.managed_credits import (
+            is_auto_reload_available as _canonical_available,
+        )
+
+        return bool(_canonical_available())
+    except Exception:
+        return (os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED") or "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
 
 
 def assert_invoice_belongs_to_org(invoice_org_id: str, request_org_id: str) -> None:
@@ -83,18 +100,22 @@ def require_non_stub_tool_charge(
 
 
 class CreditGatewaySyncService:
-    """Pushes monotonic granted-credit totals to the Redis store read by agentcc-gateway."""
+    """Pushes monotonic granted-credit totals to the Redis hash read by agentcc-gateway."""
 
     def __init__(self, redis_client: Any):
         self._redis = redis_client
 
     @staticmethod
+    def org_hash_key(org_id: str) -> str:
+        return f"credits:org:{org_id}"
+
+    @staticmethod
     def granted_key(org_id: str) -> str:
-        return f"credits:org:{org_id}:granted_total_micros"
+        return f"credits:org:{org_id}"
 
     @staticmethod
     def version_key(org_id: str) -> str:
-        return f"credits:org:{org_id}:granted_version"
+        return f"credits:org:{org_id}"
 
     def push_org_credits(
         self,
@@ -109,39 +130,71 @@ class CreditGatewaySyncService:
             raise ValueError("granted_total_micros and version must be non-negative")
         raw = self._redis.eval(
             _PUSH_GRANTED_LUA,
-            2,
-            self.granted_key(org_id),
-            self.version_key(org_id),
-            str(int(granted_total_micros)),
-            str(int(version)),
+            1,
+            self.org_hash_key(org_id),
+            int(granted_total_micros),
+            int(version),
         )
-        applied = bool(int(raw[0]))
+        applied = bool(raw[0]) if raw else False
+        total = int(raw[1]) if raw and len(raw) > 1 else int(granted_total_micros)
+        ver = int(raw[2]) if raw and len(raw) > 2 else int(version)
         return OrgCreditPushResult(
             org_id=org_id,
             applied=applied,
-            granted_total_micros=int(raw[1]),
-            version=int(raw[2]),
+            granted_total_micros=total,
+            version=ver,
         )
+
+    def push_batch(
+        self,
+        items: Iterable[OrgCreditPushItem],
+        *,
+        on_error: Callable[[OrgCreditPushItem, Exception], None] | None = None,
+    ) -> list[OrgCreditPushResult]:
+        batch = list(items)
+        if len(batch) > MAX_CREDIT_SYNC_BATCH:
+            raise ValueError(
+                f"credit sync batch size {len(batch)} exceeds MAX_CREDIT_SYNC_BATCH={MAX_CREDIT_SYNC_BATCH}"
+            )
+        results: list[OrgCreditPushResult] = []
+        for item in batch:
+            try:
+                results.append(
+                    self.push_org_credits(
+                        item.org_id,
+                        granted_total_micros=item.granted_total_micros,
+                        version=item.version,
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "credit_gateway_sync_item_failed",
+                    org_id=item.org_id,
+                    version=item.version,
+                    error=str(exc),
+                )
+                if on_error is not None:
+                    on_error(item, exc)
+        return results
 
     def sweep_pending_pushes(
         self,
-        pending_items: Iterable[OrgCreditPushItem],
+        items: Iterable[OrgCreditPushItem],
         *,
-        on_ack: Callable[[OrgCreditPushResult], None] | None = None,
+        on_ack: Callable[[OrgCreditPushItem], None] | None = None,
         batch_limit: int = MAX_CREDIT_SYNC_BATCH,
     ) -> list[OrgCreditPushResult]:
-        """Bounded sweep pushing pending org grants to the gateway (#4178)."""
-        cap = max(1, min(int(batch_limit), MAX_CREDIT_SYNC_BATCH))
+        bounded = min(max(1, int(batch_limit)), MAX_CREDIT_SYNC_BATCH)
         results: list[OrgCreditPushResult] = []
-        for idx, item in enumerate(pending_items):
-            if idx >= cap:
+        for idx, item in enumerate(items):
+            if idx >= bounded:
                 break
             res = self.push_org_credits(
                 item.org_id,
                 granted_total_micros=item.granted_total_micros,
                 version=item.version,
             )
-            if on_ack is not None:
-                on_ack(res)
             results.append(res)
+            if on_ack is not None:
+                on_ack(item)
         return results

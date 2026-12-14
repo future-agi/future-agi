@@ -6,6 +6,7 @@ import hashlib
 import json
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 
 def canonical_json_bytes(value: object) -> bytes:
@@ -31,6 +32,8 @@ def _json_value(value: object) -> object:
         return str(value)
     if isinstance(value, datetime):
         return _rfc3339(value)
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
     return value
 
 

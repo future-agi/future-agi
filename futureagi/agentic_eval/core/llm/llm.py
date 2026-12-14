@@ -9,22 +9,17 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
 from functools import wraps
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Union
 
 import anthropic
 import boto3
 import litellm
 import requests
 import structlog
-from agentic_eval.core.utils.functions import download_image_to_base64
-from agentic_eval.core.utils.model_config import ModelConfigs
-from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
-from botocore.exceptions import ClientError
 from clickhouse_driver import Client
 from google import genai
-from google.genai.types import GenerateContentConfig, HttpOptions, Part, ThinkingConfig
-from litellm import completion
+from google.genai.types import HttpOptions
 from openai import AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
@@ -37,6 +32,9 @@ from agentic_eval.core.llm.provider_keys import (
     optional_provider_key,
     required_provider_key,
 )
+from agentic_eval.core.utils.functions import download_image_to_base64
+from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -58,8 +56,6 @@ from model_hub.utils.custom_model_credentials import (
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core.llm.audio_utils import (
-    is_audio_url,
-    messages_contain_audio,
     preprocess_messages_for_provider,
 )
 from tfc.ee_stub import _ee_stub
@@ -82,7 +78,6 @@ from model_hub.utils import call_websocket
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.storage import (
     download_audio_from_url,
-    upload_audio_to_s3,
     upload_image_to_s3,
 )
 
@@ -706,7 +701,7 @@ class LLM:
         """
         catalog = calculate_total_cost(self.model_name, self.token_usage)
 
-        if catalog.get("pricing_source") != "default":
+        if catalog.get("pricing_source") not in ("default", "unknown"):
             self.cost.update(catalog)
             return
 

@@ -8,7 +8,7 @@
  *   (1 credit = $1; zero recurring monthly credit grants).
  * - Active-only Sandbox/Deployment compute ($0.048/vCPU-h + $0.015/GiB-h;
  *   $0 paused/hibernated/approval-wait) + 9 GPU tiers (T4 $0.50 -> B200 $6.49).
- * - AI Gateway 0.0% model markup + optional Log Storage toggle + MCP ~20% below Composio.
+ * - AI Gateway 0.0% model markup + optional Log Storage toggle + Managed MCP.
  * - Living Memory (BAR-Mem v4): $0.00 Zero-Vector Recalls, $0.15/GB-mo, $1.50/1M ingest.
  */
 
@@ -580,7 +580,7 @@ export const DEPLOYMENT_STATE_DIMENSIONS = Object.freeze([
   }),
   Object.freeze({
     key: "mcp_connectors",
-    label: "Connectors & Managed MCP (~20% below Composio)",
+    label: "Connectors & Managed MCP",
     rateDisplay: "$0.24 / 1K BYO MCP · $1.50 / 1K Managed OAuth · $0.15 / 1K triggers",
     allowanceDisplay: "20K free calls/mo Dev (100K Team+) · $0 auth event fee · 0% markup on 3rd-party paid tools",
   }),
@@ -670,7 +670,7 @@ export const WHY_OMEGA_PILLARS = Object.freeze([
   }),
   Object.freeze({
     key: "gateway",
-    title: "0% Model Markup & MCP 20% below Composio",
+    title: "0% Model Markup & Managed MCP",
     detail:
       "0.0% markup on Managed & BYOK model traffic, $0/req unlogged proxy, optional Log Storage toggle ($0.50/GB raw / $1.00/GB indexed), and $0.24/1K BYO MCP.",
   }),
@@ -937,7 +937,7 @@ export const GATEWAY_LOG_MODES = Object.freeze([
 ]);
 
 export const MCP_MODES = Object.freeze([
-  Object.freeze({ id: "byo", label: "BYO / custom", usdPer1k: 0.24, caption: "$0.24 / 1K calls · 20% below Composio" }),
+  Object.freeze({ id: "byo", label: "BYO / custom", usdPer1k: 0.24, caption: "$0.24 / 1K calls" }),
   Object.freeze({ id: "managed", label: "Managed OAuth", usdPer1k: 1.5, caption: "$1.50 / 1K calls · $0 auth events" }),
 ]);
 
@@ -1082,8 +1082,8 @@ export const GATEWAY_RATE_ROWS = Object.freeze([
 ]);
 
 export const MCP_RATE_ROWS = Object.freeze([
-  Object.freeze({ label: "BYO / custom MCP calls", rate: "$0.24 / 1K", note: "20% below Composio ($0.30)" }),
-  Object.freeze({ label: "Managed OAuth connectors", rate: "$1.50 / 1K", note: "25% below Composio ($2.00) · $0 auth events" }),
+  Object.freeze({ label: "BYO / custom MCP calls", rate: "$0.24 / 1K", note: "Standard BYO MCP execution rate" }),
+  Object.freeze({ label: "Managed OAuth connectors", rate: "$1.50 / 1K", note: "$0 auth events · transparent metered execution" }),
   Object.freeze({ label: "Webhook & event triggers", rate: "$0.15 / 1K", note: "50K free / mo" }),
   Object.freeze({ label: "Free tool calls", rate: "100K / mo", note: "Team+ (25K managed) · Developer 20K (5K managed)" }),
   Object.freeze({ label: "3rd-party paid tools", rate: "0% markup", note: "Upstream list price + $0.24 / 1K execution" }),

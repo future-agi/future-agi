@@ -53,6 +53,8 @@ type Server struct {
 	sseMu        sync.RWMutex
 	guard        ToolCallGuard    // optional pre/post tool call guardrail
 	keyAuth      KeyAuthenticator // optional per-key tool filtering
+	billing      *DurableBillingOutbox
+	priceTable   *ManagedToolPriceTable
 }
 
 // ServerConfig holds configuration for the MCP server.
@@ -71,6 +73,15 @@ func (s *Server) SetGuard(guard ToolCallGuard) {
 // SetKeyAuth attaches a per-key tool authenticator to the MCP server.
 func (s *Server) SetKeyAuth(auth KeyAuthenticator) {
 	s.keyAuth = auth
+}
+
+// SetBilling wires durable MCP tool billing outbox and managed tool price table (OME-2226).
+func (s *Server) SetBilling(outbox *DurableBillingOutbox, table *ManagedToolPriceTable) {
+	s.billing = outbox
+	if table == nil {
+		table = DefaultManagedToolPriceTable()
+	}
+	s.priceTable = table
 }
 
 // NewServer creates a new MCP server handler.
@@ -426,6 +437,33 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, msg *Me
 
 	// Record stats.
 	regTool.Stats.RecordCall(duration, err != nil || (result != nil && result.IsError))
+
+	// Durable MCP billing settlement / void (OME-2226 / OME-2232).
+	if s.billing != nil {
+		orgID := strings.TrimSpace(r.Header.Get("X-Org-ID"))
+		if orgID != "" {
+			table := s.priceTable
+			if table == nil {
+				table = DefaultManagedToolPriceTable()
+			}
+			_, isManaged := table.Lookup(regTool.Server)
+			rated := RateMCPCallExecution(table, regTool.Server, isManaged, 1, false)
+			op := PendingBillingOp{
+				HoldID:       fmt.Sprintf("hold:%s:%d", session.ID, start.UnixNano()),
+				OrgID:        orgID,
+				ServerID:     regTool.Server,
+				ToolName:     params.Name,
+				Units:        1,
+				BilledMicros: rated.TotalBilledMicros,
+				CreatedAt:    start.UTC(),
+			}
+			if err != nil || (result != nil && result.IsError) {
+				_ = s.billing.VoidOrQueue(r.Context(), op)
+			} else {
+				_ = s.billing.SettleOrQueue(r.Context(), op)
+			}
+		}
+	}
 
 	if err != nil {
 		slog.Error("mcp tool call failed",

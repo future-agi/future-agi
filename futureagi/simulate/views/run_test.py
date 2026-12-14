@@ -1410,9 +1410,12 @@ class RunTestExecutionView(APIView):
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
+                from simulate.services.harness_usage import json_credit_value
+
                 exec_metadata[NATIVE_RUN_BUDGET_KEY] = {
-                    "max_credits": max_credits,
+                    "max_credits": json_credit_value(max_credits),
                     "eval_cost_usd": "0.0000",
+                    "unit": "usd_1",
                 }
             # Create TestExecution record
             test_execution = TestExecution.objects.create(
