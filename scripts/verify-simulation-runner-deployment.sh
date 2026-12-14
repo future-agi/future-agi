@@ -242,7 +242,7 @@ contract_names+='|INTERNAL_API_SECRET|ALK_RUNNER_API_URL|FI_BASE_URL|PSTN_CALLER
 contract_names+='|ALK_SIM_SLOT_LEASE_SCRIPT|SIM_SLOT_LEASE_STORE'
 contract_names+='|HOSTED_RUNNER_PARENT_SLACK_SECONDS|HOSTED_RUNNER_LEASED_ROOM_REUSE'
 contract_names+='|HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT|HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT'
-contract_names+='|HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT|HOSTED_SANDBOX_MAX_JOBS_BY_PLAN'
+contract_names+='|HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT'
 contract_names+='|HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES|HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS'
 contract_names+='|HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS|HOSTED_SANDBOX_MAX_WAIT_SECONDS'
 contract_names+='|HOSTED_SANDBOX_ALERT_QUEUE_LENGTH|HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS'
@@ -389,20 +389,14 @@ verify_runner_env() {
         [[ "$value" =~ ^[0-9]+$ ]] && ((value >= 0 && value <= 50)) || \
             contract_fail "HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT must be an integer 0..50"
     fi
-    local opt_json allow_empty
-    for opt_json in HOSTED_SANDBOX_MAX_JOBS_BY_PLAN HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES; do
-        if runner_env_assigned "$opt_json"; then
-            value=$(runner_env_value "$opt_json")
-            allow_empty=0
-            [[ "$opt_json" == "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES" ]] && allow_empty=1
-            if [[ -z "$value" ]]; then
-                contract_fail "$opt_json must be a JSON object when assigned (empty assignment fails validation)"
-            elif ! python3 -I - "$value" "$allow_empty" <<'PY' >/dev/null 2>&1
+    if runner_env_assigned HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES; then
+        value=$(runner_env_value HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES)
+        if [[ -z "$value" ]]; then
+            contract_fail "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES must be a JSON object when assigned (empty assignment fails validation)"
+        elif ! python3 -I - "$value" <<'PY' >/dev/null 2>&1
 import json, sys
-raw = sys.argv[1].strip()
-allow_empty = sys.argv[2] == "1"
-parsed = json.loads(raw)
-if not isinstance(parsed, dict) or (not allow_empty and not parsed):
+parsed = json.loads(sys.argv[1].strip())
+if not isinstance(parsed, dict):
     raise SystemExit(1)
 for k, v in parsed.items():
     if not isinstance(k, str) or not k.strip():
@@ -410,11 +404,10 @@ for k, v in parsed.items():
     if isinstance(v, bool) or not isinstance(v, int) or v < 1:
         raise SystemExit(1)
 PY
-            then
-                contract_fail "$opt_json must be a valid JSON object mapping non-empty string keys to positive integers"
-            fi
+        then
+            contract_fail "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES must be a valid JSON object mapping non-empty string keys to positive integers"
         fi
-    done
+    fi
     if ((${#contract_failures[@]} > 0)); then
         local failure
         for failure in "${contract_failures[@]}"; do

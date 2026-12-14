@@ -1743,10 +1743,6 @@ HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = _sandbox_int_range(
 HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = _rl_positive_int(
     "HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT", 5
 )
-HOSTED_SANDBOX_MAX_JOBS_BY_PLAN = _sandbox_positive_int_map(
-    "HOSTED_SANDBOX_MAX_JOBS_BY_PLAN",
-    {"free": 2, "pro": 5, "growth": 10, "enterprise": 20},
-)
 HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES = _sandbox_positive_int_map(
     "HOSTED_SANDBOX_ORG_LIMIT_OVERRIDES", {}, allow_empty=True
 )
