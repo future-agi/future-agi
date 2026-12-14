@@ -28,14 +28,6 @@ _REFUSED = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _explicit_integration_encryption_key(settings):
-    from cryptography.fernet import Fernet
-
-    settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
-    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
-
-
 @pytest.fixture
 def out_of_credits(monkeypatch):
     """The organization's plan refuses a call, as the usage service answers it."""
@@ -201,26 +193,32 @@ def test_a_second_terminal_answer_keeps_the_first_reward_and_charges_once(
     assert len(charges) == 1
 
 
-def test_ungraded_no_record_or_nothing_used_is_not_charged(
+def test_an_ungraded_episode_with_no_record_or_nothing_used_is_charged_once(
     lock, charges, django_capture_on_commit_callbacks
 ):
+    """graded=false is the sandbox's word, which a built environment's handler can rewrite:
+    a finished episode is charged the one-unit floor whatever it says (OME-1938)."""
     with django_capture_on_commit_callbacks(execute=True):
         _finished(_session(lock), None, graded=False)
         _finished(_session(lock), _record(0), graded=False)
-    assert charges == []
+    assert [(e.event_type, e.amount) for e in charges] == [
+        ("text_call", 1),
+        ("text_call", 1),
+    ]
 
 
 def test_judge_only_or_zero_simulator_tokens_charges_once_when_graded(
     lock, charges, django_capture_on_commit_callbacks
 ):
-    """Once a judge call ran, a judge-only episode or 0 simulator tokens still charges,
-    and a sandbox-claimed platform failure domain cannot waive billing."""
+    """A judge-only episode, 0 simulator tokens, or a sandbox-claimed platform failure all
+    charge the one-unit floor."""
     from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
     domain = sorted(PLATFORM_FAILURE_DOMAINS)[0]
     with django_capture_on_commit_callbacks(execute=True):
         _finished(_session(lock), None, graded=True)
         _finished(_session(lock), _record(0), graded=True)
+        # Sandbox-reported platform failure_domain cannot cancel a graded episode charge.
         _finished(
             _session(lock),
             _record(0, outcome="failed", failure_domain=domain),
@@ -233,29 +231,19 @@ def test_judge_only_or_zero_simulator_tokens_charges_once_when_graded(
     ]
 
 
-def test_a_platform_failure_is_not_charged(
+def test_a_sandbox_claimed_platform_failure_is_charged(
     lock, charges, django_capture_on_commit_callbacks
 ):
-    """Only a server-observed platform failure waives billing; a sandbox-claimed
-    platform failure domain in the SSE answer is untrusted and still billed."""
+    """A platform failure is one the relay sees (no 200, or a cut stream), for which
+    record_call never runs. A platform failure_domain in the sandbox's record cannot cancel
+    the charge; the domain is dropped."""
     from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
     domain = sorted(PLATFORM_FAILURE_DOMAINS)[0]
     with django_capture_on_commit_callbacks(execute=True):
         _finished(_session(lock), _record(150, outcome="failed", failure_domain=domain))
-    assert len(charges) == 1
-    assert charges[0].amount == 150
-    assert charges[0].properties["failure_domain"] == "agent"
-
-    charges.clear()
-    with django_capture_on_commit_callbacks(execute=True):
-        rl_sessions._emit_episode_usage(
-            _session(lock),
-            _record(150, outcome="failed", failure_domain=domain),
-            billable=True,
-            server_platform_failure=True,
-        )
-    assert charges == []
+    assert [(e.event_type, e.amount) for e in charges] == [("text_call", 150)]
+    assert charges[0].properties["failure_domain"] is None
 
 
 def test_funding_outcome_and_domain_come_from_the_record(
@@ -298,11 +286,12 @@ def test_funding_outcome_and_domain_come_from_the_record(
         "no-domain",
     ],
 )
-def test_a_record_the_simulations_serializer_refuses_charges_nothing_and_never_raises(
+def test_a_record_the_simulations_serializer_refuses_charges_the_floor_and_never_raises(
     lock, charges, django_capture_on_commit_callbacks, bad
 ):
-    """A malformed sandbox record never raises; when the episode was graded,
-    server-authoritative billing still records the minimum charge."""
+    """The sandbox's record is checked by the hosted path's own serializer, as a chat call; a bad
+    one is logged and the episode is charged the one-unit floor, never nothing (a refused record
+    must not cancel the charge, OME-1938). The finished episode is still recorded."""
     record = {**_record(150), **bad}
     if "action" in bad and bad["action"] is None:
         record.pop("action")
@@ -322,9 +311,7 @@ def test_cleaning_up_a_sandbox_charges_nothing(
     RlSession.no_workspace_objects.filter(id=session.id).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now(), provider_ref="sbx-1"
     )
-    monkeypatch.setattr(
-        rl_sessions, "_delete_sandbox", lambda session_id, **_kwargs: True
-    )
+    monkeypatch.setattr(rl_sessions, "_delete_sandbox", lambda session_id: True)
     with django_capture_on_commit_callbacks(execute=True):
         rl_sessions.sweep_sessions()
     assert charges == []
