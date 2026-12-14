@@ -189,6 +189,126 @@ def test_fetch_full_span_withholds_when_pg_only_sibling_span_carries_mark(
     assert "://" not in json.dumps(served, default=str)
 
 
+def test_fetch_full_span_serves_recordings_for_kept_trace(
+    tool_context, organization, workspace, monkeypatch
+):
+    """A trace whose linked call keeps recordings is served with its URLs."""
+    kept_call = linked_call(organization, workspace, "full")
+    trace = make_trace(tool_context)
+    span = _clean_span(trace)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        evidence_execute_for(
+            {str(trace.id): [({SIMULATION_MARK_KEY: str(kept_call.id)}, {})]}
+        ),
+    )
+
+    with workspace_context(workspace, organization=organization):
+        served = _fetch_full_span(span.id)
+
+    assert served is not None
+    assert served["span_attributes"]["recording_url"] == RECORDING_URL
+    assert RECORDING_URL in served["input"]
+    assert served["metadata"]["recording_url"] == RECORDING_URL
+
+    result = _run_explorer("span_detail", span.id, tool_context)
+    assert not result.is_error, result.content
+    assert RECORDING_URL in result.content
+
+
+def _watch_bounded_lookups(monkeypatch, *, fail_on_span_scan=False):
+    """Wrap ``recording_visibility._bounded_lookup``: record the SQL each
+    bounded lookup ran and the statement timeout it ran under, and, with
+    ``fail_on_span_scan``, raise a statement timeout from the lookup that
+    scanned the Postgres span rows."""
+    from contextlib import contextmanager
+
+    from django.db import OperationalError, connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.utils import recording_visibility
+
+    bounded = recording_visibility._bounded_lookup
+    seen: list[tuple[list[str], str]] = []
+
+    @contextmanager
+    def watched():
+        with bounded(), CaptureQueriesContext(connection) as captured:
+            yield
+            sqls = [query["sql"] for query in captured.captured_queries]
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW statement_timeout")
+                timeout = cursor.fetchone()[0]
+            seen.append((sqls, timeout))
+            if fail_on_span_scan and any(
+                "tracer_observation_span" in sql for sql in sqls
+            ):
+                raise OperationalError("canceling statement due to statement timeout")
+
+    monkeypatch.setattr(recording_visibility, "_bounded_lookup", watched)
+    return seen
+
+
+def test_fetch_full_span_scans_pg_spans_under_the_lookup_timeout(
+    tool_context, monkeypatch
+):
+    """The Postgres sibling-span scan runs as every recording lookup does:
+    under its own statement timeout."""
+    trace = make_trace(tool_context)
+    span = _clean_span(trace)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        evidence_execute_for({str(trace.id): [({}, {})]}),
+    )
+    seen = _watch_bounded_lookups(monkeypatch)
+
+    with workspace_context(
+        tool_context.workspace, organization=tool_context.organization
+    ):
+        served = _fetch_full_span(span.id)
+
+    assert served is not None
+    scans = [
+        timeout
+        for sqls, timeout in seen
+        if any(
+            "tracer_observation_span" in sql and "resource_attributes" in sql
+            for sql in sqls
+        )
+    ]
+    assert scans == ["5s"]
+
+
+def test_fetch_full_span_fails_closed_when_pg_span_scan_times_out(
+    tool_context, monkeypatch
+):
+    """A Postgres sibling-span scan that times out serves no span."""
+    trace = make_trace(tool_context)
+    span = _clean_span(trace)
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        evidence_execute_for({str(trace.id): [({}, {})]}),
+    )
+    _watch_bounded_lookups(monkeypatch, fail_on_span_scan=True)
+
+    with workspace_context(
+        tool_context.workspace, organization=tool_context.organization
+    ):
+        assert _fetch_full_span(span.id) is None
+        with pytest.raises(SpanReadUnavailable):
+            _fetch_full_span(span.id, raise_unavailable=True)
+
+    result = _run_explorer("list_trace_spans", str(trace.id), tool_context)
+    assert result.is_error
+    assert RECORDING_URL not in result.content
+
+
 def test_fetch_full_span_fails_closed_when_evidence_fails_without_org_calls(
     tool_context, monkeypatch
 ):

@@ -1063,9 +1063,10 @@ def _explorer_trace_recording_gate(org, span_entries, *, memo: dict | None = Non
 
     Evaluates ClickHouse trace evidence unconditionally (covering latest,
     superseded, deleted, and sibling span rows), PostgreSQL trace metadata,
-    and bounded PostgreSQL sibling spans. Fails closed when any trace key is
-    missing, when the PostgreSQL sibling row bound is exceeded, or when an
-    evidence read or metadata lookup fails.
+    and bounded PostgreSQL sibling spans (at most ``_EXPLORER_PG_SPAN_CAP``
+    rows, read under the recording lookup statement timeout). Fails closed
+    when any trace key is missing, when the PostgreSQL sibling row bound is
+    exceeded, or when an evidence read or a lookup fails or times out.
     """
     import uuid
 
@@ -1074,6 +1075,7 @@ def _explorer_trace_recording_gate(org, span_entries, *, memo: dict | None = Non
     from model_hub.utils.eval_playground_span_context import (
         TRACE_SPAN_EVIDENCE_WALL_MS,
     )
+    from simulate.utils.recording_visibility import _bounded_lookup
     from tracer.models.observation_span import ObservationSpan
     from tracer.services import simulation_recordings as recordings
     from tracer.services.clickhouse.read_budget import ReadDeadline
@@ -1125,20 +1127,23 @@ def _explorer_trace_recording_gate(org, span_entries, *, memo: dict | None = Non
     pg_rows: list[Any] = []
     if project_uuids and trace_uuids:
         row_cap = _EXPLORER_PG_SPAN_CAP
+        # Bounded as every recording lookup is: read-only, in a transaction
+        # (or savepoint) of its own, under its own statement timeout.
         with recordings.recording_lookups():
             try:
-                pg_rows = list(
-                    ObservationSpan.no_workspace_objects.filter(
-                        project_id__in=project_uuids,
-                        trace_id__in=trace_uuids,
-                    ).values_list(
-                        "project_id",
-                        "trace_id",
-                        "span_attributes",
-                        "metadata",
-                        "resource_attributes",
-                    )[: row_cap + 1]
-                )
+                with _bounded_lookup():
+                    pg_rows = list(
+                        ObservationSpan.no_workspace_objects.filter(
+                            project_id__in=project_uuids,
+                            trace_id__in=trace_uuids,
+                        ).values_list(
+                            "project_id",
+                            "trace_id",
+                            "span_attributes",
+                            "metadata",
+                            "resource_attributes",
+                        )[: row_cap + 1]
+                    )
             except ProgrammingError:
                 pg_rows = []
         if len(pg_rows) > row_cap:
