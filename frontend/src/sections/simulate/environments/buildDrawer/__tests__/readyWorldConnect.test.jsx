@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import { readyEnvironmentFrom } from "../readyEnvironments";
 import ReadyEnvironmentPanel from "../starts/ReadyEnvironmentPanel";
+import { READING_OFF_NOTE, READING_OFF_OPERATOR_HINT } from "../useConnectWays";
 
 const { fit } = vi.hoisted(() => ({ fit: vi.fn(() => ({})) }));
 vi.mock("src/api/harness/releases", () => ({ useHarnessReleaseFit: fit }));
@@ -241,4 +242,32 @@ it("installs GitHub in its own window and keeps the same world open", async () =
   expect(params.get("keep")).toBe("yes");
   expect(params.get("connectReady")).toBe("github");
   expect(params.get("return_to")).toBeNull();
+});
+
+it("explains why code connections are off and how an operator turns them on", async () => {
+  const get = axios.get.getMockImplementation();
+  vi.mocked(axios.get).mockImplementation(async (url) =>
+    url === endpoints.agentDefinitions.connectAvailability
+      ? { data: { reading_enabled: false } }
+      : get(url),
+  );
+  mount();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect a new agent" }),
+  );
+  expect(await screen.findByText(READING_OFF_NOTE)).toBeVisible();
+  expect(screen.getByText(READING_OFF_OPERATOR_HINT)).toBeVisible();
+  expect(READING_OFF_OPERATOR_HINT).toMatch(
+    /HARNESS_AGENT_READING_ENABLED=true/,
+  );
+});
+
+it("shows no operator hint while code connections are on", async () => {
+  mount();
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Connect a new agent" }),
+  );
+  await screen.findByRole("tab", { name: /platform/i });
+  expect(screen.queryByText(READING_OFF_NOTE)).toBeNull();
+  expect(screen.queryByText(READING_OFF_OPERATOR_HINT)).toBeNull();
 });

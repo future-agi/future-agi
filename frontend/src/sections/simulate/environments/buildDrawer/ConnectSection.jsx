@@ -254,6 +254,7 @@ export default function ConnectSection({
   onPick,
   items = CATALOG_ITEMS,
   availabilityNote,
+  availabilityHint,
   head = true,
   onPickMcp,
   aside = null,
@@ -364,6 +365,11 @@ export default function ConnectSection({
             {availabilityNote}
           </Typography>
         )}
+        {availabilityNote && availabilityHint && (
+          <Typography sx={{ ...T12, color: "text.secondary" }}>
+            {availabilityHint}
+          </Typography>
+        )}
         {body}
       </Stack>
       {onPickMcp && (
@@ -387,6 +393,7 @@ export default function ConnectSection({
 }
 ConnectSection.propTypes = {
   availabilityNote: PropTypes.string,
+  availabilityHint: PropTypes.string,
   onPick: PropTypes.func.isRequired,
   items: PropTypes.array,
   head: PropTypes.bool,

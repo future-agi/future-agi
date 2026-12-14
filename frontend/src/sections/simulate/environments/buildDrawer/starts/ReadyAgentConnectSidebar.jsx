@@ -13,6 +13,10 @@ import {
 } from "src/sections/agent-playground/connect/uploadKind";
 import SideDrawer from "../../components/SideDrawer";
 import ConnectSection from "../ConnectSection";
+import {
+  READING_OFF_OPERATOR_HINT,
+  connectAvailabilityNote,
+} from "../useConnectWays";
 
 export const READY_CONNECT_PARAM = "connectReady";
 
@@ -130,14 +134,15 @@ export default function ReadyAgentConnectSidebar({
                 head={false}
                 items={items}
                 onPick={(item) => changeSource(item.id)}
-                availabilityNote={
-                  isPending
-                    ? "Checking code connection availability…"
-                    : isError
-                      ? "Couldn't check code connection availability."
-                      : !readingEnabled
-                        ? "Code connections aren't available in this workspace."
-                        : null
+                availabilityNote={connectAvailabilityNote({
+                  isPending,
+                  isError,
+                  readingEnabled,
+                })}
+                availabilityHint={
+                  !isPending && !isError && !readingEnabled
+                    ? READING_OFF_OPERATOR_HINT
+                    : undefined
                 }
                 uploadSlot={({ item, onPick }) => (
                   <Button sx={{ m: 2 }} onClick={() => onPick(item)}>
