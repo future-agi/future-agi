@@ -3,10 +3,12 @@ Regression tests for chat send-message ownership, call status PATCH transitions,
 and reserved call_metadata filtering on native result storage.
 """
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
 from rest_framework import status
 
 from simulate.models import (
@@ -299,6 +301,99 @@ class TestCallExecutionStatusPatchGuards:
         call_exec.refresh_from_db()
         assert call_exec.status == target_status
         assert call_exec.ended_at is not None
+
+
+@contextmanager
+def _row_locked_elsewhere(model, row_id):
+    """Hold ``SELECT ... FOR UPDATE`` on one row from a second connection, while
+    this connection gives up on any row lock it waits for after 2 seconds."""
+    holder = connection.copy()
+    try:
+        holder.set_autocommit(False)
+        with holder.cursor() as cursor:
+            cursor.execute(
+                f'SELECT 1 FROM "{model._meta.db_table}" WHERE id = %s FOR UPDATE',
+                [row_id],
+            )
+            assert cursor.fetchone() is not None
+        with connection.cursor() as cursor:
+            cursor.execute("SET lock_timeout = '2s'")
+        yield
+    finally:
+        holder.rollback()
+        holder.close()
+        with connection.cursor() as cursor:
+            cursor.execute("RESET lock_timeout")
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db(transaction=True)
+class TestCallWritesDoNotWaitOnRunRows:
+    """A status update or a send locks only the call row, so it never waits on
+    work holding the call's run or execution row (issue #7285)."""
+
+    @pytest.fixture(autouse=True)
+    def _postgres_only(self):
+        if connection.vendor != "postgresql":
+            pytest.skip("requires row locks and lock_timeout")
+
+    @pytest.mark.parametrize("held", ["run_test", "test_execution"])
+    def test_status_patch_does_not_wait_on_run_or_execution_lock(
+        self, auth_client, chat_call_fixture, held
+    ):
+        call_exec = chat_call_fixture.call_execution
+        call_exec.status = CallExecution.CallStatus.ONGOING
+        call_exec.save(update_fields=["status"])
+        row = getattr(chat_call_fixture, held)
+
+        with _row_locked_elsewhere(type(row), row.id):
+            response = auth_client.patch(
+                f"/simulate/call-executions/{call_exec.id}/",
+                {"status": CallExecution.CallStatus.COMPLETED},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        call_exec.refresh_from_db()
+        assert call_exec.status == CallExecution.CallStatus.COMPLETED
+
+    @pytest.mark.parametrize("held", ["run_test", "test_execution"])
+    def test_send_message_does_not_wait_on_run_or_execution_lock(
+        self, auth_client, chat_call_fixture, held
+    ):
+        call_exec = chat_call_fixture.call_execution
+        call_exec.status = CallExecution.CallStatus.ONGOING
+        call_exec.save(update_fields=["status"])
+        row = getattr(chat_call_fixture, held)
+        fake_reply = {
+            "input_message": [{"role": "user", "content": "Hello"}],
+            "output_message": [{"role": "assistant", "content": "Hi there"}],
+            "message_history": [
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": "Hi there"},
+            ],
+            "chat_ended": False,
+        }
+
+        with (
+            _row_locked_elsewhere(type(row), row.id),
+            patch(
+                "simulate.views.chat_simulation.send_message_to_chat",
+                return_value=fake_reply,
+            ) as mock_send,
+        ):
+            response = auth_client.post(
+                f"/simulate/call-executions/{call_exec.id}/chat/send-message/",
+                {
+                    "initiate_chat": False,
+                    "messages": [{"role": "user", "content": "Hello"}],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        mock_send.assert_called_once()
 
 
 @pytest.mark.integration

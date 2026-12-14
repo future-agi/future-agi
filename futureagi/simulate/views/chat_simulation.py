@@ -857,15 +857,12 @@ class ChatSendMessageView(APIView):
                     return self.gm.bad_request("Empty messages are not allowed")
 
             if not is_internal_runner:
-                # Recheck platform ownership and terminal status under the
-                # canonical execution -> call lock order before forwarding turns.
+                # Recheck platform ownership and terminal status under a lock on
+                # the call row only, so a send never waits on run-level work.
                 with transaction.atomic():
-                    TestExecution.no_workspace_objects.select_for_update(
-                        of=("self",)
-                    ).filter(id=call_execution.test_execution_id).first()
                     locked_call = (
                         exclude_platform_owned_calls(
-                            CallExecution.objects.select_for_update()
+                            CallExecution.objects.select_for_update(of=("self",))
                         )
                         .filter(
                             id=call_execution.id,

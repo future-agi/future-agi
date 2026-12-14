@@ -4465,7 +4465,7 @@ class CallExecutionDetailView(APIView):
                 if is_internal_runner
                 else exclude_platform_owned_calls(CallExecution.objects.all())
             )
-            call_execution = get_object_or_404(
+            get_object_or_404(
                 calls_qs,
                 run_test_workspace_filter(request, "test_execution__run_test"),
                 id=call_execution_id,
@@ -4479,12 +4479,10 @@ class CallExecutionDetailView(APIView):
             generic_failure_reason = "Error processing simulation"
             ended_reason = request.validated_data.get("ended_reason")
 
-            # Update status atomically under the canonical execution -> call lock order.
+            # Update status atomically. Only the call row is locked, so a status
+            # update never waits on work holding its run or execution rows.
             with transaction.atomic():
-                TestExecution.no_workspace_objects.select_for_update(
-                    of=("self",)
-                ).filter(id=call_execution.test_execution_id).first()
-                locked_qs = CallExecution.objects.select_for_update()
+                locked_qs = CallExecution.objects.select_for_update(of=("self",))
                 if not is_internal_runner:
                     locked_qs = exclude_platform_owned_calls(locked_qs)
                 call_execution_locked = locked_qs.filter(
