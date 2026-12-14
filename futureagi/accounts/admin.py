@@ -20,6 +20,7 @@ from accounts.models.gcp_marketplace import (
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.handoff_exchange import HANDOFF_CODE_TTL_SECONDS
 from accounts.services.sos_service import build_bound_sos_handoff
 from accounts.views.handoff_exchange import set_binder_cookie
 
@@ -716,6 +717,7 @@ class SOSLoginAdmin(admin.ModelAdmin):
             "total_count": total_count,
             "limit": self.RESULT_LIMIT,
             "truncated": total_count > self.RESULT_LIMIT,
+            "link_ttl_seconds": HANDOFF_CODE_TTL_SECONDS,
             "opts": type(
                 "Opts", (), {"app_label": "accounts", "model_name": "sos_login"}
             )(),

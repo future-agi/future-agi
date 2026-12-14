@@ -121,15 +121,3 @@ def build_bound_sos_handoff(
     )
     params = urlencode({"code": code})
     return f"{settings.APP_BASE_URL}/sos?{params}", code, binder, None
-
-
-def build_sos_handoff_url(
-    user_id: str, *, source: str, operator: User | None = None
-) -> tuple[str, None] | tuple[None, str]:
-    """Return a browser-bound SOS handoff URL (or an error message)."""
-    url, _code, _binder, error = build_bound_sos_handoff(
-        user_id, source=source, operator=operator
-    )
-    if error is not None:
-        return None, error
-    return url, None

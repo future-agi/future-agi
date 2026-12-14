@@ -267,3 +267,30 @@ def test_documented_selfhost_admission_sequence_resolves_owner_org_at_s0(monkeyp
         ).products.get(p.CONSOLE)
         != "active"
     )
+
+
+def test_resolve_org_skips_an_inactive_older_membership(tenants):
+    """A membership the person was removed from is never printed as their organization_id."""
+    from datetime import timedelta
+
+    from accounts.models.organization_membership import OrganizationMembership
+
+    person = tenants.a.user
+    current = OrganizationMembership.no_workspace_objects.get(
+        user=person, organization=tenants.a.organization
+    )
+    old = OrganizationMembership.no_workspace_objects.create(
+        user=person,
+        organization=tenants.b.organization,
+        is_active=True,
+    )
+    OrganizationMembership.no_workspace_objects.filter(pk=old.pk).update(
+        is_active=False, created_at=current.created_at - timedelta(days=30)
+    )
+
+    resolved = run("resolve-org", "--email", person.email)
+
+    assert resolved["organization_id"] == str(tenants.a.organization.pk)
+    assert str(tenants.b.organization.pk) not in {
+        org["id"] for org in resolved["organizations"]
+    }

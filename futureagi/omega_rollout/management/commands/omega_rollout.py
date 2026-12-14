@@ -234,6 +234,7 @@ class Command(BaseCommand):
             OrganizationMembership.objects.filter(
                 user=person,
                 organization__isnull=False,
+                is_active=True,
             )
             .select_related("organization")
             .order_by("created_at")

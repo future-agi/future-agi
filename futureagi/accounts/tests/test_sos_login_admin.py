@@ -169,6 +169,22 @@ class TestSOSLoginAdminSearch:
         ).context_data
         assert user in by_org["users"]
 
+    def test_copy_link_button_states_it_is_browser_bound_and_short_lived(
+        self, sos_admin, sos_operator, user
+    ):
+        from accounts.services.handoff_exchange import HANDOFF_CODE_TTL_SECONDS
+
+        response = sos_admin.sos_login_view(
+            _request(
+                RequestFactory().get, f"{CHANGELIST_URL}?q={user.email}", sos_operator
+            )
+        )
+        assert response.context_data["link_ttl_seconds"] == HANDOFF_CODE_TTL_SECONDS
+        html = response.render().content.decode()
+        assert f"Copy link (this browser, {HANDOFF_CODE_TTL_SECONDS} s)" in html
+        assert "only in this browser profile" in html
+        assert ">Copy Link<" not in html
+
     def test_inactive_users_are_excluded(self, sos_admin, sos_operator, organization):
         inactive = User.objects.create(
             email=f"gone-{uuid.uuid4().hex[:8]}@futureagi.com",

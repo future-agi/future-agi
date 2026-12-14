@@ -4,7 +4,6 @@ import { GatewayNavigationPath } from "../../context/GatewayNavigationPath";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Link from "@mui/material/Link";
-import Typography from "@mui/material/Typography";
 import { Helmet } from "react-helmet-async";
 
 import { RouterLink } from "src/routes/components";
