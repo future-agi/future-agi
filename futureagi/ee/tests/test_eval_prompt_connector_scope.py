@@ -201,30 +201,30 @@ class TestEvalPromptConnectorScope:
 
     def test_other_default_workspace_connector_absent(self, user, workspace):
         org = user.organization
-        other_default = _make_workspace(org, user, is_default=True)
-        member = _member_of(org, [workspace])
+        member_workspace = _make_workspace(org, user, is_default=False)
+        member = _member_of(org, [member_workspace])
 
+        _make_connector(
+            org,
+            member_workspace,
+            user,
+            tools=[_tool("allowed_workspace_tool", "Allowed workspace tool")],
+        )
         _make_connector(
             org,
             workspace,
             user,
-            tools=[_tool("allowed_default_tool", "Allowed default workspace tool")],
-        )
-        _make_connector(
-            org,
-            other_default,
-            user,
             tools=[
                 _tool(
                     "inaccessible_default_tool",
-                    "Private second default workspace tool",
+                    "Inaccessible default workspace tool",
                 ),
             ],
         )
 
-        context = ToolContext(user=member, organization=org, workspace=workspace)
+        context = ToolContext(user=member, organization=org, workspace=member_workspace)
         with restored_workspace_context(
-            workspace=workspace,
+            workspace=member_workspace,
             organization=org,
             user=member,
             no_workspace_access=False,
@@ -232,10 +232,10 @@ class TestEvalPromptConnectorScope:
             scout_prompt, orchestrator_prompt = _capture_eval_prompts(context)
 
         for prompt in (scout_prompt, orchestrator_prompt):
-            assert "allowed_default_tool" in prompt
-            assert "Allowed default workspace tool" in prompt
+            assert "allowed_workspace_tool" in prompt
+            assert "Allowed workspace tool" in prompt
             assert "inaccessible_default_tool" not in prompt
-            assert "Private second default workspace tool" not in prompt
+            assert "Inaccessible default workspace tool" not in prompt
         assert "### call_mcp_tool" in orchestrator_prompt
 
     def test_unscoped_member_omits_inaccessible_connector(self, user, workspace):
