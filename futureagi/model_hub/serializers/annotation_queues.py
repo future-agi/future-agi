@@ -931,10 +931,47 @@ class QueueExportQuerySerializer(StrictInputSerializer):
     status = serializers.CharField(required=False, allow_blank=True)
 
 
+# Observation spans are keyed by the OTel span id (a CharField, max 255);
+# every other queue source is a UUID primary key. A malformed id reaching
+# Q(<fk>_id=...) raises in the database and surfaced as a 500.
+_NON_UUID_SOURCE_ID_MAX_LENGTH = {"observation_span": 255}
+
+
+def validate_queue_source_id(source_type, source_id):
+    """Return ``source_id`` as a string, or raise a 400 if the source type's
+    primary key cannot hold it."""
+    source_id = str(source_id)
+    max_length = _NON_UUID_SOURCE_ID_MAX_LENGTH.get(source_type)
+    if max_length is not None:
+        if len(source_id) > max_length:
+            raise serializers.ValidationError(
+                {
+                    "source_id": (
+                        f"source_id must be at most {max_length} characters "
+                        f"for source_type {source_type}."
+                    )
+                }
+            )
+        return source_id
+    try:
+        uuid.UUID(source_id)
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise serializers.ValidationError(
+            {"source_id": f"source_id must be a valid UUID for {source_type}."}
+        ) from exc
+    return source_id
+
+
 class QueueSourceLookupSerializer(StrictInputSerializer):
     source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
     source_id = serializers.CharField(allow_blank=False)
     span_notes_source_id = serializers.CharField(required=False, allow_blank=False)
+
+    def validate(self, attrs):
+        attrs["source_id"] = validate_queue_source_id(
+            attrs["source_type"], attrs["source_id"]
+        )
+        return attrs
 
 
 class QueueSourceListQueryParamField(serializers.CharField):
@@ -995,6 +1032,9 @@ class QueueForSourceQuerySerializer(StrictInputSerializer):
             raise serializers.ValidationError(
                 "source_type and source_id (or sources) are required."
             )
+        attrs["source_id"] = validate_queue_source_id(
+            attrs["source_type"], attrs["source_id"]
+        )
         attrs["sources"] = [
             {"source_type": attrs["source_type"], "source_id": attrs["source_id"]}
         ]
