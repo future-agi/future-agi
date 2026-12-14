@@ -14349,22 +14349,20 @@ def test_cached_entrypoint_command_id_skips_download_in_inspect_and_seed_dispatc
     attempt.save(update_fields=["sandbox_runtime", "updated_at"])
 
     client = _Daytona()
-    downloaded_paths = []
-    orig_download = client.sandbox.fs.download_file
-
-    def _track_download(path, timeout=30):
-        downloaded_paths.append(path)
-        return orig_download(path, timeout)
-
-    client.sandbox.fs.download_file = _track_download
+    reads = []
+    client.sandbox.process.exec = reading_exec(
+        {_ENTRYPOINT_COMMAND_ID_FILE: b"command-1"},
+        client.sandbox.process.exec,
+        reads=reads,
+    )
     assert _entrypoint_command_id(attempt, client.sandbox) == "cached-cmd-42"
-    assert _ENTRYPOINT_COMMAND_ID_FILE not in downloaded_paths
+    assert _ENTRYPOINT_COMMAND_ID_FILE not in [read.path for read in reads]
 
     # Fallback works when legacy attempts lack the cached key.
     attempt.sandbox_runtime = {}
     attempt.save(update_fields=["sandbox_runtime", "updated_at"])
     assert _entrypoint_command_id(attempt, client.sandbox) == "command-1"
-    assert _ENTRYPOINT_COMMAND_ID_FILE in downloaded_paths
+    assert _ENTRYPOINT_COMMAND_ID_FILE in [read.path for read in reads]
 
 
 @pytest.mark.django_db
@@ -14400,23 +14398,21 @@ def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_a
     ).attempt
 
     client = _Daytona()
-    downloaded_paths = []
-
-    def _track_download(path, timeout=30):
-        downloaded_paths.append(path)
-        raise FileNotFoundError(path)
-
-    client.sandbox.fs.download_file = _track_download
+    reads = []
+    files = {}
+    client.sandbox.process.exec = reading_exec(
+        files, client.sandbox.process.exec, reads=reads
+    )
     changed = HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
     assert changed is False
-    assert downloaded_paths == ["/work/usage.json"]
+    assert [read.path for read in reads] == ["/work/usage.json"]
 
     # When adjustments are present, _sync_adjustment_progress still runs.
     job.payload["metadata"]["adjustments"] = [{"id": "adj-1", "kind": "prompt"}]
     job.save(update_fields=["payload", "updated_at"])
-    downloaded_paths.clear()
+    reads.clear()
     HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
-    assert _ADJUSTMENT_STATUS_PATH in downloaded_paths
+    assert _ADJUSTMENT_STATUS_PATH in [read.path for read in reads]
 
     # When bundle_cache.wants_fill is True (assembly miss), authoring probes are NOT skipped.
     job.payload["metadata"].pop("adjustments", None)
@@ -14425,9 +14421,9 @@ def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_a
         "simulate.services.harness_versioning.assembly.wants_fill",
         lambda _job, _attempt_number: True,
     )
-    downloaded_paths.clear()
+    reads.clear()
     HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
-    assert "/work/authoring/harness-events.jsonl" in downloaded_paths
+    assert "/work/authoring/harness-events.jsonl" in [read.path for read in reads]
     monkeypatch.undo()
 
     # _read_harness_usage ignores record_sandbox_runtime ticks when usage.json is unchanged.
@@ -14452,11 +14448,7 @@ def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_a
             ],
         }
     ).encode("utf-8")
-    client.sandbox.fs.download_file = lambda path, timeout=30: (
-        usage_json
-        if path == "/work/usage.json"
-        else (_ for _ in ()).throw(FileNotFoundError(path))
-    )
+    files["/work/usage.json"] = usage_json
     assert _read_harness_usage(attempt, client.sandbox) is True
     assert _read_harness_usage(attempt, client.sandbox) is False
 
