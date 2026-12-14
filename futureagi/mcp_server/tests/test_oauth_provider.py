@@ -53,10 +53,19 @@ def _clear_cache():
 @pytest.fixture(autouse=True)
 def _principals_active(monkeypatch):
     # These tests pin the provider's storage behaviour with synthetic ids and
-    # no database. The check that a token's user and membership are still
-    # active is covered against real rows in test_oauth_active_principal.py.
+    # no database. Real account, workspace and connection revocation checks are
+    # covered against PostgreSQL rows in test_oauth_active_principal.py and
+    # test_oauth_revocation_enforcement.py.
     monkeypatch.setattr(
         "mcp_server.oauth_provider._principal_is_active", lambda *args: True
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._workspace_and_connection_is_active",
+        lambda *args: True,
+    )
+    monkeypatch.setattr(
+        "mcp_server.oauth_provider._grant_connection",
+        lambda *args, **kwargs: ("connection-1", "gen-1", None),
     )
     monkeypatch.setattr("mcp_server.oauth_provider.close_old_connections", lambda: None)
 

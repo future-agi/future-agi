@@ -5151,7 +5151,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
         runtimeRequestValidation: false,
         runtimeResponseValidation: false,
         requestBody: null,
-        queryParameters: {},
+        queryParameters: {
+          limit: {
+            required: false,
+            schema: {
+              type: "integer",
+            },
+          },
+          after_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
+        },
         responses: {
           200: {
             $ref: "#/definitions/APIKeyBulkResponse",
@@ -37031,6 +37045,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               type: "string",
             },
           },
+          select_account: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
+            },
+          },
         },
         responses: {
           200: {
@@ -37063,6 +37084,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
             required: false,
             schema: {
               type: "string",
+            },
+          },
+          select_account: {
+            required: false,
+            schema: {
+              type: "boolean",
+              default: false,
             },
           },
         },
@@ -57902,6 +57930,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           400: {
             $ref: "#/definitions/ApiErrorResponse",
           },
+          403: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
@@ -60667,6 +60698,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/TraceDetailResponse",
           },
           400: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
+          404: {
             $ref: "#/definitions/ApiErrorResponse",
           },
           500: {
@@ -65229,6 +65263,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/APIKeyBulkItem",
           },
+        },
+        complete: {
+          title: "Complete",
+          description:
+            "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+          type: "boolean",
+        },
+        next_after_id: {
+          title: "Next after id",
+          description:
+            "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
     },
@@ -75244,6 +75292,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "scoring_status",
         "csat_status",
         "csat_reason",
+        "failure_domain",
+        "failure_code",
       ],
       type: "object",
       properties: {
@@ -75709,6 +75759,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             minLength: 1,
           },
         },
+        outcome_reason: {
+          title: "Outcome reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         cost_breakdown_cents: {
           $ref: "#/definitions/CostBreakdown",
         },
@@ -75808,6 +75864,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         csat_reason: {
           title: "Csat reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        failure_domain: {
+          title: "Failure domain",
+          type: "string",
+          enum: [
+            "agent",
+            "simulator",
+            "environment",
+            "connectivity",
+            "infrastructure",
+            "grading",
+            "platform_sync",
+            "artifact",
+            "policy",
+            "trainer",
+          ],
+          "x-nullable": true,
+        },
+        failure_code: {
+          title: "Failure code",
           type: "string",
           minLength: 1,
           "x-nullable": true,
@@ -79002,6 +79081,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["minute", "hour", "day", "week", "month"],
           default: "day",
         },
+        query_mode: {
+          title: "Query mode",
+          description:
+            "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+          type: "string",
+          enum: ["time_series", "distribution"],
+        },
         metrics: {
           type: "array",
           items: {
@@ -79176,7 +79262,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         chart_config: {
           title: "Chart config",
           description:
-            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
           type: "object",
         },
         created_by: {
@@ -112419,6 +112505,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         initiate_chat: {
           title: "Initiate chat",
+          type: "boolean",
+          default: false,
+        },
+        final_turn: {
+          title: "Final turn",
           type: "boolean",
           default: false,
         },
@@ -148501,7 +148592,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         max_artifact_bytes: {
           title: "Max artifact bytes",
           type: "integer",
-          default: 1073741824,
+          default: 5368709120,
           minimum: 0,
         },
       },
@@ -161066,6 +161157,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         live_web_metrics: {
           $ref: "#/definitions/SimulateRunV3LiveWebMetrics",
+        },
+        has_step_trajectories: {
+          title: "Has step trajectories",
+          type: "boolean",
         },
       },
     },
@@ -179159,6 +179254,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Series truncated",
           type: "boolean",
         },
+        unscored_count: {
+          title: "Unscored count",
+          type: "integer",
+          minimum: 0,
+        },
         query_complete: {
           title: "Query complete",
           type: "boolean",
@@ -184019,13 +184119,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
     },
     HarnessReleaseChecks: {
       description:
-        "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+        "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
       required: ["status", "checks"],
       type: "object",
       properties: {
         status: {
           title: "Status",
-          description: "checks_pending until every release check has passed.",
+          description:
+            "checks_pending until every release check has passed (a not-applicable reset counts).",
           type: "string",
           enum: ["ready", "checks_pending", "failed"],
         },
@@ -204108,8 +204209,10 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         resets: {
           title: "Resets",
+          description:
+            "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
           type: "string",
-          enum: ["passed", "failed", "pending"],
+          enum: ["passed", "failed", "pending", "not_applicable"],
         },
         reference_passes: {
           title: "Reference passes",
@@ -207842,13 +207945,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DashboardQuerySeriesPoint: {
-      required: ["timestamp", "value"],
+      required: ["value"],
       type: "object",
       properties: {
         timestamp: {
           title: "Timestamp",
           type: "string",
           minLength: 1,
+        },
+        bucket_start: {
+          title: "Bucket start",
+          type: "number",
+        },
+        bucket_end: {
+          title: "Bucket end",
+          type: "number",
         },
         value: {
           title: "Value",

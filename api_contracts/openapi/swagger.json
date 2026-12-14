@@ -9303,8 +9303,24 @@
         "/agentcc/api-keys/bulk/": {
             "get": {
                 "operationId": "agentcc_api-keys_bulk_list",
-                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nAuthenticated by admin token (not user JWT).",
-                "parameters": [],
+                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\nAuthenticated by admin token (not user JWT).",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Optional page size (1 to 5000) for keyset pagination.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "after_id",
+                        "in": "query",
+                        "description": "Optional UUID cursor returning keys with id strictly greater than after_id.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -69230,6 +69246,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -69281,6 +69304,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -105853,6 +105883,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "",
                         "schema": {
@@ -110203,6 +110239,12 @@
                         }
                     },
                     "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -124627,6 +124669,18 @@
                     "items": {
                         "$ref": "#/definitions/APIKeyBulkItem"
                     }
+                },
+                "complete": {
+                    "title": "Complete",
+                    "description": "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+                    "type": "boolean"
+                },
+                "next_after_id": {
+                    "title": "Next after id",
+                    "description": "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -211502,11 +211556,13 @@
                 },
                 "resets": {
                     "title": "Resets",
+                    "description": "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
                     "type": "string",
                     "enum": [
                         "passed",
                         "failed",
-                        "pending"
+                        "pending",
+                        "not_applicable"
                     ]
                 },
                 "reference_passes": {
@@ -211539,7 +211595,7 @@
             }
         },
         "HarnessReleaseChecks": {
-            "description": "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "description": "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
             "required": [
                 "status",
                 "checks"
@@ -211548,7 +211604,7 @@
             "properties": {
                 "status": {
                     "title": "Status",
-                    "description": "checks_pending until every release check has passed.",
+                    "description": "checks_pending until every release check has passed (a not-applicable reset counts).",
                     "type": "string",
                     "enum": [
                         "ready",
@@ -215003,6 +215059,10 @@
                 },
                 "live_web_metrics": {
                     "$ref": "#/definitions/SimulateRunV3LiveWebMetrics"
+                },
+                "has_step_trajectories": {
+                    "title": "Has step trajectories",
+                    "type": "boolean"
                 }
             }
         },
@@ -226227,7 +226287,7 @@
                 "max_artifact_bytes": {
                     "title": "Max artifact bytes",
                     "type": "integer",
-                    "default": 1073741824,
+                    "default": 5368709120,
                     "minimum": 0
                 }
             }
@@ -234806,6 +234866,11 @@
                     "title": "Initiate chat",
                     "type": "boolean",
                     "default": false
+                },
+                "final_turn": {
+                    "title": "Final turn",
+                    "type": "boolean",
+                    "default": false
                 }
             }
         },
@@ -241565,7 +241630,9 @@
                 "not_comparable_reason",
                 "scoring_status",
                 "csat_status",
-                "csat_reason"
+                "csat_reason",
+                "failure_domain",
+                "failure_code"
             ],
             "type": "object",
             "properties": {
@@ -242031,6 +242098,12 @@
                         "minLength": 1
                     }
                 },
+                "outcome_reason": {
+                    "title": "Outcome reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "cost_breakdown_cents": {
                     "$ref": "#/definitions/CostBreakdown"
                 },
@@ -242124,6 +242197,29 @@
                 },
                 "csat_reason": {
                     "title": "Csat reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "failure_domain": {
+                    "title": "Failure domain",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "simulator",
+                        "environment",
+                        "connectivity",
+                        "infrastructure",
+                        "grading",
+                        "platform_sync",
+                        "artifact",
+                        "policy",
+                        "trainer"
+                    ],
+                    "x-nullable": true
+                },
+                "failure_code": {
+                    "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
@@ -249895,6 +249991,15 @@
                     ],
                     "default": "day"
                 },
+                "query_mode": {
+                    "title": "Query mode",
+                    "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+                    "type": "string",
+                    "enum": [
+                        "time_series",
+                        "distribution"
+                    ]
+                },
                 "metrics": {
                     "type": "array",
                     "items": {
@@ -249997,7 +250102,6 @@
         },
         "DashboardQuerySeriesPoint": {
             "required": [
-                "timestamp",
                 "value"
             ],
             "type": "object",
@@ -250006,6 +250110,14 @@
                     "title": "Timestamp",
                     "type": "string",
                     "minLength": 1
+                },
+                "bucket_start": {
+                    "title": "Bucket start",
+                    "type": "number"
+                },
+                "bucket_end": {
+                    "title": "Bucket end",
+                    "type": "number"
                 },
                 "value": {
                     "title": "Value",
@@ -250564,6 +250676,11 @@
                     "title": "Series truncated",
                     "type": "boolean"
                 },
+                "unscored_count": {
+                    "title": "Unscored count",
+                    "type": "integer",
+                    "minimum": 0
+                },
                 "query_complete": {
                     "title": "Query complete",
                     "type": "boolean"
@@ -250833,7 +250950,7 @@
                 },
                 "chart_config": {
                     "title": "Chart config",
-                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+                    "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
                     "type": "object"
                 },
                 "created_by": {

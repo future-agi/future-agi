@@ -117,7 +117,11 @@ def fetch_url_content(url, timeout=15):
         return f"[URL: {label}]\n{excerpt}"
     except Exception as e:
         error = redact_urls_in_text(str(e), raw_url=url)
-        logger.warning("url_fetch_failed", url=label, error=error)
+        logger.warning(
+            "url_fetch_failed",
+            url=label,
+            error_type=type(e).__name__,
+        )
         return f"[Failed to fetch URL: {label} — {error}]"
 
 

@@ -2174,22 +2174,23 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         a person added, as evidence for this environment's tests; returns what
         each holds and lacks, and what redaction replaces. Nothing is drafted or
         run."""
-        from django.db import transaction
-
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        if coding_agent_reader(request) is not None:
+        restricted = coding_agent_reader(request) is not None
+        if restricted:
             # Its cases must join the cases shown to it (import_readable), which
             # needs a suite version: refused before anything is imported or marked.
             preview_required_held_back(job)
         traces = SessionTraces(job.id)
-        with transaction.atomic():
-            # The import and the cases its reply shows are stored together: one
-            # refused because Observe cannot say which session a trace is in
-            # (import_readable) stores neither.
-            evidence_import, evidence = self._created_import(request, job)
-            readable = import_readable(request, job, evidence_import, traces=traces)
+        # Resolve Observe session-trace ties before creating the import (outside
+        # its environment row lock): if Observe cannot answer, refuse with 503
+        # storing and marking nothing, and never keep the row lock open through
+        # import_readable.
+        evidence_import, evidence = self._created_import(
+            request, job, preload_traces=traces if restricted else None
+        )
+        readable = import_readable(request, job, evidence_import, traces=traces)
         return Response(
             EvidenceImportSerializer(
                 import_bundle(
@@ -2199,7 +2200,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             status=status.HTTP_201_CREATED,
         )
 
-    def _created_import(self, request, job) -> tuple[EvidenceImport, dict | None]:
+    def _created_import(
+        self, request, job, *, preload_traces: SessionTraces | None = None
+    ) -> tuple[EvidenceImport, dict | None]:
         """The import a create asks for, with the evidence it was made from when it
         read any (None for transcripts, which are stored)."""
         body = request.validated_data
@@ -2210,6 +2213,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             tags=body["tags"],
         )
         if body["source_kind"] == EvidenceImport.SourceKind.TRANSCRIPT:
+            if preload_traces is not None:
+                preload_traces.preload()
             evidence_import = create_transcript_import(
                 environment=job,
                 transcripts=[
@@ -2229,6 +2234,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             dataset = evidence_dataset(datasets, job, body["dataset_id"])
             if dataset is None:
                 raise NotFound("Dataset not found in this environment's workspace")
+            if preload_traces is not None:
+                preload_traces.preload()
             return create_dataset_import(
                 environment=job,
                 dataset=dataset,
@@ -2255,6 +2262,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             run = run_job.test_execution if run_job is not None else None
             if run is None:
                 raise NotFound("Run not found in this environment")
+            if preload_traces is not None:
+                preload_traces.preload()
             return create_failing_case_import(
                 environment=job,
                 run=run,
@@ -2271,17 +2280,29 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
             if project is None:
                 raise NotFound("Project not found in this environment's workspace")
+            picks = [
+                ErrorFeedPick(
+                    cluster_id=one["cluster_id"],
+                    source_id=one["source_id"],
+                    unit=one.get("unit", "trace"),
+                )
+                for one in body["picks"]
+            ]
+            if preload_traces is not None:
+                session_unit = EvidenceImport.SourceKind.SESSION.value
+                preload_traces.preload(
+                    project_id=project.id,
+                    sessions=[
+                        pick.source_id for pick in picks if pick.unit == session_unit
+                    ],
+                    traces=[
+                        pick.source_id for pick in picks if pick.unit != session_unit
+                    ],
+                )
             return create_error_feed_import(
                 environment=job,
                 project=project,
-                picks=[
-                    ErrorFeedPick(
-                        cluster_id=one["cluster_id"],
-                        source_id=one["source_id"],
-                        unit=one.get("unit", "trace"),
-                    )
-                    for one in body["picks"]
-                ],
+                picks=picks,
                 user=request.user,
                 reproduce=body.get("reproduce", True),
                 settings=settings,
@@ -2292,21 +2313,29 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if project is None:
             raise NotFound("Project not found in this environment's workspace")
         selection = body.get("selection")
+        source_ids = (
+            selected_sources(
+                project,
+                body["source_kind"],
+                selection,
+                user=request.user,
+                workspace=getattr(request, "workspace", None),
+            )
+            if selection is not None
+            else [str(source_id) for source_id in body["ids"]]
+        )
+        if preload_traces is not None:
+            is_session = body["source_kind"] == EvidenceImport.SourceKind.SESSION
+            preload_traces.preload(
+                project_id=project.id,
+                sessions=source_ids if is_session else (),
+                traces=() if is_session else source_ids,
+            )
         return create_evidence_import(
             environment=job,
             project=project,
             source_kind=body["source_kind"],
-            source_ids=(
-                selected_sources(
-                    project,
-                    body["source_kind"],
-                    selection,
-                    user=request.user,
-                    workspace=getattr(request, "workspace", None),
-                )
-                if selection is not None
-                else [str(source_id) for source_id in body["ids"]]
-            ),
+            source_ids=source_ids,
             user=request.user,
             settings=settings,
             selection=selection,
