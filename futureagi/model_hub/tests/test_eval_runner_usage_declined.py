@@ -262,11 +262,32 @@ def test_a_run_whose_rows_are_all_declined_ends_failed(eval_run, limiter):
         ),
         patch("model_hub.views.eval_runner.get_mixpanel_properties", return_value={}),
         patch("model_hub.views.eval_runner.track_mixpanel_event"),
+        capture_logs() as logs,
     ):
         runner_for(eval_run).run_prompt()
 
     eval_run.metric.refresh_from_db()
     assert eval_run.metric.status == StatusType.FAILED.value
+    # The usage-specific run event is kept for log-based alerts.
+    run_events = [
+        e
+        for e in logs
+        if e["event"]
+        in ("evaluation_run_all_rows_failed", "evaluation_run_usage_declined")
+    ]
+    assert run_events == [
+        {
+            "event": "evaluation_run_all_rows_failed",
+            "log_level": "warning",
+            "eval_id": str(eval_run.metric.id),
+        },
+        {
+            "event": "evaluation_run_usage_declined",
+            "log_level": "warning",
+            "eval_id": str(eval_run.metric.id),
+            "declined_rows": len(eval_run.rows),
+        },
+    ]
     cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
     assert sorted(cell.row_id for cell in cells) == sorted(
         row.id for row in eval_run.rows
@@ -530,8 +551,13 @@ def test_a_run_whose_every_row_lacks_a_mapped_input_ends_failed_with_the_reason(
     limiter.status = APICallStatusChoices.PROCESSING.value
     limiter.evaluator = MissingMappingEvaluator()
 
-    runner_for(eval_run).run_prompt()
+    with capture_logs() as logs:
+        runner_for(eval_run).run_prompt()
 
+    events = [e["event"] for e in logs]
+    assert "evaluation_run_all_rows_failed" in events
+    # No row was declined for usage, so the usage event is not logged.
+    assert "evaluation_run_usage_declined" not in events
     # Every cell failed, so the run does not end COMPLETED, and each cell
     # says which key to map instead of asking for a retry.
     assert status_of(eval_run.metric) == StatusType.FAILED.value

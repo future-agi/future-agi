@@ -125,6 +125,26 @@ def test_the_declared_optional_keys_are_named(judge):
     assert failed_evaluation_reason(raised.value) == str(raised.value)
 
 
+def test_an_unmapped_optional_key_does_not_raise(judge):
+    evaluator, provider_call = judge
+    # LLM.__init__ is stubbed out, so set the usage it would have set.
+    evaluator.token_usage = {
+        "total_tokens": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+    }
+    evaluator.cost = {"total_cost": 0, "prompt_cost": 0, "completion_cost": 0}
+
+    evaluator._evaluate(
+        required_keys=["output", "input", "context"],
+        optional_keys=["context"],
+        output="Synthetic answer.",
+        input="Synthetic question?",
+    )
+
+    provider_call.assert_called_once()
+
+
 def test_a_non_string_key_still_raises_a_value_error(judge):
     evaluator, _ = judge
 

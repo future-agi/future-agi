@@ -3894,6 +3894,17 @@ class EvaluationRunner:
                         "evaluation_run_all_rows_failed",
                         eval_id=str(self.user_eval_metric_id),
                     )
+                    # Keep the usage-specific event for log-based alerts when
+                    # the usage limiter declined rows of this run.
+                    declined_rows = len(
+                        getattr(self, "_usage_declined_row_ids", None) or ()
+                    )
+                    if declined_rows:
+                        logger.warning(
+                            "evaluation_run_usage_declined",
+                            eval_id=str(self.user_eval_metric_id),
+                            declined_rows=declined_rows,
+                        )
                 self.user_eval_metric.status = final_status
                 UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
                     status=final_status

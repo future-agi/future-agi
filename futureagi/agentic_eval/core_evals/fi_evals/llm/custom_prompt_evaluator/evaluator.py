@@ -390,11 +390,15 @@ class CustomPromptEvaluator(LLM):
         # retry cannot fix. Name every missing key at once, in the shape
         # failed_evaluation_reason records as the run's reason, so the cell
         # says what to map. Only the template's variable names are quoted,
-        # never their values.
-        missing = [key for key in required_keys if key not in kwargs]
+        # never their values. Optional keys may be left unmapped; they
+        # render as an empty string below.
+        missing = [
+            key
+            for key in required_keys
+            if key not in kwargs and key not in optional_keys
+        ]
         if missing:
             mapped = [key for key in required_keys if key in kwargs]
-            optional_keys = kwargs.get("optional_keys")
             optional = (
                 [key for key in optional_keys if isinstance(key, str)]
                 if isinstance(optional_keys, list)
@@ -410,7 +414,7 @@ class CustomPromptEvaluator(LLM):
         template_context = {}
         truncated_fields: list[str] = []
         for key in required_keys:
-            value = kwargs[key]
+            value = kwargs.get(key, "")
             # Apply context windowing for large values (traces, spans, JSON blobs)
             original_length = 0
             if isinstance(value, str):
