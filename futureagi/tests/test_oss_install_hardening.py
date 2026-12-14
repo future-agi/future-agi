@@ -2569,6 +2569,125 @@ def test_the_telemetry_notice_honours_every_off_switch(
     assert ("this install registers with" in stdout) is not off
 
 
+@pytest.mark.parametrize(
+    ("exported_value", "extra_env"),
+    [
+        ("false", {}),
+        ("0", {}),
+        ("", {}),
+        ("custom-override-marker", {}),
+        ("false", {"DO_NOT_TRACK": "1"}),
+    ],
+)
+def test_no_telemetry_stops_when_shell_override_keeps_telemetry_on(
+    tmp_path: Path, exported_value: str, extra_env: dict[str, str]
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    environment["FUTURE_AGI_TELEMETRY_DISABLED"] = exported_value
+    environment.update(extra_env)
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    combined = f"{stdout}\n{stderr}"
+    assert code == 1, combined
+    assert "telemetry is off" not in combined
+    assert "Off (" not in combined
+    assert "FUTURE_AGI_TELEMETRY_DISABLED" in combined
+    assert "unset FUTURE_AGI_TELEMETRY_DISABLED" in combined
+    if len(exported_value) > 1:
+        assert exported_value not in combined
+
+
+@pytest.mark.parametrize("exported_value", ["true", "1", "yes", "on", " TRUE "])
+def test_no_telemetry_allows_exported_opt_out_values(
+    tmp_path: Path, exported_value: str
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    environment["FUTURE_AGI_TELEMETRY_DISABLED"] = exported_value
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert (
+        "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off" in stdout
+    )
+    assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in stdout
+
+
+@pytest.mark.parametrize(
+    ("exported_value", "extra_env", "expect_code"),
+    [
+        ("false", {}, 1),
+        ("0", {}, 1),
+        ("", {}, 1),
+        ("custom-override-marker", {}, 1),
+        ("false", {"DO_NOT_TRACK": "1"}, 1),
+        ("true", {}, 0),
+        (" YES ", {}, 0),
+    ],
+)
+def test_power_shell_no_telemetry_checks_exported_override(
+    tmp_path: Path,
+    exported_value: str,
+    extra_env: dict[str, str],
+    expect_code: int,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text(SANDBOX_ENV_EXAMPLE, encoding="utf-8")
+    installer = _read(INSTALL_PS1)
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'; Set-StrictMode -Version 3.0",
+            f". '{INSTALL_LIB / 'env.ps1'}'",
+            "function Step { param($m) Write-Output $m }",
+            "function Say { param($m) Write-Output $m }",
+            "function Warn { param($m) Write-Output $m }",
+            "function Ok { param($m) Write-Output $m }",
+            "function Die { param($m) Write-Output $m; exit 1 }",
+            "$NoTelemetry = $true",
+            _power_shell_section(installer, "telemetry and unsafe settings"),
+            "Show-TelemetryNotice",
+        ]
+    )
+    environment = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(tmp_path),
+        "FUTURE_AGI_TELEMETRY_DISABLED": exported_value,
+        **extra_env,
+    }
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=tmp_path,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    combined = f"{result.stdout}\n{result.stderr}"
+    assert result.returncode == expect_code, combined
+    if expect_code == 1:
+        assert "telemetry is off" not in combined
+        assert "Off (" not in combined
+        assert "FUTURE_AGI_TELEMETRY_DISABLED" in combined
+        assert "Remove-Item Env:FUTURE_AGI_TELEMETRY_DISABLED" in combined
+        if len(exported_value) > 1:
+            assert exported_value not in combined
+    else:
+        assert (
+            "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env: telemetry is off"
+            in combined
+        )
+        assert "Off (FUTURE_AGI_TELEMETRY_DISABLED=true)" in combined
+
+
 @pytest.mark.parametrize("configured, passed", [(None, "2"), ("10", "10")])
 def test_create_user_caps_the_telemetry_registration_it_waits_for(
     tmp_path: Path, configured: str | None, passed: str
