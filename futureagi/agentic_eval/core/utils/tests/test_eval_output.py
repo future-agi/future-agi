@@ -3,6 +3,7 @@
 import pytest
 
 from agentic_eval.core.utils.llm_payloads import (
+    _enforce_strict_json_schema,
     choices_judge_instructions,
     compute_choices_failure,
     is_valid_choices_result,
@@ -283,3 +284,88 @@ class TestJudgeInstructions:
     def test_choices_omits_score_hint_when_empty(self):
         text = choices_judge_instructions(["A", "B"])
         assert "Score mapping" not in text
+
+
+def _iter_object_schemas(node):
+    """Yield every subschema dict whose type is object or that defines properties."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _iter_object_schemas(item)
+        return
+    if not isinstance(node, dict):
+        return
+    if node.get("type") == "object" or isinstance(node.get("properties"), dict):
+        yield node
+        for prop in (node.get("properties") or {}).values():
+            yield from _iter_object_schemas(prop)
+    for key in ("items", "additionalProperties"):
+        child = node.get(key)
+        if isinstance(child, (dict, list)):
+            yield from _iter_object_schemas(child)
+    for branch_key in ("anyOf", "oneOf", "allOf"):
+        branches = node.get(branch_key)
+        if isinstance(branches, list):
+            yield from _iter_object_schemas(branches)
+    for defs_key in ("$defs", "definitions"):
+        defs = node.get(defs_key)
+        if isinstance(defs, dict):
+            for def_schema in defs.values():
+                yield from _iter_object_schemas(def_schema)
+
+
+class TestStrictJsonSchemaCompliance:
+    @pytest.mark.parametrize(
+        "output_type,choices,multi_choice",
+        [
+            ("Pass/Fail", None, False),
+            ("score", None, False),
+            ("numeric", None, False),
+            ("choices", ["Pass", "Fail"], False),
+            ("choices", ["A", "B", "C"], True),
+            ("reason", None, False),
+        ],
+    )
+    def test_all_object_schemas_strict(self, output_type, choices, multi_choice):
+        payload = response_format_schema(
+            output_type, choices, multi_choice=multi_choice
+        )
+        root = payload["json_schema"]["schema"]
+        objects = list(_iter_object_schemas(root))
+        assert objects
+        for obj in objects:
+            assert obj["additionalProperties"] is False
+            props = list(obj.get("properties", {}).keys())
+            assert set(obj.get("required", [])) == set(props)
+            assert len(obj.get("required", [])) == len(props)
+
+    def test_enforce_strict_recurses_nested_objects_and_arrays(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "result": {
+                    "type": "object",
+                    "properties": {
+                        "score": {"type": "number"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "note": {"type": "string"},
+                                },
+                                "required": ["label"],
+                            },
+                        },
+                    },
+                },
+                "explanation": {"type": "string"},
+            },
+            "required": ["result"],
+        }
+        strict = _enforce_strict_json_schema(schema)
+        objects = list(_iter_object_schemas(strict))
+        assert len(objects) == 3
+        for obj in objects:
+            assert obj["additionalProperties"] is False
+            assert set(obj["required"]) == set(obj["properties"].keys())

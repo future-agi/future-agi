@@ -1,7 +1,7 @@
 import json
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 import structlog
@@ -10,6 +10,18 @@ from django.db import DataError, transaction
 from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
 logger = structlog.get_logger(__name__)
+
+
+CLIENT_CANCELLED_STATUS_CODE = 499
+
+
+def _entry_is_error(entry: dict) -> bool:
+    """Client cancellations (HTTP 499) are not upstream or gateway errors."""
+    status_code = int(entry.get("status_code", 0) or 0)
+    if status_code == CLIENT_CANCELLED_STATUS_CODE:
+        return False
+    return bool(entry.get("is_error", False)) or status_code >= 400
+
 
 # The codes the gateway sets on a request a budget refused.
 BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
@@ -74,10 +86,7 @@ def _dispatch_webhook_events(org, logs):
         if not isinstance(entry, dict):
             continue
 
-        is_error = (
-            bool(entry.get("is_error", False))
-            or int(entry.get("status_code", 0)) >= 400
-        )
+        is_error = _entry_is_error(entry)
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -152,7 +161,7 @@ def _send_email_alerts(org, logs):
     from agentcc.models import AgentccEmailAlert
     from agentcc.services.email_sender import send_alert_email_activity
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     alerts = AgentccEmailAlert.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     )
@@ -447,8 +456,7 @@ def _ingest_org_logs(org, logs):
                 cost=_compute_cost(entry),
                 status_code=int(entry.get("status_code", 0)),
                 is_stream=bool(entry.get("is_stream", False)),
-                is_error=bool(entry.get("is_error", False))
-                or int(entry.get("status_code", 0)) >= 400,
+                is_error=_entry_is_error(entry),
                 error_message=entry.get("error_message", ""),
                 cache_hit=bool(entry.get("cache_hit", False)),
                 fallback_used=bool(entry.get("fallback_used", False)),
@@ -553,7 +561,7 @@ def _ingest_org_logs(org, logs):
         if isinstance(entry, dict)
     } - {None, ""}
     if api_key_ids:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         AgentccAPIKey.no_workspace_objects.filter(
             organization=org,
             gateway_key_id__in=api_key_ids,

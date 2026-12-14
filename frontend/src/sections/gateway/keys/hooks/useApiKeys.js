@@ -63,6 +63,7 @@ export function useCreateApiKey() {
       );
       return normalizeApiKey(data.result);
     },
+    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     },
@@ -80,6 +81,7 @@ export function useUpdateApiKey() {
       );
       return normalizeApiKey(data.result);
     },
+    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     },
@@ -110,6 +112,7 @@ export function useSyncApiKeys() {
       });
       return data.result;
     },
+    meta: { errorHandled: true },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEY] });
     },

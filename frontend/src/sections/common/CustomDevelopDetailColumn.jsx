@@ -1,4 +1,4 @@
-import { Box, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useRef, useEffect } from "react";
 import Iconify from "src/components/iconify";
@@ -39,6 +39,33 @@ export const CustomDevelopDetailColumn = (props) => {
         />
       );
     } else if (col.originType === "evaluation") {
+      const colStatus = (col?.status || "").toLowerCase();
+      if (colStatus === "failed" || colStatus === "error") {
+        return (
+          <Tooltip title="Failed" arrow>
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:danger-circle-linear"
+                aria-label="Failed"
+                sx={{ color: "error.main" }}
+              />
+            </Box>
+          </Tooltip>
+        );
+      }
+      if (colStatus === "partialcompleted" || colStatus === "partial_completed") {
+        return (
+          <Tooltip title="Partially completed" arrow>
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:danger-triangle-linear"
+                aria-label="Partially completed"
+                sx={{ color: "warning.main" }}
+              />
+            </Box>
+          </Tooltip>
+        );
+      }
       return (
         <Iconify
           icon="material-symbols:check-circle-outline"
