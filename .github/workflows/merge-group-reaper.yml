@@ -67,35 +67,48 @@ jobs:
                   rem = e.headers.get("X-RateLimit-Remaining") if e.headers else None
                   return e.code, body, (int(rem) if rem and rem.isdigit() else None)
 
-          # 1. Fetch live dev merge queue head commit OIDs (fail closed on error or mid-recompute)
+          # 1. Fetch ALL live dev merge queue head commit OIDs (paginated, fail closed on error or mid-recompute)
           gql_query = '''
-          query($owner: String!, $name: String!) {
+          query($owner: String!, $name: String!, $cursor: String) {
             repository(owner: $owner, name: $name) {
               mergeQueue(branch: "dev") {
-                entries(first: 50) {
+                entries(first: 100, after: $cursor) {
                   totalCount
+                  pageInfo { hasNextPage endCursor }
                   nodes { headCommit { oid } }
                 }
               }
             }
           }
           '''
-          st, data, rem = api_req(
-              "POST",
-              "https://api.github.com/graphql",
-              {"query": gql_query, "variables": {"owner": OWNER, "name": NAME}},
-          )
-          if st != 200 or not isinstance(data, dict) or data.get("errors"):
-              print(f"FAIL_CLOSED: graphql status={st} errors={data.get('errors') if isinstance(data, dict) else data}")
+          mq_total = 0
+          live_oids = set()
+          cursor = None
+          for _ in range(5):
+              st, data, rem = api_req(
+                  "POST",
+                  "https://api.github.com/graphql",
+                  {"query": gql_query, "variables": {"owner": OWNER, "name": NAME, "cursor": cursor}},
+              )
+              if st != 200 or not isinstance(data, dict) or data.get("errors"):
+                  print(f"FAIL_CLOSED: graphql status={st} errors={data.get('errors') if isinstance(data, dict) else data}")
+                  sys.exit(0)
+              mq = (((data.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("entries") or {}
+              mq_total = int(mq.get("totalCount") or 0)
+              for n in (mq.get("nodes") or []):
+                  oid = (n.get("headCommit") or {}).get("oid")
+                  if oid:
+                      live_oids.add(oid)
+              pi = mq.get("pageInfo") or {}
+              if not pi.get("hasNextPage"):
+                  break
+              cursor = pi.get("endCursor")
+              if not cursor:
+                  print("FAIL_CLOSED: hasNextPage=true with empty endCursor")
+                  sys.exit(0)
+          else:
+              print(f"FAIL_CLOSED: merge queue exceeded 500 entries (mq_total={mq_total})")
               sys.exit(0)
-
-          mq = (((data.get("data") or {}).get("repository") or {}).get("mergeQueue") or {}).get("entries") or {}
-          mq_total = int(mq.get("totalCount") or 0)
-          live_oids = {
-              (n.get("headCommit") or {}).get("oid")
-              for n in (mq.get("nodes") or [])
-              if (n.get("headCommit") or {}).get("oid")
-          }
           if mq_total > 0 and not live_oids:
               print(f"FAIL_CLOSED: mq_total={mq_total} but live_oids is empty (mid-recompute)")
               sys.exit(0)
@@ -113,6 +126,8 @@ jobs:
                   if not rid or rid == CURRENT_RUN_ID or rid in seen_ids:
                       continue
                   if r.get("event") != "merge_group":
+                      continue
+                  if not (r.get("head_branch") or "").startswith("gh-readonly-queue/dev/"):
                       continue
                   sha = r.get("head_sha") or ""
                   if sha in live_oids:
