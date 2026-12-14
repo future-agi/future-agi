@@ -657,28 +657,37 @@ def test_aiohttp_keyed_url_masks_credentials_via_hook_and_url_filter(
 def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
     http_span_exporter, monkeypatch, organization, workspace, user
 ):
+    # Attachments are read with the storage client by object key (#6245), not
+    # fetched from the stored browser-facing URL, so no HTTP client span can
+    # carry the storage path or the presigned query.
+    from ee.falcon_ai import consumers as falcon_consumers
     from ee.falcon_ai.consumers import FalconAIConsumer
     from ee.falcon_ai.models import FalconFile
 
     png = _valid_png_bytes()
+    reads = []
 
-    def fake_handle(_pool, _request):
-        return httpcore.Response(
-            200,
-            headers=[(b"content-type", b"image/png")],
-            content=png,
-        )
+    class _Object:
+        def __init__(self):
+            self._body = io.BytesIO(png)
 
-    for proxy_var in (
-        "HTTP_PROXY",
-        "HTTPS_PROXY",
-        "ALL_PROXY",
-        "http_proxy",
-        "https_proxy",
-        "all_proxy",
-    ):
-        monkeypatch.delenv(proxy_var, raising=False)
-    monkeypatch.setattr(httpcore.ConnectionPool, "handle_request", fake_handle)
+        def read(self, size=-1):
+            return self._body.read(size)
+
+        def close(self):
+            pass
+
+        def release_conn(self):
+            pass
+
+    class _Storage:
+        def get_object(self, bucket, key):
+            reads.append(key)
+            return _Object()
+
+    monkeypatch.setattr(
+        falcon_consumers, "_get_attachment_storage_client", lambda: _Storage()
+    )
 
     storage_url = (
         "https://minio.partner.example:9000/falcon-uploads/org-42/private-diagram.png"
@@ -699,21 +708,9 @@ def test_falcon_load_file_contents_redacts_image_storage_path_and_query(
 
     loaded = async_to_sync(consumer._load_file_contents)([falcon_file.id])
 
+    assert reads == ["falcon-uploads/org-42/private-diagram.png"]
     assert len(loaded["images"]) == 1
     assert loaded["images"][0]["source"]["media_type"] == "image/png"
-    assert "[Attached image: private-diagram.png]" in loaded["text"]
-
-    span = _only_span(http_span_exporter)
-    expected_url = "https://minio.partner.example:9000/{segment}/{segment}/{segment}"
-    assert span.name == "GET minio.partner.example:9000/{segment}/{segment}/{segment}"
-    assert _span_url(span) == expected_url
-    _assert_none_leaked(
-        span,
-        [
-            "falcon-uploads",
-            "org-42",
-            "private-diagram.png",
-            "sig-load-999",
-            "AKIALOADSECRET",
-        ],
-    )
+    assert "sig-load-999" not in loaded["text"]
+    assert "AKIALOADSECRET" not in loaded["text"]
+    assert len(http_span_exporter.get_finished_spans()) == 0
