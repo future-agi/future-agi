@@ -1,7 +1,15 @@
 import { execFileSync } from "node:child_process";
 import process from "node:process";
 import { Suspense } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  getConfig,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CAPABILITIES_QUERY_KEY } from "src/hooks/useCapabilities";
 import MetricsGate from "src/sections/derived-metrics/MetricsGate";
@@ -11,7 +19,14 @@ import {
   createMemoryRouter,
   matchRoutes,
 } from "react-router-dom";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import { paths } from "../../paths";
 
 import CapabilityGate from "src/components/capability-gate";
@@ -400,6 +415,17 @@ function renderMetricsRoute(url, capabilities = { metrics_enabled: true }) {
 const METRIC_ID = "44444444-4444-4444-8444-444444444444";
 
 describe("Metrics routes in Observe", () => {
+  // These pages load their chunk on first render, which can take longer than
+  // the default one-second wait on a busy shard.
+  let asyncUtilTimeout;
+  beforeAll(() => {
+    asyncUtilTimeout = getConfig().asyncUtilTimeout;
+    configure({ asyncUtilTimeout: 10000 });
+  });
+  afterAll(() => {
+    configure({ asyncUtilTimeout });
+  });
+
   it("defines canonical list, create, detail and edit path helpers", () => {
     expect(paths.dashboard.metrics.root).toBe("/dashboard/metrics");
     expect(paths.dashboard.metrics.new).toBe("/dashboard/metrics/new");
@@ -445,10 +471,8 @@ describe("Metrics routes in Observe", () => {
     expect(route.path).toBe(path);
     if (!path) expect(route.index).toBe(true);
     const router = renderMetricsRoute(url);
-    // The first case loads the Metrics page chunk cold, which can take longer
-    // than the default one-second wait on a busy shard.
     expect(
-      await screen.findByRole("heading", { name: heading }, { timeout: 10000 }),
+      await screen.findByRole("heading", { name: heading }),
     ).toBeInTheDocument();
     expect(router.state.matches.at(-1).params.metricId).toBe(metricId);
     expect(router.state.location.pathname + router.state.location.search).toBe(
