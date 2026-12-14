@@ -442,3 +442,209 @@ def test_authenticated_users_http_parity_and_exact_failure(
         assert failed.status_code == 503
         assert b"synthetic-private-count-timeout" not in failed.content
         assert "table" not in failed.json().get("result", {})
+
+
+@pytest.fixture
+def native_user_facts(request, monkeypatch):
+    # Never substitute the embedded engine for the deployment compatibility matrix.
+    monkeypatch.delenv("DERIVED_METRIC_TEST_CHDB", raising=False)
+    return request.getfixturevalue("user_facts")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_users_eval_join_legacy_string_trace_id(
+    native_user_facts, settings, record_property
+):
+    check_eval_trace_key(
+        native_user_facts, settings, "tracer_eval_logger", "String", record_property
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_users_eval_join_legacy_nullable_string_trace_id(
+    native_user_facts, settings, record_property
+):
+    check_eval_trace_key(
+        native_user_facts,
+        settings,
+        "tracer_eval_logger",
+        "Nullable(String)",
+        record_property,
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("key_type", ["Nullable(UUID)", "UUID"])
+def test_users_eval_join_legacy_uuid_trace_id_control(
+    native_user_facts, settings, key_type, record_property
+):
+    check_eval_trace_key(
+        native_user_facts, settings, "tracer_eval_logger", key_type, record_property
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_users_eval_join_v2_uuid_trace_id_control(
+    native_user_facts, settings, record_property
+):
+    check_eval_trace_key(
+        native_user_facts,
+        settings,
+        "tracer_eval_logger_v2",
+        "Nullable(UUID)",
+        record_property,
+    )
+
+
+def check_eval_trace_key(native_user_facts, settings, table, key_type, record_property):
+    from tracer.services.clickhouse.schema import (
+        CDC_EVAL_LOGGER,
+        _to_single_node_engine,
+    )
+    from tracer.services.users_list_manager import UsersListManager
+
+    writer, _ = native_user_facts
+    client = writer.store.client
+    settings.CH25_EVAL_LOGGER_TABLE = table
+    version = client.execute("SELECT version()")[0][0]
+    assert version.startswith("25.3.")
+    record_property("server_version", version)
+    legacy = table == "tracer_eval_logger"
+    if legacy:
+        ddl = _to_single_node_engine(CDC_EVAL_LOGGER)
+        client.execute(ddl.replace("trace_id Nullable(UUID)", f"trace_id {key_type}"))
+    types = dict(
+        client.execute(
+            "SELECT table, type FROM system.columns WHERE database = currentDatabase() "
+            "AND table IN ('spans', %(table)s) AND name = 'trace_id'",
+            {"table": table},
+        )
+    )
+    assert types == {"spans": "String", table: key_type}
+    record_property("trace_keys", str(types))
+
+    project, other = writer.lease.project_id, UUID(int=901)
+    config, other_config = UUID(int=801), UUID(int=802)
+    common, edge, unmatched, other_user = USERS[2], USERS[3], USERS[5], UUID(int=903)
+    client.execute(
+        "INSERT INTO end_users (project_id, organization_id, end_user_id, user_id, first_seen, version) VALUES",
+        [(other, writer.org_id, other_user, "other", START, START)],
+    )
+    first, second, upper = (str(UUID(int=i)) for i in (0xFFA, 0xFFB, 0xFFC))
+    text = "String" in key_type
+    edge_trace = "opaque-A" if text else upper.upper()
+    for span, trace, user, pid in [
+        ("root", first, common, project),
+        ("child", first, common, project),
+        ("second", second, common, project),
+        ("root", first, other_user, other),
+        ("edge", edge_trace, edge, project),
+        ("near-miss", "OPAQUE-A" if text else "not-a-uuid", unmatched, project),
+        # An empty span key must not join trace-less evals stored as ''.
+        ("empty", "", unmatched, project),
+    ]:
+        source_row(
+            writer,
+            span=span,
+            trace=trace,
+            end_user_id=user,
+            project_id=pid,
+            at=START,
+            session=SESSIONS[0],
+        )
+
+    # A later tombstone must retract its live predecessor, not just filter itself.
+    scores: list[tuple[int, str | None, UUID, int, float, int, int]] = [
+        (1, first, config, 1, 0.25, 1, 0),
+        (2, second, config, 0, 0.75, 1, 0),
+        (3, first, other_config, 0, 0.125, 1, 0),
+        (4, "opaque-A" if text else upper, config, 1, 0.875, 1, 0),
+        (5, str(UUID(int=0)), config, 0, 9.0, 1, 0),
+        (6, first, config, 1, 9.0, 1, 0),
+        (6, first, config, 1, 9.0, 2, 1),
+    ]
+    if text:
+        scores.append((7, "opaque-a", config, 0, 9.0, 1, 0))
+        # Trace-less eval in scope; joining the empty span would surface unmatched.
+        scores.append((9, "", config, 1, 9.0, 1, 0))
+    if key_type.startswith("Nullable"):
+        scores.append((8, None, config, 0, 9.0, 1, 0))
+    meta = "_peerdb_version, _peerdb_is_deleted" if legacy else "_version, is_deleted"
+    client.execute(
+        f"INSERT INTO {table} (id, trace_id, custom_eval_config_id, output_bool, output_float, {meta}, created_at) VALUES",
+        [
+            (UUID(int=i), trace, cfg, passed, score, revision, dead, START)
+            for i, trace, cfg, passed, score, revision, dead in scores
+        ],
+    )
+    if not text:
+        # Multiple unrelated granules make the UUID control's plan and read counters meaningful.
+        client.execute(
+            f"INSERT INTO {table} (id, trace_id, created_at) SELECT "
+            "toUUID(concat('12345678-0000-0000-0000-', leftPad(toString(number), 12, '0'))) AS k, "
+            "k, toDateTime('2026-10-01') FROM numbers(32768)"
+        )
+    projects: dict[str, list[str] | tuple[str, ...]] = {
+        str(project): [str(config)],
+        str(other): [str(other_config)],
+    }
+    page_ids = [str(u) for u in (common, edge, unmatched, other_user)]
+    builder = UserListQueryBuilderV2(
+        organization_id=str(writer.org_id),
+        project_ids=list(projects),
+        filters=filters(START, END),
+    )
+    statement = builder.build_eval_query(
+        page_ids, allowed_eval_config_ids_by_project=projects
+    )
+    rows = query(client, statement)
+    if not text:
+        progress = client.last_query.progress
+        record_property("read_rows", progress.rows)
+        record_property("read_bytes", progress.bytes)
+        sql, params = statement
+        plan = client.execute("EXPLAIN indexes=1 " + sql, params)
+        record_property("explain", "\n".join(line for (line,) in plan))
+    actual = {str(row["end_user_id"]): row for row in rows}
+    assert str(unmatched) not in actual  # its '' span must not join the '' eval
+    assert {
+        u: (r["bool_eval_pass_rate"], r["avg_output_float"]) for u, r in actual.items()
+    } == {
+        str(common): (50, 0.5),
+        str(edge): (100, 0.875),
+        str(other_user): (0, 0.125),
+    }
+    manager = UsersListManager(
+        organization_id=str(writer.org_id),
+        allowed_project_ids=list(projects),
+        requested_columns=["eval_score"],
+    )
+    page = [{"end_user_id": u} for u in page_ids]
+    manager._apply_evals(page, actual)
+    assert page[2] == {
+        "end_user_id": str(unmatched),
+        "bool_eval_pass_rate": 0,
+        "avg_output_float": 0,
+    }
+    # Nonempty page and valid scoped configs: execute the same join on an empty logger.
+    client.execute(f"TRUNCATE TABLE {table}")
+    assert query(client, statement) == []
+
+
+@pytest.mark.django_db
+def test_no_eval_read_without_users_or_live_configs(monkeypatch):
+    from tracer.services import users_list_manager as module
+
+    monkeypatch.setattr(
+        module, "V2AnalyticsQueryService", lambda: pytest.fail("unexpected eval SQL")
+    )
+    org, project = str(uuid4()), str(uuid4())
+    manager = module.UsersListManager(
+        organization_id=org,
+        allowed_project_ids=[project],
+        requested_columns=["eval_score"],
+    )
+    builder = UserListQueryBuilderV2(organization_id=org, project_id=project)
+    assert manager.needs_evals
+    assert manager._read_evals([], builder, None) == {}
+    assert manager._read_evals([{"end_user_id": str(USERS[2])}], builder, None) == {}

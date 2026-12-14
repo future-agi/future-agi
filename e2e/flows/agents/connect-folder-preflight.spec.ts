@@ -64,11 +64,12 @@ test(
         body: JSON.stringify({ sourceId, agentName, organizationId: actor.organizationId }) });
     }, { timeout: UI_READY });
 
-    await test.step('find the agent in the folder', async () => {
-      await page.getByRole('button', { name: 'Find agents' }).click();
+    await test.step('the agent in the folder is listed under it, then continue', async () => {
+      await expect(page.getByRole('button', { name: 'Find agents' })).toHaveCount(0);
       await expect(page.getByText('We found 1 agent')).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByTestId('connect-upload-dropzone')).toBeVisible();
       await page.getByText(FOUND_AGENT, { exact: true }).click();
-      await page.getByRole('button', { name: 'Next' }).click();
+      await page.getByRole('button', { name: 'Continue' }).click();
     }, { timeout: UI_READY + POLL.ASYNC_JOB.timeout });
 
     await test.step('scan reached found in storage', async () => {

@@ -40,6 +40,9 @@
 # alias. `update-manifest` moves no tag, so it runs for any release, from that
 # release's tag. `bump` runs on its own, once everything it pins is
 # published; without `components` a dispatch is that deployment bump retry.
+# The explicit `bootstrap` dispatch input may be combined only with
+# `components=update-manifest` to publish the first uncertified/manual signed
+# manifest; ordinary tag pushes and dispatches never opt into it.
 # One dispatch per version at a time: a second one waiting in the same
 # concurrency group replaces the first that is still waiting.
 #
@@ -69,6 +72,11 @@ on:
         required: false
         default: bump
         type: string
+      bootstrap:
+        description: Publish the first uncertified/manual signed manifest; requires components=update-manifest
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -83,6 +91,7 @@ jobs:
     env:
       REQUESTED_VERSION: ${{ inputs.version }}
       REQUESTED_COMPONENTS: ${{ inputs.components }}
+      REQUESTED_BOOTSTRAP: ${{ inputs.bootstrap }}
       GH_TOKEN: ${{ github.token }}
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -134,6 +143,16 @@ jobs:
             done
             selected="${selected# }"
             [ -n "$selected" ] || { echo "::error::no component selected"; exit 1; }
+            if [ "${REQUESTED_BOOTSTRAP:-false}" = true ]; then
+              [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || {
+                echo '::error::bootstrap is dispatch-only'
+                exit 1
+              }
+              [ "$selected" = update-manifest ] || {
+                echo '::error::bootstrap requires components=update-manifest'
+                exit 1
+              }
+            fi
             case " $selected " in
               *" bump "*)
                 if [ "$selected" != "bump" ]; then
@@ -222,6 +241,7 @@ jobs:
     env:
       REQUESTED_VERSION: ${{ inputs.version }}
       REQUESTED_COMPONENTS: ${{ inputs.components }}
+      REQUESTED_BOOTSTRAP: ${{ inputs.bootstrap }}
       GH_TOKEN: ${{ github.token }}
     steps:
       # The guard again: a review can wait for days, and a newer release or
@@ -270,6 +290,16 @@ jobs:
             done
             selected="${selected# }"
             [ -n "$selected" ] || { echo "::error::no component selected"; exit 1; }
+            if [ "${REQUESTED_BOOTSTRAP:-false}" = true ]; then
+              [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || {
+                echo '::error::bootstrap is dispatch-only'
+                exit 1
+              }
+              [ "$selected" = update-manifest ] || {
+                echo '::error::bootstrap requires components=update-manifest'
+                exit 1
+              }
+            fi
             case " $selected " in
               *" bump "*)
                 if [ "$selected" != "bump" ]; then
@@ -408,6 +438,7 @@ jobs:
       free-disk: ${{ matrix.free-disk }}
       cache-scope: ${{ matrix.name }}
       cache-from-extra: ${{ matrix.cache-from-extra }}
+      release-image-scan-enforce: false
       environment: production-auto
       enabled: ${{ contains(needs.guard.outputs.components, format('"{0}"', matrix.name)) && (needs.guard.outputs.channel == 'stable' || github.run_attempt == 1) }}
     secrets:
@@ -438,6 +469,7 @@ jobs:
       tag-suffix: -gpu
       free-disk: true
       cache-scope: serving
+      release-image-scan-enforce: false
       environment: production-auto
       build-args: |
         TORCH_BACKEND=cu124
@@ -479,6 +511,10 @@ jobs:
       image: code-executor-base
       version: ${{ needs.code-executor-base-pin.outputs.version }}
       if-missing: true
+      # Scanned only when this run publishes the tag; an existing tag is not
+      # rebuilt, and its packages are still reported through code-executor.
+      release-image-scan: true
+      release-image-scan-enforce: false
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -500,6 +536,7 @@ jobs:
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       cache-scope: code-executor
+      release-image-scan-enforce: false
       environment: production-auto
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -530,6 +567,7 @@ jobs:
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       cache-scope: backend
+      release-image-scan-enforce: false
       environment: production-auto
       cache-from-extra: ghcr.io/future-agi/future-agi/e2e-cache:backend
       verify-command: |
@@ -561,6 +599,7 @@ jobs:
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       tag-suffix: -slim
       cache-scope: backend
+      release-image-scan-enforce: false
       environment: production-auto
       cache-from-extra: |
         ghcr.io/future-agi/future-agi/e2e-cache:backend
@@ -638,6 +677,7 @@ jobs:
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       cache-scope: standalone
+      release-image-scan-enforce: false
       environment: production-auto
       # Every release changes the base image, so a layer cache never hits.
       use-cache: false
@@ -651,6 +691,50 @@ jobs:
     secrets:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  # Release smoke gate: boot the default Standalone Compose stack at this
+  # release ref with `cp .env.example .env && docker compose up -d` and no
+  # version override, and fail the release if /health/ does not return HTTP 200
+  # within a hard deadline.
+  standalone-release-smoke:
+    needs: [guard, approve, standalone]
+    if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+      - name: Boot default Standalone stack with no version override and verify /health/
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
+          # A fresh install migrates an empty database first; give it the
+          # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).
+          deadline=$(( $(date +%s) + 1200 ))
+          while true; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/health/ || true)
+            if [ "$code" = "200" ]; then
+              echo "Standalone release smoke passed: /health/ returned HTTP 200"
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Standalone release smoke timed out waiting for /health/ HTTP 200 (last status: ${code:-none})"
+              docker compose ps -a || true
+              docker compose logs --no-color --tail 200 app || true
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Tear down smoke stack
+        if: always()
+        shell: bash
+        run: docker compose down -v --remove-orphans || true
 
   resolve-sdk:
     needs: [guard, approve]
@@ -715,6 +799,7 @@ jobs:
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       arches: '["amd64"]'
       cache-scope: simulation-runner
+      release-image-scan-enforce: false
       environment: production-auto
       timeout-minutes: 45
       build-args: |
@@ -743,12 +828,10 @@ jobs:
           VERSION: ${{ needs.guard.outputs.version }}
         run: |
           set -euo pipefail
-          body_b64=$(GH_TOKEN='${{ secrets.GITHUB_TOKEN }}' gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq '.body' | base64 | tr -d '\n')
           gh api -X POST repos/future-agi/ee/dispatches \
             -f event_type=platform-release \
             -F 'client_payload[version]'="${VERSION}" \
-            -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}" \
-            -F 'client_payload[release_body_b64]'="${body_b64}"
+            -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}"
 
   release-worker:
     needs: [guard, approve, build, backend, code-executor]
@@ -818,11 +901,22 @@ jobs:
         run: |
           set -euo pipefail
           body_b64=$(GH_TOKEN='${{ secrets.GITHUB_TOKEN }}' gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq '.body' | base64 | tr -d '\n')
-          gh api -X POST repos/future-agi/docs/dispatches \
-            -f event_type=platform-release \
-            -F 'client_payload[version]'="${VERSION}" \
-            -F 'client_payload[release_url]'="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}" \
-            -F 'client_payload[release_body_b64]'="${body_b64}"
+          # GitHub rejects a client_payload over 65535 characters, so a long
+          # body is left out. The docs receiver (changelog-sync.yml) reads
+          # the notes only from this payload, so its changelog PR then has an
+          # empty entry for this version; fill it in by hand from release_url.
+          max_body_b64=40000
+          args=(
+            -f event_type=platform-release
+            -F "client_payload[version]=${VERSION}"
+            -F "client_payload[release_url]=https://github.com/${GITHUB_REPOSITORY}/releases/tag/${VERSION}"
+          )
+          if [ "${#body_b64}" -le "${max_body_b64}" ]; then
+            args+=(-F "client_payload[release_body_b64]=${body_b64}")
+          else
+            echo "release body is ${#body_b64} base64 chars (cap ${max_body_b64}); dispatching without it"
+          fi
+          gh api -X POST repos/future-agi/docs/dispatches "${args[@]}"
 
   # The Helm chart of this release (deploy/helm/futureagi) at
   # oci://ghcr.io/future-agi/charts/futureagi, once every image it deploys is
@@ -1020,6 +1114,10 @@ jobs:
       - simulation-runner
       - helm-chart
       - build-digests
+      # The signed manifest is published only for a release whose default
+      # Standalone install becomes ready: a failed smoke makes `failure()`
+      # true below, and a run that does not publish Standalone skips it.
+      - standalone-release-smoke
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && contains(needs.guard.outputs.components, '"update-manifest"') }}
     permissions:
       contents: write # Release assets
@@ -1027,6 +1125,48 @@ jobs:
     uses: ./.github/workflows/release-update-manifest.yml
     with:
       version: ${{ needs.guard.outputs.version }}
+      bootstrap: ${{ inputs.bootstrap || false }}
+
+  # Scan summaries from each architecture are also kept as individual
+  # artifacts. This job makes one release-level table without gating a release.
+  image-scan-report:
+    needs:
+      - guard
+      - approve
+      - build
+      - serving-gpu
+      - code-executor-base
+      - code-executor
+      - backend
+      - backend-slim
+      - standalone
+      - simulation-runner
+    if: always() && needs.approve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      # One directory per leg's artifact; a leg that did not scan uploads none.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: ${{ runner.temp }}/image-scan
+          pattern: image-scan-*
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: Aggregate release image reports
+        run: |
+          mkdir -p "$RUNNER_TEMP/image-scan"
+          python3 scripts/image_scan.py summarize "$RUNNER_TEMP/image-scan" --out "$RUNNER_TEMP/release-image-scan.md"
+      - name: Upload release image scan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-image-scan-report
+          path: ${{ runner.temp }}/release-image-scan.md
+          if-no-files-found: warn
+          retention-days: 90
+        continue-on-error: true
 
   # Every image of this release next to its budget, in one table for the
   # release notes. Each image was already checked before its tags moved; this

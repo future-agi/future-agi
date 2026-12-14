@@ -15,7 +15,9 @@ def tool_context(user, workspace):
     """Create a ToolContext from test fixtures."""
     org = user.organization
     set_workspace_context(workspace=workspace, organization=org, user=user)
-    yield ToolContext(user=user, organization=org, workspace=workspace)
+    yield ToolContext(
+        user=user, organization=org, workspace=workspace, support_session=False
+    )
     clear_workspace_context()
 
 

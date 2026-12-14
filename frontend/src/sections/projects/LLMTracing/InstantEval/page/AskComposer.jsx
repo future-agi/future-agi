@@ -1,6 +1,8 @@
 import Section from "src/components/section";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { enqueueSnackbar } from "notistack";
+import { visuallyHidden } from "@mui/utils";
 import {
   Alert,
   Box,
@@ -19,10 +21,14 @@ import {
 } from "@mui/material";
 import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { paths } from "src/routes/paths";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import QuestionEditor from "../QuestionEditor";
 import {
+  ANSWER_TYPES,
   MAX_QUESTIONS,
+  cleanCategories,
   readOption,
   readsFor,
   validateInstantEval,
@@ -61,11 +67,60 @@ import { scopeWords } from "./askFormat";
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
 
 const ALL = "all";
-// A size choice's height (padding, title row and its one-line cost), held
-// while the view is counted.
+// The least a size choice's skeleton fills (padding, title row and its
+// one-line cost); the hidden reserve row sets the real height.
 const CHOICE_CARD_HEIGHT = 64;
+// A size choice's least width, and the gap between two.
+const CHOICE_CARD_MIN_WIDTH = 240;
+const CHOICE_GAP = 1.25;
+// Side by side once the composer itself has room for two cards, stacked
+// below that. Its own width, not the window's: History open beside it takes
+// some, and the hidden reserve's two cards must never widen it.
+const CHOICES_SIDE_BY_SIDE = `@container (min-width: ${
+  2 * CHOICE_CARD_MIN_WIDTH + CHOICE_GAP * 8
+}px)`;
+const choiceRowSx = {
+  flexDirection: "column",
+  [CHOICES_SIDE_BY_SIDE]: { flexDirection: "row" },
+};
+const noop = () => {};
+// The hidden reserve's text: as long as a big view's real cost lines, so it
+// wraps like them, in words no real card shows.
+const RESERVE_SAMPLE_DETAIL =
+  "Reads up to 5,000 rows · about 300 points · about 20 min. Picked from the view; the same rows each time.";
+const RESERVE_ALL_DETAIL =
+  "Reads up to 100,000 rows · about 6,000 points · about 7 h";
+const RESERVE_ALL_NOTE = "You confirm the cost here before it begins.";
 // A sample size typed in rather than picked from the menu.
 const CUSTOM = "custom";
+
+// Inside the hub, what Ask reads, costs and saves is a tooltip on the button
+// rather than a line under it. The span takes the hover while it's disabled.
+function HubAskTip({ inHub, lines, children }) {
+  if (!inHub) return children;
+  return (
+    <CustomTooltip
+      show
+      placement="top"
+      describeChild
+      title={lines.map((line) => (
+        <Box key={line} component="span" sx={{ display: "block" }}>
+          {line}
+        </Box>
+      ))}
+    >
+      <Box component="span" sx={{ display: "inline-flex" }}>
+        {children}
+      </Box>
+    </CustomTooltip>
+  );
+}
+
+HubAskTip.propTypes = {
+  inHub: PropTypes.bool,
+  lines: PropTypes.arrayOf(PropTypes.string).isRequired,
+  children: PropTypes.node,
+};
 
 function ChoiceCard({
   selected,
@@ -87,8 +142,11 @@ function ChoiceCard({
       variant="panel"
       sx={{
         position: "relative",
-        flex: 1,
-        minWidth: 240,
+        // Stacked, a card keeps its own height (the cell can be two cards
+        // tall) and narrows with the composer; side by side, the two share
+        // the row and each keeps room for its cost line.
+        flex: "none",
+        [CHOICES_SIDE_BY_SIDE]: { flex: 1, minWidth: CHOICE_CARD_MIN_WIDTH },
         p: 1.5,
         borderColor: selected ? "border.selected" : "divider",
       }}
@@ -463,169 +521,214 @@ function ScopeCard({
           )}
         </Box>
       </Stack>
-      {!(estimate && count > 0) && (
-        // Holds the size choices' place while the view is counted, and keeps
-        // it when the count fails or comes back empty, so the question box
-        // and suggestions below never jump.
+      {/* The size choices' place. A hidden row of the counted cards' tallest
+          usual shapes (a sample with its size menu and a cost line as long
+          as a big sample's, every row with its confirm note) shares one grid
+          cell with what shows: the skeleton
+          while counting, nothing after a failed or empty count, the real
+          cards once counted. The cell is never shorter than a counted row,
+          so the question box and suggestions below never jump. */}
+      <Box
+        data-testid="scope-choices"
+        sx={{
+          display: "grid",
+          mt: 1.75,
+          containerType: "inline-size",
+          "& > *": { gridArea: "1 / 1" },
+        }}
+      >
         <Stack
-          direction={{ xs: "column", sm: "row" }}
-          spacing={1.25}
+          spacing={CHOICE_GAP}
+          useFlexGap
           aria-hidden
-          data-testid={
-            population.isLoading && !estimate
-              ? "scope-choices-loading"
-              : "scope-choices-space"
-          }
-          sx={{ mt: 1.75 }}
+          data-testid="scope-choices-reserve"
+          sx={{ ...choiceRowSx, visibility: "hidden" }}
         >
-          {[0, 1].map((key) =>
-            population.isLoading && !estimate ? (
-              <Skeleton
-                key={key}
-                variant="rounded"
-                height={CHOICE_CARD_HEIGHT}
-                sx={{
-                  flex: { xs: "none", sm: 1 },
-                  minWidth: 240,
-                  borderRadius: "8px",
-                }}
-              />
-            ) : (
-              <Box
-                key={key}
-                sx={{
-                  flex: { xs: "none", sm: 1 },
-                  minWidth: 240,
-                  height: CHOICE_CARD_HEIGHT,
-                }}
-              />
-            ),
-          )}
+          <ChoiceCard
+            selected={false}
+            onSelect={noop}
+            title={"\u00a0"}
+            detail={RESERVE_SAMPLE_DETAIL}
+          >
+            <TextField
+              select
+              size="small"
+              variant="standard"
+              value=""
+              tabIndex={-1}
+              SelectProps={{ displayEmpty: true, renderValue: () => "\u00a0" }}
+              sx={{ minWidth: 64, "& .MuiInput-input": { typography: "s1" } }}
+            />
+          </ChoiceCard>
+          <ChoiceCard
+            selected={false}
+            onSelect={noop}
+            title={"\u00a0"}
+            detail={RESERVE_ALL_DETAIL}
+            note={RESERVE_ALL_NOTE}
+          />
         </Stack>
-      )}
-      {estimate && count > 0 && (
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          spacing={1.25}
-          role="radiogroup"
-          aria-label="How many to read"
-          sx={{ mt: 1.75 }}
-        >
-          {sizes.length > 0 && (
+        {!(estimate && count > 0) && (
+          <Stack
+            spacing={CHOICE_GAP}
+            useFlexGap
+            sx={choiceRowSx}
+            aria-hidden
+            data-testid={
+              population.isLoading && !estimate
+                ? "scope-choices-loading"
+                : "scope-choices-space"
+            }
+          >
+            {population.isLoading &&
+              !estimate &&
+              [0, 1].map((key) => (
+                <Skeleton
+                  key={key}
+                  variant="rounded"
+                  sx={{
+                    // Stacked, two cells' worth would overflow.
+                    flex: "none",
+                    height: CHOICE_CARD_HEIGHT,
+                    minHeight: CHOICE_CARD_HEIGHT,
+                    borderRadius: "8px",
+                    [CHOICES_SIDE_BY_SIDE]: {
+                      flex: 1,
+                      height: "100%",
+                      minWidth: CHOICE_CARD_MIN_WIDTH,
+                    },
+                  }}
+                />
+              ))}
+          </Stack>
+        )}
+        {estimate && count > 0 && (
+          <Stack
+            spacing={CHOICE_GAP}
+            useFlexGap
+            sx={choiceRowSx}
+            role="radiogroup"
+            aria-label="How many to read"
+          >
+            {sizes.length > 0 && (
+              <ChoiceCard
+                selected={sampled}
+                onSelect={() => onChoose(typed ? CUSTOM : shownSize)}
+                title={
+                  typed ? (
+                    <SampleSizeBox custom={custom} plural={meta.plural} />
+                  ) : (
+                    <>
+                      A sample of{" "}
+                      <Box
+                        component="span"
+                        sx={{ fontVariantNumeric: "tabular-nums" }}
+                      >
+                        {shownSize.toLocaleString()}
+                      </Box>
+                    </>
+                  )
+                }
+                detail={
+                  sampleCost
+                    ? `${costLine(sampleCost, unit, typed ? custom.estimate : estimate)}. Picked at random; the same rows each time.`
+                    : null
+                }
+                noteIsReason={Boolean(
+                  (typed && custom.problem) || sampleCost?.creditLimited,
+                )}
+                note={
+                  typed && custom.problem ? (
+                    <SizeProblem
+                      problem={custom.problem}
+                      onUse={custom.onText}
+                    />
+                  ) : sampleCost?.creditLimited &&
+                    noteHere(sampleCost, sampled) ? (
+                    <CreditNote
+                      cost={sampleCost}
+                      estimate={estimate}
+                      unit={unit}
+                      onChoose={onChoose}
+                    />
+                  ) : null
+                }
+              >
+                <TextField
+                  select
+                  size="small"
+                  variant="standard"
+                  value={typed ? CUSTOM : shownSize}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) =>
+                    onChoose(
+                      event.target.value === CUSTOM
+                        ? CUSTOM
+                        : Number(event.target.value),
+                    )
+                  }
+                  SelectProps={{
+                    renderValue: () => "Change",
+                    inputProps: { "aria-label": "Sample size" },
+                  }}
+                  sx={{
+                    minWidth: 64,
+                    "& .MuiInput-input": { typography: "s1" },
+                  }}
+                >
+                  {sizes.map((size) => (
+                    <MenuItem key={size} value={size}>
+                      {size.toLocaleString()} {meta.plural}
+                    </MenuItem>
+                  ))}
+                  <MenuItem value={CUSTOM}>Custom…</MenuItem>
+                </TextField>
+              </ChoiceCard>
+            )}
             <ChoiceCard
-              selected={sampled}
-              onSelect={() => onChoose(typed ? CUSTOM : shownSize)}
-              title={
-                typed ? (
-                  <SampleSizeBox custom={custom} plural={meta.plural} />
-                ) : (
-                  <>
-                    A sample of{" "}
-                    <Box
-                      component="span"
-                      sx={{ fontVariantNumeric: "tabular-nums" }}
-                    >
-                      {shownSize.toLocaleString()}
-                    </Box>
-                  </>
-                )
-              }
-              detail={
-                sampleCost
-                  ? `${costLine(sampleCost, unit, typed ? custom.estimate : estimate)}. Picked at random; the same rows each time.`
-                  : null
-              }
-              noteIsReason={Boolean(
-                (typed && custom.problem) || sampleCost?.creditLimited,
-              )}
+              selected={!sampled}
+              onSelect={() => onChoose(ALL)}
+              disabled={!allCost?.allowed}
+              title={`${sizes.length ? "All " : "Every one of the "}${count.toLocaleString()}`}
+              detail={costLine(allCost, unit, estimate)}
+              noteIsReason={!allCost?.allowed}
               note={
-                typed && custom.problem ? (
-                  <SizeProblem problem={custom.problem} onUse={custom.onText} />
-                ) : sampleCost?.creditLimited &&
-                  noteHere(sampleCost, sampled) ? (
+                allCost?.creditLimited && noteHere(allCost, !sampled) ? (
                   <CreditNote
-                    cost={sampleCost}
+                    cost={allCost}
                     estimate={estimate}
                     unit={unit}
                     onChoose={onChoose}
                   />
+                ) : allCost?.creditLimited ? null : !allCost?.allowed ? (
+                  `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the filters.`
+                ) : allCost.needsConfirm ? (
+                  allCost.credits != null ? (
+                    "You confirm the credits before it starts."
+                  ) : (
+                    "You confirm before it starts."
+                  )
                 ) : null
               }
-            >
-              <TextField
-                select
-                size="small"
-                variant="standard"
-                value={typed ? CUSTOM : shownSize}
-                onClick={(event) => event.stopPropagation()}
-                onChange={(event) =>
-                  onChoose(
-                    event.target.value === CUSTOM
-                      ? CUSTOM
-                      : Number(event.target.value),
-                  )
-                }
-                SelectProps={{
-                  renderValue: () => "Change",
-                  inputProps: { "aria-label": "Sample size" },
-                }}
-                sx={{
-                  minWidth: 64,
-                  "& .MuiInput-input": { typography: "s1" },
-                }}
-              >
-                {sizes.map((size) => (
-                  <MenuItem key={size} value={size}>
-                    {size.toLocaleString()} {meta.plural}
-                  </MenuItem>
-                ))}
-                <MenuItem value={CUSTOM}>Custom…</MenuItem>
-              </TextField>
-            </ChoiceCard>
-          )}
-          <ChoiceCard
-            selected={!sampled}
-            onSelect={() => onChoose(ALL)}
-            disabled={!allCost?.allowed}
-            title={`${sizes.length ? "All " : "Every one of the "}${count.toLocaleString()}`}
-            detail={costLine(allCost, unit, estimate)}
-            noteIsReason={!allCost?.allowed}
-            note={
-              allCost?.creditLimited && noteHere(allCost, !sampled) ? (
-                <CreditNote
-                  cost={allCost}
-                  estimate={estimate}
-                  unit={unit}
-                  onChoose={onChoose}
-                />
-              ) : allCost?.creditLimited ? null : !allCost?.allowed ? (
-                `Over the ${estimate.max_rows.toLocaleString()}-row limit for one run. Read a sample, or narrow the filters.`
-              ) : allCost.needsConfirm ? (
-                allCost.credits != null ? (
-                  "You confirm the credits before it starts."
-                ) : (
-                  "You confirm before it starts."
-                )
-              ) : null
-            }
-            aside={
-              count > 1 && custom.small && !custom.shown ? (
-                // On a view too small for the fixed sizes, the way to a
-                // typed sample sits in the card, so it adds no row once
-                // counted.
-                <Link
-                  component="button"
-                  type="button"
-                  variant="caption"
-                  onClick={custom.onOpen}
-                >
-                  Read a sample instead
-                </Link>
-              ) : null
-            }
-          />
-        </Stack>
-      )}
+              aside={
+                count > 1 && custom.small && !custom.shown ? (
+                  // On a view too small for the fixed sizes, the way to a
+                  // typed sample sits in the card, so it adds no row once
+                  // counted.
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="caption"
+                    onClick={custom.onOpen}
+                  >
+                    Read a sample instead
+                  </Link>
+                ) : null
+              }
+            />
+          </Stack>
+        )}
+      </Box>
       {estimate && count > 1 && custom.small && custom.shown && (
         <Box sx={{ mt: 1.25, pl: 0.5 }}>
           <Stack
@@ -746,6 +849,7 @@ export default function AskComposer({
   const phone = useMediaQuery(theme.breakpoints.down("sm"));
   const jev = useJevAvailability();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
   // A sample size typed in, read before the scope's estimate is known so
   // the server can cost it too.
   const [customText, setCustomText] = useState("");
@@ -948,7 +1052,41 @@ export default function AskComposer({
       return [...prev, draft];
     });
 
+  // Inside the hub, Ask looks disabled until a question has words, and a
+  // press says what is missing rather than doing nothing. A Viewer's Ask
+  // stays reachable by keyboard too, described by why it can't run.
+  const noQuestion = !questions.some((question) => question.question.trim());
+  const askDimmed = inHub && (noQuestion || !canRun);
+  const viewerNoteId = useId();
+  const questionsRef = useRef(null);
+  const hubBlocked = () => {
+    if (!canRun) {
+      enqueueSnackbar(VIEWER_CANT_RUN, { variant: "info" });
+      return true;
+    }
+    if (noQuestion) {
+      enqueueSnackbar("Write a question first", { variant: "info" });
+      questionsRef.current?.querySelector("textarea, input")?.focus();
+      return true;
+    }
+    const fewLabels = questions.some(
+      (question) =>
+        question.question.trim() &&
+        question.answerType === ANSWER_TYPES.CATEGORY &&
+        cleanCategories(question.categories).length < 2,
+    );
+    if (fewLabels) {
+      setTouched(true);
+      enqueueSnackbar("A Categories question needs at least 2 labels", {
+        variant: "info",
+      });
+      return true;
+    }
+    return false;
+  };
+
   const ask = (confirmed = false) => {
+    if (inHub && hubBlocked()) return;
     setTouched(true);
     if (errors.some(Boolean) || !count || !cost?.allowed) return;
     if (population.isUpdating || costing) return;
@@ -980,6 +1118,15 @@ export default function AskComposer({
     ? `${cost.rows.toLocaleString()} ${unit === "users" ? "sessions" : meta.plural}`
     : "";
   const questionWords = `${filled} question${filled === 1 ? "" : "s"}`;
+  // The hub's Ask tooltip: what it reads, costs and takes, and what it saves.
+  const askTip = canRun
+    ? [
+        // The size cards' words: a user question's sessions are a bound.
+        costLine(cost, unit, estimate),
+        "Saved as a reusable Jev evaluator",
+        "TypeSafe bills its tokens to your own key",
+      ].filter(Boolean)
+    : [VIEWER_CANT_RUN];
 
   // The examples stay put once a question has text, so the Ask button below
   // doesn't move; one already asked, or with no room left, is disabled.
@@ -1029,18 +1176,19 @@ export default function AskComposer({
     />
   );
 
-  // A confirm takes Ask Jev's place: focus moves to its Start, and back to
+  // A confirm takes Ask Jev's place: focus moves to its Back, and back to
   // Ask Jev from Back, rather than being dropped with the button pressed.
+  // Back, not Start: a second Enter, or a held one, must not spend the run.
   const confirmShown = Boolean((confirming && cost) || serverConfirm);
   const confirmWasShown = useRef(confirmShown);
   const askRef = useRef(null);
-  const startRef = useRef(null);
+  const backRef = useRef(null);
   useEffect(() => {
     if (confirmShown === confirmWasShown.current) return;
     confirmWasShown.current = confirmShown;
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    (confirmShown ? startRef : askRef).current?.focus();
+    (confirmShown ? backRef : askRef).current?.focus();
   }, [confirmShown]);
 
   return (
@@ -1081,7 +1229,7 @@ export default function AskComposer({
 
       {!phone && scopeCard}
 
-      <Stack spacing={1.25}>
+      <Stack spacing={1.25} ref={questionsRef}>
         {questions.map((value, index) => (
           <QuestionEditor
             key={index}
@@ -1257,6 +1405,7 @@ export default function AskComposer({
                   size="small"
                   variant="outlined"
                   color="inherit"
+                  ref={backRef}
                   onClick={() => setConfirming(false)}
                 >
                   Back
@@ -1265,7 +1414,6 @@ export default function AskComposer({
                   size="small"
                   variant="contained"
                   color="primary"
-                  ref={startRef}
                   disabled={starting}
                   onClick={() => ask(true)}
                 >
@@ -1277,7 +1425,7 @@ export default function AskComposer({
             {cost.credits != null
               ? `Read ${rowWords}? That is ${creditWords(cost.credits)} for ${questionWords}, and takes ${durationWords(cost.seconds)}.`
               : `Read ${rowWords} for ${questionWords}? It takes ${durationWords(cost.seconds)}.`}{" "}
-            You can pause or cancel it while it runs.
+            You can pause or stop it while it runs.
           </Alert>
         )}
 
@@ -1291,6 +1439,7 @@ export default function AskComposer({
                   size="small"
                   variant="outlined"
                   color="inherit"
+                  ref={backRef}
                   onClick={onServerConfirmCancel}
                 >
                   Back
@@ -1299,7 +1448,6 @@ export default function AskComposer({
                   size="small"
                   variant="contained"
                   color="primary"
-                  ref={startRef}
                   disabled={starting}
                   onClick={onServerConfirm}
                 >
@@ -1319,65 +1467,79 @@ export default function AskComposer({
 
         <Box>
           {!confirmShown && (
-            <Button
-              ref={askRef}
-              size="small"
-              variant="contained"
-              color="primary"
-              disabled={
-                !canRun ||
-                !jev.available ||
-                jev.isLoading ||
-                starting ||
-                population.isLoading ||
-                population.isUpdating ||
-                costing ||
-                nothingInView ||
-                !cost?.allowed
-              }
-              onClick={() => ask(false)}
-              sx={{
-                "&:focus-visible": {
-                  outline: "2px solid",
-                  outlineColor: "border.focus",
-                  outlineOffset: 2,
-                },
-              }}
-              startIcon={
-                starting ? (
-                  <CircularProgress size={16} color="inherit" />
-                ) : (
-                  <Iconify icon="solar:magic-stick-3-linear" width={18} />
-                )
-              }
-            >
-              {starting
-                ? "Starting…"
-                : population.isLoading || population.isUpdating
-                  ? `Counting the ${meta.plural}…`
-                  : cost
-                    ? `Ask Jev about ${sampleSize ? "a sample of " : ""}${asked.toLocaleString()} ${
-                        asked === 1 ? meta.noun : meta.plural
-                      }`
-                    : `Ask Jev`}
-            </Button>
+            <HubAskTip inHub={inHub} lines={askTip}>
+              <Button
+                ref={askRef}
+                size="small"
+                variant="contained"
+                color="primary"
+                disabled={
+                  (!canRun && !inHub) ||
+                  !jev.available ||
+                  jev.isLoading ||
+                  starting ||
+                  population.isLoading ||
+                  population.isUpdating ||
+                  costing ||
+                  nothingInView ||
+                  !cost?.allowed
+                }
+                aria-disabled={askDimmed || undefined}
+                aria-describedby={inHub && !canRun ? viewerNoteId : undefined}
+                onClick={() => ask(false)}
+                sx={{
+                  "&:focus-visible": {
+                    outline: "2px solid",
+                    outlineColor: "border.focus",
+                    outlineOffset: 2,
+                  },
+                  // Pressable while dimmed, so a press can say what's missing.
+                  ...(askDimmed && { opacity: 0.5 }),
+                }}
+                startIcon={
+                  starting ? (
+                    <CircularProgress size={16} color="inherit" />
+                  ) : (
+                    <Iconify icon="solar:magic-stick-3-linear" width={18} />
+                  )
+                }
+              >
+                {starting
+                  ? "Starting…"
+                  : population.isLoading || population.isUpdating
+                    ? `Counting the ${meta.plural}…`
+                    : cost
+                      ? `Ask Jev about ${sampleSize ? "a sample of " : ""}${asked.toLocaleString()} ${
+                          asked === 1 ? meta.noun : meta.plural
+                        }`
+                      : `Ask Jev`}
+              </Button>
+            </HubAskTip>
           )}
-          <Typography
-            variant="caption"
-            color="text.secondary"
-            component="p"
-            sx={{ mt: 1, maxWidth: 640 }}
-          >
-            {canRun ? (
-              <>
-                Each question is saved as a Jev evaluator you can reuse or edit.
-                {billed ? " Every answer is billed as one eval run;" : ""}{" "}
-                TypeSafe bills its tokens to your own key.
-              </>
-            ) : (
-              VIEWER_CANT_RUN
-            )}
-          </Typography>
+          {!inHub && (
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              component="p"
+              sx={{ mt: 1, maxWidth: 640 }}
+            >
+              {canRun ? (
+                <>
+                  Each question is saved as a Jev evaluator you can reuse or
+                  edit.
+                  {billed ? " Every answer is billed as one eval run;" : ""}{" "}
+                  TypeSafe bills its tokens to your own key.
+                </>
+              ) : (
+                VIEWER_CANT_RUN
+              )}
+            </Typography>
+          )}
+          {inHub && !canRun && (
+            <Box component="span" id={viewerNoteId} sx={visuallyHidden}>
+              {VIEWER_CANT_RUN}
+            </Box>
+          )}
         </Box>
       </Stack>
     </Stack>

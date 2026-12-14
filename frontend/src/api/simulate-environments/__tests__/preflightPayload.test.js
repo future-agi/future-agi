@@ -30,6 +30,7 @@ describe("PREFLIGHT_CONNECTOR / PROVIDER_TO_CONNECTOR", () => {
       RETELL_CHAT: "retell_chat",
       LIVEKIT: "livekit",
       PHONE: "phone",
+      CUA_ENDPOINT: "cua_endpoint",
     });
   });
 
@@ -318,21 +319,29 @@ describe("draftToPreflightPayload — platform", () => {
     expect(payload.agent.call_direction).toBe("inbound");
   });
 
-  it("Vapi in phone mode keeps the toggle's direction (only Others is locked)", () => {
-    const { payload } = draftToPreflightPayload(
-      platformDraft({
-        contact: {
-          mode: "phone",
-          countryCode: "+1",
-          number: "4155550100",
-          inboundCalls: false,
-          agentSpeaksFirst: false,
-        },
-        callDirection: "outbound",
-      }),
-    );
-    expect(payload.agent.config.inbound).toBe(false);
-    expect(payload.agent.call_direction).toBe("outbound");
+  describe.each(["vapi", "retell"])("%s phone drafts", (provider) => {
+    const contact = { mode: "phone", countryCode: "+1", number: "4155550100", agentSpeaksFirst: false };
+
+    it.each([
+      ["call direction", { callDirection: "outbound", contact }],
+      ["contact setting", { contact: { ...contact, inboundCalls: false } }],
+    ])("refuses the saved outbound %s without changing the draft", (_, fields) => {
+      const draft = platformDraft({ provider, ...fields });
+      const original = structuredClone(draft);
+      expect(draftToPreflightPayload(draft)).toStrictEqual({
+        skipped: "The platform can only call your agent's number. Outbound phone tests aren't supported. Switch this draft to inbound or use Web.",
+      });
+      expect(draft).toStrictEqual(original);
+    });
+
+    it("builds an inbound payload for a new phone draft", () => {
+      const { payload } = draftToPreflightPayload(platformDraft({ provider, contact }));
+      expect(payload.agent).toMatchObject({
+        connector: provider,
+        call_direction: "inbound",
+        config: { phone_number: "+14155550100", inbound: true, target_speaks_first: false },
+      });
+    });
   });
 
   it("skips a provider outside the connector enum", () => {
@@ -357,7 +366,79 @@ describe("draftToPreflightPayload — platform", () => {
   });
 });
 
+describe("code build entry selection", () => {
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])("sends the picked entry of a $kind source as metadata.agent_entry", (source) => {
+    const result = draftToPreflightPayload({ ...source, entry: "agents/billing.py" });
+    expect(result.skipped).toBeUndefined();
+    expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
+  });
+
+  it.each([repoDraft(), { kind: "upload", archive_artifact_id: "art_1" }])(
+    "leaves agent_entry out of a $kind source with no picked entry",
+    (source) => {
+      const result = draftToPreflightPayload({ ...source, entry: "" });
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata).not.toHaveProperty("agent_entry");
+    },
+  );
+
+  const twoFound = [
+    { name: "support", subfolder: "agents", entry: "agents/support.py" },
+    { name: "billing", subfolder: "agents", entry: "agents/billing.py" },
+  ];
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "sends the picked one of two found agents on a $kind source, not the first",
+    (source) => {
+      const [support, billing] = twoFound;
+      const result = draftToPreflightPayload({
+        ...source,
+        entry: billing.entry,
+      });
+
+      expect(result.skipped).toBeUndefined();
+      expect(result.payload.metadata.agent_entry).toBe("agents/billing.py");
+      expect(result.payload.metadata.agent_entry).not.toBe(support.entry);
+    },
+  );
+
+  it.each([
+    repoDraft({ subfolder: "agents" }),
+    { kind: "upload", archive_artifact_id: "art_1" },
+  ])(
+    "builds either of two found agents on a $kind source without refusing",
+    (source) => {
+      const sent = twoFound.map((agent) => {
+        const result = draftToPreflightPayload({
+          ...source,
+          entry: agent.entry,
+        });
+        expect(result.skipped).toBeUndefined();
+        return result.payload.metadata.agent_entry;
+      });
+
+      expect(sent).toEqual(["agents/support.py", "agents/billing.py"]);
+    },
+  );
+});
+
 describe("draftToPreflightPayload — upload", () => {
+  it("allows a whole-source upload without an entry selection", () => {
+    const { payload, skipped } = draftToPreflightPayload({
+      kind: "upload",
+      archive_artifact_id: "art_1",
+      entry: "",
+    });
+    expect(skipped).toBeUndefined();
+    expect(payload.source).toStrictEqual({ kind: "archive", archive_artifact_id: "art_1" });
+  });
+
   it("maps an uploaded archive to source.kind archive", () => {
     const { payload, skipped } = draftToPreflightPayload({
       kind: "upload",
@@ -516,5 +597,68 @@ describe("draftToPreflightPayload — observability choice", () => {
       expect(result.error).toBeUndefined();
       expect(result.ok).toBe(true);
     });
+  });
+});
+
+describe("draftToPreflightPayload — cua_endpoint", () => {
+  it("maps remote CUA endpoint drafts for browser and desktop surfaces and enforces https", () => {
+    expect(
+      draftToPreflightPayload({
+        kind: "cua_endpoint",
+        endpoint: "http://agent.example.com/turn",
+        surface: "browser",
+      }),
+    ).toEqual({ skipped: "Remote CUA endpoint must use https://" });
+
+    const cuaSecretRef = {
+      manager: "platform-vault",
+      key: "harness-cua_endpoint_token-abc",
+      version: "1",
+      purpose: "target_provider",
+    };
+    const browser = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      endpoint: "https://agent.customer.example.com/turn",
+      surface: "browser",
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    }).payload;
+    expect(browser.source).toEqual({
+      kind: "remote",
+      endpoint: "https://agent.customer.example.com/turn",
+    });
+    expect(browser.agent).toEqual({
+      connector: "cua_endpoint",
+      config: {},
+      secret_refs: { CUA_ENDPOINT_TOKEN: cuaSecretRef },
+    });
+    expect(browser.metadata.surface_works_by).toBe("page");
+    expect(browser.metadata.desktop_environment).toBeUndefined();
+    expect(browser.metadata.name).toBe("agent.customer.example.com");
+
+    const desktop = draftToPreflightPayload({
+      kind: "cua_endpoint",
+      displayName: "Ops Desktop Agent",
+      endpoint: "https://cua.partner-ai.io:8443/v1/turn",
+      surface: "desktop",
+    }).payload;
+    expect(desktop.metadata.name).toBe("Ops Desktop Agent");
+    expect(desktop.metadata.surface_works_by).toBe("screen");
+    expect(desktop.metadata.desktop_environment).toEqual({ width: 1280, height: 800 });
+
+    for (const template of [
+      "/simulate/api/harness-jobs/",
+      "/simulate/api/harness-jobs/preflight/",
+    ]) {
+      for (const candidate of [browser, desktop]) {
+        const result = validateContractedRequestConfig({
+          url: apiPath(template),
+          method: "post",
+          data: candidate,
+        });
+        expect(result.skipped).toBeUndefined();
+        expect(result.error).toBeUndefined();
+        expect(result.ok).toBe(true);
+      }
+    }
   });
 });

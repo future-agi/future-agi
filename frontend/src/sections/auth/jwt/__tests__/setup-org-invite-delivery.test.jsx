@@ -47,7 +47,6 @@ vi.mock("../common", async (importOriginal) => ({
   ...(await importOriginal()),
   redirectAfterOrgSetup: mocks.redirectAfterOrgSetup,
 }));
-vi.mock("../RightSectionAuth", () => ({ default: () => null }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("src/components/RadioField/RadioField", () => ({
   default: () => null,
@@ -254,6 +253,25 @@ describe("organization setup invitation delivery", () => {
       expect(mocks.post).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("ignores a stored return path that leaves the app", async () => {
+    localStorage.setItem("redirectUrl", "/\\other.example");
+    respondWith([{ ...createdMember, invite_email_warning: warning }]);
+    const user = userEvent.setup();
+    await renderSetup(false);
+    await addMember(user, email, false);
+    await submit(user);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(warning);
+    await user.click(
+      screen.getByRole("button", { name: "Continue to dashboard" }),
+    );
+    expect(mocks.redirectAfterOrgSetup).toHaveBeenCalledTimes(1);
+    expect(mocks.redirectAfterOrgSetup).toHaveBeenCalledWith(
+      "/dashboard/get-started",
+    );
+    expect(localStorage.getItem("initial-render")).toBeNull();
+  });
 
   it("identifies only the failed delivery in a mixed bulk result", async () => {
     respondWith([

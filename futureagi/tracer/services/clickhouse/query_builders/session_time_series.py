@@ -291,49 +291,16 @@ class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
 # when the requested metric needs it; in particular the ``latency_q`` t-digest
 # state, by far the widest column on ``spans_per_session``, is read only for
 # ``latency``.
+#
+# There is deliberately no cost or token entry. The rollup's sum states add
+# every physically inserted copy of a span, so a repeat delivery or a newer
+# version of a span is counted again and can never be taken back. Those graphs
+# are exact snapshots that sum the billable usage of every live member span's
+# latest version, as the Sessions list does; a sum metric routed here raises
+# ValueError instead of being served.
 _ROLLUP_METRIC_PLAN: dict[str, tuple[str, str, str]] = {
     "traffic": ("", "count()", "traffic_count"),
     "session_count": ("", "count()", "session_count"),
-    "cost": (
-        "sumMerge(sps.cost_sum) AS session_total_cost",
-        "avg(session_total_cost)",
-        "avg_cost",
-    ),
-    "total_cost": (
-        "sumMerge(sps.cost_sum) AS session_total_cost",
-        "sum(session_total_cost)",
-        "total_cost_sum",
-    ),
-    "tokens": (
-        "sumMerge(sps.total_tokens_sum) AS session_total_tokens",
-        "sum(session_total_tokens)",
-        "total_tokens",
-    ),
-    "total_tokens": (
-        "sumMerge(sps.total_tokens_sum) AS session_total_tokens",
-        "sum(session_total_tokens)",
-        "total_tokens",
-    ),
-    "prompt_tokens": (
-        "sumMerge(sps.prompt_tokens_sum) AS session_prompt_tokens",
-        "sum(session_prompt_tokens)",
-        "prompt_tokens",
-    ),
-    "input_tokens": (
-        "sumMerge(sps.prompt_tokens_sum) AS session_prompt_tokens",
-        "sum(session_prompt_tokens)",
-        "prompt_tokens",
-    ),
-    "completion_tokens": (
-        "sumMerge(sps.completion_tokens_sum) AS session_completion_tokens",
-        "sum(session_completion_tokens)",
-        "completion_tokens",
-    ),
-    "output_tokens": (
-        "sumMerge(sps.completion_tokens_sum) AS session_completion_tokens",
-        "sum(session_completion_tokens)",
-        "completion_tokens",
-    ),
     "error_rate": (
         "countIfMerge(sps.error_count) AS session_error_count",
         "countIf(session_error_count > 0) * 100.0 / greatest(count(), 1)",
@@ -364,7 +331,8 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
     ``metric_id`` consumes are merged, so a traffic or session-count graph
     never pays for the per-session t-digest. ``format_result`` still returns
     every metric key; the ones this statement did not compute default to zero
-    and the dispatcher reads only the requested one.
+    and the dispatcher reads only the requested one. Cost and token metrics are
+    not answerable here: their sum states count repeat deliveries.
     """
 
     ROLLUP_TABLE = "spans_per_session"
@@ -393,8 +361,7 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
 
     def build(self) -> tuple[str, dict[str, Any]]:
         if any(
-            (item.get("column_id") or item.get("columnId"))
-            not in {"created_at", "start_time"}
+            not self.is_datetime_filter(item)
             or self.is_datetime_complement_filter(item)
             for item in self.filters
         ):

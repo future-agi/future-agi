@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { request } from '@playwright/test';
 import { test, expect } from '../../lib/local-only-browser';
 import { E2E } from '../../lib/env';
@@ -11,6 +14,15 @@ const NAMES = ['contains_valid_link', 'no_invalid_links'];
 const UI_READY = 60_000;
 type Template = { id: string; name: string; eval_id: number; owner: string;
   eval_type: string; visible_ui: boolean; required_keys: string[] };
+
+test.afterEach(async ({}, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return;
+  const runner = fileURLToPath(new URL('../../../bin/e2e', import.meta.url));
+  const logs = await promisify(execFile)(runner, ['compose', 'logs', '--no-color', '--timestamps',
+    '--tail=100', 'link-canary', 'link-worker-canary'], { timeout: 5000 })
+    .then(({ stdout, stderr }) => stdout + stderr, (error: Error) => `Canary logs unavailable: ${error.message}`);
+  await testInfo.attach('link-canary-logs', { contentType: 'text/plain', body: logs });
+});
 
 test('EVAL-E2E-016: shipped link evaluators give correct format verdicts without network requests', {
   tag: ['@flow'],
@@ -51,6 +63,7 @@ test('EVAL-E2E-016: shipped link evaluators give correct format verdicts without
     for (const [name, url] of canaries) {
       const before = await req.get(`${url}/requests`);
       expect(before.status()).toBe(200);
+      expect(before.headers().connection, `${name} journal sockets must not be reused`).toBe('close');
       const requests = await before.json();
       await testInfo.attach(`${name}-canary-before`, { contentType: 'application/json',
         body: JSON.stringify(requests) });

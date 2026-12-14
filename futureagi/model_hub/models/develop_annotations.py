@@ -75,16 +75,12 @@ class Annotations(BaseModel):
                 if not column_id:
                     raise ValidationError("Each static field must have a column_id")
 
-                try:
-                    column = Column.objects.get(id=column_id, deleted=False)
-                    if column.dataset != self.dataset:
-                        raise ValidationError(
-                            f"Column ID {column_id} does not belong to the dataset"
-                        )
-                except Column.DoesNotExist as e:
+                if not Column.objects.filter(
+                    id=column_id, dataset=self.dataset, deleted=False
+                ).exists():
                     raise ValidationError(
                         f"Column ID {column_id} is not valid or is deleted"
-                    ) from e
+                    )
 
                 if "type" not in field or field["type"] not in valid_types:
                     raise ValidationError(
@@ -113,16 +109,12 @@ class Annotations(BaseModel):
                 if not column_id:
                     raise ValidationError("Each response field must have a column_id")
 
-                try:
-                    column = Column.objects.get(id=column_id, deleted=False)
-                    if column.dataset != self.dataset:
-                        raise ValidationError(
-                            f"Column ID {column_id} does not belong to the dataset"
-                        )
-                except Column.DoesNotExist as e:
+                if not Column.objects.filter(
+                    id=column_id, dataset=self.dataset, deleted=False
+                ).exists():
                     raise ValidationError(
                         f"Column ID {column_id} is not valid or is deleted"
-                    ) from e
+                    )
 
                 if "type" not in field or field["type"] not in valid_types:
                     raise ValidationError(
@@ -150,7 +142,10 @@ class Annotations(BaseModel):
             )
 
         for user in users:
-            if user.organization != organization:
+            # Membership, as authentication checks it: the legacy
+            # User.organization FK can name an organization the user does not
+            # work in or was removed from, and miss one they do work in.
+            if user.get_membership_level(organization) is None:
                 raise ValidationError(
                     f"User {user.name} does not belong to the organization."
                 )

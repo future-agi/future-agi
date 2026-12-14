@@ -1,15 +1,17 @@
+vi.mock("src/pages/dashboard/harness/DesignForm", () => ({
+  default: () => <div>Server environment design form</div>,
+}));
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   render as baseRender,
   fireEvent,
   screen,
-  waitFor,
   within,
 } from "src/utils/test-utils";
 
 /*
-  The starts in Build environment: from scratch, from code, prebuilt worlds,
+  The starts in Build environment: from scratch, from code,
   the SaaS sandbox, an MCP world and your agents. None has an API yet, so each
   shows its whole design and its last step only says it's UI only.
 */
@@ -115,11 +117,12 @@ beforeEach(() => {
 });
 
 describe("Build environment header", () => {
-  it("offers no Build from scratch until it builds a real environment", () => {
+  it("opens the live design form from Build from scratch", () => {
     render();
+    click("Build from scratch");
     expect(
-      screen.queryByRole("button", { name: /Build from scratch/ }),
-    ).toBeNull();
+      screen.getByText("Server environment design form"),
+    ).toBeInTheDocument();
   });
 });
 
@@ -190,128 +193,121 @@ describe.skip("Build from scratch", () => {
   });
 });
 
-describe.skip("Build from code", () => {
-  it("opens its setup with the CLI steps, per OS, and the Python and coding agent ways", () => {
+describe("Build from code", () => {
+  it("opens its setup with verified CLI, Python SDK (0.9.0+), and coding agent snippets with zero placeholders", () => {
     render();
-    fireEvent.click(
-      within(
-        screen.getByRole("listitem", { name: "Build from code" }),
-      ).getByRole("button", { name: "Open setup" }),
-    );
+    const row = screen.getByRole("listitem", { name: "Build from code" });
+    expect(within(row).queryByText("UI only")).toBeNull();
+    const openSetupBtn = within(row).getByRole("button", {
+      name: "Open setup",
+    });
+    expect(openSetupBtn).toHaveClass("MuiButton-outlined");
+    expect(openSetupBtn).not.toHaveClass("MuiButton-contained");
+    fireEvent.click(openSetupBtn);
+
     expect(within(header()).getByText("From code")).toBeInTheDocument();
-    expect(within(header()).getByText("UI only")).toBeInTheDocument();
-    expect(screen.getByText("pip install futureagi")).toBeInTheDocument();
-    expect(screen.getByText("fai env up my-environment")).toBeInTheDocument();
-    click("Windows");
-    expect(screen.getByText("py -m pip install futureagi")).toBeInTheDocument();
+    expect(within(header()).queryByText("UI only")).toBeNull();
+    expect(screen.queryByText("This setup is unavailable.")).toBeNull();
 
-    click("Python");
+    // Tab 1: CLI (@future-agi/cli 0.3.1+)
     expect(
-      screen.getByText(/from fi\.simulate import Environment/),
+      screen.getByText("npm install -g @future-agi/cli && fagi auth login"),
     ).toBeInTheDocument();
-    expect(button("Copy code")).toBeInTheDocument();
-    expect(screen.getByText(/marked Managed in code/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "fagi sim env create --repo . --name my-environment --count 10 --yes --wait",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/fagi sim suites list --env <env-id>/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /fagi sim run --env <env-id> --suite <suite-version-id> --trials 3 --yes --wait --fail-under 0\.9/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Requires Node\.js 22\.15\+ or 23\.11\+/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Once the build finishes, the environment shows up in My environments.",
+      ),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /fai env|fi\.simulate|fi sim|from futureagi import Client/,
+    );
 
-    click("Your coding agent");
+    // Tab 2: Python SDK (futureagi 0.9.0+)
+    click("Python SDK");
+    expect(screen.getByText(/Needs futureagi 0\.9\.0\+/)).toBeInTheDocument();
+    expect(screen.getByText(/from fi import Client/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/from fi\.platform import RequestOptions/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.jobs\.upload_sources/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/upload\.source_id/)).toBeInTheDocument();
+    expect(screen.getByText(/"kind": "archive"/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/agent=\{"connector": "auto"\}/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/artifacts=\{"level": "traces"\}/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /RequestOptions\(idempotency_key=str\(uuid\.uuid4\(\)\)\)/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/env_id = job\["job"\]\["job_id"\]/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/pyproject\.toml/)).toBeInTheDocument();
+    expect(screen.getByText(/requirements/)).toBeInTheDocument();
+    expect(screen.getByText(/"venv"/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/built = client\.simulation\.wait_for_job\(env_id\)/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/built\["status"\]\["state"\] != "completed"/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/raise SystemExit\(/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Uploads your local agent files and builds and runs in Future AGI (charged to your workspace). Create an API key pair under Build → Keys (Owner or Admin). Set FI_BASE_URL for self-hosted installs; voice agents like LiveKit require credentials in secret_refs.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.environments\.run/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/client\.simulation\.wait_for_run/),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /fai env|fi\.simulate|fi sim|from futureagi import Client|rglob\("\*\.py"\)/,
+    );
+
+    // Tab 3: Connect with MCP
+    click("Connect with MCP");
     expect(
       screen.getByText(
         "claude mcp add futureagi --transport http https://api.futureagi.com/mcp",
       ),
     ).toBeInTheDocument();
+    const mcpLink = screen.getByRole("link", { name: "Settings → MCP Server" });
+    expect(mcpLink).toHaveAttribute("href", "/dashboard/settings/mcp-server");
     expect(
-      screen.getByText(/Build an environment for my refund agent/),
+      screen.getByText(/Using your personal Future AGI key/i),
     ).toBeInTheDocument();
-  });
-});
-
-describe.skip("Prebuilt worlds", () => {
-  it("opens a world: try it now with the template's own counts", async () => {
-    render();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open Customer Support Line" }),
+    expect(
+      screen.getByText(/fagi sim env create --repo \./),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/fagi sim run --env <env-id>/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(
+      /fai env|fi\.simulate|fi sim|from futureagi import Client/,
     );
-    expect(
-      within(header()).getByText("Customer Support Line"),
-    ).toBeInTheDocument();
-    expect(within(header()).getByText("Voice")).toBeInTheDocument();
-    expect(within(header()).getByText("UI only")).toBeInTheDocument();
-    // 500 + 200 + 85 + 340 seeded rows, 8 tools, 6 rules, 4 evaluations.
-    expect(screen.getByText("1,125 seeded rows")).toBeInTheDocument();
-    expect(screen.getByText("8 the world answers")).toBeInTheDocument();
-    expect(screen.getByText("6 graded on every run")).toBeInTheDocument();
-    expect(
-      screen.getByText(/scenarios, already proven, and 4 evaluations/),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText("The world never touches production."),
-    ).toBeInTheDocument();
-    click("Try it now");
-    expectUiOnlyToast();
-  });
-
-  it("uses a world with one of your agents of its type, in Future AGI or on your machine", async () => {
-    render();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Open Customer Support Line" }),
-    );
-    fireEvent.click(
-      screen.getByRole("radio", { name: "Use it with your agent" }),
-    );
-    expect(
-      screen.getByRole("radio", { name: "Billing line" }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: "Returns chat" })).toBeNull();
-    expect(button("Build environment")).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: "Billing line" }));
-    click("Build environment");
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue(
-      "Billing line environment",
-    );
-    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-    fireEvent.click(screen.getByRole("radio", { name: "On your machine" }));
-    expect(
-      screen.getByText(
-        'fai env init billing-line-customer-support-line --world env-voice-support --agent "Billing line" --version v3 --scenarios 10',
-      ),
-    ).toBeInTheDocument();
-    click("Open the build");
-    expectUiOnlyToast();
-  });
-
-  it("browses every world, filters them, and goes back where it came from", async () => {
-    render();
-    // Nine worlds the fixture offers for voice, chat or computer use, and the sandbox.
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Browse all 10" }),
-    );
-    expect(screen.getByText("Prebuilt worlds")).toBeInTheDocument();
-    expect(screen.getByText("10 of 10 worlds")).toBeInTheDocument();
-    const worlds = screen.getByRole("list", { name: "Prebuilt worlds" });
-    expect(
-      within(worlds).getByRole("listitem", { name: "SaaS sandbox" }),
-    ).toBeInTheDocument();
-    // Computer use worlds are listed but can't be opened yet.
-    expect(button("Open Browser")).toBeDisabled();
-
-    const search = screen.getByRole("textbox", { name: "Search worlds" });
-    fireEvent.change(search, { target: { value: "nothing-like-this" } });
-    expect(screen.getByText("No world matches")).toBeInTheDocument();
-    click("Clear filters");
-    expect(search).toHaveValue("");
-
-    fireEvent.change(search, { target: { value: "banking" } });
-    expect(screen.getByText("1 of 10 worlds")).toBeInTheDocument();
-    click("Open Retail Banking Assistant");
-    expect(
-      within(header()).getByText("Retail Banking Assistant"),
-    ).toBeInTheDocument();
-    click("Back to prebuilt worlds");
-    expect(screen.getByText("Prebuilt worlds")).toBeInTheDocument();
-    click("Back to build environment");
-    expect(screen.getByText("Build environment")).toBeInTheDocument();
   });
 });
 
@@ -378,7 +374,9 @@ describe("Your agents", () => {
       name: "Build Returns chat",
     });
     expect(within(dialog).getByText(TWO_AGENTS[1].id)).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close dialog" }));
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Close dialog" }),
+    );
     expect(
       screen.queryByRole("dialog", { name: "Build Returns chat" }),
     ).toBeNull();

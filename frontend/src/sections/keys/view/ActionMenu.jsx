@@ -13,7 +13,6 @@ import React, { useState } from "react";
 import SvgColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
-import CellMarkdown from "src/sections/common/CellMarkdown";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useMutation } from "@tanstack/react-query";
@@ -225,9 +224,7 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to delete **${data.key_name}**? `}
-              />
+              Are you sure you want to delete <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and secret Key will be permanently deleted and
@@ -270,9 +267,7 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to disable **${data.key_name}**?`}
-              />
+              Are you sure you want to disable <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and Secret Key will be disabled
@@ -304,9 +299,8 @@ const ActionMenu = ({ data, onRefresh }) => {
         content={
           <Box>
             <Typography typography="s1" fontWeight="fontWeightRegular">
-              <CellMarkdown
-                text={`Are you sure you want to re-enable **${data.key_name}**?`}
-              />
+              Are you sure you want to re-enable{" "}
+              <strong>{data.key_name}</strong>?
             </Typography>
             <Typography typography="s1" fontWeight="fontWeightRegular">
               Both the API key and Secret Key will be re-enabled again

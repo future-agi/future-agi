@@ -22,6 +22,7 @@ from simulate.serializers.hosted_harness import (
     HarnessGitHubPushSerializer,
 )
 from simulate.services.harness_github import safe_ref, safe_repository, short_ref
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +37,10 @@ class _WebhookThrottle(AnonRateThrottle):
     rate = "600/min"
 
     def get_ident(self, request):
-        # The connecting address only: no client-set header picks the bucket.
+        # The connecting address only, or the client behind a configured
+        # proxy: no client-set header picks the bucket.
+        if trusted_proxies_configured():
+            return get_client_ip(request)[0]
         return request.META.get("REMOTE_ADDR")
 
 

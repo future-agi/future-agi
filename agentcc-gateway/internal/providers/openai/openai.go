@@ -209,7 +209,7 @@ func (p *Provider) OCR(ctx context.Context, req *models.OCRRequest) (*models.OCR
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -261,7 +261,7 @@ func (p *Provider) TextCompletion(ctx context.Context, req *models.CompletionReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -285,10 +285,19 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	// Decided here, so every caller gets it: the chat handlers, failover and
 	// model fallbacks, async jobs, scheduled completions, batches, the traffic
 	// mirror and the routes that translate their own dialect into a chat
-	// request. See ChatNeedsResponses.
+	// request. See ChatNeedsResponses and UnsupportedChatRoute.
+	if apiErr := p.UnsupportedChatRoute(req); apiErr != nil {
+		return nil, apiErr
+	}
 	if p.ChatNeedsResponses(req) {
 		return p.ChatCompletionViaResponses(ctx, req)
 	}
+	prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
+	if policyErr != nil {
+		return nil, policyErr
+	}
+	req = prepared
+
 	if err := p.acquireSemaphore(ctx); err != nil {
 		return nil, models.ErrGatewayTimeout("provider concurrency limit reached")
 	}
@@ -323,7 +332,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("provider request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -333,7 +342,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseProviderError(resp.StatusCode, respBody)
+		return nil, p.chatProviderError(actualModel, resp.StatusCode, respBody)
 	}
 
 	var result models.ChatCompletionResponse
@@ -346,7 +355,16 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 
 // StreamChatCompletion sends a streaming chat completion request.
 func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error) {
-	// As in ChatCompletion: every streaming caller gets the Responses route.
+	// As in ChatCompletion: every streaming caller gets the Responses route,
+	// and a model this upstream serves only there is refused.
+	if apiErr := p.UnsupportedChatRoute(req); apiErr != nil {
+		chunks := make(chan models.StreamChunk)
+		errs := make(chan error, 1)
+		close(chunks)
+		errs <- apiErr
+		close(errs)
+		return chunks, errs
+	}
 	if p.ChatNeedsResponses(req) {
 		return p.StreamChatCompletionViaResponses(ctx, req)
 	}
@@ -356,6 +374,12 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 	go func() {
 		defer close(chunks)
 		defer close(errs)
+		prepared, policyErr := common.PrepareDirectToolPolicy(req, common.ToolPolicySupport{Provider: "openai", ParallelCalls: true, RequiredChoice: true, NamedChoice: true, NoneChoice: true})
+		if policyErr != nil {
+			errs <- policyErr
+			return
+		}
+		req = prepared
 
 		if err := p.acquireSemaphore(ctx); err != nil {
 			errs <- models.ErrGatewayTimeout("provider concurrency limit reached")
@@ -397,7 +421,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("provider request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %v", err))
+			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("provider request failed: %s", common.TransportCause(err)))
 			return
 		}
 		defer resp.Body.Close()
@@ -409,7 +433,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("provider error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseProviderError(resp.StatusCode, respBody)
+			errs <- p.chatProviderError(actualModel, resp.StatusCode, respBody)
 			return
 		}
 
@@ -436,8 +460,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 			var chunk models.StreamChunk
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 				slog.Warn("failed to parse stream chunk",
-					"error", err,
-					"data", data,
+					models.ErrorTypeAttr(err),
 					"provider", p.id,
 				)
 				continue
@@ -525,7 +548,7 @@ func (p *Provider) CreateImage(ctx context.Context, req *models.ImageRequest) (*
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("image request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("image request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("image request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -579,7 +602,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("speech request failed: %v", err))
+		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("speech request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -677,7 +700,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("transcription request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("transcription request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("transcription request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -719,7 +742,7 @@ func (p *Provider) CreateResponse(ctx context.Context, reqBody []byte) ([]byte, 
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("responses request timed out")
 		}
-		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("responses request failed: %v", err))
+		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("responses request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -760,7 +783,7 @@ func (p *Provider) StreamResponse(ctx context.Context, reqBody []byte) (io.ReadC
 		if common.TimedOut(ctx, err) {
 			return nil, 0, models.ErrGatewayTimeout("streaming responses request timed out")
 		}
-		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming responses request failed: %v", err))
+		return nil, 0, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming responses request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -834,7 +857,7 @@ func (p *Provider) CreateTranslation(ctx context.Context, req *models.Translatio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("translation request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("translation request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("translation request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -884,7 +907,7 @@ func (p *Provider) CreateEmbedding(ctx context.Context, req *models.EmbeddingReq
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("embedding request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("embedding request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("embedding request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -938,7 +961,7 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("assistants request timed out")
 		}
-		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("assistants request failed: %v", err))
+		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("assistants request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -951,15 +974,26 @@ func (p *Provider) ProxyAssistantsRequest(ctx context.Context, method string, pa
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}
 
-	// Forward selected response headers.
+	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
+}
+
+// assistantsRelayHeaders are the upstream response headers an Assistants or
+// Vector Stores call hands back to the gateway. The account's organization
+// header is not among them: it describes the provider account, not the
+// response. x-request-id is handed back for the gateway's own logs; the
+// gateway answers the client with its own request id in its place.
+var assistantsRelayHeaders = []string{"openai-processing-ms", "openai-version", "x-request-id"}
+
+// assistantsResponseHeaders picks the relayed headers out of an upstream
+// response's headers.
+func assistantsResponseHeaders(upstream http.Header) http.Header {
 	fwdHeaders := make(http.Header)
-	for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-		if v := resp.Header.Get(key); v != "" {
+	for _, key := range assistantsRelayHeaders {
+		if v := upstream.Get(key); v != "" {
 			fwdHeaders.Set(key, v)
 		}
 	}
-
-	return respBody, resp.StatusCode, fwdHeaders, nil
+	return fwdHeaders
 }
 
 // StreamAssistantsRequest forwards a streaming Assistants API request to OpenAI.
@@ -998,7 +1032,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("streaming assistants request timed out")
 		}
-		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming assistants request failed: %v", err))
+		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("streaming assistants request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -1012,15 +1046,7 @@ func (p *Provider) StreamAssistantsRequest(ctx context.Context, method string, p
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}
 
-	// Forward selected response headers.
-	fwdHeaders := make(http.Header)
-	for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-		if v := resp.Header.Get(key); v != "" {
-			fwdHeaders.Set(key, v)
-		}
-	}
-
-	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, fwdHeaders, nil
+	return &semaphoreReadCloser{ReadCloser: resp.Body, release: p.releaseSemaphore}, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
 }
 
 // ProxyVectorStoresRequest forwards a Vector Stores API request (no OpenAI-Beta header).
@@ -1055,7 +1081,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 		if common.TimedOut(ctx, err) {
 			return nil, 0, nil, models.ErrGatewayTimeout("vector stores request timed out")
 		}
-		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("vector stores request failed: %v", err))
+		return nil, 0, nil, models.ErrUpstreamProvider(0, fmt.Sprintf("vector stores request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -1068,14 +1094,7 @@ func (p *Provider) ProxyVectorStoresRequest(ctx context.Context, method string, 
 		return nil, resp.StatusCode, nil, parseProviderError(resp.StatusCode, respBody)
 	}
 
-	fwdHeaders := make(http.Header)
-	for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-		if v := resp.Header.Get(key); v != "" {
-			fwdHeaders.Set(key, v)
-		}
-	}
-
-	return respBody, resp.StatusCode, fwdHeaders, nil
+	return respBody, resp.StatusCode, assistantsResponseHeaders(resp.Header), nil
 }
 
 // Close releases resources.

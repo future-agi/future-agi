@@ -12,9 +12,10 @@ test(
       id: 'OBS-E2E-057',
       area: 'observe',
       userGoal:
-        'A developer inspects native model and tool work on a normal desktop with truthful costs and sanitized events',
+        'A developer inspects native model and tool work on desktop and phone with truthful costs and sanitized events',
       steps: [
         'open known, zero, unknown and legacy traces from the real grid',
+        'read the trace name and status without horizontal scrolling at 390px and open its stacked detail',
         'select root and model nodes and inspect source IDs and canonical token and cost summaries',
         'inspect Gemini tool output and sanitized exception attributes',
         'switch to timeline and back to tree using the display controls',
@@ -28,8 +29,8 @@ test(
     }),
   },
   async ({ page, request, actor, probe }, testInfo) => {
-    // Two SPAN_VISIBLE polls (30s), 8 UI_READY action chains, 90s I/O headroom.
-    test.setTimeout(30_000 + 8 * UI_READY + 90_000);
+    // Two SPAN_VISIBLE polls (30s), 9 UI_READY action chains, 90s I/O headroom.
+    test.setTimeout(30_000 + 9 * UI_READY + 90_000);
     page.setDefaultTimeout(UI_READY);
     const checkBrowser = browserErrors(page, testInfo);
     try {
@@ -44,12 +45,26 @@ test(
       ]) {
         const c = cases.find((x) => x.key === key)!;
         await test.step(`UI/API ${key} tree and canonical summary`, async () => {
+          const isResponsiveProbe = key === 'copilot-known-1';
+          if (isResponsiveProbe) await page.setViewportSize({ width: 390, height: 844 });
           await page.goto(`/dashboard/observe/${projectId}/llm-tracing?tab=traces`, { waitUntil: 'domcontentloaded' });
+          const traceRow = page.locator(`.clean-data-table:visible .ag-row[row-id="${c.traceId}"]`);
+          if (isResponsiveProbe) {
+            const nameCell = traceRow.locator('[col-id="trace_name"]');
+            const statusCell = traceRow.locator('[col-id="status"]');
+            await expect(nameCell).toBeVisible({ timeout: UI_READY });
+            await expect(statusCell).toBeVisible({ timeout: UI_READY });
+            // Intersection accounts for clipping by the grid as well as the page viewport.
+            await expect(nameCell).toBeInViewport({ ratio: 1, timeout: UI_READY });
+            await expect(statusCell).toBeInViewport({ ratio: 1, timeout: UI_READY });
+            expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+            await shot(page, testInfo, '390px-trace-list');
+          }
           const pending = page.waitForResponse(
             (r) => new URL(r.url()).pathname === `/tracer/trace/${c.traceId}/` && r.request().method() === 'GET',
             { timeout: UI_READY },
           );
-          await page.locator(`.clean-data-table:visible .ag-row[row-id="${c.traceId}"] [col-id="trace_name"]`).click();
+          await traceRow.locator('[col-id="trace_name"]').click();
           const response = await pending;
           expect(response.status()).toBe(200);
           const body: TraceDetail = await response.json();
@@ -86,6 +101,22 @@ test(
             .locator('.MuiDrawer-paper:visible')
             .filter({ has: page.getByText(c.traceId, { exact: true }) });
           await expect(drawer.getByText(ids[0], { exact: true })).toBeVisible({ timeout: UI_READY });
+          if (isResponsiveProbe) {
+            const tree = drawer.getByRole('region', { name: 'Trace Tree' });
+            const heading = tree.getByText('Trace Tree', { exact: true });
+            const detail = drawer.getByText(ids[0], { exact: true });
+            await expect(heading).toBeInViewport({ timeout: UI_READY });
+            await expect(detail).toBeInViewport({ timeout: UI_READY });
+            const treeBox = (await tree.boundingBox())!;
+            const headingBox = (await heading.boundingBox())!;
+            const detailBox = (await detail.boundingBox())!;
+            // In the desktop split the detail is to the right of the tree, not under it.
+            expect(detailBox.x).toBeGreaterThanOrEqual(treeBox.x);
+            expect(detailBox.x + detailBox.width).toBeLessThanOrEqual(treeBox.x + treeBox.width + 1);
+            expect(detailBox.y).toBeGreaterThanOrEqual(headingBox.y + headingBox.height);
+            await shot(page, testInfo, '390px-stacked-trace-detail');
+            await page.setViewportSize({ width: 1440, height: 900 });
+          }
           await shot(page, testInfo, `${key}-tree`);
           await drawer.getByText(c.name, { exact: true }).first().click();
           await expect(drawer.getByText('Select a span to view details', { exact: true })).toBeVisible({

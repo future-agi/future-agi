@@ -9,6 +9,7 @@ import {
 } from "react";
 import { enqueueSnackbar } from "notistack";
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -20,11 +21,12 @@ import {
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
-import { usePrebuiltEnvironments } from "src/api/simulate-environments/prebuilt";
 import SideDrawer from "../components/SideDrawer";
 import DrawerCatalog from "./DrawerCatalog";
 import ConnectSection from "./ConnectSection";
+import DrawerUploadZone from "./forms/DrawerUploadZone";
 import { CATALOG_ITEMS, connectItemsFor } from "./buildDrawerCatalog";
+import useConnectWays, { requiresReading } from "./useConnectWays";
 import { AGENT_WAY_PREFIX, clearBuildDrafts } from "./buildDraft";
 import {
   ConnectModeContext,
@@ -34,15 +36,27 @@ import {
 } from "./connectNewAgent";
 import LogoTile from "./LogoTile";
 import UiOnlyFlag from "../components/UiOnlyFlag";
-import { worldsFrom } from "./worlds";
+import { useReadyEnvironments } from "./readyEnvironments";
 import { BTN_SX, T12, T14 } from "./drawerStyles";
 import { FORMS_BY_PANEL } from "./forms/formsByPanel";
 import WorldsBrowser from "./starts/WorldsBrowser";
 import { QuietTag } from "./starts/startBits";
-import { SANDBOX_ITEM, SCRATCH_ITEM, worldItem } from "./starts/startItems";
+import { resolveContainerImageWorldsEnabled } from "src/config-global";
+import {
+  CONTAINER_IMAGE_ITEM,
+  FROM_CODE_ITEM,
+  SCRATCH_ITEM,
+  worldItem,
+  worldWayOf,
+} from "./starts/startItems";
+import EnvironmentCatalogueView from "../catalogue/EnvironmentCatalogueView";
+
+const activeStartItems = () =>
+  resolveContainerImageWorldsEnabled()
+    ? [SCRATCH_ITEM, FROM_CODE_ITEM, CONTAINER_IMAGE_ITEM]
+    : [SCRATCH_ITEM, FROM_CODE_ITEM];
 
 const DRAWER_WIDTH = 960;
-const SHOW_BUILD_FROM_SCRATCH = false;
 
 const CloseButton = forwardRef(function CloseButton(
   { label, onClick, disabled, icon = "solar:close-linear" },
@@ -74,10 +88,11 @@ const headerSx = {
   flexShrink: 0,
 };
 
-const titleOf = (layer) =>
-  layer.kind === "connect"
+const titleOf = (layer, titles = {}) =>
+  titles[layer.at] ||
+  (layer.kind === "connect"
     ? connectTitleFor(layer.modality)
-    : layer.item.setup.title || layer.item.name;
+    : layer.item.setup.title || layer.item.name);
 
 /**
  * the design's Build environment drawer: every way in, and the picked one's setup in
@@ -94,12 +109,22 @@ export default function BuildEnvironmentDrawer({
   open,
   onClose,
   way = null,
+  catalogueOpen = false,
   onWayChange,
+  onBrowseCatalogue,
+  onBackFromCatalogue,
+  initialContainerImage = null,
 }) {
+  // Keep the last open view while closing so the Build screen doesn't flash
+  // during MUI Drawer's exit slide transition.
+  const lastCatalogue = useRef(Boolean(catalogueOpen));
+  if (open) lastCatalogue.current = Boolean(catalogueOpen);
+  const showingCatalogue = lastCatalogue.current;
   // { kind: "setup", item, at, connect? } or { kind: "connect", modality,
-  // onConnected, at }. `at` keys a layer, so opening a way again starts fresh.
+  // onConnected, at }. `at` keys a layer, so opening a way again starts fresh,
+  // keeping the agents it found.
   const [layers, setLayers] = useState([]);
-  // "catalog", or "worlds" while browsing every prebuilt world.
+  // "catalog", or "worlds" while browsing every prebuilt world (standalone fallback).
   const [view, setView] = useState("catalog");
   const [busy, setBusy] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -107,8 +132,42 @@ export default function BuildEnvironmentDrawer({
   const [resumeFrom, setResumeFrom] = useState(null);
   // Agents connected from here, which the agent pickers list first.
   const [samples, setSamples] = useState([]);
-  const { data: templates } = usePrebuiltEnvironments();
-  const worlds = useMemo(() => worldsFrom(templates || []), [templates]);
+  const [backSteps, setBackSteps] = useState({});
+  const [layerTitles, setLayerTitles] = useState({});
+  const setLayerTitle = useCallback(
+    (at, title) =>
+      setLayerTitles((titles) => {
+        if ((titles[at] || null) === (title || null)) return titles;
+        const next = { ...titles };
+        if (title) next[at] = title;
+        else delete next[at];
+        return next;
+      }),
+    [],
+  );
+  const setBackStep = useCallback(
+    (at, step) =>
+      setBackSteps((steps) => {
+        if (steps[at] === step) return steps;
+        const next = { ...steps };
+        if (step) next[at] = step;
+        else delete next[at];
+        return next;
+      }),
+    [],
+  );
+  const {
+    items: availableItems,
+    note: availabilityNote,
+    pending: availabilityPending,
+  } = useConnectWays();
+  const {
+    worlds,
+    isLoading: worldsLoading,
+    isLoaded: worldsLoaded,
+    error: worldsError,
+    refetch: refetchWorlds,
+  } = useReadyEnvironments({ enabled: open && !showingCatalogue });
   const nextAt = useRef(0);
   const backRef = useRef(null);
   const scrollBoxes = useRef(new Map());
@@ -123,7 +182,7 @@ export default function BuildEnvironmentDrawer({
     setLayers((ls) => [...ls, { ...layer, at }]);
   }, []);
   const pick = (it) => {
-    clearBuildDrafts(it.id);
+    clearBuildDrafts(it.id, ["flow"]);
     push({ kind: "setup", item: it });
   };
   const requestConnect = useCallback(
@@ -192,6 +251,11 @@ export default function BuildEnvironmentDrawer({
   };
   const back = () => {
     if (busy || !top) return;
+    const step = backSteps[top.at];
+    if (step) {
+      step();
+      return;
+    }
     setLayers((ls) =>
       ls.map((l) => (l.at === top.at ? { ...l, leaving: true } : l)),
     );
@@ -204,6 +268,11 @@ export default function BuildEnvironmentDrawer({
       back();
       return;
     }
+    if (showingCatalogue) {
+      if (onBackFromCatalogue) onBackFromCatalogue();
+      else finish();
+      return;
+    }
     if (view === "worlds") {
       setView("catalog");
       return;
@@ -212,36 +281,126 @@ export default function BuildEnvironmentDrawer({
   };
   const closeAll = requestClose;
 
+  // Transitioning into the Catalogue view clears any open build layers so no
+  // stale setup layer lingers or writes `build=` back into the URL.
+  useEffect(() => {
+    if (!showingCatalogue) return;
+    setLayers([]);
+    setAgentWay(null);
+    setResumeFrom(null);
+    setView("catalog");
+  }, [showingCatalogue]);
+
+  // Keep keyboard focus anchored when switching between Build and Catalogue
+  // inside the drawer so unmounting the trigger doesn't drop focus to the paper.
+  const prevCatalogueOpen = useRef(Boolean(open && catalogueOpen));
+  useEffect(() => {
+    const activeCatalogue = Boolean(open && catalogueOpen);
+    const prev = prevCatalogueOpen.current;
+    prevCatalogueOpen.current = activeCatalogue;
+    if (!open || prev === activeCatalogue) return;
+    const root = stageRef.current;
+    if (!root) return;
+    if (activeCatalogue) {
+      root
+        .querySelector('button[aria-label="Back to build environment"]')
+        ?.focus({ preventScroll: true });
+      return;
+    }
+    const browseBtn = Array.from(root.querySelectorAll("button")).find((btn) =>
+      /^Browse all(?:\s+\d+)?$/.test((btn.textContent || "").trim()),
+    );
+    (browseBtn || root.querySelector('button[aria-label="Close"]'))?.focus({
+      preventScroll: true,
+    });
+  }, [open, catalogueOpen]);
+
+  const startItemsForResume = activeStartItems();
+  const resumeWorld = open && !showingCatalogue && way ? worldWayOf(way) : null;
+  const resumeItem =
+    open && !showingCatalogue && way
+      ? [...startItemsForResume, ...CATALOG_ITEMS].find((it) => it.id === way)
+      : null;
+  // While resuming a deep link into a setup layer, keep the catalog drop zone
+  // disabled so it never briefly mounts a folder input that unmounts when the
+  // layer pushes.
+  const resumingSetup = Boolean(
+    open &&
+      !showingCatalogue &&
+      resumeFrom === null &&
+      count === 0 &&
+      !agentWay &&
+      ((resumeWorld &&
+        worldsLoaded &&
+        worlds.some((w) => w.id === resumeWorld.worldId)) ||
+        (resumeItem &&
+          (startItemsForResume.includes(resumeItem) ||
+            availableItems.includes(resumeItem)))),
+  );
+
   const resumed = useRef(false);
   useEffect(() => {
-    if (!open) {
+    if (!open || showingCatalogue) {
       resumed.current = false;
+      setResumeFrom(null);
       return;
     }
     if (resumed.current) return;
+    const worldWay = worldWayOf(way);
+    // A ready environment's way waits for its list, unless another is picked meanwhile.
+    const picked = count > 0 || Boolean(agentWay);
+    if (worldWay && !worldsLoaded && !picked) return;
+    const startItems = activeStartItems();
+    const item =
+      way && [...startItems, ...CATALOG_ITEMS].find((it) => it.id === way);
+    if (requiresReading(item) && availabilityPending && !picked) return;
     resumed.current = true;
-    setResumeFrom(way);
-    const item = way && CATALOG_ITEMS.find((it) => it.id === way);
-    if (item) push({ kind: "setup", item });
-  }, [open, way, push]);
+    setResumeFrom(way ?? "");
+    if (worldWay) {
+      const world = worlds.find((w) => w.id === worldWay.worldId);
+      if (world && !picked)
+        push({ kind: "setup", item: worldItem(world, worldWay.tab) });
+      return;
+    }
+    if (!picked && (startItems.includes(item) || availableItems.includes(item)))
+      push({ kind: "setup", item });
+  }, [
+    open,
+    showingCatalogue,
+    way,
+    push,
+    worlds,
+    worldsLoaded,
+    count,
+    agentWay,
+    availableItems,
+    availabilityPending,
+  ]);
 
   const setupWay = live.find((l) => l.kind === "setup")?.item?.id || "";
   const currentWay = setupWay || agentWay || "";
   useEffect(() => {
-    if (open && resumed.current && currentWay !== (way ?? "")) {
+    if (
+      open &&
+      !showingCatalogue &&
+      resumed.current &&
+      currentWay !== (way ?? "")
+    ) {
       onWayChange?.(currentWay);
     }
-  }, [open, way, currentWay, onWayChange]);
+  }, [open, showingCatalogue, way, currentWay, onWayChange]);
 
   const layerHeader = (layer) => {
     const index = live.indexOf(layer);
     const under = index > 0 ? live[index - 1] : null;
     const isTop = layer === top;
-    const backLabel = under
-      ? `Back to ${titleOf(under)}`
-      : view === "worlds"
-        ? "Back to prebuilt worlds"
-        : "Back to build environment";
+    const backLabel = backSteps[layer.at]
+      ? "Back to the agents we found"
+      : under
+        ? `Back to ${titleOf(under, layerTitles)}`
+        : view === "worlds"
+          ? "Back to ready environments"
+          : "Back to build environment";
     const item = layer.kind === "setup" ? layer.item : null;
     const setup = item?.setup;
     return (
@@ -264,7 +423,7 @@ export default function BuildEnvironmentDrawer({
         <Box flex={1} minWidth={0}>
           <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
             <Typography noWrap sx={{ ...T14, fontWeight: 600, minWidth: 0 }}>
-              {titleOf(layer)}
+              {titleOf(layer, layerTitles)}
             </Typography>
             {item?.tag && <QuietTag>{item.tag}</QuietTag>}
             {(setup?.uiOnly || layer.connect) && <UiOnlyFlag />}
@@ -302,17 +461,19 @@ export default function BuildEnvironmentDrawer({
         />
         <Box flex={1} minWidth={0}>
           <Typography sx={{ ...T14, fontWeight: 600 }}>
-            Prebuilt worlds
-            <Box
-              component="span"
-              sx={{ color: "text.secondary", fontWeight: 500, ml: 0.75 }}
-            >
-              {worlds.length + 1}
-            </Box>
+            Ready environments
+            {!worldsLoading && !worldsError && (
+              <Box
+                component="span"
+                sx={{ color: "text.secondary", fontWeight: 500, ml: 0.75 }}
+              >
+                {worlds.length}
+              </Box>
+            )}
           </Typography>
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
-            Tables, tools and rules, as designed. Try one now with its sample
-            agent, or use it with one of your agents.
+            Tables, tools, rules and scenarios, ready made. Use one with your
+            agent, or customize a copy.
           </Typography>
         </Box>
         <CloseButton label="Close" onClick={closeAll} />
@@ -331,22 +492,19 @@ export default function BuildEnvironmentDrawer({
             Build environment
           </Typography>
           <Typography noWrap sx={{ ...T12, color: "text.secondary" }}>
-            Every environment belongs to one agent. Pick yours, or connect one,
-            then start from its own world or one of these.
+            Connect an agent or design an environment from scratch.
           </Typography>
         </Box>
-        {SHOW_BUILD_FROM_SCRATCH && (
-          <Button
-            size="small"
-            variant="contained"
-            color="primary"
-            onClick={() => pick(SCRATCH_ITEM)}
-            startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
-            sx={{ ...BTN_SX, flexShrink: 0 }}
-          >
-            Build from scratch
-          </Button>
-        )}
+        <Button
+          size="small"
+          variant="contained"
+          color="primary"
+          onClick={() => pick(SCRATCH_ITEM)}
+          startIcon={<Iconify icon="solar:document-add-linear" width={14} />}
+          sx={{ ...BTN_SX, flexShrink: 0 }}
+        >
+          Build from scratch
+        </Button>
         <CloseButton label="Close" onClick={closeAll} />
       </Stack>
     );
@@ -358,13 +516,18 @@ export default function BuildEnvironmentDrawer({
     view === "worlds" ? (
       <WorldsBrowser
         worlds={worlds}
-        onOpenWorld={(w) => pick(worldItem(w))}
-        onOpenSandbox={() => pick(SANDBOX_ITEM)}
+        isLoading={worldsLoading}
+        error={worldsError}
+        onRetry={() => refetchWorlds()}
+        onOpenWorld={(w, tab) => pick(worldItem(w, tab))}
       />
     ) : (
       <DrawerCatalog
+        items={availableItems}
+        availabilityNote={availabilityNote}
+        covered={!!top || resumingSetup}
         onPick={pick}
-        onBrowseWorlds={() => setView("worlds")}
+        onBrowseWorlds={onBrowseCatalogue || (() => setView("worlds"))}
         resumeAgentId={
           resumeFrom?.startsWith(AGENT_WAY_PREFIX)
             ? resumeFrom.slice(AGENT_WAY_PREFIX.length)
@@ -382,15 +545,44 @@ export default function BuildEnvironmentDrawer({
       return (
         <Box sx={{ pb: 4 }}>
           <ConnectSection
-            items={connectItemsFor(layer.modality)}
+            items={connectItemsFor(layer.modality, availableItems)}
+            availabilityNote={availabilityNote}
             head={false}
             onPick={pickToConnect(layer)}
+            uploadSlot={(slot) => (
+              <DrawerUploadZone {...slot} disabled={layer !== top} />
+            )}
           />
         </Box>
       );
     }
+    if (layer.item.setup.uiOnly || layer.connect) {
+      return <Alert severity="info">This setup is unavailable.</Alert>;
+    }
     const Form = FORMS_BY_PANEL[layer.item.setup.panel];
-    const form = <Form item={layer.item} onBusyChange={setBusy} />;
+    const containerImageProps =
+      layer.item.setup.panel === "containerImage" && initialContainerImage
+        ? {
+            initialWorldName: initialContainerImage.worldName,
+            initialRuntime: initialContainerImage.runtime,
+          }
+        : {};
+    const form = (
+      <Form
+        item={layer.item}
+        onBusyChange={setBusy}
+        layerAt={layer.at}
+        onBackStep={setBackStep}
+        onTitle={setLayerTitle}
+        onOtherWorld={() => {
+          if (busy) return;
+          back();
+          if (onBrowseCatalogue) onBrowseCatalogue();
+          else setView("worlds");
+        }}
+        {...containerImageProps}
+      />
+    );
     return layer.connect ? (
       <ConnectModeContext.Provider value={layer.connect}>
         {form}
@@ -435,6 +627,7 @@ export default function BuildEnvironmentDrawer({
         >
           <Box
             aria-hidden={!!top || undefined}
+            inert={top ? "" : undefined}
             sx={{
               height: "100%",
               display: "flex",
@@ -442,8 +635,19 @@ export default function BuildEnvironmentDrawer({
               minHeight: 0,
             }}
           >
-            {header}
-            <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
+            {showingCatalogue ? (
+              <EnvironmentCatalogueView
+                inDrawer
+                onBack={onBackFromCatalogue || finish}
+                backLabel="Back to build environment"
+                onClose={closeAll}
+              />
+            ) : (
+              <>
+                {header}
+                <Box sx={{ ...scrollSx, px: 3, pt: 2.5 }}>{list}</Box>
+              </>
+            )}
           </Box>
           {layers.map((layer) => (
             <Slide
@@ -456,6 +660,7 @@ export default function BuildEnvironmentDrawer({
             >
               <Box
                 aria-hidden={layer !== top || undefined}
+                inert={layer !== top ? "" : undefined}
                 sx={{
                   position: "absolute",
                   inset: 0,
@@ -510,5 +715,12 @@ BuildEnvironmentDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func.isRequired,
   way: PropTypes.string,
+  catalogueOpen: PropTypes.bool,
   onWayChange: PropTypes.func,
+  onBrowseCatalogue: PropTypes.func,
+  onBackFromCatalogue: PropTypes.func,
+  initialContainerImage: PropTypes.shape({
+    worldName: PropTypes.string,
+    runtime: PropTypes.string,
+  }),
 };

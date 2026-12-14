@@ -111,7 +111,7 @@ func runtimePolicyServer(t *testing.T, upstreamURL string, cfg *tenant.Guardrail
 }
 
 func runtimePolicy(name, mode, action string, enabled bool, cfg map[string]interface{}) *tenant.KeyGuardrailPolicy {
-	return &tenant.KeyGuardrailPolicy{ID: "runtime-policy", Name: "Runtime policy", Mode: mode, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{
+	return &tenant.KeyGuardrailPolicy{ID: "runtime-policy", Name: "Runtime policy", Mode: mode, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{
 		name: {Enabled: enabled, Action: action, ConfidenceThreshold: .5, Config: cfg},
 	}}
 }

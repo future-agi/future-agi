@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -57,6 +58,62 @@ func TestQuotaRefusalIsCountedWithoutShortRetryHint(t *testing.T) {
 		}
 		if got := s.IngestStats().Rejected["grpc/quota/ResourceExhausted"]; got != 1 {
 			t.Errorf("quota refusals counted %d, want 1", got)
+		}
+	})
+}
+
+// quotaDown is a quota backend that cannot answer.
+type quotaDown struct{}
+
+func (quotaDown) CheckUsage(context.Context, string, string, int64) auth.CheckResult {
+	return auth.CheckResult{Unavailable: true, ErrorCode: "QUOTA_UNAVAILABLE",
+		Reason: "dial tcp 10.0.0.1:6379: connect: connection refused"}
+}
+
+// A quota check the quota backend cannot answer refuses the request before
+// its body is read, as retryable: HTTP 503 with Retry-After, gRPC UNAVAILABLE.
+// It is not counted as over quota, and the client gets a fixed message, not
+// the check's detail.
+func TestQuotaUnavailableRefusalIsRetryable(t *testing.T) {
+	result := &auth.ResolveResult{OrgID: "org"}
+	t.Run("http", func(t *testing.T) {
+		s := New(Config{}, nil, nil, nil, quotaDown{})
+		req := httptest.NewRequest(http.MethodPost, "/v1/traces", bytes.NewReader(emptySpans(t, 1)))
+		req.Header.Set("Content-Type", "application/x-protobuf")
+		req = req.WithContext(auth.WithResolvedContext(req.Context(), result, "ck"))
+		rec := httptest.NewRecorder()
+		s.handleHTTPTraces(rec, req)
+		if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" {
+			t.Errorf("status %d, Retry-After %q; want 503 with Retry-After 1", rec.Code, rec.Header().Get("Retry-After"))
+		}
+		if body := rec.Body.String(); !strings.Contains(body, rejectQuotaUnavailable.msg) || strings.Contains(body, "10.0.0.1") {
+			t.Errorf("body %q, want only the fixed message", body)
+		}
+		stats := s.IngestStats().Rejected
+		if stats["http/quota_unavailable/503"] != 1 || stats["http/quota/429"] != 0 {
+			t.Errorf("refusals %v, want one http/quota_unavailable/503", stats)
+		}
+		if p := s.wire.peak.Load(); p != 0 {
+			t.Errorf("leased %d wire bytes for a refused request", p)
+		}
+	})
+	t.Run("grpc", func(t *testing.T) {
+		s, conn, _ := startGRPCServer(t, Config{}, func(s *Server) {
+			s.metering = quotaDown{}
+			s.grpcAuth = func(ctx context.Context) (context.Context, error) {
+				return auth.WithResolvedContext(ctx, result, "ck"), nil
+			}
+		})
+		err := exportRaw(conn, context.Background(), emptySpans(t, 1))
+		if status.Code(err) != codes.Unavailable {
+			t.Errorf("Export with the quota backend down: %v, want UNAVAILABLE", err)
+		}
+		if msg := status.Convert(err).Message(); msg != rejectQuotaUnavailable.msg {
+			t.Errorf("message %q, want %q", msg, rejectQuotaUnavailable.msg)
+		}
+		stats := s.IngestStats().Rejected
+		if stats["grpc/quota_unavailable/Unavailable"] != 1 || stats["grpc/quota/ResourceExhausted"] != 0 {
+			t.Errorf("refusals %v, want one grpc/quota_unavailable/Unavailable", stats)
 		}
 	})
 }

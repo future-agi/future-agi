@@ -1,8 +1,15 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Box, Stack, Typography, Collapse } from "@mui/material";
+import { Box, Button, Stack, Typography, Collapse } from "@mui/material";
 import Iconify from "src/components/iconify";
 
+import ViewerLock from "../../components/ViewerLock";
+import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
+import { CONSOLE_COPY } from "../build.constants";
+import {
+  isAdaptationApproval,
+  isAdaptationYes,
+} from "src/pages/dashboard/harness/harnessShared";
 import AskUserQuestionCard from "./AskUserQuestionCard";
 import ChatMarkdown from "./ChatMarkdown";
 import NudgeCard from "./NudgeCard";
@@ -24,8 +31,11 @@ const STEP_SHAPE = PropTypes.shape({
     "cancelled",
     "completed",
     "nudge-line",
+    "node",
   ]),
   text: PropTypes.string,
+  // kind "node": a card the chat carries as is.
+  node: PropTypes.node,
   markdown: PropTypes.bool,
   label: PropTypes.string,
   result: PropTypes.string,
@@ -40,6 +50,7 @@ const STEP_SHAPE = PropTypes.shape({
   answerText: PropTypes.string,
   // The server did not take the answer: the reason it serves.
   answerFailed: PropTypes.shape({ reason: PropTypes.string }),
+  closed: PropTypes.shape({ reason: PropTypes.string }),
   onSubmit: PropTypes.func,
   onSkip: PropTypes.func,
   onRetry: PropTypes.func,
@@ -52,7 +63,7 @@ export function Turn({ turn }) {
 
   if (turn.role === "user") {
     return (
-      <Stack alignItems="flex-end">
+      <Stack alignItems="flex-end" spacing={0.25} data-message-id={turn.id}>
         <Box
           sx={{
             maxWidth: "82%",
@@ -60,6 +71,8 @@ export function Turn({ turn }) {
             py: 1,
             borderRadius: "8px",
             bgcolor: "action.selected",
+            // Waiting in the server's queue; the builder hasn't picked it up yet.
+            opacity: turn.queued ? 0.6 : 1,
           }}
         >
           {/* pre-wrap keeps the line breaks the user typed. */}
@@ -73,6 +86,11 @@ export function Turn({ turn }) {
             {turn.text}
           </Typography>
         </Box>
+        {turn.queued && (
+          <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+            {CONSOLE_COPY.queued}
+          </Typography>
+        )}
       </Stack>
     );
   }
@@ -94,10 +112,42 @@ export function Turn({ turn }) {
         </Typography>
       )}
       {(turn.steps || []).map((step, i) => (
-        <div key={step.id ?? i} data-message-id={step.id ?? undefined}>
+        <div
+          key={step.id ?? i}
+          data-message-id={step.id ?? undefined}
+          data-answer-id={step.answerId}
+        >
           <Step step={step} />
         </div>
       ))}
+      {turn.card && (
+        <Box
+          sx={{
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: 1,
+            px: 1.5,
+            py: 1.25,
+          }}
+        >
+          {/* The fix's outcome can carry the builder's own markdown. */}
+          <ChatMarkdown text={turn.card.text} small />
+          <ViewerLock
+            locked={turn.card.locked}
+            title={WORKSPACE_COPY.viewer.run}
+          >
+            <Button
+              size="small"
+              variant="contained"
+              disabled={turn.card.locked}
+              onClick={turn.card.onAction}
+              sx={{ mt: 1 }}
+            >
+              {turn.card.action}
+            </Button>
+          </ViewerLock>
+        </Box>
+      )}
     </Stack>
   );
 }
@@ -108,6 +158,15 @@ Turn.propTypes = {
     title: PropTypes.string,
     text: PropTypes.string,
     steps: PropTypes.arrayOf(STEP_SHAPE),
+    // A user line still waiting for the builder.
+    queued: PropTypes.bool,
+    // A short note with one button, e.g. how a fix ended.
+    card: PropTypes.shape({
+      text: PropTypes.string,
+      action: PropTypes.string,
+      locked: PropTypes.bool,
+      onAction: PropTypes.func,
+    }),
   }),
 };
 
@@ -122,6 +181,26 @@ const TOOL_ROLE = {
   // A tool that never finished because the run stopped — a muted, non-pulsing dot.
   interrupted: "neutral",
 };
+
+// Where an adaptation's approval stands: only a yes the builder took is an approval.
+function approvalRow({ resolved, answerText, answerFailed }) {
+  if (!resolved)
+    return {
+      role: "warning",
+      text: "Waiting for your approval in Review the design",
+    };
+  const reply = answerText ? `: “${answerText}”` : "";
+  if (answerFailed)
+    return {
+      role: "danger",
+      text: [`Your reply wasn't taken${reply}`, answerFailed.reason]
+        .filter(Boolean)
+        .join(". "),
+    };
+  if (isAdaptationYes(answerText))
+    return { role: "success", text: "Approved in Review the design" };
+  return { role: "neutral", text: `You replied${reply}` };
+}
 
 export function Step({ step }) {
   const [open, setOpen] = useState(false);
@@ -144,6 +223,20 @@ export function Step({ step }) {
     );
   }
 
+  if (step.kind === "node") return step.node;
+
+  if (step.kind === "ask" && isAdaptationApproval(step.question)) {
+    // An adaptation's design is approved on Review the design, not answered here.
+    const { role, text } = approvalRow(step);
+    return (
+      <QuietRow role={role}>
+        <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+          {text}
+        </Typography>
+      </QuietRow>
+    );
+  }
+
   if (step.kind === "ask") {
     return (
       <AskUserQuestionCard
@@ -153,6 +246,7 @@ export function Step({ step }) {
         resolved={step.resolved}
         answerText={step.answerText}
         answerFailed={step.answerFailed}
+        closed={step.closed}
       />
     );
   }
