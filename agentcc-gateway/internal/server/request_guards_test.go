@@ -145,11 +145,11 @@ func TestGuardrailErrorWritesHeaderAndUnknownModelReturns404(t *testing.T) {
 		t.Fatalf("got %+v, want 404 model_not_found", apiErr)
 	}
 
-	// 5b: providerSupportsMultipleChoices rejects providers that ignore n > 1
-	if providerSupportsMultipleChoices("openrouter") {
+	// 5b: providerSupportsMultipleChoices rejects providers whose API format ignores n > 1
+	if (&Handlers{}).providerSupportsMultipleChoices("openrouter", nil) {
 		t.Fatal("openrouter should not report n > 1 support")
 	}
-	if !providerSupportsMultipleChoices("openai") {
+	if !(&Handlers{}).providerSupportsMultipleChoices("openai", nil) {
 		t.Fatal("openai should report n > 1 support")
 	}
 
