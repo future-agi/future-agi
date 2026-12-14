@@ -15,8 +15,8 @@ from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 from model_hub.models.choices import (
     AnnotationTypeChoices,
     CellStatus,
-    DataTypeChoices,
     DatasetSourceChoices,
+    DataTypeChoices,
     OwnerChoices,
     QueueItemSourceType,
     SourceChoices,
@@ -55,7 +55,9 @@ class TestExperimentStartContracts:
             source=SourceChoices.OTHERS.value,
         )
         row = Row.objects.create(dataset=dataset, order=1)
-        Cell.objects.create(row=row, column=col, value="hello", status=CellStatus.PASS.value)
+        Cell.objects.create(
+            row=row, column=col, value="hello", status=CellStatus.PASS.value
+        )
         template = EvalTemplate.objects.create(
             name=f"tpl-{uuid.uuid4().hex[:8]}",
             organization=organization,
@@ -484,7 +486,9 @@ class TestOpenApiContractParityFixes:
             ]
             == "#/definitions/ExperimentRunStartResponse"
         )
-        assert "200" in paths["/model-hub/annotation-queues/{id}/"]["delete"]["responses"]
+        assert (
+            "200" in paths["/model-hub/annotation-queues/{id}/"]["delete"]["responses"]
+        )
         assert (
             "200"
             in paths["/model-hub/develops/{dataset_id}/delete_user_eval/{eval_id}/"][
@@ -509,8 +513,9 @@ class TestOpenApiContractParityFixes:
         }
         assert {"project_id", "task_id", "fresh"}.issubset(list_params)
         score_params = {
-            p["name"]
-            for p in paths["/model-hub/scores/"]["get"].get("parameters", [])
+            p["name"] for p in paths["/model-hub/scores/"]["get"].get("parameters", [])
         }
         assert {"page", "limit"}.issubset(score_params)
-        assert defs["PromptExecution"]["properties"]["is_sample"].get("readOnly") is True
+        assert (
+            defs["PromptExecution"]["properties"]["is_sample"].get("readOnly") is True
+        )

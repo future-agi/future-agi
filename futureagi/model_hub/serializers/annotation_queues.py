@@ -809,7 +809,9 @@ class AddQueueItemSerializer(StrictInputSerializer):
         try:
             encoded = _json.dumps(value)
         except (TypeError, ValueError) as exc:
-            raise serializers.ValidationError("metadata must be JSON-serializable.") from exc
+            raise serializers.ValidationError(
+                "metadata must be JSON-serializable."
+            ) from exc
         if len(encoded.encode("utf-8")) > self.MAX_METADATA_BYTES:
             raise serializers.ValidationError(
                 f"metadata exceeds maximum size of {self.MAX_METADATA_BYTES} bytes."

@@ -9549,8 +9549,8 @@ class AddUserEvalView(CreateAPIView):
                             experiment_id=str(target_experiment.id),
                             rerun_eval_template_ids=[str(user_eval_metric.id)],
                         )
-                    except Exception as wf_err:
-                        logger.warning(
+                    except Exception as wf_err:  # noqa: BLE001 — best-effort Temporal dispatch boundary
+                        logger.exception(
                             "Failed to start eval workflow for add_user_eval with experiment_id",
                             experiment_id=str(target_experiment.id),
                             error=str(wf_err),
@@ -9715,7 +9715,13 @@ class DatasetColumnRunsStatusView(APIView):
                 eval_statuses[str(row["id"])] = str(row["status"] or "")
 
         cell_counts: dict[uuid.UUID, dict[str, int]] = defaultdict(
-            lambda: {"total": 0, "completed": 0, "running": 0, "failed": 0, "pending": 0}
+            lambda: {
+                "total": 0,
+                "completed": 0,
+                "running": 0,
+                "failed": 0,
+                "pending": 0,
+            }
         )
         if col_ids:
             for agg in (

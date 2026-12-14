@@ -144,7 +144,9 @@ class CustomEvalTagCheckSerializer(serializers.Serializer):
 class CustomEvalConfigCheckExistsRequestSerializer(serializers.Serializer):
     project_name = serializers.CharField(required=True)
     project_type = serializers.CharField(required=False, default="experiment")
-    eval_tags = CustomEvalTagCheckSerializer(many=True, required=True, allow_empty=False)
+    eval_tags = CustomEvalTagCheckSerializer(
+        many=True, required=True, allow_empty=False
+    )
 
 
 class CustomEvalConfigCheckExistsResultSerializer(serializers.Serializer):

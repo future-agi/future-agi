@@ -584,7 +584,9 @@ class ExperimentsTableView(APIView):
                 if isinstance(started_id, str) and started_id:
                     workflow_id = started_id
                 logger.info(
-                    f"Started Temporal workflow {started_id} for new experiment {experiment.id}"
+                    "Started Temporal workflow %s for new experiment %s",
+                    started_id,
+                    experiment.id,
                 )
             except Exception as e:
                 logger.warning(
