@@ -736,7 +736,7 @@ def _scan_day(
             if limit <= 0:
                 scan.finished = False
                 return scan
-        keys = []
+        keys: list[dict[str, Any]] = []
         for lo, hi in ranges:
             rows = run.query(
                 _STEP_B_SQL,
