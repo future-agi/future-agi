@@ -322,3 +322,82 @@ def test_callback_relays_real_http_reply_within_deadline(settings, monkeypatch):
     assert response.status_code == 201
     assert response.content == b"hello"
     assert response["X-Relay-Check"] == "passed"
+
+
+def _rl_session():
+    return SimpleNamespace(
+        id=uuid4(),
+        provider_ref="local-fixture",
+        sandbox_session_id="sbx-session",
+        bearer=lambda: "sandbox-bearer",
+    )
+
+
+def test_rl_relay_buffered_stops_64mib_stream_at_cap(monkeypatch):
+    from simulate.services import rl_sessions
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.sandbox_relay import MAX_RESPONSE_BYTES, READ_CHUNK_BYTES
+
+    chunk = b"a" * READ_CHUNK_BYTES
+    total_chunks = (64 * 1024 * 1024) // READ_CHUNK_BYTES
+    upstream = _StreamedUpstream(chunk for _ in range(total_chunks))
+    relay = Mock(return_value=upstream)
+    monkeypatch.setattr(rl_sessions.requests, "request", relay)
+    monkeypatch.setattr(
+        rl_sessions,
+        "_preview",
+        Mock(return_value=SimpleNamespace(url="https://sandbox.invalid", headers={})),
+    )
+
+    with pytest.raises(HostedHarnessError) as raised:
+        rl_sessions.relay_buffered(_rl_session(), "POST", "env/session", b"{}")
+
+    assert raised.value.code == "response_too_large"
+    assert raised.value.status_code == 502
+    assert relay.call_args.kwargs["stream"] is True
+    assert upstream.consumed <= MAX_RESPONSE_BYTES + READ_CHUNK_BYTES
+    assert upstream.closed is True
+
+
+def test_rl_relay_buffered_keeps_inspected_error_bytes(monkeypatch):
+    from simulate.services import rl_sessions
+
+    payload = b'{"detail": "busy"}'
+    upstream = _StreamedUpstream(
+        [payload],
+        status_code=503,
+        headers={"Content-Type": "application/json", "X-ORS-Server": "other"},
+    )
+    upstream._content_consumed = False
+    monkeypatch.setattr(rl_sessions.requests, "request", Mock(return_value=upstream))
+    monkeypatch.setattr(
+        rl_sessions,
+        "_preview",
+        Mock(return_value=SimpleNamespace(url="https://sandbox.invalid", headers={})),
+    )
+    monkeypatch.setattr(rl_sessions, "_sandbox_gone", Mock(return_value=False))
+
+    status, content, _ = rl_sessions.relay_buffered(
+        _rl_session(), "POST", "env/session", b"{}"
+    )
+
+    assert status == 503
+    assert content == payload
+    assert upstream.closed is True
+
+
+def test_rl_tools_fetch_stops_oversized_stream_at_cap(monkeypatch):
+    from simulate.services import rl_sessions
+    from simulate.services.sandbox_relay import MAX_RESPONSE_BYTES, READ_CHUNK_BYTES
+
+    chunk = b"a" * READ_CHUNK_BYTES
+    total_chunks = (64 * 1024 * 1024) // READ_CHUNK_BYTES
+    upstream = _StreamedUpstream(chunk for _ in range(total_chunks))
+    fetch = Mock(return_value=upstream)
+    monkeypatch.setattr(rl_sessions.requests, "get", fetch)
+
+    preview = SimpleNamespace(url="https://sandbox.invalid", headers={})
+    assert rl_sessions._fetch_sandbox_tools("env", preview, "tok", "ors") is None
+    assert fetch.call_args.kwargs["stream"] is True
+    assert upstream.consumed <= MAX_RESPONSE_BYTES + READ_CHUNK_BYTES
+    assert upstream.closed is True
