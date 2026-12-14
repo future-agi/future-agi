@@ -40,12 +40,14 @@ from simulate.services.hosted_harness_diagnostics import (
     cached_attempt_redaction_values,
     forget_attempt_redaction_values,
     persist_ephemeral_diagnostics,
+    redact_log_text,
 )
 from simulate.services.hosted_harness_gateway import (
     _CHAT_RUNTIME_PATH,
     _hostname_from_url,
     _validate_resolved_egress_domains,
 )
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.services.hosted_sandbox import (
     E2BSandboxRuntimeProvider,
     SandboxCommandRequest,
@@ -491,12 +493,16 @@ def _look(
                 phase="exited",
                 exc_info=True,
             )
+        attempt_num = max(1, int(fix_run.sandbox_attempt or 1))
+        cache_key = _redaction_cache_key(fix_run.id, attempt_num)
+        secret_values = cached_attempt_redaction_values(cache_key) or ()
+        redacted_output = redact_log_text(raw_output, secret_values)
         logger.warning(
             "agent_fix_engine_exited",
             fix_run=str(fix_run.id),
             exit_code=command.exit_code,
             # The sandbox is released next, and this is the only record of why it ended.
-            output=raw_output[-_EXIT_OUTPUT_CHARS:],
+            output=redacted_output[-_EXIT_OUTPUT_CHARS:],
         )
         return Observation.ENGINE_GONE
     if _should_capture_running_diagnostics(fix_run, now):
@@ -893,11 +899,4 @@ def _launch_spec(
 
 
 def _public_base_url() -> str:
-    base = str(settings.HARNESS_PUBLIC_BASE_URL or "").rstrip("/")
-    if not base:
-        raise HostedHarnessError(
-            "public_base_url_missing",
-            "HARNESS_PUBLIC_BASE_URL is required for the engine to call back",
-            status_code=503,
-        )
-    return base
+    return public_base_url(error_status=503)

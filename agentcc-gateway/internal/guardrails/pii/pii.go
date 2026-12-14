@@ -43,11 +43,12 @@ type entityDetector struct {
 
 // PIIGuardrail detects and optionally remediates PII in messages.
 type PIIGuardrail struct {
-	detectors    []entityDetector
-	remediation  Remediation
-	maxEntities  int
-	enabledTypes map[string]bool
-	configErr    error
+	detectors        []entityDetector
+	remediation      Remediation
+	maxEntities      int
+	keepNonTextParts bool
+	enabledTypes     map[string]bool
+	configErr        error
 }
 
 // New creates a PIIGuardrail from a rule config map.
@@ -61,6 +62,9 @@ func New(cfg map[string]interface{}) *PIIGuardrail {
 	if cfg != nil {
 		if v, ok := cfg["remediation"].(string); ok {
 			g.remediation = parseRemediation(v)
+		}
+		if v, ok := cfg["keep_non_text_parts"].(bool); ok {
+			g.keepNonTextParts = v
 		}
 		if v, ok := cfg["max_entities"]; ok {
 			switch n := v.(type) {
@@ -96,6 +100,11 @@ func New(cfg map[string]interface{}) *PIIGuardrail {
 func (g *PIIGuardrail) ValidateConfig() error { return g.configErr }
 
 func validateConfig(cfg map[string]interface{}) error {
+	if v, present := cfg["keep_non_text_parts"]; present {
+		if _, ok := v.(bool); !ok {
+			return fmt.Errorf("pii-detection keep_non_text_parts must be a boolean")
+		}
+	}
 	value, present := cfg["entities"]
 	if !present {
 		return nil
@@ -174,8 +183,12 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 
 		// Apply remediation (mutate message content in-place).
 		if g.remediation != RemediationBlock {
-			remediated := applyRemediation(text, detections, g.remediation)
-			msg.Content = marshalContentString(remediated)
+			if remediated, isMultipart := remediateMultipartContent(msg.Content, text, detections, g.remediation, g.keepNonTextParts); isMultipart {
+				msg.Content = remediated
+			} else {
+				remediatedText := applyRemediation(text, detections, g.remediation)
+				msg.Content = marshalContentString(remediatedText)
+			}
 		}
 	}
 
@@ -239,11 +252,15 @@ func marshalContentString(s string) json.RawMessage {
 	return b
 }
 
-// applyRemediation replaces all detections in text with remediated values.
-// Overlapping detections (an email inside a url_credentials match, a phone
-// number inside a card number) are merged into one span, so offsets stay valid
-// and no part of either value is left unredacted.
-func applyRemediation(text string, detections []Detection, rem Remediation) string {
+// normalizeDetections sorts detections by Start ascending (longest End first on
+// ties) and drops detections completely contained in or overlapping an earlier
+// detection, preventing out-of-bounds slicing when multiple detectors overlap.
+func normalizeDetections(detections []Detection) []Detection {
+	if len(detections) <= 1 {
+		out := make([]Detection, len(detections))
+		copy(out, detections)
+		return out
+	}
 	sorted := make([]Detection, len(detections))
 	copy(sorted, detections)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -252,25 +269,182 @@ func applyRemediation(text string, detections []Detection, rem Remediation) stri
 		}
 		return sorted[i].End > sorted[j].End
 	})
-
-	kept := sorted[:0]
+	merged := make([]Detection, 0, len(sorted))
 	for _, d := range sorted {
-		if n := len(kept); n > 0 && d.Start < kept[n-1].End {
-			// A match that only partly overlaps would leave its tail
-			// unredacted, so grow the kept span to cover both.
-			if d.End > kept[n-1].End {
-				kept[n-1].End = d.End
-				kept[n-1].Value = text[kept[n-1].Start:d.End]
+		if len(merged) == 0 || d.Start >= merged[len(merged)-1].End {
+			merged = append(merged, d)
+		} else if d.End > merged[len(merged)-1].End {
+			// Extend the prior span to cover the overlapping tail.
+			merged[len(merged)-1].End = d.End
+		}
+	}
+	return merged
+}
+
+// remediateMultipartContent remediates multi-part array message content while
+// preserving structured text parts. Non-text parts (images, files, audio, etc.)
+// are dropped while remediation applies unless keepNonTextParts is true.
+// Detections that span across adjacent text parts are replaced in the first
+// overlapping part and stripped from subsequent parts.
+//
+// Parts are classified with the same case-insensitive struct decoding that
+// guardrails.ExtractContentText uses, so a part keyed "Text" or "Type" is
+// remediated exactly like the detector scanned it. If the text parts found
+// here do not rebuild scannedText exactly, it returns false and the caller
+// falls back to collapsing the message into one remediated string, so a
+// mismatch can never let detected PII through.
+func remediateMultipartContent(raw json.RawMessage, scannedText string, detections []Detection, rem Remediation, keepNonTextParts bool) (json.RawMessage, bool) {
+	var rawParts []json.RawMessage
+	if err := json.Unmarshal(raw, &rawParts); err != nil {
+		return nil, false
+	}
+
+	type textPartInfo struct {
+		partIdx int
+		fields  map[string]json.RawMessage
+		text    string
+		start   int
+		end     int
+	}
+
+	isTextPart := make([]bool, len(rawParts))
+	emptyRaw := make(map[int]json.RawMessage)
+	var textParts []textPartInfo
+	offset := 0
+	for i, rp := range rawParts {
+		// Same decoding rules as guardrails.ExtractContentText: struct field
+		// matching is case-insensitive and the last duplicate key wins.
+		var part struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(rp, &part); err != nil {
+			continue
+		}
+		if part.Type != "text" {
+			continue
+		}
+		isTextPart[i] = true
+		partText := part.Text
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rp, &fields); err != nil || fields == nil {
+			return nil, false
+		}
+		// Drop every case variant of the text key ("Text", "TEXT", ...) so
+		// no unscanned or unremediated copy survives a duplicate key; the
+		// rewritten value goes under "text".
+		hasShadowedKey := false
+		for k := range fields {
+			if strings.EqualFold(k, "text") {
+				if k != "text" {
+					hasShadowedKey = true
+				}
+				delete(fields, k)
+			}
+		}
+		if partText == "" {
+			if hasShadowedKey {
+				fields["text"] = marshalContentString("")
+				encoded, err := json.Marshal(fields)
+				if err != nil {
+					return nil, false
+				}
+				emptyRaw[i] = encoded
 			}
 			continue
 		}
-		kept = append(kept, d)
+		if len(textParts) > 0 {
+			offset++ // single space separator matching guardrails.ExtractContentText
+		}
+		textParts = append(textParts, textPartInfo{
+			partIdx: i,
+			fields:  fields,
+			text:    partText,
+			start:   offset,
+			end:     offset + len(partText),
+		})
+		offset += len(partText)
 	}
 
-	// Replace right to left so earlier offsets don't shift.
-	for i := len(kept) - 1; i >= 0; i-- {
-		d := kept[i]
-		text = text[:d.Start] + remediate(d.Value, d.EntityType, rem) + text[d.End:]
+	// Detection offsets are only valid if the parts rebuild the scanned text.
+	joined := make([]string, len(textParts))
+	for i, tp := range textParts {
+		joined[i] = tp.text
+	}
+	if strings.Join(joined, " ") != scannedText {
+		return nil, false
+	}
+
+	normalized := normalizeDetections(detections)
+	updatedRaw := emptyRaw
+
+	for _, tp := range textParts {
+		var b strings.Builder
+		cursor := 0
+		for _, d := range normalized {
+			if d.End <= tp.start || d.Start >= tp.end {
+				continue
+			}
+			localStart := d.Start - tp.start
+			if localStart < 0 {
+				localStart = 0
+			}
+			localEnd := d.End - tp.start
+			if localEnd > len(tp.text) {
+				localEnd = len(tp.text)
+			}
+			if localStart > cursor {
+				b.WriteString(tp.text[cursor:localStart])
+			}
+			// Emit the remediated replacement once in the first part where the
+			// detection starts; strip the remainder from subsequent parts.
+			if d.Start >= tp.start && d.Start < tp.end {
+				b.WriteString(remediate(d.Value, d.EntityType, rem))
+			}
+			cursor = localEnd
+		}
+		if cursor < len(tp.text) {
+			b.WriteString(tp.text[cursor:])
+		}
+		tp.fields["text"] = marshalContentString(b.String())
+		encoded, err := json.Marshal(tp.fields)
+		if err != nil {
+			return nil, false
+		}
+		updatedRaw[tp.partIdx] = encoded
+	}
+
+	outParts := make([]json.RawMessage, 0, len(rawParts))
+	for i, rp := range rawParts {
+		if isTextPart[i] {
+			if upd, ok := updatedRaw[i]; ok {
+				outParts = append(outParts, upd)
+			} else {
+				outParts = append(outParts, rp)
+			}
+			continue
+		}
+		if keepNonTextParts {
+			outParts = append(outParts, rp)
+		}
+	}
+
+	encoded, err := json.Marshal(outParts)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
+// applyRemediation replaces all detections in text with remediated values.
+// Processes matches in reverse order to preserve positions.
+func applyRemediation(text string, detections []Detection, rem Remediation) string {
+	normalized := normalizeDetections(detections)
+	// Process from end to start so replacements don't shift earlier offsets.
+	for i := len(normalized) - 1; i >= 0; i-- {
+		d := normalized[i]
+		replacement := remediate(d.Value, d.EntityType, rem)
+		text = text[:d.Start] + replacement + text[d.End:]
 	}
 	return text
 }

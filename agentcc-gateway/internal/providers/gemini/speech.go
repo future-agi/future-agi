@@ -88,7 +88,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if ctx.Err() != nil {
 			return nil, "", models.ErrGatewayTimeout("gemini: speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: speech request failed: %v", err))
+		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: speech request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 

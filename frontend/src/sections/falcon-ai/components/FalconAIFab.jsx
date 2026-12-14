@@ -6,6 +6,7 @@ import CustomTooltip from "src/components/tooltip";
 import FalconIcon from "src/components/falcon-icon";
 import useFalconStore from "../store/useFalconStore";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
+import { useHasOpenDrawer } from "src/hooks/use-drawer-stack";
 
 export { FalconIcon };
 
@@ -31,13 +32,17 @@ export function useOpenFalconAI() {
 
 export default function FalconAIFab() {
   const { pathname } = useLocation();
+  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
+  const hasOpenDrawer = useHasOpenDrawer();
   const openFalconAI = useOpenFalconAI();
 
   // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
   useEffect(() => {
+    if (!falconAllowed) return undefined;
+
     const handleKeyDown = (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
@@ -48,13 +53,16 @@ export default function FalconAIFab() {
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [openFalconAI]);
+  }, [falconAllowed, openFalconAI]);
+
+  // Hide floating launcher when Ask AI is not entitled (matches nav visibility)
+  if (!falconAllowed) return null;
 
   // Hide FAB on Falcon AI full-page view
   if (pathname.startsWith("/dashboard/falcon-ai")) return null;
 
-  // Hide FAB when sidebar is open
-  if (isSidebarOpen) return null;
+  // Hide FAB when sidebar or any right-side drawer is open (Cmd+K stays mounted)
+  if (isSidebarOpen || hasOpenDrawer) return null;
 
   // Skills, at every width: no floating button, so nothing ever floats over
   // body text, tables or footers. The same action sits in the Skills
@@ -67,9 +75,10 @@ export default function FalconAIFab() {
         onClick={openFalconAI}
         size="medium"
         sx={{
+          display: { xs: "none", sm: "inline-flex" },
           position: "fixed",
-          bottom: 72,
-          right: 12,
+          bottom: 84,
+          right: 16,
           zIndex: 1200,
           bgcolor: "primary.main",
           color: "primary.contrastText",

@@ -11,6 +11,7 @@ from typing import Any
 from django.db.models import Case, F, Q, QuerySet, When
 
 from simulate.models import HostedHarnessJob
+from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 
 # An adaptation is followed as a job; its composition is the environment. Only one in review is
 # listed, until it is done. Read as paths, not keys: a path missing at any level is NULL, so a job
@@ -35,6 +36,8 @@ OWNER = Case(
 
 def in_scope(workspace: Any) -> Q:
     """The tenant scope a request sees: exactly its workspace, or no workspace when it has none."""
+    if workspace is None and withholds_workspace_rows():
+        return no_rows_q()
     return Q(workspace__isnull=True) if workspace is None else Q(workspace=workspace)
 
 

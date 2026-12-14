@@ -34,14 +34,22 @@ type MessagesRequest struct {
 	// Extended thinking config.
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 
+	// Output configuration (e.g., effort level).
+	OutputConfig *OutputConfig `json:"output_config,omitempty"`
+
 	// Metadata.
 	Metadata *RequestMetadata `json:"metadata,omitempty"`
 }
 
 // ThinkingConfig controls extended thinking.
 type ThinkingConfig struct {
-	Type         string `json:"type"`          // "enabled" or "disabled"
+	Type         string `json:"type"`          // "enabled", "disabled", or "adaptive"
 	BudgetTokens int    `json:"budget_tokens"` // ignored when type == "disabled"
+}
+
+// OutputConfig controls optional output settings on /v1/messages.
+type OutputConfig struct {
+	Effort string `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
 }
 
 // RequestMetadata holds optional user-id / request metadata.

@@ -29,6 +29,15 @@ func streamEndError(ctx context.Context, err error) *models.APIError {
 	return streamOutcome{err: err}.apiError(ctx)
 }
 
+// markClientCancelled records that the client left a stream, so the request
+// log reports 499 client_cancelled instead of a 200 for a stream that never
+// finished. A deadline is not a cancel and is left to the error path.
+func markClientCancelled(ctx context.Context, rc *models.RequestContext) {
+	if rc != nil && errors.Is(ctx.Err(), context.Canceled) {
+		rc.SetMetadata("call_end", "client_cancelled")
+	}
+}
+
 // closedStreamError says whether a stream whose chunk channel has closed
 // really finished. When it did not, apiErr is what to report — nil when the
 // client is the one that left.
@@ -98,7 +107,7 @@ func queuedStreamError(err error) *models.APIError {
 	if errors.As(err, &apiErr) {
 		return apiErr
 	}
-	return models.ErrUpstreamProvider(0, err.Error())
+	return models.ErrUpstreamProvider(0, common.TransportCause(err))
 }
 
 // nativeStreamError maps a provider failure to gateway-owned client fields.

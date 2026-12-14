@@ -84,6 +84,33 @@ class TestGetUserTool:
         listed = {org["id"]: org for org in own_list.data["organizations"]}
         assert listed[str(other_org.id)]["role"] == OrganizationRoles.OWNER
 
+    def test_profile_leaves_out_seats_in_other_organizations(self, tool_context):
+        from accounts.models.workspace import WorkspaceMembership
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        target = _member_in_the_organization(tool_context)
+        _, other_workspace = _second_organization_with_membership(
+            target, membership_active=True
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=target,
+            workspace=other_workspace,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            level=Level.WORKSPACE_MEMBER,
+            is_active=True,
+        )
+
+        result = run_tool("get_user", {"user_id": str(target.id)}, tool_context)
+
+        assert not result.is_error, result.content
+        seats = result.data["user"]["workspace_memberships"]
+        seat_ids = {seat["workspace_id"] for seat in seats}
+        assert str(tool_context.workspace.id) in seat_ids
+        assert str(other_workspace.id) not in seat_ids
+        assert str(other_workspace.id) not in result.content
+        assert other_workspace.name not in result.content
+
 
 class TestGetOrganizationTool:
     def test_get_organization(self, tool_context):
@@ -176,6 +203,51 @@ class TestListOrganizationsTool:
 
         assert not result.is_error
 
+    @pytest.mark.parametrize("bound_to", ["primary", "invited"])
+    def test_a_session_bound_to_one_organization_lists_only_that_one(
+        self, tool_context, bound_to
+    ):
+        from ai_tools.base import ToolContext
+
+        target = _member_in_the_organization(tool_context)
+        _, second_workspace = _second_organization_with_membership(
+            target, membership_active=True
+        )
+        home_org = tool_context.organization
+        second_org = second_workspace.organization
+
+        # Without a bound session the user sees both organizations.
+        unbound = ToolContext(
+            user=target, organization=home_org, workspace=tool_context.workspace
+        )
+        everything = run_tool("list_organizations", {}, unbound)
+        assert not everything.is_error, everything.content
+        unbound_ids = {entry["id"] for entry in everything.data["organizations"]}
+        assert str(home_org.id) in unbound_ids
+        assert str(second_org.id) in unbound_ids
+
+        if bound_to == "primary":
+            org, workspace, other = home_org, tool_context.workspace, second_org
+        else:
+            org, workspace, other = second_org, second_workspace, home_org
+        bound = ToolContext(
+            user=target,
+            organization=org,
+            workspace=workspace,
+            scoped_organization_id=org.id,
+        )
+
+        result = run_tool("list_organizations", {}, bound)
+
+        assert not result.is_error, result.content
+        listed = result.data["organizations"]
+        assert [entry["id"] for entry in listed] == [str(org.id)]
+        assert listed[0]["type"] == bound_to
+        assert listed[0]["is_current"] is True
+        assert result.data["total"] == 1
+        assert str(other.id) not in result.content
+        assert other.name not in result.content
+
 
 class TestListApiKeysTool:
     def test_list_api_keys(self, tool_context):
@@ -220,6 +292,23 @@ class TestListApiKeysTool:
         assert not by_type.is_error
         assert by_type.data["api_keys"] == []
         assert by_type.data["total"] == 0
+
+    @pytest.mark.parametrize("role_name", ["MEMBER", "VIEWER"])
+    def test_non_admin_roles_cannot_list_api_keys(self, tool_context, role_name):
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        role_map = {
+            "MEMBER": (OrganizationRoles.MEMBER, Level.MEMBER),
+            "VIEWER": (OrganizationRoles.OWNER, Level.VIEWER),
+        }
+        org_role, org_level = role_map[role_name]
+        ctx = _acting_context(tool_context, legacy_role=org_role, level=org_level)
+
+        result = run_tool("list_api_keys", {}, ctx)
+
+        assert result.is_error
+        assert result.error_code == "PERMISSION_DENIED"
 
 
 # ===================================================================
@@ -3147,6 +3236,8 @@ def test_a_revoke_keeps_a_deletion_committed_after_its_lookup(tool_context, mock
 def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     tool_context, mocker, django_capture_on_commit_callbacks
 ):
+    from accounts.models.user import OrgApiKey
+
     key = _someone_elses_key(tool_context)
     publish = mocker.patch("accounts.key_cache.publish_key_revocation")
 
@@ -3158,7 +3249,47 @@ def test_a_revoke_evicts_the_key_from_collector_caches_after_commit(
     publish.assert_called_once_with(key.api_key, key.secret_key)
     key.refresh_from_db()
     assert key.enabled is False
-    assert key.deleted is False
+    assert key.deleted is True
+    assert key.deleted_at is not None
+    assert not OrgApiKey.no_workspace_objects.filter(pk=key.pk).exists()
+
+
+def test_revoked_key_is_soft_deleted_and_cannot_be_reenabled(tool_context):
+    from rest_framework.test import APIClient
+
+    from accounts.models.user import OrgApiKey
+
+    key = _someone_elses_key(tool_context)
+    result = run_tool("revoke_api_key", {"key_id": str(key.id)}, tool_context)
+
+    assert not result.is_error, result.content
+    assert "cannot be re-enabled" in result.content
+    assert "Disabled" not in result.content
+    stored = OrgApiKey.all_objects.get(pk=key.pk)
+    assert stored.enabled is False
+    assert stored.deleted is True
+    assert stored.deleted_at is not None
+
+    client = APIClient()
+    client.force_authenticate(user=tool_context.user)
+    resp = client.post(
+        "/accounts/key/enable_key/",
+        {"key_id": str(key.id)},
+        format="json",
+    )
+    assert resp.status_code == 400
+    stored.refresh_from_db()
+    assert stored.enabled is False
+    assert stored.deleted is True
+
+
+def test_the_revoke_tool_description_says_a_revoke_is_permanent():
+    from ai_tools.registry import registry
+
+    description = registry.get("revoke_api_key").description
+
+    assert "Permanently" in description
+    assert "cannot be re-enabled" in description
 
 
 def test_a_revoke_rereads_the_key_under_a_row_lock(tool_context):
@@ -3309,7 +3440,7 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     from tfc.constants.roles import OrganizationRoles
 
     actor = _acting_context(
-        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
     )
     target = _member_in_the_organization(
         tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
@@ -3334,6 +3465,75 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     )
     refused = run_tool("create_api_key", {"name": "after demotion"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content
+
+
+def test_an_admin_cannot_demote_a_peer_admin_through_the_assistant(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+
+    result = run_tool(
+        "update_user_role",
+        {"user_id": str(target.id), "new_role": "Member", "level": "org"},
+        actor,
+    )
+
+    assert result.is_error, result.content
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=target, organization=tool_context.organization
+    )
+    assert (membership.level, membership.role) == (Level.ADMIN, "Admin")
+
+
+def test_member_role_service_refuses_peer_admin_demotion_and_allows_owner(tool_context):
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.services.member_role_service import (
+        MemberRoleUpdateError,
+        update_member_role,
+    )
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    owner_ctx = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    admin_ctx = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_in_the_organization(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+
+    with pytest.raises(MemberRoleUpdateError) as exc_info:
+        update_member_role(
+            organization=tool_context.organization,
+            actor=admin_ctx.user,
+            target_user_id=target.id,
+            org_level=Level.MEMBER,
+        )
+    assert exc_info.value.code == "ROLE_ASSIGN_FORBIDDEN"
+    assert exc_info.value.status_code == 403
+    membership = OrganizationMembership.no_workspace_objects.get(
+        user=target, organization=tool_context.organization
+    )
+    assert (membership.level, membership.role) == (Level.ADMIN, "Admin")
+
+    update_member_role(
+        organization=tool_context.organization,
+        actor=owner_ctx.user,
+        target_user_id=target.id,
+        org_level=Level.MEMBER,
+    )
+    membership.refresh_from_db()
+    assert (membership.level, membership.role) == (Level.MEMBER, "Member")
 
 
 def test_a_workspace_role_change_through_the_assistant_moves_its_level(tool_context):
@@ -3566,6 +3766,29 @@ def test_adding_back_a_removed_member_sets_the_new_role_and_level(tool_context, 
     expected = STORED_ROLE.get(role, role)
     assert (seat.role, seat.level) == (expected, Level.STRING_TO_LEVEL[expected])
     assert (seat.is_active, seat.deleted) == (True, False)
+
+
+def test_an_admin_cannot_readd_a_removed_member_as_owner(tool_context):
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.ADMIN, level=Level.ADMIN
+    )
+    target = _member_with_an_admin_seat(tool_context, removed=True)
+
+    result = _add_member(actor, tool_context, target, "Owner")
+
+    assert result.is_error
+    assert result.error_code == "PERMISSION_DENIED", result.content
+    rows = WorkspaceMembership._base_manager.filter(
+        user=target, workspace=tool_context.workspace
+    )
+    assert rows.count() == 1
+    seat = _seat(tool_context, target)
+    assert (seat.is_active, seat.deleted) == (False, True)
+    assert (seat.role, seat.level) == ("workspace_admin", Level.WORKSPACE_ADMIN)
 
 
 @pytest.mark.parametrize("role", ["superuser", "Workspace Owner", ""])

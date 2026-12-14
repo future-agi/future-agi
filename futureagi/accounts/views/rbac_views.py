@@ -678,6 +678,11 @@ class InviteCreateAPIView(APIView):
             invite.status = InviteStatus.ACCEPTED
             invite.accepted_by = account
             invite.save(update_fields=["status", "accepted_by"])
+        elif invite.status == InviteStatus.PENDING and account.is_active:
+            # Ensure invite.created_at is at or after _dual_write_legacy's
+            # OrganizationMembership.updated_at for active accounts being
+            # re-invited (without adding extra writes for new-account batches).
+            invite.refresh_expiration()
 
         message = _prepare_for_account(account, organization, inviter, offer=invite)
         transaction.on_commit(message.deliver)
@@ -757,24 +762,15 @@ class InviteCreateAPIView(APIView):
                 # A user who has never had a membership here stays inactive,
                 # even if their account is active in another org. Their
                 # membership becomes active when they accept the invite. A
-                # membership still waiting on an earlier invite keeps waiting,
-                # whatever the account's state, so a resend never turns it on.
+                # membership still waiting on an earlier invite, or one whose
+                # invite was cancelled (soft-deleted), also waits for accept
+                # for every account regardless of whether it is active elsewhere.
                 membership_active = (
                     allow_active_grant
                     and existing_membership is not None
+                    and not existing_membership.deleted
                     and not awaiting_accept
                 )
-                if target_user.is_active:
-                    # For an account that is active elsewhere, only a member
-                    # who was removed from this org comes back at once. A
-                    # membership still waiting on an earlier invite, or one
-                    # whose invite was cancelled, waits for the user to accept.
-                    membership_active = (
-                        allow_active_grant
-                        and existing_membership is not None
-                        and not existing_membership.deleted
-                        and not awaiting_accept
-                    )
                 OrganizationMembership.all_objects.update_or_create(
                     user=target_user,
                     organization=organization,
@@ -912,6 +908,37 @@ class InviteResendAPIView(APIView):
             ):
                 raise InviteAddressRefused
             with transaction.atomic():
+                if recipient is not None:
+                    recipient = (
+                        User.objects.select_for_update(no_key=True)
+                        .filter(pk=recipient.pk)
+                        .first()
+                    )
+                    if recipient is None:
+                        raise InviteAddressRefused
+                locked_invite = (
+                    OrganizationInvite.objects.select_for_update()
+                    .filter(pk=invite.pk, status=InviteStatus.PENDING)
+                    .first()
+                )
+                if locked_invite is None:
+                    return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
+                invite = locked_invite
+                if recipient is not None:
+                    org_membership = (
+                        OrganizationMembership.all_objects.select_for_update()
+                        .filter(user=recipient, organization=organization)
+                        .order_by("deleted", "-updated_at")
+                        .first()
+                    )
+                    if (
+                        not recipient.is_deactivated
+                        and invite.is_for_removed_membership(recipient, org_membership)
+                    ):
+                        OrganizationInvite.cancel_pending_for(recipient, organization)
+                        return gm.forbidden_response(
+                            get_error_message("INVITE_MEMBERSHIP_REMOVED")
+                        )
                 if new_org_level is not None:
                     invite.level = new_org_level
                     invite.save(update_fields=["level"])
@@ -1536,7 +1563,7 @@ class MemberRemoveAPIView(APIView):
                 # Soft-deactivate org membership (row preserved for audit trail
                 # and future re-invite via update_or_create).
                 target_membership.is_active = False
-                target_membership.save(update_fields=["is_active"])
+                target_membership.save(update_fields=["is_active", "updated_at"])
 
                 # Removal covers the member's seats in this organization,
                 # including legacy seats without an organization_membership FK.
@@ -1695,7 +1722,7 @@ class MemberReactivateAPIView(APIView):
         managed_ws_ids = _revocable_workspace_ids(organization, request.user)
         if managed_ws_ids is not None:
             return self._restore_in_managed_workspaces(
-                gm, organization, user_id, managed_ws_ids
+                gm, organization, user_id, managed_ws_ids, actor=request.user
             )
 
         try:
@@ -1771,7 +1798,11 @@ class MemberReactivateAPIView(APIView):
                 user_id=user_id,
                 workspace__organization=organization,
                 is_active=False,
-            ).update(is_active=True)
+            ).update(
+                is_active=True,
+                granted_by=request.user,
+                updated_at=timezone.now(),
+            )
 
             if ws_restored == 0:
                 default_ws = Workspace.objects.filter(
@@ -1824,7 +1855,9 @@ class MemberReactivateAPIView(APIView):
             }
         )
 
-    def _restore_in_managed_workspaces(self, gm, organization, user_id, managed_ws_ids):
+    def _restore_in_managed_workspaces(
+        self, gm, organization, user_id, managed_ws_ids, *, actor=None
+    ):
         """Reactivate by an actor below org Admin, who administers only some
         workspaces. Turning an org membership or an account back on takes an
         org Admin or Owner, so this only turns back on the memberships, in
@@ -1871,7 +1904,11 @@ class MemberReactivateAPIView(APIView):
                 return gm.bad_request(get_error_message("NO_DEACTIVATED_MEMBERSHIP"))
             restored = WorkspaceMembership._base_manager.filter(
                 id__in=restorable_ids
-            ).update(is_active=True)
+            ).update(
+                is_active=True,
+                granted_by=actor,
+                updated_at=timezone.now(),
+            )
 
             from accounts.views.workspace_management import clear_user_redis_cache
 

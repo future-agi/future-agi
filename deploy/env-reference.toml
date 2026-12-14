@@ -749,6 +749,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Lifetime of a job's sandbox."
 
     [[part.section.row]]
+    keys = ["ALK_HOSTED_SANDBOX_MAX_CONCURRENT"]
+    default = "`80`"
+    setups = ["S", "D", "H"]
+    text = "Platform-wide limit on concurrent hosted E2B sandboxes across all API and worker pods (backed by shared Redis leases). Set `0` to disable."
+
+    [[part.section.row]]
     keys = ["ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS"]
     default = "`180`"
     setups = ["S", "D", "H"]
@@ -866,7 +872,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page or the API, and rerunning or resuming a run are refused with `platform_telephony_paused` (HTTP 503) before the run's rows are reset or created. Every launch of such a job is refused with that code before a sandbox is created, so runs started another way (chat, fixes, verification, releases, build retries) are made and then end failed with that code, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
+    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page, chat or the API, rerunning or resuming a run, and build retries are refused with `platform_telephony_paused` (HTTP 503) before any run row is created or reset. A fix, verification or release adaptation is still accepted, but it creates no run row and ends failed with that code. Every launch of such a job is still refused with that code, so runs started another way are covered too, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
@@ -1014,7 +1020,7 @@ Distributed's `backend` read them too.
     keys = ["VOICE_INTERNAL_LEGACY_SECRET"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. `false` needs `VOICE_CALL_TOKEN_KEY` set: without it no per-call credential exists, and the API refuses to start. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
+    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. `false` needs `VOICE_CALL_TOKEN_KEY` set: without it no per-call credential exists, and every Django process (API and workers) refuses to start. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
 
     [[part.section.row]]
     keys = ["VOICE_PHONE_RESOLUTION_SECRET"]
@@ -2212,6 +2218,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_LISTEN_ADDR"]
+    default = { S = "`127.0.0.1:8081`", D = "`:8081`" }
+    setups = ["S", "D"]
+    text = "Listen address for the gateway's dedicated internal admin server (`/-/*`). When non-empty, admin endpoints are served only on this listener and are not mounted on the published gateway port (`AGENTCC_GATEWAY_PORT`). Set to empty (`AGENTCC_ADMIN_LISTEN_ADDR=`) together with `AGENTCC_ADMIN_URL` pointing at port `8080` to opt in to serving admin routes on the main gateway port."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_URL"]
+    default = { S = "`http://127.0.0.1:8081`", D = "`http://agentcc-gateway:8081`" }
+    setups = ["S", "D"]
+    text = "Internal base URL the backend uses for gateway admin API calls (`/-/*`). When empty, admin requests fall back to `AGENTCC_GATEWAY_INTERNAL_URL` / `AGENTCC_INTERNAL_URL`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
     default = "`agentcc-gateway/config.example.yaml`"
     setups = ["S", "D"]
@@ -3016,6 +3034,28 @@ nothing. Change what they are derived from instead, or use a
     default = "the API (`http://127.0.0.1:8000` in S, `http://backend` in D), `AGENTCC_ADMIN_TOKEN`, `true`"
     setups = ["S", "D"]
     text = "The gateway loads the keys and org settings made in the UI from the app: on start, retrying while the app comes up, and then every minute (`AGENTCC_SYNC_INTERVAL`, on a gateway that reads it). It posts its request logs there too. Standalone starts its gateway after the bootstrap, so the app is up by then."
+
+  [[part.section]]
+  heading = "Omega gateway and Console (optional)"
+  body = '''
+Optional runtime settings for the **Agent infrastructure** (Omega Console,
+Deployments and Sandboxes) UI and nginx proxy. Layer
+`deploy/docker-compose.omega.standalone.yml` or
+`deploy/docker-compose.omega.distributed.yml` with `--profile omega` to run
+the `omega-gateway` sidecar; see `deploy/README.md`.
+'''
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE", "VITE_OMEGA_CONSOLE_URL"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = 'Runtime UI toggle and optional Console iframe URL injected into `/config.js` on container start by `frontend/docker-entrypoint.sh` (no frontend image rebuild required). Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`; set `true`/`1` to force on or `false`/`0` to force off. Takes effect once the Omega UI ships; this release has none.'
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_UPSTREAM", "OMEGA_CONSOLE_UPSTREAM"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = 'Optional nginx upstreams for `/omega/api/` and `/omega/console/`, as `http(s)://host[:port]` with no path (for example `http://omega-gateway:8088` and `http://omega-gateway:8089`). nginx resolves the host per request, so an upstream that is not running answers 502 on `/omega/*` without stopping the UI. When empty, nginx returns HTTP 200 JSON `{"live":false}` on `GET /omega/api/healthz` and HTTP 404 JSON on `/omega/api/*`. Automatically defaulted when layering `deploy/docker-compose.omega.standalone.yml` or `deploy/docker-compose.omega.distributed.yml`.'
 
 [[part]]
 heading = "Legacy and retired keys"
