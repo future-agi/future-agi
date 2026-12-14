@@ -53,6 +53,25 @@ from tracer.utils.otel import AttributeDecoder
 logger = structlog.get_logger(__name__)
 
 
+DEMO_EXPECTED_ANSWER_COL = "6ed50ca8-4aeb-48db-a68d-7a570e3a92ac"  # 'answer'
+DEMO_GENERATED_ANSWER_COL = "4a502202-ad6e-4cea-a295-426cf977dfb4"  # 'generated answer'
+
+
+def demo_answer_similarity_instance_config(rev_col_map):
+    """Mapping for the demo "Answer Similarity" column (bleu_score, eval 101).
+
+    BLEU scores the hypothesis against the reference, so the reference is the
+    expected answer and the hypothesis is the generated answer.
+    """
+    return {
+        "config": {},
+        "mapping": {
+            "reference": rev_col_map[DEMO_EXPECTED_ANSWER_COL],
+            "hypothesis": rev_col_map[DEMO_GENERATED_ANSWER_COL],
+        },
+    }
+
+
 def update_dict_values(d, func):
     return {key: func(value) for key, value in d.items()}
 
@@ -461,17 +480,9 @@ def upload_demo_dataset(organization_id, user_id):
                             eval_template = EvalTemplate.no_workspace_objects.get(
                                 eval_id=101
                             )
-                            instance_config = {
-                                "config": {},
-                                "mapping": {
-                                    "reference": rev_col_map[
-                                        "4a502202-ad6e-4cea-a295-426cf977dfb4"
-                                    ],  # 'generated answer' column ID
-                                    "hypothesis": rev_col_map[
-                                        "6ed50ca8-4aeb-48db-a68d-7a570e3a92ac"
-                                    ],  # 'expected answer' column ID
-                                },
-                            }
+                            instance_config = demo_answer_similarity_instance_config(
+                                rev_col_map
+                            )
                         elif column["name"] == "Groundedness":
                             eval_template = EvalTemplate.no_workspace_objects.get(
                                 eval_id=47
