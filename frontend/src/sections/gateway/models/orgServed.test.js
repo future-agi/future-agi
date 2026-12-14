@@ -222,4 +222,20 @@ describe("the model page id for a model an org provider lists", () => {
     expect(orgModelPageId(PROVIDERS, "", "qwen-chat")).toBeNull();
     expect(orgModelPageId(PROVIDERS, "my-vllm", "")).toBeNull();
   });
+
+  it("reads the gateway /v1/models pricing.input_per_m_tokens and output_per_m_tokens shape", () => {
+    const row = orgServedRow("my-vllm/qwen-chat", PROVIDERS, {
+      id: "my-vllm/qwen-chat",
+      pricing: {
+        input_per_m_tokens: 1,
+        output_per_m_tokens: 5,
+      },
+      context_length: 200000,
+      max_output_tokens: 8192,
+    });
+    expect(row.input).toBe(1);
+    expect(row.output).toBe(5);
+    expect(row.context).toBe(200000);
+    expect(row.maxOutput).toBe(8192);
+  });
 });

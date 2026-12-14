@@ -63681,6 +63681,14 @@ export interface UserAlertMonitorApi {
   slack_webhook_url?: string;
   /** @maxLength 200 */
   webhook_url?: string;
+  /** @maxLength 255 */
+  pagerduty_routing_key?: string;
+  /** @maxLength 255 */
+  dynatrace_api_token?: string;
+  readonly slack_configured?: boolean;
+  readonly webhook_configured?: boolean;
+  readonly pagerduty_configured?: boolean;
+  readonly dynatrace_configured?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -63737,12 +63745,8 @@ export interface UserAlertMonitorApi {
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
   slack_notes?: string;
-  /** @maxLength 255 */
-  pagerduty_routing_key?: string;
   /** @maxLength 200 */
   dynatrace_environment_url?: string;
-  /** @maxLength 255 */
-  dynatrace_api_token?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorApiFilters;
   readonly logs?: readonly UserAlertMonitorApiLogsItem[];
@@ -64001,6 +64005,14 @@ export interface UserAlertMonitorPreviewGraphApi {
   slack_webhook_url?: string;
   /** @maxLength 200 */
   webhook_url?: string;
+  /** @maxLength 255 */
+  pagerduty_routing_key?: string;
+  /** @maxLength 255 */
+  dynatrace_api_token?: string;
+  readonly slack_configured?: boolean;
+  readonly webhook_configured?: boolean;
+  readonly pagerduty_configured?: boolean;
+  readonly dynatrace_configured?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly deleted?: boolean;
@@ -64057,12 +64069,8 @@ export interface UserAlertMonitorPreviewGraphApi {
   readonly last_checked_at?: string;
   readonly last_derived_run_id?: string;
   slack_notes?: string;
-  /** @maxLength 255 */
-  pagerduty_routing_key?: string;
   /** @maxLength 200 */
   dynatrace_environment_url?: string;
-  /** @maxLength 255 */
-  dynatrace_api_token?: string;
   is_mute?: boolean;
   filters?: UserAlertMonitorPreviewGraphApiFilters;
   readonly logs?: readonly UserAlertMonitorPreviewGraphApiLogsItem[];

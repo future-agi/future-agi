@@ -134629,6 +134629,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 200,
           "x-nullable": true,
         },
+        pagerduty_routing_key: {
+          title: "Pagerduty routing key",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        dynatrace_api_token: {
+          title: "Dynatrace api token",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        slack_configured: {
+          title: "Slack configured",
+          type: "boolean",
+          readOnly: true,
+        },
+        webhook_configured: {
+          title: "Webhook configured",
+          type: "boolean",
+          readOnly: true,
+        },
+        pagerduty_configured: {
+          title: "Pagerduty configured",
+          type: "boolean",
+          readOnly: true,
+        },
+        dynatrace_configured: {
+          title: "Dynatrace configured",
+          type: "boolean",
+          readOnly: true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -134787,23 +134819,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
-        pagerduty_routing_key: {
-          title: "Pagerduty routing key",
-          type: "string",
-          maxLength: 255,
-          "x-nullable": true,
-        },
         dynatrace_environment_url: {
           title: "Dynatrace environment url",
           type: "string",
           format: "uri",
           maxLength: 200,
-          "x-nullable": true,
-        },
-        dynatrace_api_token: {
-          title: "Dynatrace api token",
-          type: "string",
-          maxLength: 255,
           "x-nullable": true,
         },
         is_mute: {
@@ -135452,6 +135472,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
           maxLength: 200,
           "x-nullable": true,
         },
+        pagerduty_routing_key: {
+          title: "Pagerduty routing key",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        dynatrace_api_token: {
+          title: "Dynatrace api token",
+          type: "string",
+          maxLength: 255,
+          "x-nullable": true,
+        },
+        slack_configured: {
+          title: "Slack configured",
+          type: "boolean",
+          readOnly: true,
+        },
+        webhook_configured: {
+          title: "Webhook configured",
+          type: "boolean",
+          readOnly: true,
+        },
+        pagerduty_configured: {
+          title: "Pagerduty configured",
+          type: "boolean",
+          readOnly: true,
+        },
+        dynatrace_configured: {
+          title: "Dynatrace configured",
+          type: "boolean",
+          readOnly: true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -135610,23 +135662,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           "x-nullable": true,
         },
-        pagerduty_routing_key: {
-          title: "Pagerduty routing key",
-          type: "string",
-          maxLength: 255,
-          "x-nullable": true,
-        },
         dynatrace_environment_url: {
           title: "Dynatrace environment url",
           type: "string",
           format: "uri",
           maxLength: 200,
-          "x-nullable": true,
-        },
-        dynatrace_api_token: {
-          title: "Dynatrace api token",
-          type: "string",
-          maxLength: 255,
           "x-nullable": true,
         },
         is_mute: {
