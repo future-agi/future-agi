@@ -4096,14 +4096,17 @@ class TestExecutor:
                     from ee.usage.services.emitter import emit
                 except ImportError:
                     emit = None
-
-                from simulate.services.harness_usage import (
-                    voice_billable_minutes,
-                    voice_billable_seconds,
+                from simulate.services.voice_billing import (
+                    billable_voice_sim_minutes,
+                    billable_voice_sim_seconds,
                 )
 
-                billable_secs = voice_billable_seconds(call_execution.duration_seconds)
-                billable_mins = voice_billable_minutes(call_execution.duration_seconds)
+                billable_secs = billable_voice_sim_seconds(
+                    call_execution.duration_seconds
+                )
+                billable_mins = billable_voice_sim_minutes(
+                    call_execution.duration_seconds
+                )
                 if billable_secs > 0 and billable_mins > 0:
                     emit(
                         UsageEvent(
@@ -4114,7 +4117,7 @@ class TestExecutor:
                                 "source": "simulate",
                                 "source_id": str(call_execution.id),
                                 "duration_seconds": call_execution.duration_seconds,
-                                "billable_seconds": billable_secs,
+                                "billable_seconds": float(billable_secs),
                                 "provider": call_execution.service_provider_call_id
                                 or "",
                             },

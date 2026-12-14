@@ -110,6 +110,8 @@ config:
   usageEvents: false
   # -- [FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data).
   cdcMode: outbox
+  # -- [ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap.
+  hostedSandboxMaxConcurrent: 80
   email:
     # -- [MAILGUN_SENDER_DOMAIN]. Email stays off until `secrets.mailgunApiKey` is set too; invites then return a link to share yourself.
     mailgunSenderDomain: ""

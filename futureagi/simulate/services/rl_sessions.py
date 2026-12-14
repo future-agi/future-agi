@@ -1971,10 +1971,16 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
         ):
             return False
     except SandboxNotFoundError:
-        pass
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
+    else:
+        release_slot = getattr(provider, "release_slot", None)
+        if callable(release_slot):
+            release_slot(session.provider_ref)
     # RL test trials explicitly decide billing on stop/retry paths (waiving
     # _PlatformFault, _Ungraded, and release_removed in rl_test_trials.py).
     if (

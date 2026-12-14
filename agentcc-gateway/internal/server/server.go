@@ -445,7 +445,6 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 				schedPrefix = "agentcc:"
 			}
 			scheduledStore = scheduled.NewRedisStore(redisClient, schedPrefix+"scheduled:v1:", cfg.Routing.Scheduled.MaxPendingJobs, cfg.Routing.Scheduled.MaxScheduleAhead)
-			warnIfRedisEvicts(redisClient, "scheduled")
 		} else {
 			scheduledStore = scheduled.NewMemoryStore(cfg.Routing.Scheduled.MaxPendingJobs)
 			slog.Info("scheduled jobs are kept in this replica's memory; enable redis so every replica can read and cancel them")

@@ -997,6 +997,8 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
     """
     from uuid import NAMESPACE_URL, uuid5
 
+    from simulate.services.voice_billing import billable_voice_sim_minutes
+
     close_old_connections()
 
     try:
@@ -1029,10 +1031,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         except ImportError:
             emit = None
 
-        from simulate.services.harness_usage import (
-            voice_billable_minutes,
-            voice_billable_seconds,
-        )
+        from simulate.services.voice_billing import billable_voice_sim_seconds
 
         org_id = str(call.test_execution.run_test.organization_id)
         is_voice = call.simulation_call_type == CallExecution.SimulationCallType.VOICE
@@ -1043,8 +1042,8 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         event_id = str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{call.id}:{run_id}"))
         emitted_amount: float | int = 1
         if is_voice:
-            billable_secs = voice_billable_seconds(call.duration_seconds)
-            billable_mins = voice_billable_minutes(call.duration_seconds)
+            billable_secs = billable_voice_sim_seconds(call.duration_seconds)
+            billable_mins = billable_voice_sim_minutes(call.duration_seconds)
             if billable_secs <= 0 or billable_mins <= 0:
                 return
             emitted_amount = float(billable_mins)
@@ -1063,7 +1062,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                             "source": "simulate",
                             "source_id": str(call.id),
                             "duration_seconds": call.duration_seconds,
-                            "billable_seconds": billable_secs,
+                            "billable_seconds": float(billable_secs),
                         },
                     )
                 )

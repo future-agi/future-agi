@@ -5,7 +5,6 @@ from __future__ import annotations
 import functools
 import json
 import logging
-import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -38,6 +37,10 @@ from simulate.services.harness_environment import _VOICE_CONNECTORS
 from simulate.services.hosted_harness import (
     PLATFORM_FAILURE_DOMAINS,
     HostedHarnessError,
+)
+from simulate.services.voice_billing import (
+    billable_voice_sim_seconds,
+    voice_sim_seconds_to_minutes,
 )
 from tfc.ee_gating import is_oss
 
@@ -715,38 +718,14 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     return decision
 
 
-VOICE_MIN_BILLABLE_SECONDS = 10
-
-
-def voice_billable_seconds(duration_seconds: float | int | Decimal | None) -> int:
-    """Return billable voice seconds with the published 10-second minimum floor."""
-    if duration_seconds is None:
-        return 0
-    try:
-        raw = Decimal(str(duration_seconds))
-    except (ArithmeticError, TypeError, ValueError):
-        return 0
-    if raw <= 0:
-        return 0
-    return max(VOICE_MIN_BILLABLE_SECONDS, int(math.ceil(raw)))
-
-
-def voice_billable_minutes(duration_seconds: float | int | Decimal | None) -> Decimal:
-    """Convert billable voice seconds (10s min) into fractional minutes once at the rate boundary."""
-    secs = voice_billable_seconds(duration_seconds)
-    if secs <= 0:
-        return Decimal("0")
-    return (Decimal(secs) / Decimal("60")).quantize(Decimal("0.000001"))
-
-
 def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     """Derive billed simulation usage for a native (non-hosted) TestExecution.
 
-    Matches the published voice rate card ("Billed per second (10s min)"): each
-    voice call with `duration_seconds > 0` bills `max(10, ceil(duration_seconds)) / 60`
-    fractional minutes of `voice_sim_minutes`.
+    Matches the VOICE_CALL usage event and the rate card: each voice call with
+    `duration_seconds > 0` bills per second with a 10-second minimum. Seconds
+    are summed first and turned into `voice_sim_minutes` once.
     """
-    voice_minutes = Decimal("0")
+    voice_seconds = Decimal(0)
     rows = CallExecution.no_workspace_objects.filter(
         test_execution_id=test_execution_id,
         deleted=False,
@@ -754,10 +733,10 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     ).values_list("simulation_call_type", "duration_seconds")
     for call_type, duration_seconds in rows:
         if call_type == CallExecution.SimulationCallType.VOICE and duration_seconds:
-            voice_minutes += voice_billable_minutes(duration_seconds)
+            voice_seconds += billable_voice_sim_seconds(duration_seconds)
     return {
         "text_sim_tokens": Decimal(0),
-        "voice_sim_minutes": voice_minutes,
+        "voice_sim_minutes": voice_sim_seconds_to_minutes(voice_seconds),
     }
 
 
