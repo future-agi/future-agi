@@ -312,6 +312,29 @@ export const AccountsActivateReadParams = zod.object({
 });
 
 /**
+ * Takes the single-use code from the "Launch software" redirect. The code
+works once; every refusal (unknown, expired or used code, or a user who is
+not an active Owner of the organization) answers the same 400.
+ * @summary Link an AWS Marketplace subscription to the signed-in user's organization.
+ */
+export const accountsAwsMarketplaceLaunchClaimCreateBodyCodeMax = 128;
+
+export const AccountsAwsMarketplaceLaunchClaimCreateBody = zod.object({
+  code: zod
+    .string()
+    .min(1)
+    .max(accountsAwsMarketplaceLaunchClaimCreateBodyCodeMax),
+});
+
+export const AccountsAwsMarketplaceLaunchClaimCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    message: zod.string().min(1),
+    linked: zod.boolean(),
+  }),
+});
+
+/**
  * This endpoint is called after token verification to create a new user account
 for an AWS Marketplace customer.
  * @summary Complete AWS Marketplace customer signup
@@ -4308,8 +4331,27 @@ export const AgentccApiKeysCreateBody = zod.object({
 Returns all active keys with their hashes so the gateway can restore
 its in-memory KeyStore on restart.
 
+A successful response carries ``complete: true`` when ``result`` is every
+key the control plane holds, so an empty list means it holds none. While a
+live key has no stored hash (the gateway cannot load it, so it is not in
+``result``) the marker is left out; an error response never carries it.
+The payload and completeness marker use the same primary-database rows.
+
 Authenticated by admin token (not user JWT).
  */
+export const AgentccApiKeysBulkListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .optional()
+    .describe("Optional page size (1 to 5000) for keyset pagination."),
+  after_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Optional UUID cursor returning keys with id strictly greater than after_id.",
+    ),
+});
 
 export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
@@ -4326,6 +4368,19 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       expires_at: zod.string().datetime({ offset: true }).nullable(),
     }),
   ),
+  complete: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+    ),
+  next_after_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+    ),
 });
 
 export const agentccApiKeysSyncBodyNameMax = 255;
@@ -15131,6 +15186,19 @@ export const ModelHubAnnotationQueuesDeleteParams = zod.object({
     .describe("A UUID string identifying this annotation queue."),
 });
 
+export const modelHubAnnotationQueuesDeleteResponseStatusDefault = true;
+
+export const ModelHubAnnotationQueuesDeleteResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesDeleteResponseStatusDefault),
+  result: zod.object({
+    deleted: zod.boolean(),
+    archived: zod.boolean(),
+    queue_id: zod.string().uuid(),
+  }),
+});
+
 /**
  * Add a label to an annotation queue.
 Labels apply to all sources in the queue's project (for default queues).
@@ -16962,6 +17030,7 @@ export const ModelHubAnnotationQueuesItemsListQueryParams = zod.object({
   assigned_to: zod.string().optional(),
   review_status: zod.string().optional(),
   ordering: zod.enum(["created_at", "-created_at"]).optional(),
+  page_size: zod.number().min(1).optional(),
 });
 
 export const modelHubAnnotationQueuesItemsListResponseResultsItemPriorityMin =
@@ -17098,6 +17167,8 @@ export const ModelHubAnnotationQueuesItemsAddItemsParams = zod.object({
   queue_id: zod.string(),
 });
 
+export const modelHubAnnotationQueuesItemsAddItemsBodyItemsItemMetadataDefault =
+  {};
 export const modelHubAnnotationQueuesItemsAddItemsBodySelectionFilterItemGroupMin = 0;
 export const modelHubAnnotationQueuesItemsAddItemsBodySelectionFilterItemGroupMax = 2147483647;
 
@@ -17125,6 +17196,11 @@ export const ModelHubAnnotationQueuesItemsAddItemsBody = zod.object({
           "trace_session",
         ]),
         source_id: zod.string().min(1),
+        metadata: zod
+          .record(zod.string(), zod.string())
+          .default(
+            modelHubAnnotationQueuesItemsAddItemsBodyItemsItemMetadataDefault,
+          ),
       }),
     )
     .optional(),
@@ -17255,7 +17331,14 @@ export const ModelHubAnnotationQueuesItemsAddItemsResponse = zod.object({
   result: zod.object({
     added: zod.number(),
     duplicates: zod.number(),
-    errors: zod.array(zod.string().min(1)),
+    errors: zod.array(
+      zod.object({
+        error: zod.string().min(1),
+        source_type: zod.string().min(1).optional(),
+        source_id: zod.string().min(1).optional(),
+        code: zod.string().min(1).optional(),
+      }),
+    ),
     queue_status: zod.string().min(1),
     total_matching: zod.number().optional(),
     total_matching_is_lower_bound: zod.boolean().optional(),
@@ -20091,7 +20174,10 @@ export const ModelHubDatasetOptimizationCreateBody = zod.object({
     .describe("Optimizer-specific configuration (num_trials, etc.)"),
   user_eval_template_ids: zod
     .array(zod.string().uuid())
-    .default(modelHubDatasetOptimizationCreateBodyUserEvalTemplateIdsDefault),
+    .default(modelHubDatasetOptimizationCreateBodyUserEvalTemplateIdsDefault)
+    .describe(
+      "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
+    ),
 });
 
 /**
@@ -23002,9 +23088,64 @@ export const ModelHubDevelopsAddUserEvalCreateResponse = zod.object({
   result: zod.string().min(1),
 });
 
+/**
+ * Allows SDK/CLI clients to wait for column runs without paging dataset rows.
+Uses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).
+ * @summary Lightweight status route for dataset column runs (prompt, eval, dynamic).
+ */
+export const ModelHubDevelopsColumnRunsStatusListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDevelopsColumnRunsStatusListQuerySourceDefault = `all`;
+
+export const ModelHubDevelopsColumnRunsStatusListQueryParams = zod.object({
+  column_ids: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional comma-separated list of column UUIDs to inspect (max 100).",
+    ),
+  source: zod
+    .enum(["all", "prompt", "eval", "dynamic"])
+    .default(modelHubDevelopsColumnRunsStatusListQuerySourceDefault)
+    .describe("Filter by column run category: all, prompt, eval, or dynamic."),
+});
+
+export const ModelHubDevelopsColumnRunsStatusListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    dataset_id: zod.string().uuid(),
+    status: zod.string().min(1),
+    total_columns: zod.number(),
+    running_columns: zod.number(),
+    completed_columns: zod.number(),
+    failed_columns: zod.number(),
+    columns: zod.array(
+      zod.object({
+        column_id: zod.string().uuid(),
+        name: zod.string().min(1),
+        source: zod.string().min(1),
+        source_id: zod.string(),
+        status: zod.string().min(1),
+        total_cells: zod.number(),
+        completed_cells: zod.number(),
+        running_cells: zod.number(),
+        failed_cells: zod.number(),
+        pending_cells: zod.number(),
+      }),
+    ),
+  }),
+});
+
 export const ModelHubDevelopsDeleteColumnDeleteParams = zod.object({
   dataset_id: zod.string(),
   column_id: zod.string(),
+});
+
+export const ModelHubDevelopsDeleteColumnDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.string().min(1),
 });
 
 export const ModelHubDevelopsDeleteRowDeleteParams = zod.object({
@@ -23019,6 +23160,21 @@ export const ModelHubDevelopsDeleteTemplateEvalDeleteParams = zod.object({
 export const ModelHubDevelopsDeleteUserEvalDeleteParams = zod.object({
   dataset_id: zod.string(),
   eval_id: zod.string(),
+});
+
+export const modelHubDevelopsDeleteUserEvalDeleteBodyDeleteColumnDefault =
+  false;
+
+export const ModelHubDevelopsDeleteUserEvalDeleteBody = zod.object({
+  delete_column: zod
+    .boolean()
+    .default(modelHubDevelopsDeleteUserEvalDeleteBodyDeleteColumnDefault),
+  experiment_id: zod.string().uuid().optional(),
+});
+
+export const ModelHubDevelopsDeleteUserEvalDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.string().min(1),
 });
 
 export const ModelHubDevelopsDownloadDatasetListParams = zod.object({
@@ -25628,7 +25784,12 @@ export const ModelHubExperimentsCreateBody = zod.object({
 
 export const ModelHubExperimentsCreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.string().min(1),
+  result: zod.object({
+    experiment_id: zod.string().uuid(),
+    run_id: zod.string().min(1),
+    status: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
 });
 
 export const modelHubExperimentsUpdateBodyReRunDefault = false;
@@ -25722,7 +25883,14 @@ export const ModelHubExperimentsReRunCreateBody = zod.object({
 
 export const ModelHubExperimentsReRunCreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.string().min(1),
+  result: zod.object({
+    experiment_id: zod.string().uuid().optional(),
+    run_id: zod.string().min(1).optional(),
+    experiment_ids: zod.array(zod.string().uuid()),
+    run_ids: zod.array(zod.string().min(1)),
+    status: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
 });
 
 export const modelHubExperimentsV2CreateBodyNameMax = 255;
@@ -25858,7 +26026,12 @@ export const ModelHubExperimentsV2CreateBody = zod.object({
 
 export const ModelHubExperimentsV2CreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.string().min(1),
+  result: zod.object({
+    experiment_id: zod.string().uuid(),
+    run_id: zod.string().min(1),
+    status: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
 });
 
 /**
@@ -25950,7 +26123,14 @@ export const ModelHubExperimentsV2ReRunCreateBody = zod.object({
 
 export const ModelHubExperimentsV2ReRunCreateResponse = zod.object({
   status: zod.boolean(),
-  result: zod.string().min(1),
+  result: zod.object({
+    experiment_id: zod.string().uuid().optional(),
+    run_id: zod.string().min(1).optional(),
+    experiment_ids: zod.array(zod.string().uuid()),
+    run_ids: zod.array(zod.string().min(1)),
+    status: zod.string().min(1),
+    message: zod.string().min(1),
+  }),
 });
 
 export const ModelHubExperimentsV2RowDiffCreateBody = zod.object({
@@ -28547,6 +28727,28 @@ export const ModelHubKnowledgeBaseFilesDeleteResponse = zod.object({
   result: zod.string().min(1),
 });
 
+/**
+ * POST /model-hub/knowledge-base/files/retry/ - Re-index failed KB files.
+ */
+export const modelHubKnowledgeBaseFilesRetryCreateBodyFileIdsMax = 100;
+
+export const ModelHubKnowledgeBaseFilesRetryCreateBody = zod.object({
+  kb_id: zod.string().uuid(),
+  file_ids: zod
+    .array(zod.string().uuid())
+    .max(modelHubKnowledgeBaseFilesRetryCreateBodyFileIdsMax)
+    .optional(),
+});
+
+export const ModelHubKnowledgeBaseFilesRetryCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    kb_id: zod.string().uuid(),
+    retried_file_ids: zod.array(zod.string().uuid()),
+    detail: zod.string().min(1),
+  }),
+});
+
 export const ModelHubKnowledgeBaseGetListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -28584,6 +28786,17 @@ export const ModelHubKnowledgeBaseListListResponse = zod.object({
         name: zod.string().min(1),
       }),
     ),
+  }),
+});
+
+/**
+ * GET /model-hub/knowledge-base/readiness/ - Report embedding service readiness.
+ */
+export const ModelHubKnowledgeBaseReadinessListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    ready: zod.boolean(),
+    message: zod.string(),
   }),
 });
 
@@ -32086,15 +32299,12 @@ POST   /model-hub/scores/bulk/            (multiple scores on one source)
 DELETE /model-hub/scores/<id>/
  * @summary Universal Score CRUD.
  */
+
+export const modelHubScoresListQueryLimitMax = 1000;
+
 export const ModelHubScoresListQueryParams = zod.object({
-  page: zod
-    .number()
-    .optional()
-    .describe("A page number within the paginated result set."),
-  limit: zod
-    .number()
-    .optional()
-    .describe("Number of results to return per page."),
+  page: zod.number().min(1).optional(),
+  limit: zod.number().min(1).max(modelHubScoresListQueryLimitMax).optional(),
   source_type: zod
     .enum([
       "dataset_row",
@@ -54714,9 +54924,14 @@ export const Saml2AuthIdpUploadsDeleteResponse = zod.object({
   result: zod.string().min(1),
 });
 
+export const saml2AuthLoginListQuerySelectAccountDefault = false;
+
 export const Saml2AuthLoginListQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod
+    .boolean()
+    .default(saml2AuthLoginListQuerySelectAccountDefault),
 });
 
 export const Saml2AuthLoginListResponse = zod.object({
@@ -54730,9 +54945,12 @@ export const Saml2AuthReadParams = zod.object({
   format: zod.string(),
 });
 
+export const saml2AuthReadQuerySelectAccountDefault = false;
+
 export const Saml2AuthReadQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod.boolean().default(saml2AuthReadQuerySelectAccountDefault),
 });
 
 export const Saml2AuthReadResponse = zod.object({
@@ -55362,6 +55580,7 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
       version_count: zod.number().optional(),
       environment_count: zod.number().optional(),
       tested_by_environment: zod.boolean().optional(),
+      managed_by_environment: zod.boolean().optional(),
       environments: zod
         .array(
           zod.object({
@@ -61952,6 +62171,8 @@ export const simulateApiAgentFixIssuesRunBodyReplyLatencyMarginPctMax = 1000;
 export const simulateApiAgentFixIssuesRunBodyCostMarginPctMin = 0;
 export const simulateApiAgentFixIssuesRunBodyCostMarginPctMax = 1000;
 
+export const simulateApiAgentFixIssuesRunBodyProposerModelOneMax = 200;
+
 export const simulateApiAgentFixIssuesRunBodyNotifyMeDefault = false;
 export const simulateApiAgentFixIssuesRunBodyCaseIdsMax = 20;
 
@@ -61996,6 +62217,15 @@ export const SimulateApiAgentFixIssuesRunBody = zod.object({
     .max(simulateApiAgentFixIssuesRunBodyCostMarginPctMax)
     .optional(),
   cost_limit_usd: zod.union([zod.number(), zod.null()]).optional(),
+  proposer_model: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .max(simulateApiAgentFixIssuesRunBodyProposerModelOneMax),
+      zod.null(),
+    ])
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiAgentFixIssuesRunBodyNotifyMeDefault),
@@ -62790,6 +63020,7 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
           .default(
             simulateApiAgentFixRunsListResponseResultsItemRequestAllowedModelsDefault,
           ),
+        proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
         reply_latency_margin_pct: zod
           .number()
           .default(
@@ -63269,6 +63500,8 @@ export const simulateApiAgentFixRunsCreateBodyReplyLatencyMarginPctMax = 1000;
 export const simulateApiAgentFixRunsCreateBodyCostMarginPctMin = 0;
 export const simulateApiAgentFixRunsCreateBodyCostMarginPctMax = 1000;
 
+export const simulateApiAgentFixRunsCreateBodyProposerModelMax = 200;
+
 export const simulateApiAgentFixRunsCreateBodyNotifyMeDefault = false;
 
 export const SimulateApiAgentFixRunsCreateBody = zod.object({
@@ -63329,6 +63562,11 @@ export const SimulateApiAgentFixRunsCreateBody = zod.object({
     .max(simulateApiAgentFixRunsCreateBodyCostMarginPctMax)
     .optional(),
   cost_limit_usd: zod.number().optional(),
+  proposer_model: zod
+    .string()
+    .min(1)
+    .max(simulateApiAgentFixRunsCreateBodyProposerModelMax)
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiAgentFixRunsCreateBodyNotifyMeDefault),
@@ -63678,6 +63916,7 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
     verified_cases_min: zod.number(),
     scenarios_max: zod.number(),
   }),
+  engine_models: zod.array(zod.string()).optional(),
   blocked: zod.union([
     zod.object({
       code: zod.string().min(1),
@@ -64200,6 +64439,7 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
     allowed_models: zod
       .array(zod.string().min(1))
       .default(simulateApiAgentFixRunsReadResponseRequestAllowedModelsDefault),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     reply_latency_margin_pct: zod
       .number()
       .default(
@@ -65002,6 +65242,7 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
       .default(
         simulateApiAgentFixRunsDispositionResponseRequestAllowedModelsDefault,
       ),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     reply_latency_margin_pct: zod
       .number()
       .default(
@@ -65893,6 +66134,7 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
     allowed_models: zod
       .array(zod.string().min(1))
       .default(simulateApiAgentFixRunsStopResponseRequestAllowedModelsDefault),
+    proposer_model: zod.union([zod.string().min(1), zod.null()]).optional(),
     reply_latency_margin_pct: zod
       .number()
       .default(
@@ -75782,10 +76024,16 @@ export const SimulateApiHarnessEnvironmentsAgentPolicyResponse = zod.object({
         .object({
           status: zod
             .enum(["ready", "checks_pending", "failed"])
-            .describe("checks_pending until every release check has passed."),
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
           checks: zod.object({
             starts: zod.enum(["passed", "failed", "pending"]),
-            resets: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
             reference_passes: zod.enum(["passed", "failed", "pending"]),
             wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
             hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -75793,7 +76041,7 @@ export const SimulateApiHarnessEnvironmentsAgentPolicyResponse = zod.object({
         })
         .optional()
         .describe(
-          "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
         ),
       candidate_state: zod
         .enum([
@@ -78854,6 +79102,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
             measured_pass_rate: zod.number(),
           })
           .optional(),
+        has_step_trajectories: zod.boolean().optional(),
       }),
       status_counts: zod.object({
         queued: zod.number(),
@@ -80837,10 +81086,16 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         .object({
           status: zod
             .enum(["ready", "checks_pending", "failed"])
-            .describe("checks_pending until every release check has passed."),
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
           checks: zod.object({
             starts: zod.enum(["passed", "failed", "pending"]),
-            resets: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
             reference_passes: zod.enum(["passed", "failed", "pending"]),
             wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
             hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -80848,7 +81103,7 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         })
         .optional()
         .describe(
-          "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
         ),
       candidate_state: zod
         .enum([
@@ -80987,10 +81242,16 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         .object({
           status: zod
             .enum(["ready", "checks_pending", "failed"])
-            .describe("checks_pending until every release check has passed."),
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
           checks: zod.object({
             starts: zod.enum(["passed", "failed", "pending"]),
-            resets: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
             reference_passes: zod.enum(["passed", "failed", "pending"]),
             wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
             hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -80998,7 +81259,7 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         })
         .optional()
         .describe(
-          "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
         ),
       candidate_state: zod
         .enum([
@@ -81137,10 +81398,16 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         .object({
           status: zod
             .enum(["ready", "checks_pending", "failed"])
-            .describe("checks_pending until every release check has passed."),
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
           checks: zod.object({
             starts: zod.enum(["passed", "failed", "pending"]),
-            resets: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
             reference_passes: zod.enum(["passed", "failed", "pending"]),
             wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
             hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -81148,7 +81415,7 @@ export const SimulateApiHarnessEnvironmentsDraftsResponse = zod.object({
         })
         .optional()
         .describe(
-          "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
         ),
       candidate_state: zod
         .enum([
@@ -81703,11 +81970,15 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
               status: zod
                 .enum(["ready", "checks_pending", "failed"])
                 .describe(
-                  "checks_pending until every release check has passed.",
+                  "checks_pending until every release check has passed (a not-applicable reset counts).",
                 ),
               checks: zod.object({
                 starts: zod.enum(["passed", "failed", "pending"]),
-                resets: zod.enum(["passed", "failed", "pending"]),
+                resets: zod
+                  .enum(["passed", "failed", "pending", "not_applicable"])
+                  .describe(
+                    "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                  ),
                 reference_passes: zod.enum(["passed", "failed", "pending"]),
                 wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
                 hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -81715,7 +81986,7 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
             })
             .optional()
             .describe(
-              "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+              "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
             ),
           candidate_state: zod
             .enum([
@@ -81835,11 +82106,15 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
               status: zod
                 .enum(["ready", "checks_pending", "failed"])
                 .describe(
-                  "checks_pending until every release check has passed.",
+                  "checks_pending until every release check has passed (a not-applicable reset counts).",
                 ),
               checks: zod.object({
                 starts: zod.enum(["passed", "failed", "pending"]),
-                resets: zod.enum(["passed", "failed", "pending"]),
+                resets: zod
+                  .enum(["passed", "failed", "pending", "not_applicable"])
+                  .describe(
+                    "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                  ),
                 reference_passes: zod.enum(["passed", "failed", "pending"]),
                 wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
                 hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -81847,7 +82122,7 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
             })
             .optional()
             .describe(
-              "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+              "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
             ),
           candidate_state: zod
             .enum([
@@ -81965,11 +82240,15 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
               status: zod
                 .enum(["ready", "checks_pending", "failed"])
                 .describe(
-                  "checks_pending until every release check has passed.",
+                  "checks_pending until every release check has passed (a not-applicable reset counts).",
                 ),
               checks: zod.object({
                 starts: zod.enum(["passed", "failed", "pending"]),
-                resets: zod.enum(["passed", "failed", "pending"]),
+                resets: zod
+                  .enum(["passed", "failed", "pending", "not_applicable"])
+                  .describe(
+                    "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                  ),
                 reference_passes: zod.enum(["passed", "failed", "pending"]),
                 wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
                 hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -81977,7 +82256,7 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
             })
             .optional()
             .describe(
-              "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+              "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
             ),
           candidate_state: zod
             .enum([
@@ -82095,11 +82374,15 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
               status: zod
                 .enum(["ready", "checks_pending", "failed"])
                 .describe(
-                  "checks_pending until every release check has passed.",
+                  "checks_pending until every release check has passed (a not-applicable reset counts).",
                 ),
               checks: zod.object({
                 starts: zod.enum(["passed", "failed", "pending"]),
-                resets: zod.enum(["passed", "failed", "pending"]),
+                resets: zod
+                  .enum(["passed", "failed", "pending", "not_applicable"])
+                  .describe(
+                    "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                  ),
                 reference_passes: zod.enum(["passed", "failed", "pending"]),
                 wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
                 hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -82107,7 +82390,7 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
             })
             .optional()
             .describe(
-              "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+              "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
             ),
           candidate_state: zod
             .enum([
@@ -87836,6 +88119,8 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyReplyLatencyMargi
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMin = 0;
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax = 1000;
 
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyProposerModelOneMax = 200;
+
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyNotifyMeDefault =
   false;
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCaseIdsMax = 6000;
@@ -87891,6 +88176,17 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
     .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyCostMarginPctMax)
     .optional(),
   cost_limit_usd: zod.union([zod.number(), zod.null()]).optional(),
+  proposer_model: zod
+    .union([
+      zod
+        .string()
+        .min(1)
+        .max(
+          simulateApiHarnessEnvironmentsRunEvidenceEpochBodyProposerModelOneMax,
+        ),
+      zod.null(),
+    ])
+    .optional(),
   notify_me: zod
     .boolean()
     .default(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyNotifyMeDefault),
@@ -89109,31 +89405,55 @@ export const SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesResponse =
   });
 
 /**
- * Which Observe source IDs are already added or drafted in this environment.
+ * Which Observe source IDs, or rows of a dataset, are already added or
+drafted in this environment.
  */
 export const SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams =
   zod.object({
     id: zod.string(),
   });
 
-export const simulateApiHarnessEnvironmentsImportedEvidenceSourcesQueryIdsDefault = ``;
-
 export const SimulateApiHarnessEnvironmentsImportedEvidenceSourcesQueryParams =
   zod.object({
-    project_id: zod.string().uuid(),
+    project_id: zod
+      .string()
+      .uuid()
+      .optional()
+      .describe(
+        "Observe sources: the project the ids are of. Not with dataset_id.",
+      ),
     ids: zod
       .string()
-      .default(
-        simulateApiHarnessEnvironmentsImportedEvidenceSourcesQueryIdsDefault,
-      )
+      .optional()
       .describe(
-        "Comma-separated Observe session, call, or trace IDs (max 100).",
+        "Comma-separated Observe session, call, or trace IDs (max 100). Not with dataset_id.",
+      ),
+    dataset_id: zod
+      .string()
+      .uuid()
+      .optional()
+      .describe(
+        "Lists up to 2000 rows from this dataset already added or drafted in this environment. As in the Observe picker, editing a row's cells leaves its badge in place and you can't select it again. A later import may still accept the edited row as new. Not with project_id or ids.",
       ),
   });
 
 export const SimulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse =
   zod.object({
-    statuses: zod.record(zod.string(), zod.enum(["added", "drafted"])),
+    statuses: zod
+      .record(zod.string(), zod.enum(["added", "drafted"]))
+      .describe(
+        "Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.",
+      ),
+    truncated: zod
+      .boolean()
+      .describe(
+        "More ids were asked, or more rows are added or drafted, than limit: the rest are left out.",
+      ),
+    limit: zod
+      .number()
+      .describe(
+        "The most one answer covers: 100 Observe ids asked, or 2000 dataset rows.",
+      ),
   });
 
 /**
@@ -91220,6 +91540,272 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
 );
 
 /**
+ * Toggle observability or link a tracing project for this environment's own agent.
+ */
+export const SimulateApiHarnessEnvironmentsObservabilityParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsObservabilityBodyProductionProjectNameMax = 255;
+
+export const simulateApiHarnessEnvironmentsObservabilityBodyReserveProjectDefault =
+  false;
+export const simulateApiHarnessEnvironmentsObservabilityBodyConfirmMoveDefault =
+  false;
+
+export const SimulateApiHarnessEnvironmentsObservabilityBody = zod.object({
+  observability_enabled: zod.boolean().optional(),
+  production_project_id: zod.string().uuid().optional(),
+  production_project_name: zod
+    .string()
+    .min(1)
+    .max(
+      simulateApiHarnessEnvironmentsObservabilityBodyProductionProjectNameMax,
+    )
+    .optional(),
+  reserve_project: zod
+    .boolean()
+    .default(
+      simulateApiHarnessEnvironmentsObservabilityBodyReserveProjectDefault,
+    ),
+  confirm_move: zod
+    .boolean()
+    .default(simulateApiHarnessEnvironmentsObservabilityBodyConfirmMoveDefault),
+});
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsItemMax = 512;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsMax = 200;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedItemMax = 200;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedMax = 50;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsBudgetCreditsMax = 50000;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsMaxMinutesMax = 1440;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMin = 0;
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMax = 1000;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMin = 0;
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMax = 1000;
+
+export const SimulateApiHarnessEnvironmentsObservabilityResponse = zod.object({
+  message: zod.string().min(1).optional(),
+  agent: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      agent_name: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Name of the AI agent"),
+      agent_type: zod.enum(["voice", "text"]).optional(),
+      contact_number: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Phone number associated with the AI agent"),
+      inbound: zod
+        .boolean()
+        .optional()
+        .describe("Whether the agent handles inbound calls"),
+      target_speaks_first: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+        ),
+      description: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Detailed description of the AI agent's purpose and capabilities",
+        ),
+      assistant_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("External identifier for the assistant"),
+      provider: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Provider of the AI agent"),
+      language: zod
+        .enum([
+          "ar",
+          "bg",
+          "zh",
+          "cs",
+          "da",
+          "nl",
+          "en",
+          "fi",
+          "fr",
+          "de",
+          "el",
+          "hi",
+          "hu",
+          "id",
+          "it",
+          "ja",
+          "ko",
+          "ms",
+          "no",
+          "pl",
+          "pt",
+          "ro",
+          "ru",
+          "sk",
+          "es",
+          "sv",
+          "tr",
+          "uk",
+          "vi",
+        ])
+        .optional()
+        .describe("Language of the agent"),
+      languages: zod
+        .array(
+          zod
+            .enum([
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ])
+            .describe("Language of the agent"),
+        )
+        .optional(),
+      authentication_method: zod.enum(["api_key"]).optional(),
+      websocket_url: zod
+        .string()
+        .url()
+        .min(1)
+        .optional()
+        .describe("WebSocket URL for real-time communication with the agent"),
+      websocket_headers: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Headers to be sent to the websocket server"),
+      workspace: zod.string().uuid().optional(),
+      knowledge_base: zod.string().uuid().optional(),
+      organization: zod
+        .string()
+        .uuid()
+        .optional()
+        .describe("Organization this agent definition belongs to"),
+      api_key: zod.string().optional(),
+      observability_provider: zod.string().uuid().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      model: zod.string().min(1).optional().describe("Model of the agent"),
+      model_details: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Details of the model"),
+      livekit_url: zod.string().optional(),
+      livekit_api_key: zod.string().optional(),
+      livekit_agent_name: zod.string().optional(),
+      livekit_config_json: zod.string().optional(),
+      livekit_max_concurrency: zod.string().optional(),
+      epoch_constraints: zod
+        .object({
+          surfaces: zod.array(
+            zod.enum(["prompt", "tools", "settings", "code"]),
+          ),
+          locked_paths: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsItemMax,
+                ),
+            )
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsMax,
+            ),
+          model: zod.object({
+            mode: zod.enum(["locked", "approved"]),
+            approved: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedItemMax,
+                  ),
+              )
+              .max(
+                simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedMax,
+              ),
+          }),
+          budget_credits: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsBudgetCreditsMax,
+            ),
+          max_minutes: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsMaxMinutesMax,
+            ),
+          cost_margin_pct: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMax,
+            ),
+          reply_latency_margin_pct: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMax,
+            ),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+
+/**
  * The versions a run of these picks would use, what to warn about and whether
 it would start; no writes. An absent pick is the environment's default.
  */
@@ -91509,6 +92095,13 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .optional()
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
+    ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
     ),
 });
 
@@ -93281,10 +93874,16 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         .object({
           status: zod
             .enum(["ready", "checks_pending", "failed"])
-            .describe("checks_pending until every release check has passed."),
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
           checks: zod.object({
             starts: zod.enum(["passed", "failed", "pending"]),
-            resets: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
             reference_passes: zod.enum(["passed", "failed", "pending"]),
             wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
             hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -93292,7 +93891,7 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         })
         .optional()
         .describe(
-          "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
         ),
       candidate_state: zod
         .enum([
@@ -93403,10 +94002,16 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         .object({
           status: zod
             .enum(["ready", "checks_pending", "failed"])
-            .describe("checks_pending until every release check has passed."),
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
           checks: zod.object({
             starts: zod.enum(["passed", "failed", "pending"]),
-            resets: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
             reference_passes: zod.enum(["passed", "failed", "pending"]),
             wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
             hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -93414,7 +94019,7 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         })
         .optional()
         .describe(
-          "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
         ),
       candidate_state: zod
         .enum([
@@ -93525,10 +94130,16 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         .object({
           status: zod
             .enum(["ready", "checks_pending", "failed"])
-            .describe("checks_pending until every release check has passed."),
+            .describe(
+              "checks_pending until every release check has passed (a not-applicable reset counts).",
+            ),
           checks: zod.object({
             starts: zod.enum(["passed", "failed", "pending"]),
-            resets: zod.enum(["passed", "failed", "pending"]),
+            resets: zod
+              .enum(["passed", "failed", "pending", "not_applicable"])
+              .describe(
+                "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+              ),
             reference_passes: zod.enum(["passed", "failed", "pending"]),
             wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
             hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -93536,7 +94147,7 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
         })
         .optional()
         .describe(
-          "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+          "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
         ),
       candidate_state: zod
         .enum([
@@ -93774,10 +94385,16 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -93785,7 +94402,7 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -93898,10 +94515,16 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -93909,7 +94532,7 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -94022,10 +94645,16 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -94033,7 +94662,7 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -94454,10 +95083,16 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -94465,7 +95100,7 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -94578,10 +95213,16 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -94589,7 +95230,7 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -94702,10 +95343,16 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -94713,7 +95360,7 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -95023,10 +95670,16 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -95034,7 +95687,7 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -95147,10 +95800,16 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -95158,7 +95817,7 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -95271,10 +95930,16 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -95282,7 +95947,7 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -95472,10 +96137,16 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -95483,7 +96154,7 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -95596,10 +96267,16 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -95607,7 +96284,7 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -95720,10 +96397,16 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           .object({
             status: zod
               .enum(["ready", "checks_pending", "failed"])
-              .describe("checks_pending until every release check has passed."),
+              .describe(
+                "checks_pending until every release check has passed (a not-applicable reset counts).",
+              ),
             checks: zod.object({
               starts: zod.enum(["passed", "failed", "pending"]),
-              resets: zod.enum(["passed", "failed", "pending"]),
+              resets: zod
+                .enum(["passed", "failed", "pending", "not_applicable"])
+                .describe(
+                  "not_applicable when the world's reset cannot be checked (compose and external-provider worlds); counts as passed for status.",
+                ),
               reference_passes: zod.enum(["passed", "failed", "pending"]),
               wrong_answer_fails: zod.enum(["passed", "failed", "pending"]),
               hidden_checks_kept: zod.enum(["passed", "failed", "pending"]),
@@ -95731,7 +96414,7 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
           })
           .optional()
           .describe(
-            "An environment version's five release checks; null for other versions. Ready only once all five passed; a pairing still needs its own readiness.",
+            "An environment version's five release checks; null for other versions. Ready only once all five passed (resets may be not_applicable); a pairing still needs its own readiness.",
           ),
         candidate_state: zod
           .enum([
@@ -96660,7 +97343,7 @@ export const simulateApiHarnessJobsCreateBodyArtifactsRetentionDaysMax = 3650;
 
 export const simulateApiHarnessJobsCreateBodyArtifactsAllowBundleDownloadDefault =
   false;
-export const simulateApiHarnessJobsCreateBodyArtifactsMaxArtifactBytesDefault = 1073741824;
+export const simulateApiHarnessJobsCreateBodyArtifactsMaxArtifactBytesDefault = 5368709120;
 export const simulateApiHarnessJobsCreateBodyArtifactsMaxArtifactBytesMin = 0;
 
 export const simulateApiHarnessJobsCreateBodyPlatformRunIdMax = 255;
@@ -97202,7 +97885,7 @@ export const simulateApiHarnessJobsPreflightBodyArtifactsRetentionDaysMax = 3650
 
 export const simulateApiHarnessJobsPreflightBodyArtifactsAllowBundleDownloadDefault =
   false;
-export const simulateApiHarnessJobsPreflightBodyArtifactsMaxArtifactBytesDefault = 1073741824;
+export const simulateApiHarnessJobsPreflightBodyArtifactsMaxArtifactBytesDefault = 5368709120;
 export const simulateApiHarnessJobsPreflightBodyArtifactsMaxArtifactBytesMin = 0;
 
 export const simulateApiHarnessJobsPreflightBodyPlatformRunIdMax = 255;
@@ -98999,6 +99682,13 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .optional()
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
+    ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
     ),
 });
 
@@ -104357,6 +105047,53 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
 });
 
 /**
+ * What the RL access tab shows for one environment: whether it can be trained on, its
+lock, train and test task counts, the address and name a trainer uses, and its sessions.
+ */
+export const SimulateApiRlAccessReadParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlAccessReadResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  locked: zod.boolean(),
+  lock: zod.object({
+    label: zod.string().optional(),
+    train_tasks: zod.number(),
+    test_tasks: zod.number(),
+    servable_train_tasks: zod.number(),
+    unserved_count: zod.number(),
+    served_to_trainers: zod.boolean(),
+    env_name: zod.string().min(1).optional(),
+    model_env_name: zod.string().min(1).optional(),
+    base_url: zod.string().min(1),
+    reward_version: zod.string().min(1).optional(),
+  }),
+  surface: zod.record(zod.string(), zod.string()).optional(),
+  sessions: zod.array(
+    zod.object({
+      kind: zod.string().min(1).optional(),
+      run_id: zod.union([zod.string().min(1), zod.null()]).optional(),
+      episode_id: zod.union([zod.string().min(1), zod.null()]).optional(),
+      session_id: zod.union([zod.string().min(1), zod.null()]),
+      task: zod.union([zod.string().min(1), zod.null()]).optional(),
+      split: zod.string().min(1).optional(),
+      release: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
+      grading: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      status: zod.union([zod.string().min(1), zod.null()]).optional(),
+      ended: zod.union([zod.string().min(1), zod.null()]).optional(),
+      reward: zod.union([zod.number(), zod.null()]).optional(),
+      scored: zod.boolean().optional(),
+      cancel_reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+      opened_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+      finished_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+      ended_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+    }),
+  ),
+});
+
+/**
  * Start a blind evaluation of a checkpoint on the environment's whole test split.
  */
 export const simulateApiRlV1EvaluationsCreateBodyCheckpointIdMax = 128;
@@ -106003,6 +106740,8 @@ export const SimulateCallExecutionsChatSendMessageCreateParams = zod.object({
 
 export const simulateCallExecutionsChatSendMessageCreateBodyInitiateChatDefault =
   false;
+export const simulateCallExecutionsChatSendMessageCreateBodyFinalTurnDefault =
+  false;
 
 export const SimulateCallExecutionsChatSendMessageCreateBody = zod.object({
   messages: zod
@@ -106034,6 +106773,9 @@ export const SimulateCallExecutionsChatSendMessageCreateBody = zod.object({
     .default(
       simulateCallExecutionsChatSendMessageCreateBodyInitiateChatDefault,
     ),
+  final_turn: zod
+    .boolean()
+    .default(simulateCallExecutionsChatSendMessageCreateBodyFinalTurnDefault),
 });
 
 export const simulateCallExecutionsChatSendMessageCreateResponseStatusDefault =
@@ -110589,7 +111331,10 @@ export const SimulateScenariosAddRowsCreateBody = zod.object({
   num_rows: zod
     .number()
     .min(simulateScenariosAddRowsCreateBodyNumRowsMin)
-    .max(simulateScenariosAddRowsCreateBodyNumRowsMax),
+    .max(simulateScenariosAddRowsCreateBodyNumRowsMax)
+    .describe(
+      "Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
+    ),
   description: zod.string().optional(),
 });
 
@@ -112354,6 +113099,7 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     .describe(
       "Names of the required evaluations this call failed; any one fails the call.",
     ),
+  outcome_reason: zod.string().min(1).optional(),
   cost_breakdown_cents: zod.object({
     stt: zod.number(),
     llm: zod.number(),
@@ -113696,6 +114442,19 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     "skipped",
   ]),
   csat_reason: zod.string().min(1),
+  failure_domain: zod.enum([
+    "agent",
+    "simulator",
+    "environment",
+    "connectivity",
+    "infrastructure",
+    "grading",
+    "platform_sync",
+    "artifact",
+    "policy",
+    "trainer",
+  ]),
+  failure_code: zod.string().min(1),
 });
 
 /**
@@ -116788,6 +117547,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         measured_pass_rate: zod.number(),
       })
       .optional(),
+    has_step_trajectories: zod.boolean().optional(),
   }),
   rows: zod.enum(["calls", "scenarios"]),
   count: zod.number().describe("Calls, or scenarios with rows=scenarios."),
@@ -118006,8 +118766,9 @@ export const TelemetryHeartbeatCreateResponse = zod.object({
 export const telemetryRegisterCreateBodySchemaVersionDefault = 1;
 export const telemetryRegisterCreateBodyVersionMax = 100;
 
-export const telemetryRegisterCreateBodyDeploymentTypeMax = 50;
-
+export const telemetryRegisterCreateBodyVersionRegExp = new RegExp(
+  "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
+);
 export const telemetryRegisterCreateBodyUsersItemEmailMax = 254;
 
 export const telemetryRegisterCreateBodyUsersItemDomainMax = 253;
@@ -118019,11 +118780,12 @@ export const TelemetryRegisterCreateBody = zod.object({
     .number()
     .default(telemetryRegisterCreateBodySchemaVersionDefault),
   instance_id: zod.string().uuid(),
-  version: zod.string().min(1).max(telemetryRegisterCreateBodyVersionMax),
-  deployment_type: zod
+  version: zod
     .string()
     .min(1)
-    .max(telemetryRegisterCreateBodyDeploymentTypeMax),
+    .max(telemetryRegisterCreateBodyVersionMax)
+    .regex(telemetryRegisterCreateBodyVersionRegExp),
+  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal"]),
   timestamp: zod.string().datetime({ offset: true }),
   telemetry_disabled: zod.boolean(),
   users: zod
@@ -118045,7 +118807,7 @@ export const TelemetryRegisterCreateBody = zod.object({
 
 export const TelemetryRegisterCreateResponse = zod.object({
   status: zod.enum(["ok"]),
-  instance_secret: zod.string().min(1),
+  instance_secret: zod.string().min(1).optional(),
 });
 
 export const TracerAlertsListQueryParams = zod.object({
@@ -118554,26 +119316,40 @@ export const TracerCustomEvalConfigCreateBody = zod.object({
   model: zod.string().max(tracerCustomEvalConfigCreateBodyModelMax).optional(),
 });
 
-export const tracerCustomEvalConfigCheckExistsBodyNameMax = 255;
+export const tracerCustomEvalConfigCheckExistsBodyProjectTypeDefault = `experiment`;
 
-export const tracerCustomEvalConfigCheckExistsBodyModelMax = 255;
+export const tracerCustomEvalConfigCheckExistsBodyEvalTagsItemMappingDefault =
+  {};
 
 export const TracerCustomEvalConfigCheckExistsBody = zod.object({
-  eval_template: zod.string().uuid(),
-  name: zod
+  project_name: zod.string().min(1),
+  project_type: zod
     .string()
-    .max(tracerCustomEvalConfigCheckExistsBodyNameMax)
-    .optional(),
-  config: zod.object({}).passthrough().optional(),
-  mapping: zod.object({}).passthrough().optional(),
-  project: zod.string().uuid(),
-  filters: zod.object({}).passthrough().optional(),
-  error_localizer: zod.boolean().optional(),
-  kb_id: zod.string().uuid().optional(),
-  model: zod
-    .string()
-    .max(tracerCustomEvalConfigCheckExistsBodyModelMax)
-    .optional(),
+    .min(1)
+    .default(tracerCustomEvalConfigCheckExistsBodyProjectTypeDefault),
+  eval_tags: zod.array(
+    zod.object({
+      custom_eval_name: zod.string().min(1),
+      eval_name: zod.string().min(1),
+      mapping: zod
+        .record(zod.string(), zod.string())
+        .default(
+          tracerCustomEvalConfigCheckExistsBodyEvalTagsItemMappingDefault,
+        ),
+    }),
+  ),
+});
+
+export const tracerCustomEvalConfigCheckExistsResponseStatusDefault = true;
+
+export const TracerCustomEvalConfigCheckExistsResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerCustomEvalConfigCheckExistsResponseStatusDefault),
+  result: zod.object({
+    exists: zod.boolean(),
+    message: zod.string().min(1),
+  }),
 });
 
 export const tracerCustomEvalConfigGetCustomEvalByNameBodyNameMax = 255;
@@ -118601,34 +119377,36 @@ export const TracerCustomEvalConfigGetCustomEvalByNameBody = zod.object({
 /**
  * List CustomEvalConfigs filtered by canonical query parameters.
  */
+export const tracerCustomEvalConfigListCustomEvalConfigsQueryFreshDefault =
+  false;
+
 export const TracerCustomEvalConfigListCustomEvalConfigsQueryParams =
   zod.object({
-    page: zod
-      .number()
-      .optional()
-      .describe("A page number within the paginated result set."),
-    limit: zod
-      .number()
-      .optional()
-      .describe("Number of results to return per page."),
+    project_id: zod.string().uuid().optional(),
+    task_id: zod.string().uuid().optional(),
+    fresh: zod
+      .boolean()
+      .default(tracerCustomEvalConfigListCustomEvalConfigsQueryFreshDefault),
   });
 
-export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemNameMax = 255;
+export const tracerCustomEvalConfigListCustomEvalConfigsResponseStatusDefault =
+  true;
+export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemNameMax = 255;
 
-export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemModelMax = 255;
+export const tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemModelMax = 255;
 
 export const TracerCustomEvalConfigListCustomEvalConfigsResponse = zod.object({
-  count: zod.number(),
-  next: zod.string().url().optional(),
-  previous: zod.string().url().optional(),
-  results: zod.array(
+  status: zod
+    .boolean()
+    .default(tracerCustomEvalConfigListCustomEvalConfigsResponseStatusDefault),
+  result: zod.array(
     zod.object({
       id: zod.string().uuid().optional(),
       eval_template: zod.string().uuid(),
       name: zod
         .string()
         .max(
-          tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemNameMax,
+          tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemNameMax,
         )
         .optional(),
       config: zod.object({}).passthrough().optional(),
@@ -118640,7 +119418,7 @@ export const TracerCustomEvalConfigListCustomEvalConfigsResponse = zod.object({
       model: zod
         .string()
         .max(
-          tracerCustomEvalConfigListCustomEvalConfigsResponseResultsItemModelMax,
+          tracerCustomEvalConfigListCustomEvalConfigsResponseResultItemModelMax,
         )
         .optional(),
       eval_group: zod.string().optional(),
@@ -119636,6 +120414,12 @@ export const TracerDashboardQueryBody = zod.object({
   granularity: zod
     .enum(["minute", "hour", "day", "week", "month"])
     .default(tracerDashboardQueryBodyGranularityDefault),
+  query_mode: zod
+    .enum(["time_series", "distribution"])
+    .optional()
+    .describe(
+      "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+    ),
   metrics: zod.array(
     zod.object({
       id: zod.string().optional(),
@@ -119960,6 +120744,8 @@ export const tracerDashboardQueryResponseResultMetricsItemDerivedContextResultIn
 
 export const tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin = 0;
+
 export const tracerDashboardQueryResponseResultQueryCountMin = 0;
 export const tracerDashboardQueryResponseResultQueryCountMax = 256;
 
@@ -120004,7 +120790,9 @@ export const TracerDashboardQueryResponse = zod.object({
             name: zod.string(),
             data: zod.array(
               zod.object({
-                timestamp: zod.string().min(1),
+                timestamp: zod.string().min(1).optional(),
+                bucket_start: zod.number().optional(),
+                bucket_end: zod.number().optional(),
                 value: zod.number(),
                 ci_low: zod.number().optional(),
                 ci_high: zod.number().optional(),
@@ -120280,6 +121068,10 @@ export const TracerDashboardQueryResponse = zod.object({
           .min(tracerDashboardQueryResponseResultMetricsItemSeriesTotalMin)
           .optional(),
         series_truncated: zod.boolean().optional(),
+        unscored_count: zod
+          .number()
+          .min(tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin)
+          .optional(),
         query_complete: zod.boolean().optional(),
         query_sampled: zod.boolean().optional(),
         query_status: zod.enum(["complete", "degraded"]).optional(),
@@ -120642,7 +121434,7 @@ export const TracerDashboardWidgetsListResponse = zod.object({
         .passthrough()
         .optional()
         .describe(
-          "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+          "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
         ),
       created_by: zod.string().uuid().optional(),
       created_at: zod.string().datetime({ offset: true }).optional(),
@@ -120700,7 +121492,7 @@ export const TracerDashboardWidgetsCreateBody = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
 });
 
@@ -120781,6 +121573,12 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
       .enum(["minute", "hour", "day", "week", "month"])
       .default(
         tracerDashboardWidgetsPreviewQueryBodyQueryConfigGranularityDefault,
+      ),
+    query_mode: zod
+      .enum(["time_series", "distribution"])
+      .optional()
+      .describe(
+        "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
       ),
     metrics: zod.array(
       zod.object({
@@ -121141,6 +121939,8 @@ export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemDerivedC
 
 export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemUnscoredCountMin = 0;
+
 export const tracerDashboardWidgetsPreviewQueryResponseResultQueryCountMin = 0;
 export const tracerDashboardWidgetsPreviewQueryResponseResultQueryCountMax = 256;
 
@@ -121187,7 +121987,9 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
             name: zod.string(),
             data: zod.array(
               zod.object({
-                timestamp: zod.string().min(1),
+                timestamp: zod.string().min(1).optional(),
+                bucket_start: zod.number().optional(),
+                bucket_end: zod.number().optional(),
                 value: zod.number(),
                 ci_low: zod.number().optional(),
                 ci_high: zod.number().optional(),
@@ -121465,6 +122267,12 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        unscored_count: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemUnscoredCountMin,
+          )
+          .optional(),
         query_complete: zod.boolean().optional(),
         query_sampled: zod.boolean().optional(),
         query_status: zod.enum(["complete", "degraded"]).optional(),
@@ -121606,7 +122414,7 @@ export const TracerDashboardWidgetsReorderBody = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
 });
 
@@ -121661,7 +122469,7 @@ export const TracerDashboardWidgetsReadResponse = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
   created_by: zod.string().uuid().optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
@@ -121718,7 +122526,7 @@ export const TracerDashboardWidgetsUpdateBody = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
 });
 
@@ -121768,7 +122576,7 @@ export const TracerDashboardWidgetsUpdateResponse = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
   created_by: zod.string().uuid().optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
@@ -121825,7 +122633,7 @@ export const TracerDashboardWidgetsPartialUpdateBody = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
 });
 
@@ -121876,7 +122684,7 @@ export const TracerDashboardWidgetsPartialUpdateResponse = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
   created_by: zod.string().uuid().optional(),
   created_at: zod.string().datetime({ offset: true }).optional(),
@@ -121941,7 +122749,7 @@ export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
     .passthrough()
     .optional()
     .describe(
-      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+      "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
     ),
 });
 
@@ -122009,6 +122817,8 @@ export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemDerivedC
 
 export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemSeriesTotalMin = 0;
 
+export const tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemUnscoredCountMin = 0;
+
 export const tracerDashboardWidgetsExecuteQueryResponseResultQueryCountMin = 0;
 export const tracerDashboardWidgetsExecuteQueryResponseResultQueryCountMax = 256;
 
@@ -122055,7 +122865,9 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
             name: zod.string(),
             data: zod.array(
               zod.object({
-                timestamp: zod.string().min(1),
+                timestamp: zod.string().min(1).optional(),
+                bucket_start: zod.number().optional(),
+                bucket_end: zod.number().optional(),
                 value: zod.number(),
                 ci_low: zod.number().optional(),
                 ci_high: zod.number().optional(),
@@ -122333,6 +123145,12 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
           )
           .optional(),
         series_truncated: zod.boolean().optional(),
+        unscored_count: zod
+          .number()
+          .min(
+            tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemUnscoredCountMin,
+          )
+          .optional(),
         query_complete: zod.boolean().optional(),
         query_sampled: zod.boolean().optional(),
         query_status: zod.enum(["complete", "degraded"]).optional(),
@@ -160095,6 +160913,13 @@ export const v1SelfHostedActivationsCreateBodyVersionMax = 100;
 export const v1SelfHostedActivationsCreateBodyDeploymentTypeDefault = ``;
 export const v1SelfHostedActivationsCreateBodyDeploymentTypeMax = 50;
 
+export const v1SelfHostedActivationsCreateBodyLicenseKeyMax = 8192;
+
+export const v1SelfHostedActivationsCreateBodyActivationTimestampMin = 0;
+
+export const v1SelfHostedActivationsCreateBodyActivationProofRegExp =
+  new RegExp("^[0-9a-f]{64}$");
+
 export const v1SelfHostedActivationsCreateBodyLicenseKeyHashRegExp = new RegExp(
   "^[0-9a-f]{64}$",
 );
@@ -160109,6 +160934,20 @@ export const V1SelfHostedActivationsCreateBody = zod.object({
     .string()
     .max(v1SelfHostedActivationsCreateBodyDeploymentTypeMax)
     .default(v1SelfHostedActivationsCreateBodyDeploymentTypeDefault),
+  license_key: zod
+    .string()
+    .min(1)
+    .max(v1SelfHostedActivationsCreateBodyLicenseKeyMax)
+    .optional(),
+  activation_timestamp: zod
+    .number()
+    .min(v1SelfHostedActivationsCreateBodyActivationTimestampMin)
+    .optional(),
+  activation_proof: zod
+    .string()
+    .min(1)
+    .regex(v1SelfHostedActivationsCreateBodyActivationProofRegExp)
+    .optional(),
   license_key_hash: zod
     .string()
     .min(1)
@@ -160127,6 +160966,7 @@ export const V1SelfHostedActivationsCreateResponse = zod.object({
   allowed_services: zod.array(zod.string().min(1)),
   allowed_models: zod.array(zod.string().min(1)),
   scope: zod.enum(["oss", "enterprise"]),
+  heartbeat_secret: zod.string().min(1).optional(),
 });
 
 /**

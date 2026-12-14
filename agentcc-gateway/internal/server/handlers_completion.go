@@ -444,7 +444,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// Commit to the 200 only once the upstream has produced a chunk, so a
 	// stream that fails to start — a provider's 4xx included — answers with
 	// its own status, as /v1/chat/completions does.
-	first, startErr := waitForFirstStreamChunk(ctx, chunks, errCh)
+	first, errCh, startErr := waitForFirstStreamChunkWithErrCh(ctx, chunks, errCh)
 	if startErr != nil {
 		lease.Complete(ctx, startErr)
 		h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), startErr)
@@ -471,6 +471,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				lease.Complete(ctx, outcome.err)
 				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
 				if outcome.err != nil {
+					markClientCancelled(ctx, rc)
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
 						rc.AddError(apiErr)
@@ -503,14 +504,29 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				continue
 			}
 			if err != nil {
-				lease.Complete(ctx, err)
-				h.recordProviderOutcome(ctx, provider, firstChunkLatency, err)
-				apiErr, isAPI := err.(*models.APIError)
-				if !isAPI {
-					apiErr = models.ErrInternal(err.Error())
+				// Drain any chunks already buffered ahead of the terminal error
+				// without blocking if the provider leaves chunks open.
+			drainChunks:
+				for {
+					select {
+					case chunk, ok := <-chunks:
+						if !ok {
+							break drainChunks
+						}
+						if !relay(chunk) {
+							return
+						}
+					default:
+						break drainChunks
+					}
 				}
-				rc.AddError(apiErr)
-				sseWriter.WriteError(apiErr)
+				outcome := streamOutcome{err: err, fromProvider: true}
+				lease.Complete(ctx, outcome.err)
+				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
+				if apiErr := outcome.apiError(ctx); apiErr != nil {
+					rc.AddError(apiErr)
+					sseWriter.WriteError(apiErr)
+				}
 				finalizeStream(false)
 				return
 			}
@@ -518,6 +534,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		case <-ctx.Done():
 			outcome := closedStreamOutcome(ctx, errCh)
 			lease.Complete(ctx, outcome.err)
+			markClientCancelled(ctx, rc)
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. Drain the channel and run post-plugins.
 			if apiErr := outcome.apiError(ctx); apiErr != nil {

@@ -33,6 +33,7 @@ on:
       - ".github/workflows/python-lint.yml"
       # The merge-group supersede pins (scripts/merge-group-supersede.test.mjs) read these too.
       - ".github/workflows/python-types.yml"
+      - ".github/workflows/merge-group-reaper.yml"
       - ".github/workflows/images-ci.yml"
       - ".github/workflows/model-serving-ci.yml"
       - ".github/workflows/skills-e2e-journeys.yml"
@@ -88,6 +89,7 @@ on:
       - ".github/workflows/python-lint.yml"
       # The merge-group supersede pins (scripts/merge-group-supersede.test.mjs) read these too.
       - ".github/workflows/python-types.yml"
+      - ".github/workflows/merge-group-reaper.yml"
       - ".github/workflows/images-ci.yml"
       - ".github/workflows/model-serving-ci.yml"
       - ".github/workflows/skills-e2e-journeys.yml"

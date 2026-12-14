@@ -261,6 +261,8 @@ class FixRequest(BaseModel):
     allowed_models: list[str] = Field(
         default_factory=list, max_length=ALLOWED_MODELS_MAX
     )
+    # Optional engine (proposer) model selected from settings.AGENT_FIX_ENGINE_MODELS.
+    proposer_model: str | None = None
     # How much slower a candidate's median reply, and how much more its agent's median
     # spend per conversation, may be than the base version's, in percent; and a limit on
     # that spend in US dollars.
@@ -599,6 +601,8 @@ class LaunchScenario(BaseModel):
     # True when every judged sub-goal held in every trial; None when nothing was judged.
     passed: bool | None
     failing_sub_goals: list[str]
+    # Each trial's outcome in trial order: "passed", "failed", or None when not judged.
+    trial_outcomes: list[str | None] = Field(default_factory=list)
     # The evidence import that added this scenario to the suite; None for any other scenario.
     evidence_import_id: str | None = None
     # Its split in the run's locked version; None off one, or when it can't be scored.

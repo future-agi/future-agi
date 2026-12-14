@@ -1,7 +1,7 @@
 """Start, stop and close "Fix my agent" runs, and make a candidate the default."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from copy import deepcopy
 from decimal import Decimal
 from functools import partial
@@ -171,6 +171,7 @@ def launch_fix_run(
     user: Any,
     protected_scenario_keys: Sequence[str] = (),
     allowed_models: Sequence[str] | None = None,
+    proposer_model: str | None = None,
     reply_latency_margin_pct: int | None = None,
     cost_margin_pct: int | None = None,
     cost_limit_usd: float | None = None,
@@ -178,6 +179,7 @@ def launch_fix_run(
     notify_user_ids: Sequence[str] = (),
     rca_synthesis: str | None = None,
     tree_check: TreeCheck | None = None,
+    readable: Collection[str] | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -205,7 +207,16 @@ def launch_fix_run(
     constraints = read_epoch_constraints(agent)
     ran = {one.key: one for one in scenario_results(source_run)}
     chosen = [*target_scenario_keys, *protected_scenario_keys]
-    if unknown := [key for key in chosen if key not in ran]:
+    if readable is not None:
+        # Treat unreadable keys identically to absent ones so a coding-agent
+        # reader cannot distinguish hidden scenarios or probe their outcomes.
+        if any(key not in ran or key not in readable for key in chosen):
+            raise HostedHarnessError(
+                "fix_targets_unknown",
+                "one or more chosen scenarios were not in the run",
+                status_code=400,
+            )
+    elif unknown := [key for key in chosen if key not in ran]:
         raise HostedHarnessError(
             "fix_targets_unknown",
             f"these scenarios were not in the run: {', '.join(unknown)}",
@@ -325,6 +336,17 @@ def launch_fix_run(
         allowed_models=allowed,
         seen_models=seen,
     )
+    resolved_proposer: str | None = None
+    if proposer_model is not None and proposer_model.strip():
+        resolved_proposer = proposer_model.strip()
+        allowed_engine = list(getattr(settings, "AGENT_FIX_ENGINE_MODELS", ()) or ())
+        if resolved_proposer not in allowed_engine:
+            raise HostedHarnessError(
+                "fix_proposer_model_not_allowed",
+                f"proposer_model {resolved_proposer!r} is not an allowed engine model. "
+                f"Allowed models: {', '.join(allowed_engine) or 'none configured'}.",
+                status_code=400,
+            )
     request = FixRequest(
         target_scenario_keys=target_scenario_keys,
         protected_scenario_keys=list(protected_scenario_keys),
@@ -338,6 +360,7 @@ def launch_fix_run(
         evidence=evidence_origins(environment, target_scenario_keys),
         variations_pending=variations,
         allowed_models=allowed,
+        proposer_model=resolved_proposer,
         reply_latency_margin_pct=(
             constraints.reply_latency_margin_pct
             if reply_latency_margin_pct is None

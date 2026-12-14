@@ -3,6 +3,7 @@ import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
+import * as linkEvents from "../replay-link-events";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -22,13 +23,24 @@ function sentryOptions(hooks = {}) {
   runInNewContext(source, {
     ...projection,
     ...insights,
+    ...linkEvents,
     ...hooks,
     Sentry: {
       init(value) {
         options = value;
       },
-      browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
+      reactRouterV6BrowserTracingIntegration: (value) => ({
+        name: "Tracing",
+        ...value,
+      }),
+      spotlightBrowserIntegration: () => ({ name: "Spotlight" }),
     },
+    React: { useEffect() {} },
+    useLocation() {},
+    useNavigationType() {},
+    createRoutesFromChildren() {},
+    matchRoutes() {},
+    SENTRY_SPOTLIGHT_ENABLED: false,
     SENTRY_DSN: "",
     CURRENT_ENVIRONMENT: "local",
     HOST_API: "https://api.invalid",
@@ -99,6 +111,126 @@ describe("Sentry callback URL configuration", () => {
       attributes: { "url.full": clean, duration: 2 },
     });
   });
+
+  it("leaves link codes, user names and search text out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSend({
+        message: "Cannot navigate to /shared/example",
+        request: {
+          url: "https://name:pw@app.invalid/skills?search=Jane",
+          headers: {
+            Referer: "https://app.invalid/auth/jwt/verify/id/example",
+          },
+        },
+      }),
+    ).toEqual({
+      // A token path in error text replaces the whole text.
+      message: "[Filtered protocol URL]",
+      request: {
+        url: "https://app.invalid/skills?search=",
+        headers: {
+          Referer: "https://app.invalid/auth/jwt/verify/[redacted]/[redacted]",
+        },
+      },
+    });
+    expect(
+      options.beforeBreadcrumb({
+        category: "xhr",
+        data: { url: "https://files.invalid/a.png?X-Amz-Signature=example" },
+      }),
+    ).toEqual({
+      category: "xhr",
+      data: { url: "https://files.invalid/a.png" },
+    });
+    expect(
+      options.beforeSendSpan({
+        description: "GET https://api.invalid/tracer/shared/example/",
+        data: { "http.query": "?search=Jane" },
+      }),
+    ).toEqual({
+      description: "GET https://api.invalid/tracer/shared/[redacted]/",
+      data: { "http.query": "?search=" },
+    });
+  });
+
+  it("leaves span page codes and twice-encoded names out of the callbacks", () => {
+    const options = sentryOptions();
+    expect(
+      options.beforeSendSpan({
+        op: "ui.interaction.click",
+        data: { transaction: "/shared/example" },
+      }),
+    ).toEqual({
+      op: "ui.interaction.click",
+      data: { transaction: "/shared/[redacted]" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "ui.webvital.lcp",
+        attributes: { transaction: "/auth/jwt/verify/id/example" },
+      }),
+    ).toEqual({
+      op: "ui.webvital.lcp",
+      attributes: { transaction: "/auth/jwt/verify/[redacted]/[redacted]" },
+    });
+    expect(
+      options.beforeSendSpan({
+        op: "http.client",
+        data: {
+          url: "https://api.invalid/v1/?next=%252Fdownload%253FX-Amz-Signature%253Dexample",
+        },
+      }),
+    ).toEqual({
+      op: "http.client",
+      data: { url: "https://api.invalid/v1/?next=%252Fdownload" },
+    });
+    expect(
+      options.beforeSend({
+        request: {
+          url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard%253Fsso_token%253Dexample",
+        },
+      }),
+    ).toEqual({
+      request: {
+        url: "https://app.invalid/auth/jwt/login?returnTo=%252Fdashboard",
+      },
+    });
+    const transaction = options.beforeSendTransaction({
+      type: "transaction",
+      transaction: "/dashboard",
+      spans: [
+        {
+          op: "ui.interaction.click",
+          data: { transaction: "/shared/example" },
+        },
+      ],
+    });
+    expect(transaction.spans[0].data.transaction).toBe("/shared/[redacted]");
+  });
+
+  it.each([
+    ["/shared/example", "/shared/[redacted]"],
+    [
+      "/auth/jwt/invitation/accept/id/example",
+      "/auth/jwt/invitation/accept/[redacted]/[redacted]",
+    ],
+  ])(
+    "leaves the page code out of a slow import's extra.path %s",
+    (path, clean) => {
+      // The shape lazyWithRetry.js reports for a slow chunk.
+      const event = {
+        message: "Lazy import still pending after 10000ms",
+        level: "warning",
+        tags: { source: "lazyWithRetry" },
+        extra: { path },
+      };
+      expect(sentryOptions().beforeSend(event)).toEqual({
+        ...event,
+        extra: { path: clean },
+      });
+    },
+  );
 
   it("leaves Replay registration to the post-paint effect", () => {
     expect(

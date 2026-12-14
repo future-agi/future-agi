@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
 from hashlib import sha256
 from statistics import median
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 import structlog
@@ -46,6 +46,7 @@ from django.utils import timezone
 from simulate.constants.harness_environment import AGENT_TYPE_VOICE
 from simulate.models import (
     AgentFixCandidate,
+    AgentFixEvalTopUp,
     AgentFixIssueJob,
     AgentFixRun,
     AgentVersion,
@@ -627,8 +628,41 @@ def judged_sub_goals(receipt: Mapping[str, Any]) -> dict[str, bool | None]:
     }
 
 
+# The simulated customer contradicted a fact fixed for them and nothing the contradiction cannot
+# explain failed (ALK runs such a trial once more first): inconclusive, never counted.
+OFF_SCRIPT = "caller_off_script"
+
+
+def _off_script_failures(receipt: Mapping[str, Any]) -> dict[str, bool]:
+    """The task checks an off-script trial found failed, to show beside it; ``{}`` for any other receipt.
+
+    Shown, never counted: the record stays an error, so no pass rate or fix target reads them (TH-12811)."""
+    failure = receipt.get("failure")
+    if (
+        receipt.get("status") != "errored"
+        or not isinstance(failure, Mapping)
+        or failure.get("code") != OFF_SCRIPT
+    ):
+        return {}
+    return {
+        str(one["name"]): False
+        for one in receipt.get("sub_goals") or []
+        if isinstance(one, Mapping)
+        and one.get("name")
+        and one.get("held") is False
+        and not is_worker_subject(one.get("subject"))
+    }
+
+
 def _record_error(receipt: Mapping[str, Any], judged: Mapping[str, bool | None]) -> str:
     """Why a trial's receipt is unusable as a judged check record, else ``""``."""
+    failure = receipt.get("failure")
+    if (
+        not judged
+        and isinstance(failure, Mapping)
+        and failure.get("code") == OFF_SCRIPT
+    ):
+        return "the simulated customer went off script, so the trial is inconclusive"
     undecided = [name for name, held in judged.items() if not isinstance(held, bool)]
     if not judged:
         return f"the trial ended {receipt.get('status') or 'without a result'}"
@@ -662,7 +696,8 @@ def _record(
         failure=check_failure(failure) if error and not agent_broke_it else None,
         sub_goals={
             name: held for name, held in judged.items() if isinstance(held, bool)
-        },
+        }
+        or _off_script_failures(receipt),
         reasons={
             str(one["name"]): str(one.get("reason") or "")
             for one in checks
@@ -1018,6 +1053,7 @@ def scenario_results(source_run: HostedHarnessJob) -> list[LaunchScenario]:
     for key, result in results.items():
         verdict = scenario_result(outcomes[key])
         result.passed = None if verdict == "not_scored" else verdict == "passed"
+        result.trial_outcomes = outcomes[key]
     return list(results.values())
 
 
@@ -1335,18 +1371,39 @@ def with_spend(
 
     A retry reads again the runs the failed fix finished, and grades them: their evals count
     for the retry (``graded_for``), never for the failed fix that paid their simulation.
+    A later winner's top-up of a run another fix claimed counts for the fix that queued it
+    (``AgentFixEvalTopUp``), never for the run's owner or adopter, so a closed fix's spend
+    stays as it ended.
 
     ``eval_count`` replaces the queued/live count of billed evals in the holds: a winner's
     grading passes 0 to read what is held without them, and prices the evals it queues
     itself."""
     live = Q(check_runs__deleted=False)
     money = DecimalField(max_digits=12, decimal_places=4)
+    top_ups = AgentFixEvalTopUp.no_workspace_objects
+
+    def topped_up(runs: QuerySet[AgentFixEvalTopUp, Any], key: str) -> Coalesce:
+        """What later winners' top-ups billed on ``runs``, summed by ``key``."""
+        return Coalesce(
+            Subquery(
+                runs.values(key).annotate(total=Sum("eval_cost_usd")).values("total")
+            ),
+            Value(Decimal(0)),
+            output_field=money,
+        )
+
+    # A run's evals, less what later winners' top-ups billed on it: they are theirs.
+    own_evals = ExpressionWrapper(
+        F("check_runs__fix_eval_cost_usd")
+        - topped_up(top_ups.filter(run=OuterRef("check_runs__id")), "run"),
+        output_field=money,
+    )
     actual = ExpressionWrapper(
         Coalesce(F("check_runs__fix_cost_usd"), Value(Decimal(0)))
         + Case(
             When(
                 check_runs__graded_for__isnull=True,
-                then=F("check_runs__fix_eval_cost_usd"),
+                then=own_evals,
             ),
             default=Value(Decimal(0)),
             output_field=money,
@@ -1457,9 +1514,16 @@ def with_spend(
     adopted = HostedHarnessJob.no_workspace_objects.filter(
         graded_for=OuterRef("pk"), deleted=False
     ).values("graded_for")
-    adopted_billed = Coalesce(
-        Subquery(adopted.annotate(total=Sum("fix_eval_cost_usd")).values("total")),
-        Value(Decimal(0)),
+    adopted_billed = ExpressionWrapper(
+        Coalesce(
+            Subquery(adopted.annotate(total=Sum("fix_eval_cost_usd")).values("total")),
+            Value(Decimal(0)),
+            output_field=money,
+        )
+        - topped_up(
+            top_ups.filter(run__graded_for=OuterRef("pk"), run__deleted=False),
+            "run__graded_for",
+        ),
         output_field=money,
     )
 
@@ -1475,6 +1539,29 @@ def with_spend(
             then=ExpressionWrapper(
                 adopted_executions(grading) * eval_per_execution,
                 output_field=money,
+            ),
+        ),
+        default=Value(Decimal(0)),
+        output_field=money,
+    )
+    # The runs another fix claimed that this fix's winner topped up: what their evals
+    # billed it, and the worst case of its queued evals while their grading is in progress.
+    mine = top_ups.filter(fix_run=OuterRef("pk"), run__deleted=False)
+    top_up_billed = topped_up(mine, "fix_run")
+    top_up_grading = Coalesce(
+        Subquery(
+            mine.exclude(run__test_execution__status__in=_SETTLED_RUN_STATUSES)
+            .values("fix_run")
+            .annotate(total=Sum("run__scenario_count"))
+            .values("total")
+        ),
+        0,
+    )
+    top_up_held = Case(
+        When(
+            IsNull(winner_version, False),
+            then=ExpressionWrapper(
+                top_up_grading * eval_per_execution, output_field=money
             ),
         ),
         default=Value(Decimal(0)),
@@ -1500,10 +1587,17 @@ def with_spend(
     )
     return runs.annotate(
         fix_spent_usd=ExpressionWrapper(
-            F("spent_usd") + spent + adopted_billed, output_field=money
+            F("spent_usd") + spent + adopted_billed + top_up_billed,
+            output_field=money,
         ),
         committed_usd=ExpressionWrapper(
-            F("spent_usd") + model_held + committed + adopted_billed + adopted_held,
+            F("spent_usd")
+            + model_held
+            + committed
+            + adopted_billed
+            + adopted_held
+            + top_up_billed
+            + top_up_held,
             output_field=money,
         ),
     )
@@ -2383,7 +2477,9 @@ def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
     """The base version's check runs a fix's read shows. A retry reuses what the failed fix
     finished, and those runs stay on the failed fix, so they are added here."""
     base = fix_run.base_agent_version_id
-    runs = [run for run in fix_run.check_run_list if run.agent_version_id == base]
+    # Set by the read's Prefetch(to_attr=...), which the model type does not declare.
+    prefetched = cast(list[HostedHarnessJob], cast(Any, fix_run).check_run_list)
+    runs = [run for run in prefetched if run.agent_version_id == base]
     earlier = fix_lineage(fix_run)[1:]
     if not earlier:
         return runs
@@ -2554,7 +2650,7 @@ def graded_check_runs(
                 HostedHarnessJob.no_workspace_objects.filter(fix_run=fix_run)
             )
         )
-        fix_run.check_run_list = check_runs
+        cast(Any, fix_run).check_run_list = check_runs
     own = [
         run
         for run in check_runs

@@ -96,6 +96,20 @@ class SandboxConflictError(SandboxProviderError):
     pass
 
 
+class SandboxProviderRetryableError(SandboxProviderError):
+    """Transient provider capacity/rate-limit (429) or 5xx error safe to retry."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        retry_after: float | None = None,
+    ) -> None:
+        super().__init__(message, status_code=status_code)
+        self.retry_after = retry_after
+
+
 SANDBOX_ISOLATION_UNAVAILABLE = "sandbox_isolation_unavailable"
 
 
@@ -146,6 +160,11 @@ class SandboxRuntimeProvider(ABC):
         hook succeeds.
         """
 
+        return None
+
+    def release_slot(self, sandbox_id: str) -> None:
+        """Release any platform-wide admission slot held for ``sandbox_id``."""
+        del sandbox_id
         return None
 
     @abstractmethod

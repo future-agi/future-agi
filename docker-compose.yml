@@ -11,6 +11,7 @@
 # Optional services in this file:
 #   --profile ml        `serving`: embedding-based evals and knowledge bases
 #   --profile sandbox   privileged nsjail `code-executor` for code evals
+#   (The Omega gateway is a separate overlay: deploy/docker-compose.omega.standalone.yml.)
 #
 #   ./bin/install        or        docker compose up -d
 #
@@ -27,7 +28,13 @@ name: futureagi
 
 services:
   app:
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-latest}
+    # Pinned to the release this compose file ships with (kept in sync by
+    # release-please) instead of floating :latest. On an unreleased checkout
+    # before this tag is published, run `./bin/install --from-source` (which
+    # writes FUTURE_AGI_VERSION=local).
+    # x-release-please-start-version
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.66.0}
+    # x-release-please-end
     env_file:
       - path: .env
         required: false
@@ -52,7 +59,9 @@ services:
       # Temporal drain inside the app, no PeerDB.
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+      # x-release-please-start-version
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
+      # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
       FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
@@ -98,6 +107,12 @@ services:
       WEBSOCKET_ENDPOINT: http://127.0.0.1:8000/call-websocket/
       AGENTCC_INTERNAL_URL: http://127.0.0.1:8080
       AGENTCC_GATEWAY_INTERNAL_URL: http://127.0.0.1:8080
+      AGENTCC_ADMIN_URL: ${AGENTCC_ADMIN_URL:-http://127.0.0.1:8081}
+      # Bind gateway admin endpoints (/-/*) to container loopback by default so
+      # they are not served on the published host port (AGENTCC_GATEWAY_PORT).
+      # Set AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://127.0.0.1:8080
+      # in .env to serve admin endpoints on the published gateway port instead.
+      AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
       # extra_hosts maps code-executor to the in-container sandbox. With
       # COMPOSE_PROFILES=sandbox in .env, bin/start points this default at
@@ -266,7 +281,7 @@ services:
       ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
       HARNESS_PUBLIC_BASE_URL: ${HARNESS_PUBLIC_BASE_URL:-}
       HARNESS_PROVIDER: ${HARNESS_PROVIDER:-daytona}
-      HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-1073741824}
+      HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-5368709120}
       HOSTED_SANDBOX_PROVIDER: ${HOSTED_SANDBOX_PROVIDER:-daytona}
       ALK_HOSTED_BASE_EGRESS_DOMAINS: ${ALK_HOSTED_BASE_EGRESS_DOMAINS:-}
       ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
@@ -276,6 +291,7 @@ services:
       ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
       ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
       ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
+      ALK_HOSTED_SANDBOX_MAX_CONCURRENT: ${ALK_HOSTED_SANDBOX_MAX_CONCURRENT:-80}
       # Long-running guests can remain healthy during a transient provider control-plane outage.
       ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
       ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -320,6 +336,14 @@ services:
       # reached through another host name.
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Omega UI runtime toggle (unset -> auto-detect from /omega/api/healthz,
+      # 1/true -> force on, 0/false -> force off) and optional Console URL.
+      VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Optional nginx upstreams for /omega/api/ and /omega/console/ (automatically
+      # set when layering deploy/docker-compose.omega.standalone.yml).
+      OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
+      OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-}
     extra_hosts:
       - "code-executor:127.0.0.1"
     ports:
@@ -433,7 +457,9 @@ services:
   # --profile ml: embedding model server for embedding-based evals and
   # knowledge bases (a few GB of RAM once models load).
   serving:
-    image: futureagi/serving:${SERVING_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    # x-release-please-end
     profiles: ["ml"]
     env_file:
       - path: .env
@@ -462,6 +488,7 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
+
 
 volumes:
   app-data:

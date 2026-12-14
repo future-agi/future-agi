@@ -572,6 +572,77 @@ class TestNodePatchPortsStepScope:
             parent, make_ref_port(sibling_draft), organization, workspace
         )
 
+    def test_http_patch_other_org_draft_parent_ref_port_reads_like_missing(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        other_org,
+    ):
+        """The node save lock rejects the stored reference before port updates."""
+        parent = _parent_pointing_at(graph_version, other_org["draft"])
+        url = _node_detail_url(graph, graph_version, parent.id)
+        ref_port = other_org["port"]
+        missing_id = uuid.uuid4()
+
+        response = authenticated_client.patch(
+            url, {"ports": [_fe_port(ref_port.id)]}, format="json"
+        )
+        missing_response = authenticated_client.patch(
+            url, {"ports": [_fe_port(missing_id)]}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        _assert_same_answer(
+            response, missing_response, swap=(str(ref_port.id), str(missing_id))
+        )
+        _assert_other_org_names_absent(response, other_org)
+        assert not Port.all_objects.filter(ref_port=ref_port).exists()
+
+    def test_http_patch_sibling_workspace_draft_parent_ref_port_reads_like_missing(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        organization,
+        user,
+        make_ref_port,
+    ):
+        """The node save lock rejects the stored reference before port updates."""
+        sibling_workspace = Workspace.objects.create(
+            name="Sibling Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        sibling_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=sibling_workspace,
+            name="Sibling Workspace Graph",
+            created_by=user,
+        )
+        sibling_draft = GraphVersion.no_workspace_objects.create(
+            graph=sibling_graph, version_number=1, status=GraphVersionStatus.DRAFT
+        )
+        ref_port = make_ref_port(sibling_draft)
+        parent = _parent_pointing_at(graph_version, sibling_draft)
+        url = _node_detail_url(graph, graph_version, parent.id)
+        missing_id = uuid.uuid4()
+
+        response = authenticated_client.patch(
+            url, {"ports": [_fe_port(ref_port.id)]}, format="json"
+        )
+        missing_response = authenticated_client.patch(
+            url, {"ports": [_fe_port(missing_id)]}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        _assert_same_answer(
+            response, missing_response, swap=(str(ref_port.id), str(missing_id))
+        )
+        assert not Port.all_objects.filter(ref_port=ref_port).exists()
+
 
 # =====================================================================
 # version_content.create_node: scope of the owner graph

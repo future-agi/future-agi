@@ -43,6 +43,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
+from simulate.services.hosted_harness_ingress import public_base_url
 
 logger = structlog.get_logger(__name__)
 
@@ -52,7 +53,10 @@ POLICY_SECRET_PURPOSE = "policy_endpoint"
 # As agent-learning-kit ``fi/alk/harness/terminal_verdict.py`` defines them (the web backend does
 # not ship that package): ``reward_for`` gives 1 to passed, 0 to failed and None to anything else,
 # and every reward names the definition that scored it.
-REWARD_DEFINITION = "futureagi.reward.v1"
+REWARD_DEFINITION = "futureagi.reward.v2"
+# The definitions whose verdicts this mapping turns into rewards. v2 (TH-12811) changed only which
+# off-script trials are graded, not what a verdict earns, so a receipt ALK stamped v1 keeps its reward.
+KNOWN_REWARD_DEFINITIONS = frozenset({"futureagi.reward.v1", REWARD_DEFINITION})
 REWARDS = {"passed": 1.0, "failed": 0.0}
 POLICY_NOT_CALLED = "policy_not_called"
 POLICY_NOT_ROUTED = "policy_not_routed"
@@ -320,6 +324,7 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    platform_base_url = public_base_url(request, error_status=503)
     task_count = (
         len(task_specs)
         if task_specs
@@ -399,10 +404,7 @@ def start_run(
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            (
-                getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                or request.build_absolute_uri("/")
-            ).rstrip("/"),
+            platform_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -575,7 +577,10 @@ def reward(
     ``policy_calls`` missing on a graded receipt means no relay counted for it: as untrained as
     zero. A receipt naming another ``reward_definition`` than ours was scored by rules this
     mapping does not know, so it earns none; one naming none predates the stamp."""
-    if reward_definition not in (None, REWARD_DEFINITION):
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
         return None, REWARD_DEFINITION_MISMATCH
     if status in REWARDS and not policy_calls:
         return None, POLICY_NOT_CALLED
@@ -896,7 +901,54 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
     return run
 
 
-def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | None:
+def receipt_shows_policy_routed(body: dict[str, Any]) -> bool:
+    """True when a single receipt body proves the run reached its policy endpoint."""
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+
+    if body.get("status") == "skipped":
+        return False
+    failure = body.get("failure")
+    if isinstance(failure, dict) and failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
+        return False
+    call = body.get("call")
+    if not isinstance(call, dict):
+        return False
+    policy_calls = call.get("policy_calls")
+    return (
+        isinstance(policy_calls, (int, float))
+        and not isinstance(policy_calls, bool)
+        and policy_calls > 0
+    )
+
+
+def mark_policy_routed_seen(run: HostedHarnessJob) -> None:
+    """Record once on ``run.payload['metadata']`` that at least one routed receipt was seen
+    so later receipts skip policy-routing receipt scans in O(1)."""
+    from django.db import transaction
+
+    payload = dict(run.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    if metadata.get("policy_routed_seen"):
+        return
+    with transaction.atomic():
+        locked = (
+            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            .only("id", "payload", "updated_at")
+            .get(id=run.id)
+        )
+        locked_payload = dict(locked.payload or {})
+        locked_metadata = dict(locked_payload.get("metadata") or {})
+        if not locked_metadata.get("policy_routed_seen"):
+            locked_metadata["policy_routed_seen"] = True
+            locked_payload["metadata"] = locked_metadata
+            locked.payload = locked_payload
+            locked.save(update_fields=["payload", "updated_at"])
+        run.payload = locked_payload
+
+
+def fail_fast_if_policy_not_routed(
+    run: HostedHarnessJob, *, remember_routed: bool = False
+) -> HostedHarnessJob | None:
     """Cancel a Path B run early when its first finished non-platform-failed episodes record
     zero policy calls: ``policy_not_routed`` if no calls were attempted, or
     ``trainer_policy_unreachable`` if calls were attempted or the trainer policy was unreachable."""
@@ -914,7 +966,22 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
     metadata = (run.payload or {}).get("metadata") or {}
     if run.split != TaskSplit.TRAIN or "policy_endpoint" not in metadata:
         return None
+    if metadata.get("policy_routed_seen"):
+        return None
     if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
+        return None
+    has_routed = (
+        HostedHarnessReceipt.no_workspace_objects.filter(
+            job=run,
+            body__call__policy_calls__gt=0,
+        )
+        .exclude(status="skipped")
+        .exclude(body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS))
+        .exists()
+    )
+    if has_routed:
+        if remember_routed:
+            mark_policy_routed_seen(run)
         return None
     platform_failed_ids = HostedHarnessReceipt.no_workspace_objects.filter(
         job=run,
@@ -945,6 +1012,8 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
         )
     )
     if (stats["routed_count"] or 0) > 0:
+        if remember_routed:
+            mark_policy_routed_seen(run)
         return None
     has_trainer_unreachable = (stats["trainer_unreachable_count"] or 0) > 0
     has_explicit_bypass = (stats["bypass_count"] or 0) > 0

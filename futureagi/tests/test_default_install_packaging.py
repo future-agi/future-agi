@@ -13,8 +13,12 @@ import importlib.util
 import json
 import os
 import re
+import shutil
+import signal
 import socket
+import subprocess
 import sys
+import tempfile
 import time
 import types
 from pathlib import Path
@@ -134,7 +138,12 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    assert app["image"] == "futureagi/standalone:${FUTURE_AGI_VERSION:-latest}"
+    manifest_version = json.loads(
+        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
+    )["."]
+    assert app["image"] == (
+        f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
+    )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
     assert env["FI_SKIP_CH25_MIGRATION"] == "1"
@@ -349,8 +358,9 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--workers 1" in api["command"] and "--reload" not in api["command"]
     assert 'FI_EMBEDDED_TEMPORAL_WORKER="true"' in api["environment"]
     assert int(api["stopwaitsecs"]) < 60
+    # The collector starts without the backend SECRET_KEY in its environment.
     assert programs["collector"]["command"].startswith(
-        "/opt/futureagi/bin/after-bootstrap "
+        "/usr/bin/env -u SECRET_KEY /opt/futureagi/bin/after-bootstrap "
     )
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
@@ -471,14 +481,14 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
         "FRONTEND_IMAGE",
         "FI_COLLECTOR_IMAGE",
         "AGENTCC_GATEWAY_IMAGE",
-        "TEMPORAL_IMAGE",
+        "TEMPORAL_GO_IMAGE",
         "MINIO_IMAGE",
     ):
         assert f"ARG {arg}=" in dockerfile
     assert "ARG BACKEND_IMAGE=futureagi/future-agi:latest" in dockerfile
     assert "\nFROM ${BACKEND_IMAGE}\n" in dockerfile
     # Third-party binaries that run as root are pinned by digest.
-    for arg in ("TEMPORAL_IMAGE", "MINIO_IMAGE"):
+    for arg in ("TEMPORAL_GO_IMAGE", "MINIO_IMAGE"):
         assert re.search(rf"^ARG {arg}=\S+@sha256:[0-9a-f]{{64}}$", dockerfile, re.M)
     # RLIMIT_NPROC counts a uid across the host: not postgres's 999.
     assert "useradd --system --uid 18060 " in dockerfile
@@ -496,6 +506,37 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
             assert source.rstrip("/") not in ignored, source
     for script in ("start", "after-bootstrap", "bootstrap.py"):
         assert (STANDALONE / "bin" / script).stat().st_mode & 0o111, script
+
+
+def test_standalone_temporal_is_built_with_a_patched_toolchain() -> None:
+    """OME-1935: the bundled `temporal` binary runs as root. The upstream
+    temporalio/temporal images are built with a Go release and x/net that
+    govulncheck -mode=binary reports as fixable, so the binary is built here
+    from a sha256-pinned source archive with Go >= 1.26.12 and x/net >= 0.64.0."""
+    dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
+    assert not re.search(r"^(?:ARG \w+=|FROM )temporalio/temporal:", dockerfile, re.M)
+    go_image = re.search(
+        r"^ARG TEMPORAL_GO_IMAGE=golang:(\d+)\.(\d+)\.(\d+)-alpine@sha256:[0-9a-f]{64}$",
+        dockerfile,
+        re.M,
+    )
+    assert go_image, "TEMPORAL_GO_IMAGE must name a full Go release and a digest"
+    assert tuple(int(part) for part in go_image.groups()) >= (1, 26, 12)
+    assert re.search(r"^ARG TEMPORAL_CLI_COMMIT=[0-9a-f]{40}$", dockerfile, re.M)
+    assert re.search(r"^ARG TEMPORAL_CLI_SHA256=[0-9a-f]{64}$", dockerfile, re.M)
+    xnet = re.search(
+        r"^ARG TEMPORAL_XNET_VERSION=v(\d+)\.(\d+)\.(\d+)$", dockerfile, re.M
+    )
+    assert xnet and tuple(int(part) for part in xnet.groups()) >= (0, 64, 0)
+    stage = dockerfile.split("FROM ${TEMPORAL_GO_IMAGE} AS temporal\n", 1)[1]
+    stage = stage.split("\nFROM ", 1)[0]
+    assert "sha256sum -c -" in stage
+    assert 'go get "golang.org/x/net@${TEMPORAL_XNET_VERSION}"' in stage
+    assert "GOTOOLCHAIN=local" in stage  # never silently swap the pinned Go
+    assert (
+        "COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal"
+        in dockerfile
+    )
 
 
 def test_the_standalone_image_reports_its_version_to_telemetry() -> None:
@@ -782,6 +823,7 @@ def test_app_urls_have_working_defaults_in_both_setups() -> None:
 # one setup's backend environment reaches the other.
 STANDALONE_OWN_BACKEND_ENV = {
     # Services inside the app container, on loopback.
+    "AGENTCC_ADMIN_URL": "the gateway runs in the app container",
     "AGENTCC_GATEWAY_INTERNAL_URL": "the gateway runs in the app container",
     "AGENTCC_INTERNAL_URL": "the gateway runs in the app container",
     "ALK_RUNNER_API_URL": "the API runs in the app container",
@@ -802,6 +844,9 @@ STANDALONE_OWN_BACKEND_ENV = {
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
+    "FUTURE_AGI_VERSION": (
+        "Standalone pins its default tag to the release manifest version"
+    ),
 }
 
 
@@ -824,6 +869,31 @@ def test_standalone_backend_env_matches_distributed_outside_its_own_keys() -> No
         f"{sorted(differing - set(STANDALONE_OWN_BACKEND_ENV))}; "
         f"listed but equal: {sorted(set(STANDALONE_OWN_BACKEND_ENV) - differing)}"
     )
+
+
+def test_gateway_admin_api_binds_to_internal_listener_by_default() -> None:
+    standalone = _compose(STANDALONE_COMPOSE)["services"]["app"]
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}"
+    )
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://127.0.0.1:8081}"
+    )
+    assert not any(":8081" in str(p) for p in standalone.get("ports", []))
+
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    gw = distributed["services"]["agentcc-gateway"]
+    assert (
+        gw["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-:8081}"
+    )
+    assert (
+        distributed["x-backend-env"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}"
+    )
+    assert not any(":8081" in str(p) for p in gw.get("ports", []))
 
 
 def test_every_distributed_backend_probes_the_collector_on_the_network() -> None:
@@ -1053,21 +1123,6 @@ def _landlock_abi() -> int:
     return libc.syscall(ctypes.c_long(444), None, ctypes.c_long(0), ctypes.c_long(1))
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    # A zombie is dead for our purposes.
-    try:
-        with open(f"/proc/{pid}/stat") as stat:
-            return stat.read().split(")")[-1].split()[0] != "Z"
-    except OSError:
-        return True
-
-
 def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> None:
     code = (
         "import os, resource\n"
@@ -1090,48 +1145,118 @@ def test_fallback_runs_an_eval_with_an_empty_environment(executor, tmp_path) -> 
     assert not os.path.exists(cwd)
 
 
+# The eval starts a child that connects back to the test and waits. Asked
+# after the run, a child that is still running answers; one the run's kill
+# reached never does, and its socket ends when it exits, however long that
+# takes on a busy machine. No clock decides either way.
+_CHILD = (
+    "import os, socket, sys\n"
+    "s = socket.socket(socket.AF_UNIX)\n"
+    "s.connect(sys.argv[1])\n"
+    "os.write(int(sys.argv[2]), b'1')\n"
+    "s.recv(1)\n"
+    "s.sendall(b'alive')\n"
+)
+
+
+def _eval_starting_a_child(address: str, ready: Path, then: str) -> str:
+    """User code whose evaluate() starts _CHILD, waits until it has connected,
+    creates `ready` and then runs `then`."""
+    return (
+        "import os, subprocess, sys, time\n"
+        "def evaluate(**kwargs):\n"
+        "    r, w = os.pipe()\n"
+        f"    subprocess.Popen([sys.executable, '-c', {_CHILD!r}, {address!r}, str(w)], pass_fds=(w,))\n"
+        "    os.close(w)\n"
+        "    if os.read(r, 1) != b'1':\n"
+        "        raise RuntimeError('the child did not connect')\n"
+        f"    open({str(ready)!r}, 'w').close()\n"
+        f"    {then}\n"
+    )
+
+
+@pytest.fixture()
+def child_listener():
+    # AF_UNIX paths are short (104 bytes on macOS), so not under tmp_path.
+    directory = tempfile.mkdtemp(prefix="fb-", dir="/tmp")
+    address = os.path.join(directory, "s")
+    listener = socket.socket(socket.AF_UNIX)
+    listener.bind(address)
+    listener.listen(1)
+    try:
+        yield address, listener
+    finally:
+        listener.close()
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _child_answers(listener: socket.socket) -> bool:
+    """Whether the eval's child is still running. Its connection was queued
+    before the eval went on, so accept() does not wait."""
+    conn, _ = listener.accept()
+    with conn:
+        try:
+            conn.sendall(b"?")
+        except OSError:
+            return False  # Already gone.
+        try:
+            return conn.recv(16) != b""
+        except ConnectionResetError:
+            return False
+
+
+def _untimed_popen(executor, monkeypatch, *, time_out_once_ready: Path | None):
+    """Take the clock out of the run: wait(timeout=...) never times out on a
+    slow machine. With `time_out_once_ready` it times out exactly once that
+    file exists, so the timeout path runs after the eval's child is up."""
+    started = []
+
+    class Untimed(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+        def wait(self, timeout=None):
+            if timeout is None:
+                return super().wait()
+            if time_out_once_ready is None:
+                return super().wait()
+            while not time_out_once_ready.exists():
+                if self.poll() is not None:
+                    return self.returncode
+                time.sleep(0.01)
+            raise subprocess.TimeoutExpired(self.args, timeout)
+
+    monkeypatch.setattr(executor.subprocess, "Popen", Untimed)
+    return started
+
+
 def test_fallback_timeout_kills_everything_the_run_started(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
-    code = (
-        "import subprocess, sys, time\n"
-        "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    time.sleep(60)\n"
-    )
-    started = time.monotonic()
+    address, listener = child_listener
+    ready = tmp_path / "ready"
+    started = _untimed_popen(executor, monkeypatch, time_out_once_ready=ready)
+    code = _eval_starting_a_child(address, ready, "time.sleep(60)")
     result = executor._execute_python_fallback(code, {}, 2)
     assert result == {"status": "error", "data": "Timed out (2s)"}
-    assert time.monotonic() - started < 20
-    child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    # The eval was killed, not left to finish its sleep.
+    [run] = started
+    assert run.returncode == -signal.SIGKILL
+    assert not _child_answers(listener)
 
 
 def test_fallback_kills_background_processes_after_a_normal_run(
-    executor, monkeypatch, tmp_path
+    executor, monkeypatch, tmp_path, child_listener
 ) -> None:
     monkeypatch.setattr(executor, "FALLBACK_MAX_PROCESSES", 100_000)
-    pid_file = tmp_path / "child.pid"
-    code = (
-        "import subprocess, sys\n"
-        "def evaluate(**kwargs):\n"
-        "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        f"    open({str(pid_file)!r}, 'w').write(str(child.pid))\n"
-        "    return True\n"
-    )
+    address, listener = child_listener
+    _untimed_popen(executor, monkeypatch, time_out_once_ready=None)
+    code = _eval_starting_a_child(address, tmp_path / "ready", "return True")
     result = executor._execute_python_fallback(code, {}, 10)
     assert result["status"] == "success", result
-    child = int(pid_file.read_text())
-    deadline = time.monotonic() + 5
-    while _alive(child) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    assert not _alive(child)
+    assert not _child_answers(listener)
 
 
 def test_fallback_caps_output(executor) -> None:

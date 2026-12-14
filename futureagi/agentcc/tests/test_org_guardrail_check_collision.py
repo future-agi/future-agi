@@ -161,8 +161,8 @@ def test_stored_collision_ties_take_the_lower_cutoff_then_the_last_entry():
     entry = _transform_guardrails(guardrails)["checks"]["pii-detection"]
     assert entry["enabled"] is True
     assert entry["action"] == "warn"
-    # Both enabled entries run at the default cutoff: the last one is served.
-    assert entry["config"]["entities"] == ["ssn"]
+    # Enabled entries merge their entity lists while ignoring the disabled entry.
+    assert entry["config"]["entities"] == ["email", "ssn"]
 
 
 _ALL_ENTITIES = ["email", "ssn", "credit_card"]
@@ -193,14 +193,14 @@ def test_stored_collision_serves_the_lower_cutoff_in_either_order(shape, lower_l
 
 @pytest.mark.unit
 @pytest.mark.parametrize("shape", ["checks-list", "rules"])
-def test_stored_collision_with_equal_cutoffs_serves_the_last_entry(shape):
+def test_stored_collision_with_equal_cutoffs_merges_detect_lists(shape):
     first = {"threshold": 0.5, "config": {"entities": ["email"]}}
     later = {"threshold": 0.5, "config": {"entities": ["ssn"]}}
     entry = _transform_guardrails(_threshold_pair(shape, first, later))["checks"][
         "pii-detection"
     ]
     assert entry["confidence_threshold"] == 0.5
-    assert entry["config"]["entities"] == ["ssn"]
+    assert entry["config"]["entities"] == ["email", "ssn"]
 
 
 @pytest.mark.unit

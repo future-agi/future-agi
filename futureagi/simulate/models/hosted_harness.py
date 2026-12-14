@@ -333,6 +333,8 @@ class HostedHarnessAttempt(BaseModel):
     authoring_usage_report = models.JSONField(null=True, blank=True)
     sandbox_runtime = models.JSONField(default=dict, blank=True)
     receipt_history = models.JSONField(default=dict, blank=True)
+    # Bytes this attempt stored; the artifact budget is per attempt. db_default: old builds insert attempts without it.
+    uploaded_artifact_bytes = models.BigIntegerField(default=0, db_default=0)
 
     class Meta:
         db_table = "simulate_hosted_harness_attempt"
@@ -405,7 +407,7 @@ class HostedHarnessScenario(BaseModel):
     background_noise = models.CharField(max_length=64, blank=True, default="")
     max_turns = models.PositiveIntegerField(null=True, blank=True)
     surface_kind = models.CharField(
-        max_length=16, blank=True, default="", db_index=True
+        max_length=16, blank=True, default="", db_default="", db_index=True
     )
     surface_task = models.JSONField(null=True, blank=True)
     # Archived: out of future selection, identity, runs and evidence kept; restore puts it back.

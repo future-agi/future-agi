@@ -301,6 +301,44 @@ describe("Annotation Queues API", () => {
       });
     });
 
+    it("keeps the reason from structured filter-add error objects", async () => {
+      axios.post.mockResolvedValueOnce({
+        data: {
+          status: true,
+          result: {
+            added: 0,
+            duplicates: 0,
+            errors: [
+              {
+                source_type: "trace",
+                code: "unavailable",
+                error:
+                  "1 trace is still in progress and was not added to the annotation queue.",
+              },
+            ],
+            queue_status: "active",
+            has_more: false,
+            next_cursor: null,
+            next_cursor_fingerprint: null,
+          },
+        },
+      });
+
+      const response = await postAddQueueItems({
+        queueId: "queue-1",
+        selection: {
+          mode: "filter",
+          source_type: "trace",
+          project_id: "project-1",
+        },
+      });
+
+      expect(response.data.result.errors).toEqual([
+        "1 trace is still in progress and was not added to the annotation queue.",
+      ]);
+      expect(response.data.result.error_count).toBe(1);
+    });
+
     it("rejects re-signed cursors for the same continuation boundary", async () => {
       axios.post
         .mockResolvedValueOnce({

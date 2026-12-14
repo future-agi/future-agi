@@ -10,7 +10,7 @@ import httpx
 import structlog
 from django.core.cache import cache
 from django.db import DatabaseError, transaction
-from django.db.models import Avg, Count, Max, Q
+from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
@@ -21,11 +21,13 @@ from rest_framework.viewsets import ViewSet
 from agentcc.guardrail_config_validation import (
     canonical_check_name,
     check_collision_error,
+    guardrails_remediation_error,
 )
 from agentcc.guardrail_settings import (
     canonical_setting_keys,
     normalize_guardrail_settings,
     normalize_saved_guardrail_settings,
+    without_client_policy_refs,
 )
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
@@ -41,6 +43,7 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -154,7 +157,11 @@ from agentcc.services.settings_errors import (
 )
 from agentcc.services.url_safety import ensure_provider_base_url_allowed
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import _reads_every_workspace
+from tfc.utils.base_viewset import (
+    _reads_every_workspace,
+    reads_no_workspace_rows,
+    workspace_q,
+)
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -428,6 +435,18 @@ def _guardrail_check_fields(guardrail_config):
     return fields
 
 
+def _require_supported_remediation(entry, name):
+    """Raise SettingsRefused if an enabled builtin check's remediation is unsupported.
+
+    The same rule, and message, as the org-config serializer; a disabled
+    check, a missing remediation and a custom check are left as they are.
+    """
+    if not isinstance(entry, dict):
+        return
+    if reason := guardrails_remediation_error({"rules": [{**entry, "name": name}]}):
+        raise SettingsRefused(reason)
+
+
 def _require_runnable_check(entry, path, name, lookups=None):
     """Raise SettingsRefused if a check left enabled has settings writes refuse.
 
@@ -510,7 +529,74 @@ def _providers_in_scope(request, providers):
     return providers.none()
 
 
-class AgentccGatewayViewSet(ViewSet):
+def _request_logs_in_scope(request, org, since):
+    """24h request logs ``request`` may read, matching ``AgentccRequestLogViewSet``."""
+    queryset = AgentccRequestLog.no_workspace_objects.filter(
+        organization=org,
+        deleted=False,
+        started_at__gte=since,
+    )
+    if reads_no_workspace_rows(request):
+        return queryset.none()
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if getattr(workspace, "organization_id", None) not in (None, org.id):
+            return queryset.none()
+        return queryset.filter(workspace_q(workspace, "workspace", AgentccRequestLog))
+    return queryset
+
+
+def _default_workspace_ids_for_org(org) -> set[Any]:
+    from accounts.models.workspace import Workspace
+
+    rows = Workspace.no_workspace_objects.filter(organization=org, is_default=True)
+    return set(rows.values_list("id", flat=True))
+
+
+def _summarize_provider_stats(
+    buckets: list[dict[str, Any]],
+    cred_workspace_id: Any,
+    default_workspace_ids: set[Any],
+) -> dict[str, Any]:
+    """Aggregate 24h request-log buckets belonging to one provider row.
+
+    A workspace-owned provider counts only its own workspace's requests (plus
+    legacy null-workspace requests when that workspace is a default workspace).
+    An organization-level provider counts every in-scope request the caller may
+    read.
+    """
+    req_count = 0
+    latency_sum = 0
+    latency_count = 0
+    error_count = 0
+    cred_is_default = (
+        cred_workspace_id is not None and cred_workspace_id in default_workspace_ids
+    )
+    for row in buckets:
+        row_ws_id = row["workspace_id"]
+        if cred_workspace_id is not None:
+            matches_cred_ws = row_ws_id == cred_workspace_id or (
+                cred_is_default
+                and (row_ws_id is None or row_ws_id in default_workspace_ids)
+            )
+            if not matches_cred_ws:
+                continue
+        req_count += row["request_count"] or 0
+        latency_sum += row["latency_sum"] or 0
+        latency_count += row["latency_count"] or 0
+        error_count += row["error_count"] or 0
+    if req_count <= 0:
+        return {}
+    avg_latency_ms = round(latency_sum / latency_count, 2) if latency_count > 0 else 0
+    error_rate = round(error_count / req_count * 100, 2)
+    return {
+        "request_count": req_count,
+        "avg_latency_ms": avg_latency_ms,
+        "error_rate": error_rate,
+    }
+
+
+class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     """
     Stateless proxy to the Go gateway (configured via env vars).
     No DB model — returns a virtual singleton gateway with live health.
@@ -872,6 +958,9 @@ class AgentccGatewayViewSet(ViewSet):
                 lookups = Lookups(org, request.user)
                 for field, value in config_patch.items():
                     existing = getattr(cfg, field, None)
+                    if field == "guardrails":
+                        # Keep only the policy links the saved config holds.
+                        value = without_client_policy_refs(value, existing)
                     if field == "guardrails" and isinstance(existing, dict):
                         existing = normalize_saved_guardrail_settings(existing)
                         value = canonical_setting_keys(value)
@@ -922,6 +1011,9 @@ class AgentccGatewayViewSet(ViewSet):
                         # The merged section, so a patch that removes one of
                         # two spellings (a null value) repairs a stored config.
                         reason = check_collision_error(value)
+                        if reason:
+                            raise SettingsRefused(reason)
+                        reason = guardrails_remediation_error(value)
                         if reason:
                             raise SettingsRefused(reason)
                         reason = guardrail_settings_error(
@@ -1480,6 +1572,7 @@ class AgentccGatewayViewSet(ViewSet):
                     _require_runnable_check(
                         check, f"guardrails.checks.{key}", key, lookups
                     )
+                    _require_supported_remediation(check, key)
                     cfg.guardrails = guardrails
                     return
 
@@ -1492,6 +1585,7 @@ class AgentccGatewayViewSet(ViewSet):
                     _require_runnable_check(
                         rule, f"guardrails.{field}[{index}]", guardrail_name, lookups
                     )
+                    _require_supported_remediation(rule, guardrail_name)
                 else:
                     rules.append(
                         {
@@ -1529,6 +1623,29 @@ class AgentccGatewayViewSet(ViewSet):
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("toggle_guardrail_error", e)
 
+    @staticmethod
+    def _visible_protect_template_q(organization_id: Any, workspace: Any) -> Q:
+        """Visibility filter for system protect templates.
+
+        Global built-ins (no organization and no workspace) are visible to every
+        caller. Tenant-scoped system templates are visible only when the
+        caller's active workspace belongs to the caller's organization, either
+        in that workspace or as an organization-level row with no workspace.
+        """
+        visible = Q(organization__isnull=True, workspace__isnull=True)
+        workspace_id = getattr(workspace, "id", None)
+        workspace_org_id = getattr(workspace, "organization_id", None)
+        if (
+            organization_id
+            and workspace_id
+            and workspace_org_id
+            and str(workspace_org_id) == str(organization_id)
+        ):
+            visible |= Q(organization_id=organization_id) & (
+                Q(workspace_id=workspace_id) | Q(workspace__isnull=True)
+            )
+        return visible
+
     @swagger_auto_schema(
         responses={
             200: AgentccListResultResponseSerializer,
@@ -1550,10 +1667,10 @@ class AgentccGatewayViewSet(ViewSet):
                 "protect_flash",
             ]
 
-            # System eval templates have organization_id=None, workspace_id=None,
-            # so WorkspaceContextMiddleware filters them out. Use no_workspace_objects
-            # to bypass workspace filtering.
+            org = self._current_org(request)
+            workspace = getattr(request, "workspace", None)
             templates = EvalTemplate.no_workspace_objects.filter(
+                self._visible_protect_template_q(getattr(org, "id", None), workspace),
                 owner="system",
                 deleted=False,
                 name__in=protect_metrics,
@@ -1624,6 +1741,7 @@ class AgentccGatewayViewSet(ViewSet):
                     _require_runnable_check(
                         checks[key], f"guardrails.checks.{key}", key, merged_lookups
                     )
+                    _require_supported_remediation(checks[key], key)
                     cfg.guardrails = guardrails
                     return
 
@@ -1644,6 +1762,13 @@ class AgentccGatewayViewSet(ViewSet):
                         guardrail_name,
                         merged_lookups,
                     )
+                else:
+                    # Keep only the policy link the saved rules already hold.
+                    updated = without_client_policy_refs(
+                        {"rules": [updated]},
+                        guardrails,
+                    )["rules"][0]
+                _require_supported_remediation(updated, guardrail_name)
                 if index < len(rules):
                     rules[index] = updated
                 else:
@@ -1714,7 +1839,7 @@ class AgentccGatewayViewSet(ViewSet):
 
             # If no model specified, try to pick the first available one
             if not model:
-                model = self._pick_default_model(client, org_id=org_id)
+                model = self._pick_default_model(request, org_id=org_id)
                 if not model:
                     return self._gm.bad_request(
                         "No model specified and no providers configured. "
@@ -1805,20 +1930,30 @@ class AgentccGatewayViewSet(ViewSet):
             log_failure(logger, "playground_key_create_failed", e, org_id=org_id)
             return None, None
 
-    def _pick_default_model(self, client, org_id=None):
+    def _pick_default_model(self, request, org_id=None):
         if not org_id:
             return None
         try:
-            cred = AgentccProviderCredential.no_workspace_objects.filter(
-                organization_id=org_id,
-                is_active=True,
-                deleted=False,
-            ).first()
-            if cred and cred.models_list:
-                first = cred.models_list[0]
-                return first if isinstance(first, str) else first.get("name", "")
-        except Exception:
-            pass
+            providers = _providers_in_scope(
+                request,
+                AgentccProviderCredential.no_workspace_objects.filter(
+                    organization_id=org_id,
+                    is_active=True,
+                    deleted=False,
+                ),
+            ).order_by("created_at", "id")
+            for models_list in providers.values_list("models_list", flat=True):
+                if not isinstance(models_list, list):
+                    continue
+                for entry in models_list:
+                    if isinstance(entry, str) and entry:
+                        return entry
+                    if isinstance(entry, dict):
+                        name = entry.get("name", "")
+                        if isinstance(name, str) and name:
+                            return name
+        except DatabaseError as e:
+            log_failure(logger, "playground_default_model_lookup_failed", e)
         return None
 
     # ------------------------------------------------------------------
@@ -2021,6 +2156,7 @@ class AgentccGatewayViewSet(ViewSet):
                         "base_url": cred.base_url,
                         "api_format": cred.api_format,
                         "models": cred.models_list,
+                        "workspace_id": cred.workspace_id,
                     }
 
             gateway_health = {}
@@ -2037,42 +2173,37 @@ class AgentccGatewayViewSet(ViewSet):
             except Exception:
                 pass
 
-            # Per-org provider stats from request logs (last 24h)
-            provider_stats = {}
+            # Scoped provider stats from request logs (last 24h)
+            stats_by_provider: dict[str, list[dict[str, Any]]] = {}
+            default_workspace_ids: set[Any] = set()
             if org:
+                if any(
+                    creds["workspace_id"] is not None
+                    for creds in db_credentials.values()
+                ):
+                    default_workspace_ids = _default_workspace_ids_for_org(org)
                 since = timezone.now() - datetime.timedelta(hours=24)
                 stats_qs = (
-                    AgentccRequestLog.no_workspace_objects.filter(
-                        organization=org,
-                        started_at__gte=since,
-                    )
-                    .values("provider")
+                    _request_logs_in_scope(request, org, since)
+                    .values("provider", "workspace_id")
                     .annotate(
                         request_count=Count("id"),
-                        avg_latency_ms=Avg("latency_ms"),
+                        latency_sum=Sum("latency_ms"),
+                        latency_count=Count("latency_ms"),
                         error_count=Count("id", filter=Q(is_error=True)),
                     )
                 )
                 for row in stats_qs:
-                    pname = row["provider"]
-                    req_count = row["request_count"]
-                    provider_stats[pname] = {
-                        "request_count": req_count,
-                        "avg_latency_ms": round(row["avg_latency_ms"] or 0, 2),
-                        "error_rate": round(
-                            (
-                                (row["error_count"] / req_count * 100)
-                                if req_count > 0
-                                else 0.0
-                            ),
-                            2,
-                        ),
-                    }
+                    stats_by_provider.setdefault(row["provider"], []).append(row)
 
             merged = []
             for pid, creds in db_credentials.items():
                 gw_data = gateway_health.get(pid, {})
-                pstats = provider_stats.get(pid, {})
+                pstats = _summarize_provider_stats(
+                    stats_by_provider.get(pid, []),
+                    creds["workspace_id"],
+                    default_workspace_ids,
+                )
                 healthy = gw_data.get("healthy", True)
                 circuit_state = (gw_data.get("circuit_state") or "n/a").lower()
                 circuit_kind = _normalize_circuit_state(circuit_state)
