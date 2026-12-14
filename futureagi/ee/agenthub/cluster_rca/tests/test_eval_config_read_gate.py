@@ -156,6 +156,13 @@ def _run_through_bridge(org, workspace, project, cluster, replies):
 
     tool_context = SimpleNamespace(organization=org, workspace=workspace)
     with (
+        # The run's workspace access is not what these tests are about: the
+        # release agent rechecks it before each tool, and this context names
+        # no member.
+        patch(
+            "ee.falcon_ai.tool_scope.workspace_access_allowed",
+            return_value=True,
+        ),
         patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=fake_llm),
         patch(
             "ee.agenthub.cluster_rca.agent.get_gateway_client",

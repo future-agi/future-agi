@@ -123,6 +123,9 @@ def workspace_pair(organization, user):
 @pytest.mark.integration
 @pytest.mark.api
 class TestProviderCredentialWorkspaceScope:
+    # Writes to provider credentials need an organization Owner or Admin
+    # (test_provider_credential_workspace_scope.TestWritesNeedAnAdmin); the
+    # write cases here act as an Admin who works in one workspace.
     def test_non_default_workspace_lists_its_own_and_org_level_credentials(
         self, organization, workspace, workspace_pair
     ):
@@ -186,7 +189,7 @@ class TestProviderCredentialWorkspaceScope:
         ws_a, ws_b = workspace_pair
         cred_a = _create_cred(organization, ws_a, "openai", "Workspace A OpenAI")
         member_b = _make_org_user(
-            organization, Level.MEMBER, OrganizationRoles.MEMBER, (ws_b,)
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, (ws_b,)
         )
 
         with patch(_PUSH_TARGET, return_value=True) as mock_push:
@@ -224,7 +227,7 @@ class TestProviderCredentialWorkspaceScope:
         ws_a, ws_b = workspace_pair
         cred_a = _create_cred(organization, ws_a, "openai", "Workspace A OpenAI")
         member_b = _make_org_user(
-            organization, Level.MEMBER, OrganizationRoles.MEMBER, (ws_b,)
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, (ws_b,)
         )
 
         detail_url = f"{BASE_URL}{cred_a.id}/"
@@ -309,10 +312,10 @@ class TestProviderCredentialWorkspaceScope:
     ):
         ws_a, ws_b = workspace_pair
         member_a = _make_org_user(
-            organization, Level.MEMBER, OrganizationRoles.MEMBER, (ws_a,)
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, (ws_a,)
         )
         member_b = _make_org_user(
-            organization, Level.MEMBER, OrganizationRoles.MEMBER, (ws_b,)
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, (ws_b,)
         )
 
         with patch(_PUSH_TARGET, return_value=True):

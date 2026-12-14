@@ -1461,5 +1461,6 @@ def test_github_callback_prefers_verified_primary_email_over_profile_email(
     state = start_oauth_login(client, "github")["state"]
     before = AuthToken.objects.count()
     response = client.get(reverse("github-callback"), {"code": CODE, "state": state})
-    assert "sso_token=" in response["Location"]
+    _, _, signed_in = redeem_login_handoff(response)
+    assert signed_in.pk == google_user.pk
     assert AuthToken.objects.filter(user=google_user).count() == before + 1
