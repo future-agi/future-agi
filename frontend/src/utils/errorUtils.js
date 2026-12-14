@@ -2,6 +2,9 @@ import { DatasetLimitCheckFailedErrorApiCode } from "src/generated/api-contracts
 import { RESPONSE_CODES } from "./constants";
 
 const VIEWER_READ_ONLY_CODE = "viewer_read_only";
+// A plan limit (for example the dataset row limit) is a 403 whose message tells
+// the user to upgrade; retrying later will not help.
+const PLAN_LIMIT_CODE = "plan_limit";
 
 const DEFAULT_RATE_LIMIT_MESSAGE = "Rate limit reached.";
 const DEFAULT_RETRY_GUIDANCE = "Please try again in a few minutes.";
@@ -19,6 +22,7 @@ const SAFE_VALIDATION_STATUS_CODES = new Set([400, 404, 409, 422]);
 const USER_FACING_ERROR_CODES = new Set([
   ...Object.values(DatasetLimitCheckFailedErrorApiCode),
   VIEWER_READ_ONLY_CODE,
+  PLAN_LIMIT_CODE,
 ]);
 const INTERNAL_ERROR_MARKERS =
   /DB::|ClickHouse|Stack\s*trace|Traceback|Code:\s*\d+|maximum:\s*\d+|elapsed\s+\d+/i;
