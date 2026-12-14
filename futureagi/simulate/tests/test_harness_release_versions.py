@@ -433,9 +433,7 @@ class TestLock:
         assert created_versions["environment"]["id"] == str(pair.environment.id)
         assert created_versions["suite"]["id"] == str(pair.suite.id)
 
-        labels = run_version_labels([run.test_execution_id])[
-            str(run.test_execution_id)
-        ]
+        labels = run_version_labels([run.test_execution_id])[str(run.test_execution_id)]
         assert labels["environment_version"]["id"] == str(pair.environment.id)
         assert labels["suite_version"]["id"] == str(pair.suite.id)
 
