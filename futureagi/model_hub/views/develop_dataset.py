@@ -9001,6 +9001,34 @@ class EditAndRunUserEvalView(APIView):
                 ):
                     raise ValueError("Knowledge base not found")
 
+                # Validate a requested instance name before any operation that can
+                # write data. Returning from transaction.atomic() commits, so a
+                # validation failure later in this method could leave side effects.
+                new_name = None
+                if not save_as_template:
+                    requested_name = (request_data.get("name") or "").strip()
+                    if requested_name and requested_name != eval_metric.name:
+                        from model_hub.utils.eval_validators import validate_eval_name
+
+                        try:
+                            new_name = validate_eval_name(requested_name)
+                        except ValueError as e:
+                            return self._gm.bad_request(str(e))
+
+                        if (
+                            UserEvalMetric.objects.filter(
+                                name=new_name,
+                                organization=eval_metric.organization,
+                                dataset_id=eval_metric.dataset_id,
+                                deleted=False,
+                            )
+                            .exclude(id=eval_metric.id)
+                            .exists()
+                        ):
+                            return self._gm.bad_request(
+                                get_error_message("EVAL_NAME_EXISTS")
+                            )
+
                 if save_as_template:
                     template = eval_metric.template
 
@@ -9312,6 +9340,53 @@ class EditAndRunUserEvalView(APIView):
                             column__dataset=eval_metric.dataset,
                             deleted=False,
                         ).update(status=CellStatus.RUNNING.value)
+
+                if new_name:
+                    old_name = eval_metric.name
+                    eval_metric.name = new_name
+
+                    # The dataset eval column (and, for experiments with a
+                    # base column, the base eval column on the snapshot
+                    # dataset) is named exactly after the metric.
+                    Column.objects.filter(
+                        source=SourceChoices.EVALUATION.value,
+                        source_id=str(eval_metric.id),
+                        dataset=eval_metric.dataset,
+                        deleted=False,
+                    ).update(name=new_name)
+
+                    if not experiment_id:
+                        Column.objects.filter(
+                            source=SourceChoices.EVALUATION_REASON.value,
+                            source_id__endswith=f"-sourceid-{eval_metric.id}",
+                            dataset=eval_metric.dataset,
+                            deleted=False,
+                        ).update(name=f"{new_name}-reason")
+                    else:
+                        # Per-EDT experiment eval columns are named
+                        # "{metric}-{output column}", and every reason column
+                        # starts with "{metric}-". The runners look
+                        # them up with get_or_create(name=...), so leaving the
+                        # old prefix would spawn duplicate columns on re-run.
+                        old_prefix = f"{old_name}-"
+                        renamed = []
+                        for col in Column.objects.filter(
+                            source__in=[
+                                SourceChoices.EXPERIMENT_EVALUATION.value,
+                                SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                                SourceChoices.EVALUATION_REASON.value,
+                            ],
+                            source_id__endswith=f"-sourceid-{eval_metric.id}",
+                            dataset=eval_metric.dataset,
+                            deleted=False,
+                        ):
+                            if col.name.startswith(old_prefix):
+                                col.name = (
+                                    f"{new_name}-{col.name.removeprefix(old_prefix)}"
+                                )
+                                renamed.append(col)
+                        if renamed:
+                            Column.objects.bulk_update(renamed, ["name"])
 
                 eval_metric.save()
                 return self._gm.success_response(

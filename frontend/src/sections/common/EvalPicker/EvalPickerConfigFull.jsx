@@ -1365,14 +1365,14 @@ const EvalPickerConfigFull = ({
     // instead of /add_user_eval, preventing duplicate bindings.
     const userEvalId = evalData?.userEvalId;
 
-    // In edit mode: evalData.name is the saved instance name — skip
-    // fullEval.name (template name) so it never overwrites the instance name.
-    const resolvedName =
-      source === "composite"
+    // In edit mode: the (possibly renamed) instance name wins for every
+    // source, composite included; evalData.name is the saved instance name
+    // fallback. Never fall back to fullEval.name (the template name) there.
+    const resolvedName = isEditMode
+      ? evalName || evalData?.name
+      : source === "composite"
         ? fullEval?.name || evalData?.name || evalName
-        : isEditMode
-          ? evalName || evalData?.name
-          : evalName || fullEval?.name || evalData?.name;
+        : evalName || fullEval?.name || evalData?.name;
 
     if (templateType === "composite") {
       // Composite metrics don't carry prompt/model/output-type/choice-score
@@ -1645,7 +1645,6 @@ const EvalPickerConfigFull = ({
           size="small"
           placeholder="e.g. toxicity-check, my-custom-eval"
           value={evalName}
-          disabled={isEditMode} // Name is not editable in edit mode — it's the name of the UserEvalMetric instance, not the template
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
             const raw = e.target.value
@@ -1655,13 +1654,11 @@ const EvalPickerConfigFull = ({
             setEvalName(raw);
             setIsDirty(true);
           }}
-          error={!isEditMode && evalName.length >= 51}
+          error={evalName.length >= 51}
           helperText={
-            isEditMode
-              ? undefined
-              : evalName.length >= 51
-                ? "Name can't be longer than 50 characters"
-                : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
+            evalName.length >= 51
+              ? "Name can't be longer than 50 characters"
+              : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
           FormHelperTextProps={{ sx: { fontSize: "12px", mt: 0.25, mx: 0 } }}
           sx={{ "& .MuiInputBase-root": { fontSize: "12px", height: 32 } }}
