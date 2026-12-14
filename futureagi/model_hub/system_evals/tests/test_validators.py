@@ -649,3 +649,36 @@ def test_numeric_similarity_version_after_dot(text):
         "score": 0.0,
         "reason": "Cannot calculate: Version identifier in output",
     }
+
+
+def test_numeric_similarity_exponent_beyond_decimal_range():
+    evaluate = _load_eval("numeric_similarity")
+    assert evaluate(None, "1e-9999999999999999999", 0, None) == {
+        "score": 1.0,
+        "reason": "Numeric Similarity: 1.000",
+    }
+    assert evaluate(None, "1e-9999999999999999999", "1e-99999999999999999999", None)[
+        "score"
+    ] == 1.0
+
+
+@pytest.mark.parametrize(
+    ("label", "number"), [("Version", "5"), ("invoice id", "1234567890123456")]
+)
+def test_numeric_similarity_label_prefix_is_linear(label, number):
+    import time
+
+    evaluate = _load_eval("numeric_similarity")
+    text = label + " " * 20000 + "x " + number
+    started = time.perf_counter()
+    assert evaluate(None, text, int(number), None)["score"] == 1.0
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize("text", ["version : 2", "Version=2", "v2"])
+def test_numeric_similarity_version_label_with_separator(text):
+    evaluate = _load_eval("numeric_similarity")
+    assert evaluate(None, text, 2, None) == {
+        "score": 0.0,
+        "reason": "Cannot calculate: Version identifier in output",
+    }

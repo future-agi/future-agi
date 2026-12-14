@@ -24,7 +24,7 @@ config:
     def evaluate(input, output, expected, context, **kwargs):
         import math
         import re
-        from decimal import Decimal
+        from decimal import Decimal, InvalidOperation
         pred = kwargs.get("output", output)
         ref = kwargs.get("expected", expected)
         def to_number(value, name):
@@ -50,7 +50,7 @@ config:
                     prefix = prefix[:-1]
                 # A dotted version is not a decimal; don't score just its prefix.
                 if (re.match(r'\.\d', text[match.end():])
-                        or re.search(r'\b(?:v|version\s*[:=]?\s*)$', prefix, re.I)):
+                        or re.search(r'\b(?:v|version\s*(?:[:=]\s*)?)$', prefix, re.I)):
                     return None, f"Version identifier in {name}", None, None
                 # Long ungrouped digit strings can be IDs, not measurements.
                 # Converting them to float can even equate two different IDs,
@@ -59,7 +59,7 @@ config:
                     digits = token.strip('+-.')
                     integer = int(digits) if len(digits) <= 309 else None
                     spare = integer.bit_length() - 53 if integer is not None else 0
-                    if (re.search(r'\b(?:id|identifier)\s*[:=#]?\s*$', prefix, re.I)
+                    if (re.search(r'\b(?:id|identifier)\s*(?:[:=#]\s*)?$', prefix, re.I)
                             or digits.startswith('0') or integer is None
                             or integer.bit_length() > 1024
                             or (spare > 0 and integer % (1 << spare))):
@@ -73,7 +73,13 @@ config:
                 return None, f"Non-finite number in {name}", None, None
             if not math.isfinite(number):
                 return None, f"Non-finite number in {name}", None, None
-            return number, None, Decimal(value), held
+            try:
+                exact = Decimal(value)
+            except (InvalidOperation, ValueError, TypeError):
+                # An exponent past Decimal's range (1e-9999999999999999999) still
+                # parses as a float; compare it by its float value instead.
+                exact = Decimal(number)
+            return number, None, exact, held
         prediction = to_number(pred, "output")
         reference = to_number(ref, "expected")
         errors = [error for error in (prediction[1], reference[1]) if error]
