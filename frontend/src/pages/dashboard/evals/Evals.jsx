@@ -18,13 +18,25 @@ const Evals = () => {
   const covered = useDrawerCovered(drawerOpen);
   const [drawerDirty, setDrawerDirty] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
+  const [escapeSuppressedCount, setEscapeSuppressedCount] = useState(0);
 
   useEffect(() => {
     if (!drawerOpen) {
       setDrawerDirty(false);
       setConfirmDiscardOpen(false);
+      setEscapeSuppressedCount(0);
     }
   }, [drawerOpen]);
+
+  const registerEscapeSuppress = useCallback(() => {
+    setEscapeSuppressedCount((count) => count + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      setEscapeSuppressedCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
 
   const closeImmediately = useCallback(() => {
     setDrawerDirty(false);
@@ -48,8 +60,9 @@ const Evals = () => {
     () => ({
       setDrawerDirty,
       requestCloseDrawer: handleCloseDrawer,
+      registerEscapeSuppress,
     }),
-    [handleCloseDrawer],
+    [handleCloseDrawer, registerEscapeSuppress],
   );
 
   return (
@@ -81,12 +94,13 @@ const Evals = () => {
       <Drawer
         anchor="right"
         open={drawerOpen}
+        disableEscapeKeyDown={escapeSuppressedCount > 0}
         onClose={handleCloseDrawer}
         sx={coveredDrawerSx(covered)}
         PaperProps={{
           "data-testid": "evaluation-detail-drawer",
           sx: (theme) => ({
-            width: { xs: "100vw", md: "min(1120px, 88vw)" },
+            width: { xs: "100vw", md: 960 },
             maxWidth: "100vw",
             height: "100vh",
             borderRadius: "0px !important",

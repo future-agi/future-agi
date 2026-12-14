@@ -10,7 +10,7 @@
  */
 
 import PageHeader from "src/components/page-header";
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -448,6 +448,7 @@ function formatNumericEntitlement(val) {
 }
 
 const V2_MATRIX_PLAN_ORDER = ["developer", "team", "business", "enterprise"];
+const V2_EXCLUSIVE_PLAN_KEYS = ["developer", "team", "business"];
 const LEGACY_MATRIX_PLAN_ORDER = ["free", "payg", "boost", "scale", "enterprise"];
 const LEGACY_MATRIX_PLAN_LABELS = {
   free: "Free",
@@ -463,8 +464,8 @@ const V2_MATRIX_PLAN_LABELS = {
   enterprise: "Enterprise",
 };
 
-function resolveMatrixPlans(plansData) {
-  const hasV2 = V2_MATRIX_PLAN_ORDER.some((key) => Boolean(plansData?.[key]));
+export function resolveMatrixPlans(plansData) {
+  const hasV2 = V2_EXCLUSIVE_PLAN_KEYS.some((key) => Boolean(plansData?.[key]));
   if (hasV2) {
     const keys = V2_MATRIX_PLAN_ORDER.filter((key) => Boolean(plansData?.[key]));
     return keys.map((key) => {
@@ -486,15 +487,59 @@ function resolveMatrixPlans(plansData) {
   }));
 }
 
-function buildCatalogUsageRateRows(pricing) {
+const HIDDEN_CUSTOMER_CATALOG_DIMENSIONS = new Set([
+  "rl_environment_model_usd",
+]);
+
+const STATIC_RATE_ROW_DIMENSION_COVERAGE = {
+  sandboxes_deployments: [
+    "sandbox_vcpu_hours",
+    "sandbox_ram_gib_hours",
+    "deployment_vcpu_hours",
+    "deployment_ram_gib_hours",
+  ],
+  ai_gateway_direct: ["model_passthrough_usd"],
+  voice_simulation: ["voice_sim_minutes"],
+  evals: ["eval_code_checks", "eval_judge_runs"],
+};
+
+export function formatCatalogUnitPrice(price) {
+  const num = Number(price);
+  if (!Number.isFinite(num)) return "$0.00";
+  if (num === 0) return "$0.00";
+  const sign = num < 0 ? "-" : "";
+  const abs = Math.abs(num);
+  // Preserve sub-cent and sub-microcent precision (e.g. $0.048, $0.0000004,
+  // $0.0000015) without rounding small catalog rates to $0.00 or overstating them.
+  let fixed;
+  if (abs >= 1) {
+    fixed = abs.toFixed(2);
+  } else {
+    const precision = abs < 1e-8 ? 10 : 8;
+    fixed = abs.toFixed(precision).replace(/0+$/, "");
+  }
+  const parts = fixed.split(".");
+  if (parts.length === 1 || !parts[1]) {
+    return `${sign}$${parts[0]}.00`;
+  }
+  const decimals = parts[1].length < 2 ? parts[1].padEnd(2, "0") : parts[1];
+  return `${sign}$${parts[0]}.${decimals}`;
+}
+
+export function buildCatalogUsageRateRows(pricing) {
   if (!pricing || typeof pricing !== "object") {
     return PLATFORM_RATE_CARD_ROWS;
   }
   const catalogRows = [];
+  const presentDimKeys = new Set();
   for (const [dimKey, dim] of canonicalEntries(pricing)) {
     const keyLower = String(dimKey || "").toLowerCase();
     const nameLower = String(dim?.display_name || "").toLowerCase();
-    if (keyLower.includes("seat") || nameLower.includes("seat fee")) {
+    if (
+      keyLower.includes("seat") ||
+      nameLower.includes("seat fee") ||
+      HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(keyLower)
+    ) {
       continue;
     }
     const tiers = Array.isArray(dim?.tiers) ? dim.tiers : [];
@@ -502,22 +547,32 @@ function buildCatalogUsageRateRows(pricing) {
     if (paidTiers.length === 0) {
       continue;
     }
+    presentDimKeys.add(keyLower);
     const unit = dim?.display_unit || "unit";
     const firstPaid = paidTiers[0];
+    const lowestPaidPrice = Math.min(
+      ...paidTiers.map((t) => Number(t?.price_per_unit || 0)),
+    );
     const freeTier = tiers.find((t) => Number(t?.price_per_unit || 0) === 0);
-    const formattedUnitPrice =
-      Number(firstPaid.price_per_unit) >= 0.01
-        ? fCurrency(firstPaid.price_per_unit)
-        : fCurrency(firstPaid.price_per_unit, true);
+    const freeAllowance = Number(dim?.free_allowance || 0);
+    const formattedUnitPrice = formatCatalogUnitPrice(
+      paidTiers.length === 1 ? firstPaid.price_per_unit : lowestPaidPrice,
+    );
     const rateLabel =
       paidTiers.length === 1
         ? `${formattedUnitPrice} / ${unit}`
         : `From ${formattedUnitPrice} / ${unit}`;
-    const allowanceLabel = freeTier?.up_to
-      ? `First ${formatCompact(freeTier.up_to)} ${unit} free`
-      : "Metered per unit";
+    let allowanceLabel = "Metered per unit";
+    if (freeTier?.up_to) {
+      allowanceLabel = `First ${formatCompact(freeTier.up_to)} ${unit} free`;
+    } else if (freeAllowance > 0) {
+      allowanceLabel = dim?.free_pool
+        ? `First ${formatCompact(freeAllowance)} ${unit} free (shared pool)`
+        : `First ${formatCompact(freeAllowance)} ${unit} free`;
+    }
     catalogRows.push({
       key: `catalog-${dimKey}`,
+      dimensionKey: keyLower,
       surface: dim?.display_name || dimKey,
       rate: rateLabel,
       allowance: allowanceLabel,
@@ -530,12 +585,17 @@ function buildCatalogUsageRateRows(pricing) {
   if (catalogRows.length === 0) {
     return PLATFORM_RATE_CARD_ROWS;
   }
-  const covered = new Set(
+  const coveredSurfaces = new Set(
     catalogRows.map((r) => String(r.surface || "").toLowerCase()),
   );
-  const supplement = PLATFORM_RATE_CARD_ROWS.filter(
-    (row) => !covered.has(String(row.surface || "").toLowerCase()),
-  );
+  const supplement = PLATFORM_RATE_CARD_ROWS.filter((row) => {
+    const surfaceCovered = coveredSurfaces.has(
+      String(row.surface || "").toLowerCase(),
+    );
+    const dims = STATIC_RATE_ROW_DIMENSION_COVERAGE[row.key] || [];
+    const dimCovered = dims.some((d) => presentDimKeys.has(d));
+    return !surfaceCovered && !dimCovered;
+  });
   return [...catalogRows, ...supplement];
 }
 
@@ -688,31 +748,109 @@ export default function PricingPage() {
     loading: false,
     data: null,
     error: null,
+    unavailable: false,
   });
   const [downgradeOpen, setDowngradeOpen] = useState(false);
+  const previewRequestIdRef = useRef(0);
+  const previewAbortRef = useRef(null);
+
+  const resetPreviewState = useCallback(() => {
+    previewRequestIdRef.current += 1;
+    if (previewAbortRef.current) {
+      previewAbortRef.current.abort();
+      previewAbortRef.current = null;
+    }
+    setPreviewState({
+      loading: false,
+      data: null,
+      error: null,
+      unavailable: false,
+    });
+  }, []);
+
+  useEffect(
+    () => () => {
+      previewRequestIdRef.current += 1;
+      if (previewAbortRef.current) {
+        previewAbortRef.current.abort();
+        previewAbortRef.current = null;
+      }
+    },
+    [],
+  );
 
   const fetchPlanPreview = useCallback(
     async (targetPlan, interval) => {
+      const requestId = ++previewRequestIdRef.current;
+      if (previewAbortRef.current) {
+        previewAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
       const previewEndpoint = getBillingV2Endpoint("planPreview");
-      setPreviewState({ loading: true, data: null, error: null });
+      setPreviewState({
+        loading: true,
+        data: null,
+        error: null,
+        unavailable: false,
+      });
       try {
-        const res = await axios.post(previewEndpoint, {
-          plan: targetPlan,
-          billing_interval: interval,
-        });
+        const res = await axios.post(
+          previewEndpoint,
+          {
+            plan: targetPlan,
+            billing_interval: interval,
+          },
+          { signal: controller.signal },
+        );
+        if (
+          requestId !== previewRequestIdRef.current ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         setPreviewState({
           loading: false,
           data: res?.data?.result ?? null,
           error: null,
+          unavailable: false,
         });
       } catch (err) {
+        if (
+          requestId !== previewRequestIdRef.current ||
+          controller.signal.aborted ||
+          err?.code === "ERR_CANCELED" ||
+          err?.transportCode === "ERR_CANCELED" ||
+          err?.name === "CanceledError" ||
+          err?.name === "AbortError"
+        ) {
+          return;
+        }
+        const rawStatus =
+          err?.statusCode ?? err?.response?.status ?? err?.status;
+        const status = typeof rawStatus === "number" ? rawStatus : null;
+        if (status === 404 || status === 501) {
+          setPreviewState({
+            loading: false,
+            data: null,
+            error: null,
+            unavailable: true,
+          });
+          return;
+        }
+        const rawError =
+          err?.result ||
+          err?.response?.data?.result ||
+          err?.detail ||
+          err?.message;
         setPreviewState({
           loading: false,
           data: null,
           error:
-            err?.response?.data?.result ||
-            err?.message ||
-            "Could not calculate proration preview.",
+            typeof rawError === "string" && rawError.trim()
+              ? rawError
+              : "Could not calculate proration preview.",
+          unavailable: false,
         });
       }
     },
@@ -833,8 +971,10 @@ export default function PricingPage() {
     staleTime: 30_000,
   });
 
-  const closeDialog = () =>
+  const closeDialog = () => {
     setAddonDialog({ open: false, plan: null, action: null });
+    resetPreviewState();
+  };
 
   const upgradeMutation = useMutation({
     mutationFn: async ({ plan, billingInterval }) => {
@@ -950,11 +1090,16 @@ export default function PricingPage() {
 
   const closeUpgradeDialog = () => {
     setUpgradeDialog({ open: false, plan: null });
-    setPreviewState({ loading: false, data: null, error: null });
+    resetPreviewState();
   };
 
+  const canConfirmPreview =
+    !previewState.loading &&
+    !previewState.error &&
+    (Boolean(previewState.data) || previewState.unavailable);
+
   const handleUpgradeConfirm = () => {
-    if (previewState.loading || previewState.error || !previewState.data) return;
+    if (!canConfirmPreview) return;
     upgradeMutation.mutate({
       plan: upgradeDialog.plan,
       billingInterval: isAnnual ? "annual" : "monthly",
@@ -962,13 +1107,14 @@ export default function PricingPage() {
   };
 
   const handleDowngradeConfirm = () => {
-    if (previewState.loading || previewState.error || !previewState.data) return;
+    if (!canConfirmPreview) return;
     if (currentPlan !== "free" && currentPlan !== "payg") {
       removeMutation.mutate(currentPlan);
     } else if (currentPlan === "payg") {
       downgradeMutation.mutate();
     }
     setDowngradeOpen(false);
+    resetPreviewState();
   };
 
   const handleAddAddon = useCallback(
@@ -992,14 +1138,14 @@ export default function PricingPage() {
   }, [reinstateMutation]);
 
   const handleDialogConfirm = useCallback(() => {
-    if (previewState.loading || previewState.error || !previewState.data) return;
+    if (!canConfirmPreview) return;
     const { plan, action } = addonDialog;
     if (action === "add") {
       addonMutation.mutate(plan);
     } else if (action === "remove") {
       removeMutation.mutate(plan);
     }
-  }, [addonDialog.plan, addonDialog.action, previewState.loading, previewState.error, previewState.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addonDialog.plan, addonDialog.action, canConfirmPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: customBilling } = useCustomBillingSummary(
     Boolean(!isLoading && !data?.custom_contract && !data?.scoped_credits),
@@ -1239,7 +1385,7 @@ export default function PricingPage() {
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {canonicalEntries(customDetails.pricing).flatMap(
+                      {canonicalEntries(customDetails.pricing).filter(([dimKey]) => !HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(String(dimKey || "").toLowerCase())).flatMap(
                         ([dimKey, dim]) =>
                           dim.tiers.map((tier, idx) => (
                             <TableRow key={`${dimKey}-${idx}`}>
@@ -1558,7 +1704,7 @@ export default function PricingPage() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {canonicalEntries(data.pricing).map(([dimKey, pricing]) => {
+                  {canonicalEntries(data.pricing).filter(([dimKey]) => !HIDDEN_CUSTOMER_CATALOG_DIMENSIONS.has(String(dimKey || "").toLowerCase())).map(([dimKey, pricing]) => {
                     const isSingleTier = pricing.tiers.length === 1;
                     return pricing.tiers.map((tier, i) => (
                       <TableRow key={`${dimKey}-${i}`}>
@@ -1641,8 +1787,8 @@ export default function PricingPage() {
         actionButton="Confirm upgrade"
         color="primary"
         onClickAction={handleUpgradeConfirm}
-        isData={Boolean(previewState.data) && !previewState.error}
-        loading={upgradeMutation.isPending || previewState.loading}
+        isData={canConfirmPreview}
+        loading={upgradeMutation.isPending}
         preTitleIcon="solar:arrow-up-linear"
       >
         <DialogContent sx={{ px: 0 }}>
@@ -1770,7 +1916,7 @@ export default function PricingPage() {
               }
             >
               {previewState.error ||
-                "Confirming will open secure Stripe Checkout to finalize your upgrade."}
+                "The exact amount, including any proration, is shown by Stripe before you pay."}
             </Alert>
           )}
         </DialogContent>
@@ -1850,8 +1996,8 @@ export default function PricingPage() {
         }
         color={addonDialog.action === "remove" ? "error" : "primary"}
         onClickAction={handleDialogConfirm}
-        isData={Boolean(previewState.data) && !previewState.error}
-        loading={isDialogLoading || previewState.loading}
+        isData={canConfirmPreview}
+        loading={isDialogLoading}
         preTitleIcon={
           ADDON_ICONS[addonDialog.plan] ||
           (addonDialog.action === "add"
@@ -1919,6 +2065,11 @@ export default function PricingPage() {
                       </Typography>
                     )}
                   </Stack>
+                ) : previewState.unavailable ? (
+                  <Alert severity="info" data-testid="addon-preview-fallback">
+                    The exact amount, including any proration, is shown by
+                    Stripe before you pay.
+                  </Alert>
                 ) : (
                   <Typography
                     typography="s2_1"
@@ -1998,6 +2149,14 @@ export default function PricingPage() {
                       </Stack>
                     )}
                 </Stack>
+              ) : previewState.unavailable ? (
+                <Alert
+                  severity="info"
+                  data-testid="addon-remove-preview-fallback"
+                >
+                  Your add-on will remain active until the end of the current
+                  billing period. Any billing adjustment is confirmed by Stripe.
+                </Alert>
               ) : (
                 <Typography
                   typography="s2_1"
@@ -2023,13 +2182,14 @@ export default function PricingPage() {
         open={downgradeOpen}
         onClose={() => {
           setDowngradeOpen(false);
-          setPreviewState({ loading: false, data: null, error: null });
+          resetPreviewState();
         }}
         onConfirm={handleDowngradeConfirm}
         isLoading={removeMutation.isPending || downgradeMutation.isPending}
         preview={previewState.data}
         previewLoading={previewState.loading}
         previewError={previewState.error}
+        previewUnavailable={previewState.unavailable}
       />
     </Box>
   );

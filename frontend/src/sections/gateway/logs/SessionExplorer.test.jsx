@@ -19,6 +19,12 @@ vi.mock("@tanstack/react-query", () => ({
 vi.mock("./hooks/useSessions", () => ({
   default: mockUseSessions,
 }));
+vi.mock("../context/useGatewayContext", () => ({
+  useGatewayContext: () => ({ gatewayId: "gw-1" }),
+}));
+vi.mock("../providers/hooks/useGatewayConfig", () => ({
+  useGatewayConfig: () => ({ data: undefined }),
+}));
 
 describe("SessionExplorer", () => {
   it.each([

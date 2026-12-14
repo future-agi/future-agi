@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "incident-io-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "incident.io MCP Server"
 description: "Remote MCP server for incident.io live incident timelines, catalog ownership, and follow-ups."
 vendor:
@@ -21,7 +21,9 @@ tags:
 docsUrl: "https://api-docs.incident.io/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-12"
+  replacedBy: "incident-io"
 sources:
   - fact: "vendor.domains"
     url: "https://api-docs.incident.io/"

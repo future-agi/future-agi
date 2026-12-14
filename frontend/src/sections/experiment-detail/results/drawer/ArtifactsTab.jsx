@@ -177,7 +177,7 @@ const ArtifactsTab = ({
               size="small"
               variant="outlined"
               startIcon={
-                <Iconify icon="mdi:transit-connection-variant" width={16} />
+                <Iconify icon="solar:routing-2-linear" width={16} />
               }
               onClick={() => onOpenTab("trajectory")}
             >
@@ -256,7 +256,7 @@ const ArtifactsTab = ({
                 return (
                   <React.Fragment key={`${r.path}-${i}`}>
                     <Iconify
-                      icon={r.ok ? "mdi:check" : "mdi:close"}
+                      icon={r.ok ? "solar:check-linear" : "solar:close-linear"}
                       width={14}
                       sx={{
                         color: r.ok ? "status.success.fg" : "status.danger.fg",

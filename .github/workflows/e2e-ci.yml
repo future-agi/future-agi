@@ -77,8 +77,8 @@ env:
   # Measured at 6 legs on three queue runs (27 Nov 2026): Distributed suite
   # steps took 700 to 1,170 s and set the queue's wall time; Standalone legs
   # finished 5 to 10 minutes earlier, so Standalone stays at 6.
-  E2E_SHARDS: "8"
-  E2E_STANDALONE_SHARDS: "6"
+  E2E_SHARDS: "14"
+  E2E_STANDALONE_SHARDS: "10"
   SKILL_PAIR_UV_VERSION: "0.11.33"
   CACHE_REPO: ghcr.io/future-agi/future-agi/e2e-cache
   # The release builds' layer cache, read only (the slim backend's).
@@ -688,7 +688,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        # Registered journeys run on paid Blacksmith runners. A pull request or queue
+        # Registered journeys each take a whole runner (hosted by default, Blacksmith
+        # only on the SKILLS_JOURNEY_RUNNER override). A pull request or queue
         # group runs the ones its diff can affect; dev pushes, nightly and dispatches
         # run all seven, and so does any change to what all of them share. Fork PRs
         # run none (their dev push covers them).
@@ -703,6 +704,7 @@ jobs:
             'e2e/scripts/skills-journey-*' 'e2e/scripts/skills-coverage.*' 'e2e/scripts/test_skills_coverage.py'
             'e2e/stack/**' 'e2e/package.json' 'e2e/yarn.lock' 'e2e/playwright.config.ts'
             'bin/e2e' '.github/workflows/e2e-ci.yml' '.github/workflows/skills-e2e-journeys.yml'
+            'scripts/reclaim-runner-disk.sh'
           )
           ranges=()
           case "$GITHUB_EVENT_NAME" in
@@ -2976,15 +2978,17 @@ jobs:
     runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check required-coverage controls
+        run: python3 -I e2e/scripts/test_skills_coverage.py
       - name: Every Skills job finished as this run requires
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -e '([."skill-packages".result, ."skill-packages".outputs.application_result, .skills.result, ."campaign-executor".result] | all(. == "success")) and
             (if .changes.outputs.journeys == "[]" then ."skills-journeys".result == "skipped" else ."skills-journeys".result == "success" end)' <<< "$NEEDS"
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: skill-passes-*
@@ -3000,8 +3004,6 @@ jobs:
         with:
           pattern: skills-journey-*
           path: ${{ runner.temp }}/skills-journeys
-      - name: Check required-coverage controls
-        run: python3 -I e2e/scripts/test_skills_coverage.py
       - name: Require every Skills case on this tested commit
         env:
           SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}

@@ -126,6 +126,10 @@ func generate(fsys fs.FS, allowTest bool, date time.Time, commit func() (string,
 	if err != nil {
 		return nil, err
 	}
+	return generateFromCatalog(fsys, src, allowTest, date, commit)
+}
+
+func generateFromCatalog(fsys fs.FS, src *manifest.Catalog, allowTest bool, date time.Time, commit func() (string, error)) (*outputs, error) {
 	prev, prevCat, err := lastBundle(fsys)
 	if err != nil {
 		return nil, err

@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import posixpath
+import queue
 import re
 import secrets
 import shlex
@@ -31,6 +32,7 @@ from collections.abc import Set as AbstractSet
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -51,6 +53,7 @@ from integrations.services.github_app import (
     GitHubAppError,
     installation_credential,
 )
+from simulate.constants.hosted_harness import protected_evidence_bytes
 from simulate.constants.remote_browser import remote_browser_egress_domains
 from simulate.models import (
     CallExecution,
@@ -494,6 +497,55 @@ def _cancel_seal_seconds() -> float:
     return max(
         0.0, min(float(settings.HARNESS_CANCEL_SEAL_SECONDS), _CANCEL_SEAL_CAP_SECONDS)
     )
+
+
+def _chunks_until(chunks: Iterator[bytes], stop_at: float) -> Iterator[bytes]:
+    """Yield ``chunks``, raising ``TimeoutError`` if one is not ready by ``stop_at``.
+
+    The provider's read timeout is fixed when the stream opens, so a stall between
+    chunks could outlast the deadline. A worker thread owns the stream (a generator
+    cannot be closed from another thread while it runs) and hands chunks over one at
+    a time; an abandoned worker ends when the provider's own read gives up.
+    """
+    items: queue.Queue = queue.Queue(maxsize=1)
+    abandoned = threading.Event()
+
+    def hand_over(item: tuple[bytes | None, Exception | None]) -> bool:
+        while not abandoned.is_set():
+            try:
+                items.put(item, timeout=1)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def pull() -> None:
+        try:
+            for chunk in chunks:
+                if not hand_over((chunk, None)):
+                    return
+            hand_over((None, None))
+        except Exception as exc:  # noqa: BLE001 - re-raised on the reading thread
+            hand_over((None, exc))
+        finally:
+            close = getattr(chunks, "close", None)
+            if close is not None:
+                close()
+
+    threading.Thread(target=pull, daemon=True).start()
+    try:
+        while True:
+            try:
+                chunk, error = items.get(timeout=max(0.0, stop_at - time.monotonic()))
+            except queue.Empty:
+                raise TimeoutError("offline delivery recovery window ended") from None
+            if error is not None:
+                raise error
+            if chunk is None:
+                return
+            yield chunk
+    finally:
+        abandoned.set()
 
 
 def _empty_workspace_archive() -> bytes:
@@ -6068,9 +6120,14 @@ class HostedHarnessGateway:
             (job.payload.get("metadata") or {}).get("provided_bundle")
         )
         from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
             refuse_while_platform_telephony_paused,
         )
 
+        # Re-check the saved PSTN destination against current dial policy before any
+        # attempt or sandbox is created, whether or not the pause is on (a permanently
+        # disallowed destination gets a permanent 422 rather than a transient 503 pause).
+        refuse_disallowed_destination(job.payload)
         # A run or rerun that would call over the platform LiveKit project stops while
         # it is paused, before source, attempt or sandbox. Its credential names resolve
         # `auto` as the egress policy does; resolve_authored_connector below only ever
@@ -6709,7 +6766,13 @@ class HostedHarnessGateway:
             sandbox.fs.upload_file(_CHAT_POLICY, _CHAT_POLICY_PATH)
             from simulate.services.harness_usage import record_sandbox_runtime
 
-            record_sandbox_runtime(attempt, started=True)
+            record_sandbox_runtime(
+                attempt,
+                started=True,
+                vcpus=capacity.cpu_units,
+                ram_gib=Decimal(capacity.memory_mb) / Decimal(1024),
+                ttl_seconds=ttl_seconds,
+            )
             if reviewed:
                 reviewed.stage(sandbox, dispatch_payload)
             if controller_design is not None and controller_design.receipt is not None:
@@ -9041,8 +9104,11 @@ class HostedHarnessGateway:
         )
         # Validation writes the source-data invariant review and the certificate after
         # the bundle and the scenarios exist, so a snapshot frozen first lacks them and
-        # a later certify-only check refuses it. Freeze again once they change.
-        evidence = _late_evidence_digest(invariants, certified)
+        # a later certify-only check refuses it. Freeze again once they change. The build
+        # writes rl-serve.json (which scenarios a trainer's sandbox serves) last of all.
+        evidence = _late_evidence_digest(
+            invariants, certified, _json("/work/authoring/rl-serve.json")
+        )
         late_evidence = bool(
             frozen_key
             and job.environment_id is None
@@ -9286,7 +9352,8 @@ class HostedHarnessGateway:
         ``within`` bounds recovery by that many seconds (a Stop's seal window): the
         sandbox lookup, the tar exec and the download each get a timeout of at most
         what is left, and a provider call or a downloaded chunk with under a second
-        left raises ``TimeoutError``. Replay then stops before the next spool entry
+        left raises ``TimeoutError``. A stall between chunks also ends at the
+        window's end. Replay then stops before the next spool entry
         once the window has passed and returns ``False``; an ingestion already
         started runs to its end.
         """
@@ -9320,6 +9387,8 @@ class HostedHarnessGateway:
             chunks = sandbox.fs.download_file_stream(
                 "/tmp/offline-outbound.tar.gz", bounded(180)
             )
+            if stop_at is not None:
+                chunks = _chunks_until(chunks, stop_at)
             inflater = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
             received = 0
             inflated = 0
@@ -9917,7 +9986,13 @@ class HostedHarnessGateway:
         completed = attempt.terminal_stage == "completed"
 
         def results_missing() -> bool:
-            return bool(executions_without_result(attempt.job, attempt.attempt_number))
+            return bool(
+                executions_without_result(
+                    attempt.job,
+                    attempt.attempt_number,
+                    platform_receipts_settle=True,
+                )
+            )
 
         try:
             if not (results_missing() if completed else in_flight()):
@@ -11546,7 +11621,9 @@ class HostedHarnessGateway:
             and harness_build_questions.has_pending_answer_for_question(job, open_qid)
         ):
             try:
-                return resume_parked_build(job)
+                # Resumed from inside this build's own gateway workflow, the one still
+                # running: asking Temporal whether it has returned would always refuse.
+                return resume_parked_build(job, from_workflow=True)
             except Exception:  # noqa: BLE001 - never strand a parked build with a stale answer
                 logger.warning(
                     "hosted_exit76_auto_resume_failed job=%s question_id=%s",
@@ -12226,6 +12303,12 @@ def guest_job_document(payload: dict[str, Any]) -> dict[str, Any]:
     from simulate.services.browser_surface import effective_surface_metadata
 
     document = dict(payload)
+    if isinstance(document.get("artifacts"), Mapping):
+        budget = int(document["artifacts"].get("max_artifact_bytes") or 0)
+        document["artifacts"] = {
+            **document["artifacts"],
+            "protected_evidence_bytes": protected_evidence_bytes(budget),
+        }
     if (document.get("source") or {}).get("kind") == "bundle":
         # Bundle provenance stays in the platform; the guest acquires the original archive.
         document["source"] = {
@@ -13879,13 +13962,16 @@ _FROZEN_EVIDENCE_KEY = "authoring_frozen_evidence"
 _AUTHORING_UNCERTIFIED_KEY = "authoring_uncertified"
 
 
-def _late_evidence_digest(invariants: Any, certification: Any) -> str:
+def _late_evidence_digest(
+    invariants: Any, certification: Any, rl_serve: Any = None
+) -> str:
     """Digest of the evidence validation writes after the scenarios, or ``""`` if none yet."""
     evidence = {
         name: value
         for name, value in (
             ("source-data-invariants.json", invariants),
             ("generic-harness/certification.json", certification),
+            ("rl-serve.json", rl_serve),
         )
         if isinstance(value, dict)
     }

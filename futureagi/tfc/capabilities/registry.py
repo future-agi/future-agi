@@ -441,7 +441,9 @@ OSS_LOCKED_FEATURES: frozenset[str] = frozenset(
 MANAGED_SERVICE_FEATURES: frozenset[str] = frozenset(
     f.id
     for f in _ALL_FEATURES
-    if f.execution_location == ExecutionLocation.FUTUREAGI_SERVICE and f.rollout_product is None and f.readiness_part is None
+    if f.execution_location == ExecutionLocation.FUTUREAGI_SERVICE
+    and f.rollout_product is None
+    and f.readiness_part is None
 )
 
 

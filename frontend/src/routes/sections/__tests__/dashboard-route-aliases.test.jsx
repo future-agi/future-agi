@@ -15,8 +15,8 @@ describe("dashboard non-billing route aliases", () => {
     );
   });
 
-  it("redirects legacy settings/sandboxes to /dashboard/settings/profile-settings", () => {
-    expect(dashboardRoutesSource).toMatch(
+  it("does not shadow settings/sandboxes so omega settings route handles it", () => {
+    expect(dashboardRoutesSource).not.toMatch(
       /path:\s*"sandboxes",\s*element:\s*<Navigate to="\/dashboard\/settings\/profile-settings" replace \/>/
     );
   });

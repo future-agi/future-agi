@@ -35,7 +35,6 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 	if apiErr := parseStreamError(data, s.secrets...); apiErr != nil {
 		return nil, apiErr
 	}
-
 	var resp geminiResponse
 	if err := json.Unmarshal([]byte(data), &resp); err != nil {
 		return nil, err

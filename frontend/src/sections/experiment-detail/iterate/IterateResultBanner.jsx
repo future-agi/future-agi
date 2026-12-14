@@ -580,12 +580,12 @@ const IterateResultBanner = ({
   const tone = rerunCmp.partial ? "none" : verdict.tone;
   const icon =
     tone === "good"
-      ? "mdi:check-circle"
+      ? "solar:check-circle-linear"
       : tone === "bad"
-        ? "mdi:close-circle"
+        ? "solar:close-circle-linear"
         : tone === "mixed"
-          ? "mdi:alert-circle"
-          : "mdi:source-branch-check";
+          ? "solar:danger-circle-linear"
+          : "solar:git-branch-linear";
   // IT-R4 G3 (P3): `within noise` on hover: `2 of 30 tasks got worse; 7
   // better vs 2 worse could be chance (sign test p = 18%, needs < 5%)`.
   const noiseAt = sentence.indexOf("within noise");
@@ -643,7 +643,7 @@ const IterateResultBanner = ({
       size="small"
       variant="outlined"
       data-testid="iterate-banner-full-run"
-      startIcon={<Iconify icon="mdi:play-circle-outline" width={16} />}
+      startIcon={<Iconify icon="solar:play-circle-linear" width={16} />}
       onClick={() => {
         useIterateStore.getState().patchDraft(fullRun.baseId, fullRun.draft);
         navigate(fullRun.href);
@@ -665,7 +665,7 @@ const IterateResultBanner = ({
           navigate(`${pathname}?${next.toString()}`, { replace: true });
         } else navigate(pathsHref);
       }}
-      startIcon={<Iconify icon="mdi:source-branch" width={16} />}
+      startIcon={<Iconify icon="solar:git-branch-linear" width={16} />}
       data-testid="iterate-banner-paths"
       sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
     >
@@ -681,7 +681,7 @@ const IterateResultBanner = ({
           : "outlined"
       }
       onClick={() => navigate(compareHref)}
-      startIcon={<Iconify icon="mdi:compare-horizontal" width={16} />}
+      startIcon={<Iconify icon="solar:transfer-horizontal-linear" width={16} />}
       data-testid="iterate-banner-compare"
       sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
     >
@@ -702,7 +702,7 @@ const IterateResultBanner = ({
           color={open ? "inherit" : "primary"}
           disabled={!canEdit || guardBusy}
           onClick={runGuard}
-          startIcon={<Iconify icon="mdi:play" width={16} />}
+          startIcon={<Iconify icon="solar:play-linear" width={16} />}
           data-testid="iterate-banner-guard"
           sx={{
             typography: "s2",
@@ -1011,7 +1011,7 @@ const IterateResultBanner = ({
                   sx={{ px: 1, py: 0.5 }}
                 >
                   <Iconify
-                    icon="mdi:check-circle-outline"
+                    icon="solar:check-circle-linear"
                     width={16}
                     sx={{ color: "text.secondary" }}
                   />
@@ -1042,7 +1042,7 @@ const IterateResultBanner = ({
                   })}
                 >
                   <Iconify
-                    icon="mdi:alert-outline"
+                    icon="solar:danger-triangle-linear"
                     width={16}
                     sx={{ color: "amber.500" }}
                   />
@@ -1073,7 +1073,7 @@ const IterateResultBanner = ({
             sx={{ mt: open ? -0.25 : 0 }}
           >
             <Iconify
-              icon={open ? "mdi:chevron-up" : "mdi:chevron-down"}
+              icon={open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"}
               width={16}
             />
           </IconButton>
@@ -1085,7 +1085,7 @@ const IterateResultBanner = ({
             onClick={() => dismiss(candId)}
             sx={{ mt: open ? -0.25 : 0 }}
           >
-            <Iconify icon="mdi:close" width={16} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </CustomTooltip>
       </Stack>

@@ -24,6 +24,8 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.permissions import (
     MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
 )
 from accounts.serializers.contracts import ACCOUNTS_ERROR_RESPONSES
 from accounts.serializers.rbac import (
@@ -728,16 +730,14 @@ class InviteCreateAPIView(APIView):
                     and not awaiting_accept
                 )
                 if target_user.is_active:
-                    # For an account that is active elsewhere, only a member
-                    # who was removed from this org comes back at once. A
-                    # membership still waiting on an earlier invite, or one
-                    # whose invite was cancelled, waits for the user to accept.
-                    membership_active = (
-                        allow_active_grant
-                        and existing_membership is not None
-                        and not existing_membership.deleted
-                        and not awaiting_accept
-                    )
+                    # An account that can sign in joins only from the link in
+                    # its invite email: one with no membership here, one
+                    # still waiting on an earlier invite or whose invite was
+                    # cancelled, and a member who was removed or left. Its
+                    # membership stays inactive until it follows the link.
+                    # Reactivate on the Members page is the way to turn a
+                    # removed member back on directly.
+                    membership_active = False
                 OrganizationMembership.all_objects.update_or_create(
                     user=target_user,
                     organization=organization,
@@ -1010,7 +1010,13 @@ class MemberListAPIView(APIView):
     """
 
     authentication_classes = [MemberWorkspaceAuthentication]
-    permission_classes = [IsAuthenticated, MemberWorkspaceScope, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        MemberWorkspaceScope,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @validated_request(
         query_serializer=MemberListRequestSerializer,
@@ -1576,6 +1582,18 @@ class MemberRemoveAPIView(APIView):
                 else OrganizationInvite.objects.none()
             )
 
+            if target_user and was_active:
+                from accounts.views.workspace_management import clear_user_redis_cache
+
+                # Only an active membership ends the user's sessions: removing
+                # an invite that was never accepted, or a membership already
+                # off, leaves the user's sign-ins in other organizations alone.
+                # A cache refill must see the committed membership changes.
+                # Registered before the membership save below, whose signal
+                # notifies the user's sockets on commit: commit hooks run in
+                # order, so the tokens are retired before any socket rechecks.
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+
             if not was_active and pending_invites.exists():
                 # This person has not joined yet, so removing them cancels
                 # the invite, as InviteCancelAPIView does: the invite is
@@ -1609,14 +1627,11 @@ class MemberRemoveAPIView(APIView):
                 pending_invites.update(status=InviteStatus.CANCELLED)
 
             if target_user:
-                from accounts.views.workspace_management import clear_user_redis_cache
-                from agentcc.services.auth_bridge import revoke_user_keys
-
-                # A cache refill must see the committed membership changes.
-                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
-                # Immediately revoke user-owned gateway API keys in this org.
                 from functools import partial
 
+                from agentcc.services.auth_bridge import revoke_user_keys
+
+                # Immediately revoke user-owned gateway API keys in this org.
                 transaction.on_commit(
                     partial(revoke_user_keys, target_user.id, organization.id)
                 )

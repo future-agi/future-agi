@@ -487,6 +487,11 @@ export const endpoints = {
     inviteCreate: apiPath("/accounts/organization/invite/"),
     inviteResend: apiPath("/accounts/organization/invite/resend/"),
     inviteCancel: apiPath("/accounts/organization/invite/cancel/"),
+    inviteJoin: (inviteId, token) =>
+      apiPath("/accounts/organization/invite/join/{invite_id}/{token}/", {
+        invite_id: inviteId,
+        token,
+      }),
     memberList: apiPath("/accounts/organization/members/"),
     memberRoleUpdate: apiPath("/accounts/organization/members/role/"),
     memberRemove: apiPath("/accounts/organization/members/remove/"),
@@ -2338,6 +2343,10 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
+    readMcpResource: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-resources/read/", { id: id }),
+    getMcpPrompt: (id) =>
+      apiPath("/agentcc/gateways/{id}/mcp-prompts/get/", { id: id }),
     mcpApprovals: uncontractedApiPath("/agentcc/mcp/approvals/"),
     mcpApproval: (approvalId) =>
       uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {

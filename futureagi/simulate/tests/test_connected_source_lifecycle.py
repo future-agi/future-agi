@@ -113,6 +113,10 @@ def test_each_connector_parks_and_recovers_approved_inputs(
     payload["test_focus"] = "Verify a refund requires a receipt."
     dispatch = []
     monkeypatch.setattr(
+        "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+        lambda job_id: False,
+    )
+    monkeypatch.setattr(
         "simulate.temporal.client.start_hosted_harness_gateway_workflow",
         lambda *args, **kwargs: dispatch.append(args[0]),
     )

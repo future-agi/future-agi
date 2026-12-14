@@ -7480,10 +7480,15 @@ class EvalFeedbackListView(APIView):
                         "id": str(fb.id),
                         "value": str(fb.value),
                         "explanation": fb.explanation or "",
+                        # Trace feedback keeps the person's note here and the
+                        # eval's own explanation in `explanation`.
+                        "feedback_improvement": fb.feedback_improvement or "",
                         "source": fb.source or "",
                         "source_id": fb.source_id or "",
                         "action_type": fb.action_type or "",
                         "user_name": user_name,
+                        # Trace feedback is editable only by its author.
+                        "user_id": str(fb.user_id) if fb.user_id else "",
                         "created_at": (
                             fb.created_at.isoformat() if fb.created_at else ""
                         ),
@@ -7931,9 +7936,11 @@ class EvalPlayGroundAPIView(APIView):
                         # trace is decided by every physical row of it, with
                         # the evidence read, where the span names a call or
                         # a simulation mark, or the organization has any
-                        # simulation call; a trace the read serves in strict
-                        # mode hands the span over with no URL at all, and a
-                        # read that fails hands no span context over.
+                        # simulation call, or else a row of the trace has a
+                        # resource mark path (one bounded probe); a trace
+                        # the read serves in strict mode hands the span over
+                        # with no URL at all, and a probe or read that fails
+                        # hands no span context over.
                         _span_context = _build_span_context(
                             _chspan_to_eval_playground_view(_s)
                         )

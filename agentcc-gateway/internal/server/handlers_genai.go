@@ -635,7 +635,15 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		if len(ev.Raw) > 0 {
 			upstreamErr := genaiUpstreamStreamError(ev.Raw, providerSecrets...)
 			if upstreamErr != nil {
-				ev = streaming.RedactErrorEvent(ev, providerSecrets...)
+				if gemProv, ok := gp.(*geminiprov.Provider); ok && gemProv.ShouldWithholdStreamError(ev.Data()) {
+					withheld := models.ErrUpstreamProvider(http.StatusBadGateway, "upstream reported an error in the stream")
+					withheld.ProviderRejected = true
+					withheld.UpstreamStatus = upstreamErr.UpstreamStatus
+					upstreamErr = withheld
+					ev.Raw = genaifmt.StreamErrorEvent(withheld)
+				} else {
+					ev = streaming.RedactErrorEvent(ev, providerSecrets...)
+				}
 			} else {
 				// Error text in a shape the check above does not know, and
 				// bytes that are not SSE framing, are relayed as sent too,
@@ -944,7 +952,14 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var errCh <-chan error
 	var first *models.StreamChunk
 	var prefixes []models.StreamChunk
-	defer func() { cancelAndDrainStream(cancel, rawChunkCh) }()
+	var clientCanceled bool
+	defer func() {
+		if first != nil {
+			cancelAndDrainStream(cancel, rawChunkCh)
+		} else {
+			cancel()
+		}
+	}()
 	// The request's time to first token: from the upstream call to first,
 	// its first chunk of model output (waitForManagedStreamStart).
 	var ttft ttftClock
@@ -968,8 +983,15 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if startErr == nil {
 			ttft.record(rc)
 		}
+		if startErr != nil && errors.Is(ctx.Err(), context.Canceled) {
+			clientCanceled = true
+			return nil
+		}
 		if errors.Is(startErr, context.DeadlineExceeded) {
 			startErr = models.ErrGatewayTimeout("upstream stream timed out before model output")
+		}
+		if errors.Is(startErr, context.Canceled) {
+			startErr = models.ErrUpstreamProvider(0, "provider stream could not start")
 		}
 		stampProvider(startErr, rc.Provider)
 		if startErr != nil && first != nil && first.Usage != nil {
@@ -990,6 +1012,10 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	if rc.Flags.ShortCircuited && rc.Response != nil {
 		h.writeGenAIShortCircuit(w, rc)
+		return
+	}
+	if clientCanceled {
+		h.engine.RunPostPlugins(context.Background(), rc)
 		return
 	}
 	if rawChunkCh == nil || first == nil {
@@ -1025,7 +1051,13 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	// Translate OpenAI chunks into Gemini SSE events.
 	// Gemini's translator uses blocking sends (cap 32); the consumer here drives
 	// the drain so backpressure is handled naturally.
-	eventCh, translatorErrCh := translator.StreamEventsFromCanonical(ctx, chunkCh)
+	var eventCh <-chan []byte
+	var translatorErrCh <-chan error
+	if gemini, ok := translator.(*geminitrans.Translator); ok {
+		eventCh, errCh = gemini.StreamEventsFromCanonicalWithProviderErrors(ctx, chunkCh, errCh)
+	} else {
+		eventCh, translatorErrCh = translator.StreamEventsFromCanonical(ctx, chunkCh)
+	}
 
 	if held != nil {
 		w = held
@@ -1065,6 +1097,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 
 	// The error chunk the translator sent in the stream, as it came.
 	var sentErr *models.APIError
+	var providerErr error
 	for {
 		select {
 		case <-ctx.Done():
@@ -1118,16 +1151,21 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 				break
 			}
 			if err != nil {
-				// A provider's error is not built by a redacting constructor,
-				// and its code is provider text too: the log records it
-				// through rc.LoggedError, redacting request credentials.
-				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(err))
-				fail(genaiStreamEndError(ctx, ctx, rc, err), ctx.Err() != nil)
-				return
+				// Save the provider's terminal error and keep draining eventCh
+				// so already-queued chunks are forwarded and accounted for before
+				// the error is emitted in-stream.
+				providerErr = err
+				errCh = nil
+				break
 			}
 		}
 
 		if eventCh == nil && errCh == nil && translatorErrCh == nil {
+			if providerErr != nil {
+				slog.Warn("provider stream error", "request_id", rc.RequestID, "error", rc.LoggedError(providerErr))
+				fail(genaiStreamEndError(ctx, ctx, rc, providerErr), ctx.Err() != nil)
+				return
+			}
 			// Every channel closed. The deadline closes them too, and the
 			// providers report nothing once it has passed.
 			if apiErr, finished := genaiClosedStreamError(ctx, ctx, rc, nil); !finished {

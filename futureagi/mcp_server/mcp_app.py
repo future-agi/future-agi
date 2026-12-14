@@ -231,8 +231,14 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
-    from accounts.models.workspace import Workspace
-    from mcp_server.oauth_provider import access_token_is_revoked
+    from mcp_server.oauth_provider import (
+        access_token_is_active_in_cache,
+        access_token_is_revoked,
+    )
+    from mcp_server.oauth_revocation import (
+        connection_is_usable,
+        resolve_accessible_workspace,
+    )
     from mcp_server.oauth_utils import decrypt_oauth_token
 
     payload = decrypt_oauth_token(token)
@@ -242,12 +248,19 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     if access_token_is_revoked(token):
         logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
         return None
+    # Cache-backed SDK tokens also require their active allowlist entry, so
+    # losing a revocation marker or flushing cache never resurrects a token.
+    if payload.get("cache_backed") and not access_token_is_active_in_cache(token):
+        logger.warning(
+            "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
+        )
+        return None
 
     try:
         user = (
             User.objects.all().select_related("organization").get(id=payload["user_id"])
         )
-    except User.DoesNotExist:
+    except (User.DoesNotExist, ValueError, ValidationError):
         return None
     if not user.is_active:
         logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
@@ -260,7 +273,10 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     if not org_id:
         logger.warning("mcp_oauth_missing_org_claim", user_id=str(user.id))
         return None
-    organization = Organization.objects.filter(id=org_id).first()
+    try:
+        organization = Organization.objects.filter(id=org_id).first()
+    except (ValueError, ValidationError):
+        organization = None
     if organization is None or user.get_membership_level(organization) is None:
         logger.warning(
             "mcp_oauth_org_claim_mismatch",
@@ -269,34 +285,42 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
         return None
 
-    workspace = None
     claimed_workspace_id = payload.get("workspace_id")
-    if claimed_workspace_id:
-        workspace = (
-            Workspace.objects.all()
-            .filter(
-                id=claimed_workspace_id,
-                organization=organization,
-                is_active=True,
-            )
-            .first()
+    workspace, workspace_ok = resolve_accessible_workspace(
+        user, organization, claimed_workspace_id
+    )
+    if not workspace_ok or workspace is None:
+        # The workspace named by the token is gone, inactive, belongs to another
+        # organization, or the user no longer has access to it. Fail closed.
+        logger.warning(
+            "mcp_oauth_workspace_claim_invalid",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(claimed_workspace_id) if claimed_workspace_id else None,
         )
-        if workspace is None:
-            # The workspace named by the token is gone, inactive, or belongs to
-            # another organization. Fail closed instead of falling back.
-            logger.warning(
-                "mcp_oauth_workspace_claim_invalid",
-                user_id=str(user.id),
-                org_id=str(organization.id),
-                workspace_id=str(claimed_workspace_id),
-            )
-            return None
-    else:
-        workspace = (
-            Workspace.objects.all()
-            .filter(organization=organization, is_default=True, is_active=True)
-            .first()
+        return None
+
+    connection_id = payload.get("connection_id")
+    connection_generation = payload.get("connection_generation")
+    api_key_id = payload.get("api_key_id")
+    if not connection_is_usable(
+        user,
+        organization,
+        workspace,
+        connection_id=connection_id,
+        require_row=bool(connection_id),
+        expected_generation=connection_generation,
+        require_generation=bool(connection_id),
+        expected_api_key_id=api_key_id,
+        expected_db_token=token if payload.get("db_backed") else None,
+    ):
+        logger.warning(
+            "mcp_oauth_connection_inactive",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(workspace.id),
         )
+        return None
 
     return _bind_context(
         MCPRequestContext(
@@ -362,6 +386,8 @@ def _enabled_tools_for_context(context: MCPRequestContext):
     connection = get_or_create_connection(
         context.user, context.organization, context.workspace
     )
+    if not connection.is_active:
+        return connection, set()
     enabled = get_enabled_tools(connection)
     if context.api_key is None:
         enabled = {
@@ -464,12 +490,18 @@ async def call_generated_tool(name: str, arguments: dict):
         )
     except APIExecutionError as exc:
         is_error = True
-        error_message = str(exc)
+        # Stored text matches the stdio path: 5xx detail stays out of the record.
+        error_message = exc.public_message
+        if exc.status_code >= 500:
+            # The tool and status only: the detail can quote the arguments.
+            logger.warning(
+                "mcp_generated_tool_server_error", tool=name, status=exc.status_code
+            )
         result = _error_result(str(exc), code=f"HTTP_{exc.status_code}", data=exc.data)
     except Exception as exc:
         logger.exception("mcp_generated_tool_failed", tool=name)
         is_error = True
-        error_message = str(exc)
+        error_message = "Tool execution failed"
         result = _error_result(str(exc), code="INTERNAL_ERROR")
 
     latency_ms = int((time.time() - started_at) * 1000)

@@ -67,6 +67,7 @@ describe("useFalconSocket error routing", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+    sessionStorage.clear();
   });
 
   it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", async () => {

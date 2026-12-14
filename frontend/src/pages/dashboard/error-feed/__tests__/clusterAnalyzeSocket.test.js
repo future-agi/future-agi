@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { prewarmSocket, runFollowUp, startRun } from "../clusterAnalyzeSocket";
 import { MESSAGE_TYPE, RUN_STATE, STREAM_STATUS } from "../constants";
 import { useErrorFeedStore } from "../store";

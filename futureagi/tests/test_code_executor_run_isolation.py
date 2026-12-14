@@ -291,19 +291,93 @@ def test_nsjail_runs_map_unprivileged_uid_and_gid(executor, language):
     (call,) = jail.calls
     argv = call["argv"]
     assert "-u" in argv and "-g" in argv, argv
-    uid_val = int(argv[argv.index("-u") + 1])
-    gid_val = int(argv[argv.index("-g") + 1])
-    assert uid_val > 0
-    assert gid_val > 0
+    uid_spec = argv[argv.index("-u") + 1]
+    gid_spec = argv[argv.index("-g") + 1]
+    assert ":" in uid_spec, (
+        f"nsjail -u must specify inside:outside non-root mapping, got {uid_spec!r}"
+    )
+    assert ":" in gid_spec, (
+        f"nsjail -g must specify inside:outside non-root mapping, got {gid_spec!r}"
+    )
+    uid_in, uid_out = (int(x) for x in uid_spec.split(":", 1))
+    gid_in, gid_out = (int(x) for x in gid_spec.split(":", 1))
+    assert uid_in > 0 and uid_out > 0
+    assert gid_in > 0 and gid_out > 0
 
 
 def test_nsjail_adds_cgroupv2_pids_limit_when_writable(executor, tmp_path, monkeypatch):
     (tmp_path / "cgroup.controllers").write_text("cpu memory pids\n")
+    (tmp_path / "cgroup.subtree_control").write_text("pids\n")
     monkeypatch.setattr(executor, "CGROUPV2_MOUNT", str(tmp_path))
-    argv = executor._nsjail_command("/sandbox/runs/r1", [], ["python", "/sandbox/eval.py"])
+    argv = executor._nsjail_command(
+        "/sandbox/runs/r1", [], ["python", "/sandbox/eval.py"]
+    )
     assert "--use_cgroupv2" in argv
     assert "--cgroup_pids_max" in argv
-    assert int(argv[argv.index("--cgroup_pids_max") + 1]) == executor.FALLBACK_MAX_PROCESSES
+    assert (
+        int(argv[argv.index("--cgroup_pids_max") + 1])
+        == executor.FALLBACK_MAX_PROCESSES
+    )
+
+
+def test_nsjail_omits_cgroupv2_when_subtree_control_missing(
+    executor, tmp_path, monkeypatch
+):
+    (tmp_path / "cgroup.controllers").write_text("cpu memory pids\n")
+    monkeypatch.setattr(executor, "CGROUPV2_MOUNT", str(tmp_path))
+    argv = executor._nsjail_command(
+        "/sandbox/runs/r1", [], ["python", "/sandbox/eval.py"]
+    )
+    assert "--use_cgroupv2" not in argv
+
+
+def test_cgroupv2_pids_ready_ignores_exited_pid(executor, tmp_path, monkeypatch):
+    import builtins
+
+    (tmp_path / "cgroup.controllers").write_text("cpu memory pids\n")
+    (tmp_path / "cgroup.subtree_control").write_text("\n")
+    (tmp_path / "cgroup.procs").write_text("101\n102\n")
+    leaf_procs = str(tmp_path / "server" / "cgroup.procs")
+    subtree = str(tmp_path / "cgroup.subtree_control")
+    real_open = builtins.open
+    writes = []
+
+    class _KernelSubtreeWriter:
+        # cgroupfs lists "pids" once "+pids" is written; a plain file does not.
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def write(self, data):
+            with real_open(subtree, "w") as fh:
+                fh.write(data.lstrip("+") + "\n")
+            return len(data)
+
+    class _FakeProcWriter:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def write(self, data):
+            if data == "101":
+                raise ProcessLookupError("No such process")
+            writes.append(data)
+            return len(data)
+
+    def _patched_open(file, mode="r", *args, **kwargs):
+        if str(file) == leaf_procs and "w" in mode:
+            return _FakeProcWriter()
+        if str(file) == subtree and "w" in mode:
+            return _KernelSubtreeWriter()
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", _patched_open)
+    assert executor._ensure_cgroupv2_pids_ready(str(tmp_path)) is True
+    assert writes == ["102"]
 
 
 def test_contained_fallback_enforces_real_rlimit_nproc_cap():
@@ -345,3 +419,31 @@ def test_contained_fallback_enforces_real_rlimit_nproc_cap():
     if out != "SKIP":
         forked = int(out.split("=", 1)[1])
         assert forked < 40, f"RLIMIT_NPROC did not cap forks: {forked}"
+
+
+def test_nsjail_isolates_network_namespace_by_default(monkeypatch):
+    monkeypatch.delenv("CODE_EXECUTOR_ALLOW_NETWORK", raising=False)
+    executor = load_executor()
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1", [], ["python", "/sandbox/eval.py"]
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" not in jail_args
+    assert "--disable_clone_newnet" not in jail_args
+
+
+@pytest.mark.parametrize("flag_value", ["true", "1", "yes"])
+def test_nsjail_allows_network_only_when_explicitly_enabled(
+    executor, monkeypatch, flag_value
+):
+    monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", flag_value)
+    assert executor._allow_network_from_env() is True
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1",
+        [],
+        ["python", "/sandbox/eval.py"],
+        netns_path="/var/run/netns/run-1",
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" in jail_args

@@ -118,7 +118,10 @@ _SPANS_DDL = """
     attributes_extra String, input String, output String,
     input_gcs_url Nullable(String), output_gcs_url Nullable(String),
     tags String, span_events String, eval_status LowCardinality(String),
-    semconv_source LowCardinality(String), created_at DateTime64(6, 'UTC'),
+    semconv_source LowCardinality(String),
+    environment LowCardinality(String) DEFAULT '',
+    release LowCardinality(String) DEFAULT '',
+    created_at DateTime64(6, 'UTC'),
     updated_at DateTime64(6, 'UTC'), is_deleted UInt8, _version UInt64
 """
 

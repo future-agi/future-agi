@@ -41,7 +41,12 @@ from saml2_auth.oauth_state import (
     browser_cookie_name,
     consume_oauth_login,
 )
-from saml2_auth.tests.oauth_helpers import LOGIN_PATH, start_oauth_login
+from saml2_auth.tests.oauth_helpers import (
+    LOGIN_PATH,
+    assert_no_handoff,
+    redeem_login_handoff,
+    start_oauth_login,
+)
 
 GOOGLE_CLIENT = "synthetic-google-client"
 MICROSOFT_CLIENT = "synthetic-microsoft-client"
@@ -177,6 +182,11 @@ class _Providers:
                 200,
                 {"email": self.email, "name": "Synthetic GitHub", "login": "synthetic"},
             )
+        if url == f"{GITHUB_API}/user/emails":
+            return _Reply(
+                200,
+                [{"email": self.email, "primary": True, "verified": True}],
+            )
         return _Reply(404, {})
 
 
@@ -242,11 +252,12 @@ def _callback(client, provider, state):
 
 
 def _signed_in(response):
+    """The redirect carries only a one-time code, which this browser redeems
+    for a session that signs its user in. Returns the redirect's fragment."""
     assert response.status_code == 302
-    query = parse_qs(urlparse(response["Location"]).query)
-    assert "denied" not in query
-    assert query["sso_token"]
-    return query
+    fragment, _, user = redeem_login_handoff(response)
+    assert user.is_active
+    return fragment
 
 
 def _assert_refused(response):
@@ -255,6 +266,7 @@ def _assert_refused(response):
     assert query["denied"] == ["true"]
     assert urlsafe_base64_decode(query["reason"][0]) == GENERIC
     assert "sso_token" not in query
+    assert_no_handoff(response)
 
 
 def _counts():

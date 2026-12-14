@@ -264,6 +264,7 @@ STALE_AGE_SECONDS = 24 * 3600
 LARGE_PR_LOC = 1000
 HEAVY_PR_FILES = 100
 RISKY_BATCH_CAP = 3
+MIGRATION_BATCH_CAP = 3
 
 ROLLUP_LABEL = devflow_approval.ROLLUP_LABEL
 RED_LABEL = "train:red"
@@ -439,6 +440,7 @@ def env_int(name: str, default: int) -> int:
 class Config:
     def __init__(self, high_globs=None, **overrides):
         self.max_batch = env_int("DEVFLOW_TRAIN_MAX_BATCH", 6)
+        self.risky_batch_cap = env_int("DEVFLOW_TRAIN_RISKY_BATCH_CAP", RISKY_BATCH_CAP)
         # A rollup costs its own full run: fewer members than this go to the
         # queue alone after max_wait_min instead.
         self.min_batch = env_int("DEVFLOW_TRAIN_MIN_BATCH", 3)
@@ -1281,6 +1283,12 @@ def is_risky_member(m: dict, now: float | None = None) -> bool:
     return False
 
 
+def _is_migration_member(m: dict) -> bool:
+    if m.get("migration_apps"):
+        return True
+    return any(MIGRATION_PATH.search(p) for p in (m.get("files") or ()))
+
+
 def _fill_batch(
     pool: list,
     max_batch: int,
@@ -1289,23 +1297,36 @@ def _fill_batch(
     taken_apps: set,
     taken_files: set,
     now: float | None,
+    migration_cap: int | None = None,
 ) -> tuple[list, list]:
-    """Fill one batch from `pool`, preferring file-disjoint members first and
-    capping any batch containing a stale/large/wide PR at `risky_cap`.
+    """Fill one batch from `pool`, preferring file-disjoint members first,
+    capping any batch containing a stale/large/wide PR at `risky_cap`, and
+    keeping any batch containing a migration PR capped at `migration_cap`.
 
     Never overlaps `taken_apps` (migration apps) or `taken_files` (files
     claimed by earlier batches opened in this tick). Only falls back to
     intra-batch file overlap when needed to reach `min_batch`."""
+    mig_cap = (
+        max(min_batch, min(max_batch, MIGRATION_BATCH_CAP))
+        if migration_cap is None
+        else migration_cap
+    )
     batch: list = []
     rest: list = []
     batch_apps: set = set()
     batch_files: set = set()
     has_risky = False
+    has_migration = False
     for m in pool:
         mine_apps = m.get("migration_apps") or set()
         mine_files = set(m.get("files") or ())
         m_risky = is_risky_member(m, now)
-        eff_cap = risky_cap if (has_risky or m_risky) else max_batch
+        m_migration = _is_migration_member(m)
+        eff_cap = max_batch
+        if has_risky or m_risky:
+            eff_cap = min(eff_cap, risky_cap)
+        if has_migration or m_migration:
+            eff_cap = min(eff_cap, mig_cap)
         if (
             len(batch) < eff_cap
             and not ((taken_apps | batch_apps) & mine_apps)
@@ -1315,6 +1336,7 @@ def _fill_batch(
             batch_apps |= mine_apps
             batch_files |= mine_files
             has_risky = has_risky or m_risky
+            has_migration = has_migration or m_migration
         else:
             rest.append(m)
     if len(batch) < min_batch and rest:
@@ -1323,7 +1345,12 @@ def _fill_batch(
             mine_apps = m.get("migration_apps") or set()
             mine_files = set(m.get("files") or ())
             m_risky = is_risky_member(m, now)
-            eff_cap = risky_cap if (has_risky or m_risky) else max_batch
+            m_migration = _is_migration_member(m)
+            eff_cap = max_batch
+            if has_risky or m_risky:
+                eff_cap = min(eff_cap, risky_cap)
+            if has_migration or m_migration:
+                eff_cap = min(eff_cap, mig_cap)
             if (
                 len(batch) < min_batch
                 and len(batch) < eff_cap
@@ -1334,6 +1361,7 @@ def _fill_batch(
                 batch_apps |= mine_apps
                 batch_files |= mine_files
                 has_risky = has_risky or m_risky
+                has_migration = has_migration or m_migration
             else:
                 still.append(m)
         rest = still
@@ -1373,6 +1401,7 @@ def plan_batches(
     min_batch: int = 1,
     overdue: frozenset = frozenset(),
     now: float | None = None,
+    risky_batch_cap: int = RISKY_BATCH_CAP,
 ) -> list:
     """Fill each rollup in order up to `max_batch` before opening the next,
     as many as the free slots allow, keeping homogeneous lanes (`frontend`,
@@ -1388,7 +1417,7 @@ def plan_batches(
     if slots <= 0 or not eligible:
         return []
     min_batch = max(1, min(min_batch, max_batch))
-    risky_cap = max(min_batch, min(max_batch, RISKY_BATCH_CAP))
+    risky_cap = max(min_batch, min(max_batch, risky_batch_cap))
     batches: list = []
     taken_apps: set = set()
     taken_files: set = set()
@@ -3076,7 +3105,15 @@ def plan(
     batches = (
         []
         if stopped
-        else plan_batches(ordered + adopted, slots, cfg.max_batch, cfg.min_batch, overdue, now)
+        else plan_batches(
+            ordered + adopted,
+            slots,
+            cfg.max_batch,
+            cfg.min_batch,
+            overdue,
+            now,
+            risky_batch_cap=cfg.risky_batch_cap,
+        )
     )
     batched = {m["number"] for b in batches for m in b}
     adopt = [

@@ -52,6 +52,12 @@ describe("known Sentry protocol URL fields", () => {
       `/auth/jwt/login?access_token=${late}&refresh_token=${initial}`,
       "/auth/jwt/login",
     ],
+    // The sign-in handoff landing that index.html takes out of the address.
+    [
+      `https://app.owned.invalid/dashboard/develop#handoff=${late}&kind=sso&is_new_user=true`,
+      "https://app.owned.invalid/dashboard/develop",
+    ],
+    [`/dashboard/develop?keep=1&handoff=${late}`, "/dashboard/develop?keep=1"],
     [`https://[broken/?saml_code=${late}`, "[Filtered protocol URL]"],
     [`Failed to execute history for ${initialUrl}`, "[Filtered protocol URL]"],
     [

@@ -1013,6 +1013,14 @@ def create_selected_harness_run(
         child_payload.pop("job_id", None)
         child_payload.pop("run_id", None)
 
+        from simulate.services.phone_telephony import (
+            refuse_disallowed_destination,
+            refuse_excessive_dial_calls,
+        )
+
+        refuse_disallowed_destination(child_payload)
+        refuse_excessive_dial_calls(child_payload)
+
         child, created = create_hosted_job(
             environment.organization,
             child_payload,
@@ -3368,7 +3376,10 @@ def resume_run(
 
 
 def executions_without_result(
-    job: HostedHarnessJob, attempt_number: int
+    job: HostedHarnessJob,
+    attempt_number: int,
+    *,
+    platform_receipts_settle: bool = False,
 ) -> list[str] | None:
     """The keys of the executions an attempt was sent and delivered no result for.
 
@@ -3376,6 +3387,10 @@ def executions_without_result(
     result an earlier attempt delivered is not this attempt's. A receipt the platform's
     own failure ended is no result either: the call was interrupted, and its receipt
     is not charged, so running it again charges it once.
+
+    A Stop on a completed attempt reruns nothing, so with ``platform_receipts_settle``
+    the platform's own result_not_received receipt counts as the call's outcome:
+    nothing more will arrive for it.
     """
     if job.environment_id is None:
         return None
@@ -3390,8 +3405,11 @@ def executions_without_result(
     )
     interrupted = receipts.filter(
         body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS)
-    ).values("id")
-    received = receipts.exclude(id__in=interrupted).values("execution_id")
+    )
+    if platform_receipts_settle:
+        interrupted = interrupted.exclude(body__failure__code="result_not_received")
+    interrupted_ids = interrupted.values("id")
+    received = receipts.exclude(id__in=interrupted_ids).values("execution_id")
     return sorted(
         executions.exclude(id__in=received).values_list("execution_key", flat=True)
     )
@@ -4267,6 +4285,7 @@ CHECK_TIMED_OUT_CANCEL_REASON = "validation_timed_out"
 # environment is unlocked: its episodes are cancelled and not scored.
 RL_KEY_REVOKED_CANCEL_REASON = "rl_key_revoked"
 RL_UNLOCKED_CANCEL_REASON = "rl_unlocked"
+RUN_CREDIT_LIMIT_CANCEL_REASON = "credit_limit"
 RL_TRAINER_CANCELLED_REASON = "trainer_cancelled"
 RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
 RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
@@ -4482,6 +4501,7 @@ def validate_cancellation_reason(reason: str) -> None:
         RL_POLICY_NOT_ROUTED_REASON,
         RL_TRAINER_UNREACHABLE_REASON,
         "design_discarded",
+        RUN_CREDIT_LIMIT_CANCEL_REASON,
     }:
         raise HostedHarnessError(
             "invalid_cancellation_reason",
@@ -5723,7 +5743,7 @@ def _cancel_completion_missing_results(
     attempt is canceled with STOPPED_WITH_RESULTS_MISSING as its reason, and the Run
     ends CANCELED with the results that did arrive kept."""
     if attempt.terminal_stage != "completed" or not executions_without_result(
-        job, attempt.attempt_number
+        job, attempt.attempt_number, platform_receipts_settle=True
     ):
         return
     attempt.terminal_stage = "canceled"
