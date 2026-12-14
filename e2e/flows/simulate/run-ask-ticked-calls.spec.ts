@@ -49,8 +49,8 @@ const TYPESAFE_KEY_BODY = { provider: 'typesafe', key: 'e2e-decision-typesafe-ke
 // The environment's detail, pinned from frontend/src/api/simulate-environments/harnessEnvironments.js:22; its
 // overview.name is the name the environments list shows (e2e/lib/harness_environment_seed.py:608 sets it).
 const environmentDetail = (env: string) => `/simulate/api/harness-environments/${env}/`;
-// The way in. frontend/src/layouts/dashboard/config-navigation.jsx:297: the sidebar's "Environment" link.
-const NAV_ENVIRONMENT = 'Environment';
+// The way in. frontend/src/layouts/dashboard/config-navigation.jsx: the sidebar's "Environments" link.
+const NAV_ENVIRONMENT = 'Environments';
 // frontend/src/sections/simulate/environments/components/EnvironmentFilters.jsx:170: the list's search box. The
 // worker's org is shared with other specs, so the list is searched by the seeded name rather than paged.
 const ENV_SEARCH = 'Search by environment name, repository or exact ID';

@@ -17,9 +17,9 @@ import { seedStoppedFirstBuild } from './first-build-newer-version.seed';
 const UI_READY = 60_000;
 
 // The way to the environment, pinned as flows/simulate/run-eval-input-missing.spec.ts pins it:
-// frontend/src/layouts/dashboard/config-navigation.jsx (the sidebar's "Environment" link);
+// frontend/src/layouts/dashboard/config-navigation.jsx (the sidebar's "Environments" link);
 // sections/simulate/environments/components/EnvironmentFilters.jsx (the list's search box).
-const NAV_ENVIRONMENT = 'Environment';
+const NAV_ENVIRONMENT = 'Environments';
 const ENV_SEARCH = 'Search by name, agent or status';
 // workspace/overview/overview.constants.js AGENT_SUMMARY_COPY.more and .manage: the agent's ⋯ menu and its
 // "Manage versions" item, which opens the agent versions drawer (workspace/agents/AgentVersionsPanel.jsx).

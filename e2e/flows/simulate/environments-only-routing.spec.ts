@@ -18,7 +18,7 @@ const TEMPLATE_PAGES = [
 
 // The Simulate menu of an org created after the cutoff, the ordinary actor
 // (frontend/src/layouts/dashboard/config-navigation.jsx, Simulate section).
-const NEW_ORG_MENU = ['Environment', 'Epochs'];
+const NEW_ORG_MENU = ['Environments', 'Epochs'];
 
 // Pages the router does not register for that org (any agent id will do), and a
 // template id link, which no org has.

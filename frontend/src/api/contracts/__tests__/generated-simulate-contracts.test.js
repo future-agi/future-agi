@@ -202,6 +202,7 @@ describe("generated launch options contract", () => {
       ship: null,
       held_back_from: "sample",
       locked_version_label: null,
+      engine_models: [],
     };
 
     expect(SimulateApiAgentFixRunsLaunchOptionsResponse.parse(body)).toEqual(
