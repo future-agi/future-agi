@@ -352,24 +352,14 @@ def remediation_error(name, config):
     )
 
 
-def guardrails_remediation_error(guardrails, path="guardrails"):
-    """First remediation reason in an org guardrails section, or None.
-
-    Reads the same list or map the push would use (a non-empty ``checks``
-    map or list, else ``rules``). Checks turned off are not checked.
-    """
-    if not isinstance(guardrails, dict):
-        return None
-    checks = guardrails.get("checks")
-    if isinstance(checks, dict) and checks:
-        rows = list(checks.items())
-    else:
-        entries = checks if isinstance(checks, list) and checks else None
-        if entries is None:
-            entries = guardrails.get("rules")
-        if not isinstance(entries, list):
-            return None
+def _remediation_rows_error(entries, path):
+    """First remediation reason in a checks map or a checks/rules list, or None."""
+    if isinstance(entries, dict):
+        rows = list(entries.items())
+    elif isinstance(entries, list):
         rows = [(row.get("name"), row) for row in entries if isinstance(row, dict)]
+    else:
+        return None
     for name, row in rows:
         if not isinstance(row, dict) or row.get("enabled") is False:
             continue
@@ -381,6 +371,36 @@ def guardrails_remediation_error(guardrails, path="guardrails"):
                 continue
         if isinstance(name, str) and (reason := remediation_error(name, config)):
             return f"{path}: {reason}"
+    return None
+
+
+def guardrails_remediation_error(guardrails, path="guardrails"):
+    """First remediation reason in an org guardrails section, or None.
+
+    Reads the same list or map the push would use (a non-empty ``checks``
+    map or list, else ``rules``), then the checks of each inline key policy
+    (``key_policies`` or ``keyPolicies``). Checks turned off are not checked.
+    """
+    if not isinstance(guardrails, dict):
+        return None
+    checks = guardrails.get("checks")
+    if not (isinstance(checks, dict | list) and checks):
+        rules = guardrails.get("rules")
+        checks = rules if isinstance(rules, list) else None
+    if reason := _remediation_rows_error(checks, path):
+        return reason
+    for section in ("key_policies", "keyPolicies"):
+        policies = guardrails.get(section)
+        if not isinstance(policies, list):
+            continue
+        for index, policy in enumerate(policies):
+            if not isinstance(policy, dict):
+                continue
+            reason = _remediation_rows_error(
+                policy.get("checks"), f"{path}.{section}[{index}]"
+            )
+            if reason:
+                return reason
     return None
 
 

@@ -640,3 +640,134 @@ def test_full_form_save_keeping_policy_on_refuses_mistyped_remediation(
     push.assert_not_called()
     policy.refresh_from_db()
     assert policy.is_active is True
+
+
+# Inline key policies in an org-config guardrails section are pushed with the
+# checks map, so their checks follow the same remediation rule; depends on the
+# key_policies/keyPolicies loop in guardrails_remediation_error.
+ORG_CONFIGS = "/agentcc/org-configs/"
+ORG_PUSH = "agentcc.views.org_config.AgentccOrgConfigViewSet._push_config_to_gateway"
+
+
+def _inline_key_policy(remediation, section="key_policies"):
+    return {
+        "checks": {"pii-detection": _check("mask")},
+        section: [
+            {
+                "id": "inline-key-policy",
+                "name": "Inline key policy",
+                "key_ids": ["gateway-key-1"],
+                "checks": {"pii-detection": _check(remediation)},
+            }
+        ],
+    }
+
+
+def test_inline_key_policy_checks_are_checked():
+    for section in ("key_policies", "keyPolicies"):
+        reason = guardrails_remediation_error(_inline_key_policy("masc", section))
+        assert reason.startswith(f"guardrails.{section}[0]: ")
+        assert "pii-detection" in reason
+        guardrails = _inline_key_policy("masc", section)
+        guardrails[section][0]["checks"]["pii-detection"]["enabled"] = False
+        assert guardrails_remediation_error(guardrails) is None
+        for mode in REMEDIATION_MODES:
+            assert (
+                guardrails_remediation_error(_inline_key_policy(mode, section)) is None
+            )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("section", ["key_policies", "keyPolicies"])
+@pytest.mark.parametrize("value", ["masc", "block", ""])
+def test_org_config_save_refuses_inline_key_policy_mistyped_remediation(
+    auth_client, organization, section, value
+):
+    before = _seed(organization, {"checks": {}})
+    with patch(ORG_PUSH, return_value=True) as push:
+        response = auth_client.post(
+            ORG_CONFIGS,
+            {"guardrails": _inline_key_policy(value, section)},
+            format="json",
+        )
+    _assert_refused(response, before, organization)
+    assert f"guardrails.{section}[0]" in response.content.decode()
+    push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("mode", REMEDIATION_MODES)
+def test_org_config_save_accepts_inline_key_policy_supported_modes(
+    auth_client, organization, mode
+):
+    _seed(organization, {"checks": {}})
+    with patch(ORG_PUSH, return_value=True) as push:
+        response = auth_client.post(
+            ORG_CONFIGS, {"guardrails": _inline_key_policy(mode)}, format="json"
+        )
+    assert response.status_code == 200, response.json()
+    push.assert_called_once()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("value", ["masc", "block", ""])
+def test_activate_refuses_older_version_with_inline_key_policy_mistyped_remediation(
+    auth_client, organization, value
+):
+    old = AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=False,
+        guardrails=_inline_key_policy(value),
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization, version=2, is_active=True
+    )
+    before = _stored(organization)
+    with patch(ORG_PUSH, return_value=True) as push:
+        response = auth_client.post(f"{ORG_CONFIGS}{old.id}/activate/")
+    _assert_refused(response, before, organization)
+    push.assert_not_called()
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("mode", REMEDIATION_MODES)
+def test_activate_allows_older_version_with_inline_key_policy_supported_modes(
+    auth_client, organization, mode
+):
+    old = AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization,
+        version=1,
+        is_active=False,
+        guardrails=_inline_key_policy(mode),
+    )
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization, version=2, is_active=True
+    )
+    with patch(ORG_PUSH, return_value=True):
+        response = auth_client.post(f"{ORG_CONFIGS}{old.id}/activate/")
+    assert response.status_code == 200, response.json()
+    assert AgentccOrgConfig.no_workspace_objects.get(id=old.id).is_active
+
+
+# Reading a stored policy describes a bad remediation the same way a save
+# refuses it; depends on guardrail_remediation_error in
+# AgentccGuardrailPolicySerializer.to_representation.
+@pytest.mark.integration
+@pytest.mark.api
+def test_reading_stored_policy_reports_mistyped_remediation(auth_client, organization):
+    bad = _saved_policy(organization, "masc", scope="global", is_active=False)
+    response = auth_client.get(f"{POLICIES}{bad.id}/")
+    assert response.status_code == 200, response.json()
+    reason = response.json()["result"]["guardrail_remediation_error"]
+    assert "pii-detection" in reason
+    assert SUPPORT_MESSAGE in reason
+    bad.checks = _policy_data("mask")["checks"]
+    bad.save(update_fields=["checks"])
+    response = auth_client.get(f"{POLICIES}{bad.id}/")
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["guardrail_remediation_error"] is None

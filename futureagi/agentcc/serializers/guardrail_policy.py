@@ -10,6 +10,7 @@ from agentcc.guardrail_config_validation import (
     builtin_config_error,
     colliding_check_names,
     duplicate_check_identity,
+    guardrails_remediation_error,
     remediation_error,
 )
 from agentcc.guardrail_settings import ambiguous_check_names, same_destination
@@ -103,6 +104,15 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Read-only: a stored remediation the gateway does not support, described
+        # the same way a save refuses it, so a policy saved before stays loadable.
+        data["guardrail_remediation_error"] = guardrails_remediation_error(
+            {"checks": data.get("checks")}, path="checks"
+        )
+        return data
 
     def validate_name(self, value):
         if value.startswith("__"):
