@@ -1265,8 +1265,17 @@ export function summarizeCatalogCounts(apps) {
       }
     }
   }
+  const uniqueApps = new Set(
+    list.map((app) => canonicalProductKey(app)).filter(Boolean),
+  ).size;
+  const connectionMethods = list.reduce(
+    (sum, app) => sum + (Array.isArray(app?.providers) ? app.providers.length : 0),
+    0,
+  );
   return {
     total: list.length,
+    uniqueApps,
+    connectionMethods,
     connectable,
     comingSoon,
     verified,
@@ -1673,4 +1682,79 @@ export function appCountText({ total, shown, filtered }) {
 // The Connected tab count is per app, before search or facet filtering.
 export function confirmedAppCount(apps, confirmed) {
   return (apps || []).filter(confirmed).length;
+}
+
+
+const VARIANT_SUFFIX_RE = /(_mcp|-mcp|_api|-api|_rest|-rest|_oauth|-oauth)$/i;
+
+export function canonicalProductKey(app) {
+  const id = String(app?.id || "").trim().toLowerCase();
+  if (!id) return "";
+  const stripped = id.replace(VARIANT_SUFFIX_RE, "");
+  return stripped || id;
+}
+
+/**
+ * Group sibling vendor variants (for example `linear` + `linear_mcp`) under one
+ * app entry with explicit connection methods ordered ready-first.
+ */
+export function groupCatalogVariants(apps) {
+  const list = Array.isArray(apps) ? apps : [];
+  const byKey = new Map();
+  const order = [];
+
+  const methodRank = (method) => {
+    if (method.status !== APP_STATUS.COMING_SOON && method.ready) return 0;
+    if (method.status !== APP_STATUS.COMING_SOON) return 1;
+    return 2;
+  };
+
+  for (const app of list) {
+    if (!app) continue;
+    const key = canonicalProductKey(app);
+    if (!key) continue;
+    const primary = currentProvider(app);
+    const method = {
+      id: app.id,
+      name: app.name || app.id,
+      status: app.status || APP_STATUS.AVAILABLE,
+      ready: Boolean(primary && signInServed(primary)),
+      auth: appAuthText(app),
+    };
+    if (!byKey.has(key)) {
+      byKey.set(key, {
+        ...app,
+        canonicalId: key,
+        variantIds: [app.id],
+        connectionMethods: [method],
+        providers: [...(app.providers || [])],
+      });
+      order.push(key);
+    } else {
+      const entry = byKey.get(key);
+      if (!entry.variantIds.includes(app.id)) {
+        entry.variantIds.push(app.id);
+        entry.connectionMethods.push(method);
+      }
+      const seen = new Set(entry.providers.map((p) => p?.id));
+      for (const p of app.providers || []) {
+        if (!seen.has(p?.id)) {
+          entry.providers.push(p);
+          seen.add(p?.id);
+        }
+      }
+      if (
+        entry.status === APP_STATUS.COMING_SOON &&
+        app.status !== APP_STATUS.COMING_SOON
+      ) {
+        entry.status = app.status;
+      }
+    }
+  }
+
+  return order.map((key) => {
+    const entry = byKey.get(key);
+    entry.connectionMethods.sort((a, b) => methodRank(a) - methodRank(b));
+    return entry;
+  });
 }

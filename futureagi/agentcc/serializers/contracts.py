@@ -391,6 +391,9 @@ class GatewayConfigPatchRequestSerializer(serializers.Serializer):
     model_map = serializers.DictField(
         child=JsonValueField(allow_null=True), required=False
     )
+    change_description = serializers.CharField(
+        required=False, allow_blank=True, max_length=500
+    )
 
 
 class GatewayProviderUpdateRequestSerializer(serializers.Serializer):

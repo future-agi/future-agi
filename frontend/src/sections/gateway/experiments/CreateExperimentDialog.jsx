@@ -98,7 +98,7 @@ const CreateExperimentDialog = ({ open, onClose, onSubmit, isLoading }) => {
                 size="small"
                 required
                 helperText="The model currently serving real traffic"
-                placeholder="e.g. gpt-4o"
+                placeholder="e.g. gpt-5-mini"
               />
             )}
           />

@@ -71,7 +71,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
           <Typography variant="body2" sx={{ mb: 0.5 }}>
             If that provider lists exactly one model, the request is sent as
             that model, so the name can be an alias (for example fast mapped to
-            a provider that lists gpt-4o-mini). Otherwise the request is sent
+            a provider that lists gpt-5-mini). Otherwise the request is sent
             under the name it used.
           </Typography>
           <Typography variant="body2">
@@ -151,7 +151,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
               <TextField
                 {...params}
                 size="small"
-                placeholder="Model name (e.g. gpt-4o)"
+                placeholder="Model name (e.g. gpt-5-mini)"
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();

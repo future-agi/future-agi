@@ -19,11 +19,11 @@ const (
 
 	// MaxCallerMetadataKeyLength caps the length (in characters/bytes) of each
 	// caller-supplied metadata key.
-	MaxCallerMetadataKeyLength = 128
+	MaxCallerMetadataKeyLength = 64
 
 	// MaxCallerMetadataValueBytes caps the size (in bytes) of each
 	// caller-supplied metadata value.
-	MaxCallerMetadataValueBytes = 8192
+	MaxCallerMetadataValueBytes = 4096
 )
 
 func validateCallerMetadataMap(parsed map[string]json.RawMessage, keys map[string]struct{}) *models.APIError {

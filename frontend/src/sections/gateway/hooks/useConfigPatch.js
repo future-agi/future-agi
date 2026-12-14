@@ -447,7 +447,7 @@ export function useConfigPatch({
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ gatewayId, patch, saved }) => {
+    mutationFn: async ({ gatewayId, patch, saved, changeDescription }) => {
       if (!Object.keys(patch || {}).length) return null;
       if (!gatewayId) {
         // `cause` marks a message written here, which saveErrorMessage shows.
@@ -465,7 +465,10 @@ export function useConfigPatch({
           { cause: "guardrail_secret_unencrypted" },
         );
       }
-      return postConfigPatch(gatewayId, patch, action);
+      const note =
+        typeof changeDescription === "string" ? changeDescription.trim() : "";
+      const body = note ? { ...patch, change_description: note } : patch;
+      return postConfigPatch(gatewayId, body, action);
     },
     onSuccess: (result) => {
       if (!result) {

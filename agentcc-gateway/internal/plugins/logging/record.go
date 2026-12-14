@@ -281,6 +281,12 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 				// the code and status say what happened.
 				rec.ErrorMessage = http.StatusText(apiErr.Status)
 			}
+			// The client went away during the call: the gateway's account of
+			// the broken call (a 502) is not what happened to the request.
+			if rec.ErrorSource == errorSourceClient {
+				rec.StatusCode = 499
+				rec.ErrorCode = "client_cancelled"
+			}
 		} else if errors.Is(lastErr, context.Canceled) {
 			rec.StatusCode = 499
 			rec.ErrorCode = "client_cancelled"

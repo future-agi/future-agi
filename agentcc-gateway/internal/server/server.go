@@ -1623,9 +1623,10 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		// fail_open and pipeline_mode apply when set; the console shows the
 		// org's stored value, or these when it set none.
 		"guardrail_pipeline": map[string]interface{}{
-			"enabled":   cfg.Guardrails.Enabled,
-			"fail_open": cfg.Guardrails.FailOpen,
-			"mode":      "sequential",
+			"enabled":         cfg.Guardrails.Enabled,
+			"fail_open":       cfg.Guardrails.FailOpen,
+			"mode":            "sequential",
+			"operator_checks": operatorGuardrailChecks(cfg),
 		},
 		// Which delegated calls this gateway serves, so the console offers
 		// only those: the playground calls (Try it, the Guardrail test) on
@@ -2280,4 +2281,33 @@ func configA2ARegistry(cfg config.A2AConfig) *a2a.Registry {
 		}
 	}
 	return a2a.NewRegistry(agentConfigs)
+}
+
+// operatorGuardrailChecks returns a secret-free summary of node-level
+// guardrails configured in config.yaml for GET /-/config.
+func operatorGuardrailChecks(cfg *config.Config) []map[string]interface{} {
+	checks := make([]map[string]interface{}, 0)
+	if cfg == nil {
+		return checks
+	}
+	for _, r := range cfg.Guardrails.Rules {
+		if r.Name == "" {
+			continue
+		}
+		stage := r.Stage
+		if stage == "" {
+			stage = "pre"
+		}
+		action := r.Action
+		if action == "" {
+			action = "block"
+		}
+		checks = append(checks, map[string]interface{}{
+			"name":    r.Name,
+			"stage":   stage,
+			"action":  action,
+			"enabled": cfg.Guardrails.Enabled,
+		})
+	}
+	return checks
 }
