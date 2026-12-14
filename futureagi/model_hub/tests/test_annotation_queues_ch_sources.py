@@ -705,7 +705,7 @@ class TestExportEvalMetricsOwnerFence:
         assert evals[str(span_item.id)] == {"own-cfg"}
         assert evals[str(trace_item.id)] == {"own-cfg"}
 
-    def test_items_that_record_no_project_resolve_owner_only_from_source_row(
+    def test_items_that_record_no_project_get_no_eval_results(
         self, auth_client, organization, workspace, user
     ):
         project = _project(organization, workspace)
@@ -714,16 +714,15 @@ class TestExportEvalMetricsOwnerFence:
         span_item = _span_item(organization, workspace, queue, span, None)
         trace_item = _trace_item(organization, workspace, queue, span, None)
         Trace.no_workspace_objects.create(id=uuid.UUID(span.trace_id), project=project)
-        # span_item has no PG ObservationSpan source row so its owner cannot be
-        # resolved and it gets no eval results; trace_item resolves its owner
-        # from the same-organization Trace row rather than the queue's project.
+        # The items record no project, so there is no owner to check these
+        # results against, and none of them is exported.
         _eval_result(_eval_config(project, "own-cfg"), span.trace_id, span.id, 1.0)
         _eval_result(None, span.trace_id, span.id, 0.5, eval_type_id="linked-legacy")
 
         evals = self._export_evals(auth_client, queue, span)
 
         assert evals[str(span_item.id)] == set()
-        assert evals[str(trace_item.id)] == {"own-cfg", "linked-legacy"}
+        assert evals[str(trace_item.id)] == set()
 
 
 @pytest.mark.django_db
