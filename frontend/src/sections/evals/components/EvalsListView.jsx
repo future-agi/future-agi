@@ -8,6 +8,7 @@ import { formatDistanceToNow } from "date-fns";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import { useDebounce } from "src/hooks/use-debounce";
 import {
@@ -838,57 +839,47 @@ const EvalsListView = () => {
       }}
     >
       {/* Top Controls */}
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 1.5,
-        }}
-      >
+      <ListToolbar sx={{ pt: 0, pb: 0 }}>
         {/* Left: search + filters */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-          <FormSearchField
-            size="small"
-            placeholder="Search"
-            sx={{
-              minWidth: "250px",
-              "& .MuiOutlinedInput-root": { height: "30px" },
-            }}
-            searchQuery={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(0);
-            }}
-          />
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:filter-linear" width={16} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-            onClick={(e) => setFilterAnchorEl(e.currentTarget)}
-            sx={{
-              borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
-              color: activeFilterCount > 0 ? "primary.main" : "text.secondary",
-            }}
-          >
-            Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
-          </Button>
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
-            onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
-            sx={{
-              borderColor:
-                hiddenColumns.length > 0 ? "primary.main" : "divider",
-              color:
-                hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
-            }}
-          >
-            Columns
-          </Button>
-        </Box>
+        <FormSearchField
+          size="small"
+          placeholder="Search"
+          sx={{
+            minWidth: "250px",
+            "& .MuiOutlinedInput-root": { height: "30px" },
+          }}
+          searchQuery={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setPage(0);
+          }}
+        />
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          onClick={(e) => setFilterAnchorEl(e.currentTarget)}
+          sx={{
+            borderColor: activeFilterCount > 0 ? "primary.main" : "divider",
+            color: activeFilterCount > 0 ? "primary.main" : "text.secondary",
+          }}
+        >
+          Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<Iconify icon="solar:list-check-bold" width={16} />}
+          onClick={(e) => setDisplayAnchorEl(e.currentTarget)}
+          sx={{
+            borderColor: hiddenColumns.length > 0 ? "primary.main" : "divider",
+            color: hiddenColumns.length > 0 ? "primary.main" : "text.secondary",
+          }}
+        >
+          Columns
+        </Button>
+        <Box sx={{ flex: 1 }} />
 
         {/* Right: bulk actions or create button */}
         <Box>
@@ -912,7 +903,7 @@ const EvalsListView = () => {
             </Button>
           )}
         </Box>
-      </Box>
+      </ListToolbar>
 
       {/* Quick tag filters */}
       <Box
@@ -934,7 +925,8 @@ const EvalsListView = () => {
               label={tag.label}
               size="small"
               variant={isActive ? "filled" : "outlined"}
-              color={isActive ? "primary" : "default"}
+              data-selected={isActive ? "true" : "false"}
+              aria-pressed={isActive}
               onClick={() => {
                 if (isActive) {
                   const toRemove = new Set(tagValues);
@@ -964,7 +956,16 @@ const EvalsListView = () => {
                 }
                 setPage(0);
               }}
-              sx={{ cursor: "pointer" }}
+              sx={{
+                cursor: "pointer",
+                ...(isActive && {
+                  bgcolor: "action.selected",
+                  color: "text.primary",
+                  borderColor: "transparent",
+                  "& .MuiChip-icon": { color: "text.primary" },
+                  "&:hover": { bgcolor: "action.selected" },
+                }),
+              }}
             />
           );
         })}

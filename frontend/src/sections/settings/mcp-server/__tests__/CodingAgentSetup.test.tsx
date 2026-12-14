@@ -32,7 +32,7 @@ beforeEach(() => {
   caps.codingAgent = true;
 });
 
-describe("Codex in Connect Your IDE", () => {
+describe("Codex in Connect your IDE", () => {
   it("has a Codex tab with its config.toml table and the OAuth login", async () => {
     const user = userEvent.setup();
     render(<ClientSetupGuide config={{ mcp_url: MCP_URL }} />);
