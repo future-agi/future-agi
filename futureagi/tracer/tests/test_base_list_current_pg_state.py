@@ -162,7 +162,15 @@ def test_project_soft_delete_boundary_is_atomic_and_keeps_callback(enrolled):
         assert vector(enrolled) == before
         ids = soft_delete_projects(Project.objects.filter(pk=enrolled.pk), "observe")
         assert ids == [str(enrolled.pk)]
-        notify.assert_called_once_with(ids)
+        notify.assert_called_once_with(
+            ids,
+            organization_id=str(enrolled.organization_id),
+            workspace_id=(
+                str(enrolled.workspace_id)
+                if enrolled.workspace_id is not None
+                else None
+            ),
+        )
     assert TraceSession.all_objects.get(pk=session.pk).deleted
     assert Project.all_objects.get(pk=enrolled.pk).deleted
     assert vector(enrolled) != before
