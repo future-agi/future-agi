@@ -104,7 +104,8 @@ func (unavailableKeyPolicyCheck) Check(context.Context, *CheckInput) *CheckResul
 func validateKeyPolicyCheck(name string, g Guardrail) Guardrail {
 	switch name {
 	case "keyword-blocklist", "pii-detection", "content-moderation", "secret-detection",
-		"language-detection", "topic-restriction", "input-validation", "prompt-injection":
+		"language-detection", "topic-restriction", "input-validation", "prompt-injection",
+		"indirect-prompt-injection":
 		if validator, ok := g.(interface{ ValidateConfig() error }); ok && validator.ValidateConfig() != nil {
 			if stage := g.Stage(); stage == StagePre || stage == StagePost {
 				return unavailableKeyPolicyCheck{name: name, stage: stage, stageKnown: true}
