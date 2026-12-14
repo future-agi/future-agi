@@ -172,8 +172,12 @@ from simulate.services.call_rerun import (
     call_snapshot,
     clear_call_for_rerun,
     closed_attempt_metadata,
+    eval_snapshot,
     has_active_eval_only_claim,
     has_newer_eval_stamp,
+    hide_earlier_call_logs,
+    kept_on_eval_rerun,
+    reread_under_lock,
     restore_eval_only_rerun_state,
     stage_eval_only_calls_locked,
 )
@@ -8732,6 +8736,8 @@ class TestExecutionRerunView(APIView):
                     CallTranscript.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
+                    # The earlier attempt's log: hidden, not removed.
+                    hide_earlier_call_logs(call_ids_to_delete_transcripts)
 
                 if snapshots_to_create:
                     CallExecutionSnapshot.objects.bulk_create(

@@ -15,6 +15,7 @@ import ipaddress
 import os
 import socket
 import ssl
+from collections.abc import Callable
 from urllib.parse import urlparse
 
 import anyio
@@ -74,27 +75,75 @@ def _checked_literal(host: str, allow_private: bool) -> str | None:
     return None
 
 
-def pinned_address(host: str, *, allow_private: bool = False) -> str:
+def _reject_refused_ips(
+    host: str,
+    addresses: list[str],
+    refuse_address: Callable[[str, int], bool] | None,
+    port: int | None,
+) -> list[str]:
+    if refuse_address is None:
+        return addresses
+    if port is None:
+        raise ValueError("port is required when refuse_address is provided.")
+    for address in addresses:
+        if refuse_address(address, port):
+            raise SsrfBlocked(f"URL host '{host}' resolves to a refused address.")
+    return addresses
+
+
+def pinned_address(
+    host: str,
+    *,
+    allow_private: bool = False,
+    refuse_address: Callable[[str, int], bool] | None = None,
+    port: int | None = None,
+) -> str:
     """The address to connect to for ``host``, after every check."""
+    if refuse_address is not None and port is None:
+        raise ValueError("port is required when refuse_address is provided.")
     if literal := _checked_literal(host, allow_private):
-        return literal
+        return _reject_refused_ips(host, [literal], refuse_address, port)[0]
+    if refuse_address is not None:
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except UnicodeError:
+            raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
+        except socket.gaierror as exc:
+            raise HostNotResolved(f"Cannot resolve URL host '{host}': {exc}") from None
+        addresses = _validated_ips(
+            host, (str(info[4][0]) for info in infos), allow_private
+        )
+        return _reject_refused_ips(host, addresses, refuse_address, port)[0]
     if allow_private:
         return _resolve_pinned_ip(host, True)
     return _resolve_pinned_ip(host)
 
 
-async def _async_pinned_addresses(host: str, allow_private: bool) -> list[str]:
+async def _async_pinned_addresses(
+    host: str,
+    allow_private: bool,
+    *,
+    refuse_address: Callable[[str, int], bool] | None = None,
+    port: int | None = None,
+) -> list[str]:
+    if refuse_address is not None and port is None:
+        raise ValueError("port is required when refuse_address is provided.")
     if literal := _checked_literal(host, allow_private):
-        return [literal]
+        return _reject_refused_ips(host, [literal], refuse_address, port)
     try:
         infos = await anyio.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {exc}") from None
-    return _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)
+    addresses = _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)
+    return _reject_refused_ips(host, addresses, refuse_address, port)
 
 
 def check_outbound_url(
-    url: str, *, allow_private: bool = False, allow_unresolvable: bool = False
+    url: str,
+    *,
+    allow_private: bool = False,
+    allow_unresolvable: bool = False,
+    refuse_address: Callable[[str, int], bool] | None = None,
 ) -> None:
     """Raise ``SsrfBlocked`` unless ``url`` is an http(s) URL this module would
     connect to. ``allow_unresolvable`` accepts a name that does not resolve
@@ -110,12 +159,23 @@ def check_outbound_url(
     if not host:
         raise SsrfBlocked("URL host is missing.")
     try:
-        parsed.port  # noqa: B018 - raises ValueError on an invalid port
+        named_port = parsed.port
     except ValueError:
         raise SsrfBlocked("URL port is invalid.") from None
+    if named_port == 0:
+        raise SsrfBlocked("URL port is invalid.")
+    port = named_port or (443 if parsed.scheme == "https" else 80)
     refuse_internal_name(host, allow_private=allow_private)
     try:
-        pinned_address(host, allow_private=allow_private)
+        if refuse_address is not None:
+            pinned_address(
+                host,
+                allow_private=allow_private,
+                refuse_address=refuse_address,
+                port=port,
+            )
+        else:
+            pinned_address(host, allow_private=allow_private)
     except SsrfBlocked as exc:
         if allow_unresolvable and str(exc).startswith("Cannot resolve URL host"):
             return
@@ -123,14 +183,27 @@ def check_outbound_url(
 
 
 class _PinnedBackend(httpcore.NetworkBackend):
-    def __init__(self, allow_private: bool):
+    def __init__(
+        self,
+        allow_private: bool,
+        refuse_address: Callable[[str, int], bool] | None = None,
+    ):
         self._inner = httpcore.SyncBackend()
         self._allow_private = allow_private
+        self._refuse_address = refuse_address
 
     def connect_tcp(
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
-        address = pinned_address(host, allow_private=self._allow_private)
+        if self._refuse_address is not None:
+            address = pinned_address(
+                host,
+                allow_private=self._allow_private,
+                refuse_address=self._refuse_address,
+                port=port,
+            )
+        else:
+            address = pinned_address(host, allow_private=self._allow_private)
         return self._inner.connect_tcp(
             address,
             port,
@@ -147,16 +220,29 @@ class _PinnedBackend(httpcore.NetworkBackend):
 
 
 class _AsyncPinnedBackend(httpcore.AsyncNetworkBackend):
-    def __init__(self, allow_private: bool):
+    def __init__(
+        self,
+        allow_private: bool,
+        refuse_address: Callable[[str, int], bool] | None = None,
+    ):
         self._inner = httpcore.AnyIOBackend()
         self._allow_private = allow_private
+        self._refuse_address = refuse_address
 
     async def connect_tcp(
         self, host, port, timeout=None, local_address=None, socket_options=None
     ):
         try:
             with anyio.fail_after(timeout) as budget:
-                addresses = await _async_pinned_addresses(host, self._allow_private)
+                if self._refuse_address is not None:
+                    addresses = await _async_pinned_addresses(
+                        host,
+                        self._allow_private,
+                        refuse_address=self._refuse_address,
+                        port=port,
+                    )
+                else:
+                    addresses = await _async_pinned_addresses(host, self._allow_private)
                 for index, address in enumerate(addresses):
                     remaining = None
                     if timeout is not None:
@@ -205,13 +291,17 @@ def _install_backend(transport, backend) -> None:
 
 
 def pinned_client(
-    *, allow_private: bool = False, follow_redirects: bool = False, **kwargs
+    *,
+    allow_private: bool = False,
+    follow_redirects: bool = False,
+    refuse_address: Callable[[str, int], bool] | None = None,
+    **kwargs,
 ) -> httpx.Client:
     """An ``httpx.Client`` that connects only to checked addresses."""
     verify = tls_verify()
     # With a transport given, httpx uses the transport's verify setting.
     transport = httpx.HTTPTransport(verify=verify)
-    _install_backend(transport, _PinnedBackend(allow_private))
+    _install_backend(transport, _PinnedBackend(allow_private, refuse_address))
     return httpx.Client(
         transport=transport,
         follow_redirects=follow_redirects,
@@ -222,12 +312,16 @@ def pinned_client(
 
 
 def pinned_async_client(
-    *, allow_private: bool = False, follow_redirects: bool = False, **kwargs
+    *,
+    allow_private: bool = False,
+    follow_redirects: bool = False,
+    refuse_address: Callable[[str, int], bool] | None = None,
+    **kwargs,
 ) -> httpx.AsyncClient:
     """An ``httpx.AsyncClient`` that connects only to checked addresses."""
     verify = tls_verify()
     transport = httpx.AsyncHTTPTransport(verify=verify)
-    _install_backend(transport, _AsyncPinnedBackend(allow_private))
+    _install_backend(transport, _AsyncPinnedBackend(allow_private, refuse_address))
     return httpx.AsyncClient(
         transport=transport,
         follow_redirects=follow_redirects,
