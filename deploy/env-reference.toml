@@ -786,6 +786,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Lifetime of a job's sandbox."
 
     [[part.section.row]]
+    keys = ["ALK_HOSTED_SANDBOX_MAX_CONCURRENT"]
+    default = "`80`"
+    setups = ["S", "D", "H"]
+    text = "Platform-wide limit on concurrent hosted E2B sandboxes across all API and worker pods (backed by shared Redis leases). Set `0` to disable."
+
+    [[part.section.row]]
     keys = ["ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS"]
     default = "`180`"
     setups = ["S", "D", "H"]

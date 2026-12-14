@@ -449,7 +449,7 @@ export const endpoints = {
       withQuery(apiPath("/saml2_auth/login/"), {
         provider,
         onboarding_token: onboardingToken || undefined,
-        select_account: selectAccount ? "1" : undefined,
+        select_account: selectAccount ? "true" : undefined,
       }),
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>

@@ -1118,7 +1118,7 @@ func (ks *KeyStore) ApplyPulledKeys(p KeySyncPull, keys []SyncedKey) (loaded int
 	if ks.pullSupersededLocked(p) {
 		return 0, false
 	}
-	loaded, replaced := ks.syncFromHashesLocked(keys, refused)
+	loaded, replaced := ks.syncFromHashesLocked(keys, refused, &p)
 	if replaced {
 		ks.appliedPullSeq = p.seq
 	}
@@ -1143,9 +1143,10 @@ func (ks *KeyStore) applyPulledList(p KeySyncPull, keys []SyncedKey, fetchedAt t
 	return loaded, true
 }
 
-// syncFromHashesLocked replaces synced keys without the per-key sync grace
-// window, used by ApplyPulledKeys. The caller holds ks.mu.
-func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool) (loaded int, replaced bool) {
+// syncFromHashesLocked replaces synced keys, preserving keys added after the
+// pull started or within the new-key grace window when pull is non-nil.
+// The caller holds ks.mu.
+func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bool, pull *KeySyncPull) (loaded int, replaced bool) {
 	if len(keys) == 0 && ks.hasUnrevokedSyncedLocked() {
 		slog.Warn("key sync: received empty set but store has synced keys, skipping destructive sync")
 		return 0, false
@@ -1156,9 +1157,18 @@ func (ks *KeyStore) syncFromHashesLocked(keys []SyncedKey, refused map[string]bo
 			delete(ks.byID, id)
 		}
 	}
+	// Remove all previously synced keys (not from config), preserving keys
+	// added after the pull started or within the new-key grace window so a
+	// newly minted key is not dropped before the control plane persists it.
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" {
-			delete(ks.byHash, hash)
+		if key.Source != "sync" {
+			continue
+		}
+		if pull != nil && ks.keptThroughPullLocked(key, *pull) {
+			continue
+		}
+		delete(ks.byHash, hash)
+		if byIDKey, ok := ks.byID[key.ID]; ok && byIDKey == key {
 			delete(ks.byID, key.ID)
 		}
 	}
@@ -1304,6 +1314,14 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 			continue
 		}
 
+		// If a preserved newly added key is now present in the control-plane
+		// snapshot under a different ID, remove the stale local ID entry.
+		if exists && existing.Source == "sync" && existing.ID != id {
+			if byIDKey, ok := ks.byID[existing.ID]; ok && byIDKey == existing {
+				delete(ks.byID, existing.ID)
+			}
+		}
+
 		key := syncedKeyToAPIKey(sk, id)
 		if (sk.CreatedAt == nil || sk.CreatedAt.IsZero()) && !prevCreatedAt[sk.KeyHash].IsZero() {
 			key.CreatedAt = prevCreatedAt[sk.KeyHash]
@@ -1392,7 +1410,7 @@ func (ks *KeyStore) applyCompleteEmptyPull(p KeySyncPull, fetchedAt time.Time, s
 
 func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) {
 	for hash, key := range ks.byHash {
-		if key.Source == "sync" && !ks.keptThroughEmptyPullLocked(key, p) {
+		if key.Source == "sync" && !ks.keptThroughPullLocked(key, p) {
 			delete(ks.byHash, hash)
 		}
 	}
@@ -1400,7 +1418,7 @@ func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) 
 		if key.Source != "sync" {
 			continue
 		}
-		if ks.keptThroughEmptyPullLocked(key, p) {
+		if ks.keptThroughPullLocked(key, p) {
 			kept++
 			continue
 		}
@@ -1410,10 +1428,10 @@ func (ks *KeyStore) clearCompleteEmptyLocked(p KeySyncPull) (removed, kept int) 
 	return removed, kept
 }
 
-// keptThroughEmptyPullLocked reports whether a synced key stays through pull
+// keptThroughPullLocked reports whether a synced key stays through pull
 // p's complete, empty response. A key with no add mark came from the control
 // plane, which no longer lists it. The caller holds ks.mu.
-func (ks *KeyStore) keptThroughEmptyPullLocked(key *APIKey, p KeySyncPull) bool {
+func (ks *KeyStore) keptThroughPullLocked(key *APIKey, p KeySyncPull) bool {
 	if key.Status == "revoked" || key.addedSeq == 0 {
 		return false
 	}

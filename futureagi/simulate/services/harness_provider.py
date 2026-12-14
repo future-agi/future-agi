@@ -1184,6 +1184,13 @@ def _source_reviews_for_jobs(
     return by_job
 
 
+def _source_for_read(source: Any) -> Any:
+    """Return a job source payload with inline environment values omitted."""
+    if not isinstance(source, dict):
+        return source
+    return {key: value for key, value in source.items() if key != "environment_values"}
+
+
 def _metadata_for_read(
     job: HostedHarnessJob,
     *,
@@ -1763,7 +1770,7 @@ def serialize_job(
         "job": {
             "job_id": str(job.id),
             "run_id": str(job.run_id),
-            "source": job.payload["source"],
+            "source": _source_for_read(job.payload["source"]),
             "metadata": public_metadata,
             **(
                 {

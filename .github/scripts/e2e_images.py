@@ -51,68 +51,17 @@ def require(ok: bool, message: str) -> None:
         raise Refused(message)
 
 
-def _exports_docker_image(definition: dict) -> bool:
-    """True for targets that load a tagged image into the local Docker store."""
-    if not definition.get("tags"):
-        return False
-    outputs = definition.get("output")
-    if outputs is None:
-        return True
-    return any(
-        isinstance(entry, dict) and entry.get("type") == "docker" for entry in outputs
-    )
-
-
-def _strip_non_image(definition: dict) -> dict:
-    return {key: value for key, value in definition.items() if key not in NOT_THE_IMAGE}
-
-
-def _resolve_target_contexts(
-    definition: dict,
-    all_targets: dict[str, dict],
-    seen: frozenset[str] = frozenset(),
-) -> dict:
-    """Inline `target:<name>` build-stage contexts so helper-target changes bust the artifact hash."""
-    contexts = definition.get("contexts")
-    if not isinstance(contexts, dict):
-        return definition
-    resolved_contexts: dict[str, object] = {}
-    changed = False
-    for ctx_name, ctx_ref in contexts.items():
-        if isinstance(ctx_ref, str) and ctx_ref.startswith("target:"):
-            dep_name = ctx_ref.removeprefix("target:")
-            if dep_name in all_targets and dep_name not in seen:
-                dep_resolved = _resolve_target_contexts(
-                    all_targets[dep_name], all_targets, seen | {dep_name}
-                )
-                resolved_contexts[ctx_name] = _strip_non_image(dep_resolved)
-                changed = True
-                continue
-        resolved_contexts[ctx_name] = ctx_ref
-    if not changed:
-        return definition
-    return {**definition, "contexts": resolved_contexts}
-
-
 def plan(args: list[str]) -> dict[str, dict]:
-    """The resolved bake definition of each exported image target, with this job's env."""
-    printed = subprocess.run(
-        [*BAKE, "--print", *args], check=True, capture_output=True, text=True
-    )
-    baked = json.loads(printed.stdout)
-    all_targets: dict[str, dict] = baked["target"]
-    requested = (baked.get("group") or {}).get("default", {}).get("targets")
-    if isinstance(requested, list):
-        candidates = {
-            name: all_targets[name] for name in requested if name in all_targets
-        }
-    else:
-        candidates = all_targets
-    return {
-        name: _resolve_target_contexts(definition, all_targets, frozenset({name}))
-        for name, definition in candidates.items()
-        if _exports_docker_image(definition)
-    }
+    """The resolved bake definition of each image target, with this job's env.
+
+    `bake --print` also lists the targets an image reads as a named context
+    (code-executor's `target:code-executor-base`). Those have no tags and a
+    cacheonly output: the bake builds them as part of that image, and they
+    are no image of their own to save, hand over or load.
+    """
+    printed = subprocess.run([*BAKE, "--print", *args], check=True, capture_output=True, text=True)
+    targets = json.loads(printed.stdout)["target"]
+    return {target: definition for target, definition in targets.items() if definition.get("tags")}
 
 
 def artifact_label(target: str, definition: dict) -> str:
@@ -123,28 +72,20 @@ def artifact_label(target: str, definition: dict) -> str:
 
 
 def artifact_name(target: str, definition: dict) -> str:
-    image = _strip_non_image(definition)
+    image = {key: value for key, value in definition.items() if key not in NOT_THE_IMAGE}
     digest = hashlib.sha256(json.dumps(image, sort_keys=True).encode()).hexdigest()
     return f"e2e-image-{artifact_label(target, definition)}-{digest[:16]}"
 
 
 def checkout_sha() -> str:
-    head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True
-    ).stdout.strip()
-    require(
-        head == os.environ["GITHUB_SHA"],
-        f"checkout {head} is not the run's commit {os.environ['GITHUB_SHA']}",
-    )
+    head = subprocess.run(["git", "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    require(head == os.environ["GITHUB_SHA"], f"checkout {head} is not the run's commit {os.environ['GITHUB_SHA']}")
     return head
 
 
 def image_id(ref: str) -> str:
     inspected = subprocess.run(
-        ["docker", "image", "inspect", "--format", "{{.Id}}", ref],
-        check=True,
-        capture_output=True,
-        text=True,
+        ["docker", "image", "inspect", "--format", "{{.Id}}", ref], check=True, capture_output=True, text=True
     )
     return inspected.stdout.strip()
 
@@ -160,16 +101,8 @@ def save(outdir: pathlib.Path, args: list[str]) -> None:
     directory = outdir / name
     directory.mkdir(parents=True)
     subprocess.run(
-        [
-            "bash",
-            "-o",
-            "pipefail",
-            "-c",
-            'docker save "$1" | zstd -T0 -3 -q -o "$2"',
-            "save",
-            ref,
-            str(directory / "image.tar.zst"),
-        ],
+        ["bash", "-o", "pipefail", "-c", 'docker save "$1" | zstd -T0 -3 -q -o "$2"', "save", ref,
+         str(directory / "image.tar.zst")],
         check=True,
     )
     manifest = {
@@ -186,24 +119,13 @@ def save(outdir: pathlib.Path, args: list[str]) -> None:
         output.write(f"name={name}\npath={directory}\n")
 
 
-def read_manifest(
-    target: str, definition: dict, directory: pathlib.Path, sha: str
-) -> tuple[str, dict]:
+def read_manifest(target: str, definition: dict, directory: pathlib.Path, sha: str) -> tuple[str, dict]:
     name = artifact_name(target, definition)
     require((directory / "manifest.json").is_file(), f"no artifact {name}")
     manifest = json.loads((directory / "manifest.json").read_text())
-    require(
-        manifest.get("run_id") == os.environ["GITHUB_RUN_ID"],
-        f"{name} is from run {manifest.get('run_id')}",
-    )
-    require(
-        manifest.get("sha") == sha,
-        f"{name} was built from {manifest.get('sha')}, not {sha}",
-    )
-    require(
-        manifest.get("target") == target and manifest.get("artifact") == name,
-        f"{name} names another image",
-    )
+    require(manifest.get("run_id") == os.environ["GITHUB_RUN_ID"], f"{name} is from run {manifest.get('run_id')}")
+    require(manifest.get("sha") == sha, f"{name} was built from {manifest.get('sha')}, not {sha}")
+    require(manifest.get("target") == target and manifest.get("artifact") == name, f"{name} names another image")
     return name, manifest
 
 
@@ -220,16 +142,10 @@ def load_one(
         else read_manifest(target, definition, directory, sha)
     )
     with (directory / "image.tar.zst").open("rb") as archive:
-        unpack = subprocess.Popen(
-            ["zstd", "-d", "-q", "-c"], stdin=archive, stdout=subprocess.PIPE
-        )
+        unpack = subprocess.Popen(["zstd", "-d", "-q", "-c"], stdin=archive, stdout=subprocess.PIPE)
         try:
             loaded = subprocess.run(
-                ["docker", "load", "-q"],
-                stdin=unpack.stdout,
-                capture_output=True,
-                text=True,
-                timeout=LOAD_SECONDS,
+                ["docker", "load", "-q"], stdin=unpack.stdout, capture_output=True, text=True, timeout=LOAD_SECONDS
             )
         except subprocess.TimeoutExpired:
             unpack.kill()
@@ -237,15 +153,9 @@ def load_one(
             raise
         finally:
             unpack.stdout.close()
-        require(
-            unpack.wait() == 0 and loaded.returncode == 0,
-            f"docker load of {name} failed: {loaded.stderr.strip()}",
-        )
+        require(unpack.wait() == 0 and loaded.returncode == 0, f"docker load of {name} failed: {loaded.stderr.strip()}")
     loaded_id = image_id(resolved["ref"])
-    require(
-        loaded_id == resolved["id"],
-        f"{name} loaded as {loaded_id}, not the saved {resolved['id']}",
-    )
+    require(loaded_id == resolved["id"], f"{name} loaded as {loaded_id}, not the saved {resolved['id']}")
     for tag in definition["tags"]:
         subprocess.run(["docker", "tag", loaded_id, tag], check=True)
         require(image_id(tag) == loaded_id, f"{tag} does not point at {loaded_id}")
@@ -275,9 +185,7 @@ def load(args: list[str], workdir: pathlib.Path) -> None:
             for future in futures:
                 name, loaded = future.result()
                 print(f"Loaded {loaded} ({name})")
-    print(
-        f"Using the {len(targets)} images the E2E images job built from {sha} in this run."
-    )
+    print(f"Using the {len(targets)} images the E2E images job built from {sha} in this run.")
 
 
 def main(argv: list[str]) -> int:
@@ -286,15 +194,11 @@ def main(argv: list[str]) -> int:
         save(pathlib.Path(rest[0]), rest[1:])
         return 0
     if command != "load":
-        raise SystemExit(
-            f"usage: {sys.argv[0]} save <outdir> <bake args> | load <bake args>"
-        )
+        raise SystemExit(f"usage: {sys.argv[0]} save <outdir> <bake args> | load <bake args>")
     # needs.e2e-images.result: the job runs only on events where every leg
     # builds (not pull requests, whose legs read the shared cache).
     if os.environ.get("E2E_IMAGES", "") in ("", "skipped"):
-        print(
-            f"No E2E images job in this {os.environ.get('GITHUB_EVENT_NAME')} run; this leg builds its own images."
-        )
+        print(f"No E2E images job in this {os.environ.get('GITHUB_EVENT_NAME')} run; this leg builds its own images.")
         return 1
     workdir = pathlib.Path(os.environ["RUNNER_TEMP"]) / "e2e-images"
     try:

@@ -1480,25 +1480,22 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     "utf8",
   );
   const targets = [...hcl.matchAll(/^target "([^"]+)" \{([\s\S]*?)^\}/gm)];
-  assert.deepEqual(
-    targets
-      .map(([, name]) => name)
-      .filter((name) => name !== "code-executor-base")
-      .sort(),
-    [
-      "backend",
-      "code-executor",
-      "fi-collector",
-      "frontend",
-      "gateway",
-    ],
-  );
+  assert.deepEqual(targets.map(([, name]) => name).sort(), [
+    "backend",
+    "code-executor",
+    "code-executor-base",
+    "fi-collector",
+    "frontend",
+    "gateway",
+  ]);
   for (const [, name, body] of targets) {
-    if (name === "code-executor-base") {
-      assert.doesNotMatch(body, /cache-to|\bpush\b/, name);
-      continue;
-    }
-    assert.match(body, /^\s*output\s*=\s*\["type=docker"\]\s*$/m, name);
+    // code-executor-base is only the code-executor target's base context.
+    const output = name === "code-executor-base" ? "cacheonly" : "docker";
+    assert.match(
+      body,
+      new RegExp(`^\\s*output\\s*=\\s*\\["type=${output}"\\]\\s*$`, "m"),
+      name,
+    );
     assert.doesNotMatch(body, /cache-to|\bpush\b/, name);
   }
   for (const job of Object.values(workflow.jobs)) {
