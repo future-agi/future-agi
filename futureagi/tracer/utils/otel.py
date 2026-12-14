@@ -8,7 +8,7 @@ from typing import Any, Optional
 
 import structlog
 from django.core.cache import cache
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, InterfaceError, OperationalError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
@@ -1076,33 +1076,17 @@ def convert_otel_span_to_observation_span(
             workspace=getattr(project, "workspace", None),
             dropped_counts=dropped_token_count,
         )
-        user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
-            "llm.cost.prompt"
+        cost = _resolve_converted_span_cost(
+            cost,
+            attributes,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            model=cost_model,
+            organization_id=organization_id,
+            project_type=project.trace_type,
+            workspace=getattr(project, "workspace", None),
+            dropped_counts=dropped_token_count,
         )
-        user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
-            "llm.cost.completion"
-        )
-        if cost is not None:
-            try:
-                cost = float(cost)
-            except (ValueError, TypeError):
-                cost = 0
-        elif user_cost_input is not None or user_cost_output is not None:
-            try:
-                cost = float(user_cost_input or 0) + float(user_cost_output or 0)
-            except (ValueError, TypeError):
-                cost = 0
-        elif dropped_token_count:
-            cost = 0
-        else:
-            cost = calculate_cost_from_tokens(
-                prompt_tokens=prompt_tokens,
-                completion_tokens=completion_tokens,
-                model=cost_model,
-                organization_id=organization_id,
-                project_type=project.trace_type,
-                workspace=getattr(project, "workspace", None),
-            )
 
         # Use AttributeRegistry for provider (supports multiple conventions)
         provider = attributes.get(SpanAttributes.PROVIDER_NAME) or get_attribute(
@@ -1181,9 +1165,9 @@ def convert_otel_span_to_observation_span(
             ),
         }
 
-    except (ResourceLimitError, NumberFieldError):
+    except (ResourceLimitError, NumberFieldError, OperationalError, InterfaceError):
         # A NumberFieldError names only its field; wrapped, it would be answered
-        # with the generic text below.
+        # with the generic text below. Database outages propagate for a 503.
         raise
     except Exception as e:
         if pricing_model is not None:
@@ -1373,6 +1357,8 @@ def get_or_create_project(
                 workspace=workspace,
             )
 
+    except (OperationalError, InterfaceError):
+        raise
     except Exception as e:
         raise Exception(f"Failed to create or get project: {str(e)}")
 
@@ -1578,7 +1564,7 @@ def get_or_create_project_version(
             )
             return project_version
 
-    except Project.DoesNotExist:
+    except (Project.DoesNotExist, OperationalError, InterfaceError):
         raise
     except Exception as e:
         raise Exception(f"Failed to create project version: {str(e)}")  # noqa: B904
@@ -1771,33 +1757,17 @@ def _convert_single_span(
         workspace=getattr(project, "workspace", None),
         dropped_counts=dropped_token_count,
     )
-    user_cost_input = attributes.get("gen_ai.cost.input") or attributes.get(
-        "llm.cost.prompt"
+    cost = _resolve_converted_span_cost(
+        cost,
+        attributes,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        model=pricing_model,
+        organization_id=organization_id,
+        project_type=project.trace_type,
+        workspace=getattr(project, "workspace", None),
+        dropped_counts=dropped_token_count,
     )
-    user_cost_output = attributes.get("gen_ai.cost.output") or attributes.get(
-        "llm.cost.completion"
-    )
-    if cost is not None:
-        try:
-            cost = float(cost)
-        except (ValueError, TypeError):
-            cost = 0
-    elif user_cost_input is not None or user_cost_output is not None:
-        try:
-            cost = float(user_cost_input or 0) + float(user_cost_output or 0)
-        except (ValueError, TypeError):
-            cost = 0
-    elif dropped_token_count:
-        cost = 0
-    else:
-        cost = calculate_cost_from_tokens(
-            prompt_tokens=prompt_tokens,
-            completion_tokens=completion_tokens,
-            model=pricing_model,
-            organization_id=organization_id,
-            project_type=project.trace_type,
-            workspace=getattr(project, "workspace", None),
-        )
 
     # Use AttributeRegistry for provider (supports multiple conventions)
     provider = attributes.get(SpanAttributes.PROVIDER_NAME) or get_attribute(
@@ -1996,6 +1966,44 @@ def _reported_cost(
         return None
     summed = (cost_in or 0.0) + (cost_out or 0.0)
     return summed if math.isfinite(summed) else None
+
+
+def _resolve_converted_span_cost(
+    cost: Any,
+    attributes: dict,
+    *,
+    prompt_tokens: int | None,
+    completion_tokens: int | None,
+    model: str | None,
+    organization_id: str | None,
+    project_type: str,
+    workspace: Workspace | None,
+    dropped_counts: bool = False,
+) -> float:
+    """Validate a computed or reported span cost, falling back to token pricing."""
+    if cost is not None:
+        validated = _finite_float(cost)
+        return validated if validated is not None and validated >= 0 else 0.0
+    reported = _reported_cost(
+        attributes,
+        (),
+        AttributeAliases.COST_INPUT,
+        AttributeAliases.COST_OUTPUT,
+    )
+    if reported is not None:
+        return reported
+    if dropped_counts:
+        return 0.0
+    estimated = calculate_cost_from_tokens(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        model=model,
+        organization_id=organization_id,
+        project_type=project_type,
+        workspace=workspace,
+    )
+    validated = _finite_float(estimated)
+    return validated if validated is not None and validated >= 0 else 0.0
 
 
 def calculate_cost(
