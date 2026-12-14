@@ -16,7 +16,17 @@ _QUERY_PASSWORD = re.compile(r"(?P<head>[?&]password=)[^&#\s]*")
 # "@" inside the authority so email-as-username and "@" inside passwords are
 # fully redacted, while stopping at quotes, angle brackets, and delimiters so
 # adjacent JSON fields or text are never crossed.
-_URL_USERINFO = re.compile(r"(?P<head>[A-Za-z][A-Za-z0-9+.\-]*://)[^/?#\s\"'<>]+@")
+# The match starts at "://" (after one scheme character) rather than at the
+# scheme itself: an unanchored scheme prefix costs O(n^2) on long runs of
+# scheme characters (hex digests, base64url), and the scheme text is kept
+# as is anyway. The userinfo run stops at "/", so runs from successive "://"
+# never overlap and the whole scan stays linear.
+_URL_USERINFO = re.compile(r"(?<=[A-Za-z0-9+.\-])(?P<head>://)[^/?#\s\"'<>]+@")
+# A URL authority cut off at the end of a truncated string: its "@" may be
+# past the cut, so the userinfo above cannot be recognised.
+_URL_TRAILING_AUTHORITY = re.compile(
+    r"(?<=[A-Za-z0-9+.\-])(?P<head>://)[^/?#\s\"'<>]+\Z"
+)
 # Sensitive credential query/fragment parameters (case-insensitive).
 _QUERY_CREDENTIAL = re.compile(
     r"(?i)(?P<head>[?&#](?:password|passwd|pwd|token|access_token|refresh_token|"
@@ -48,6 +58,19 @@ def redact_credential_urls(text: str) -> str:
     """
     text = _URL_USERINFO.sub(r"\g<head>[REDACTED]@", text)
     return _QUERY_CREDENTIAL.sub(r"\g<head>[REDACTED]", text)
+
+
+def redact_truncated_credential_urls(text: str, max_length: int) -> str:
+    """Cut ``text`` to ``max_length`` characters and redact credential URLs.
+
+    Cutting first bounds the regex work per value. When the cut lands inside
+    a URL authority, its trailing ``scheme://...`` is redacted whole, since
+    the userinfo can no longer be told apart from the host.
+    """
+    if len(text) <= max_length:
+        return redact_credential_urls(text)
+    text = redact_credential_urls(text[:max_length])
+    return _URL_TRAILING_AUTHORITY.sub(r"\g<head>[REDACTED]", text)
 
 
 def redact_secret(text: str, secret: str) -> str:

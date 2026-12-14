@@ -38,7 +38,7 @@ from django.http import HttpRequest, HttpResponse
 
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
-from tfc.utils.redaction import redact_credential_urls
+from tfc.utils.redaction import redact_truncated_credential_urls
 
 from .context import set_request_context, set_user_context
 
@@ -215,7 +215,9 @@ def _parse_json_body(body: bytes, max_size: int = DEFAULT_MAX_BODY_SIZE) -> dict
 def _mask_sensitive(data: Any, depth: int = 0) -> Any:
     """Recursively mask sensitive fields and credential URLs in captured bodies."""
     if isinstance(data, str):
-        return redact_credential_urls(data)
+        # _safe_json records at most DEFAULT_MAX_BODY_SIZE characters, so
+        # nothing past that is ever kept; cutting first bounds the regex work.
+        return redact_truncated_credential_urls(data, DEFAULT_MAX_BODY_SIZE)
 
     if isinstance(data, list):
         if depth > 3:
