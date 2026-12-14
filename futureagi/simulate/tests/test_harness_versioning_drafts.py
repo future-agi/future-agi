@@ -764,6 +764,89 @@ class TestSave:
             job=environment, scenario_key=_key(NAMES[1])
         ).deleted
 
+    def test_save_drafts_refuses_worker_only_scenario_and_accepts_task_plus_worker(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        environment = _built(user, workspace, "d-save-worker-only")
+        _publish(environment, storage, sequence=10)
+        draft = _draft(environment)
+        docs = dict(draft.documents or {})
+        scenarios = [dict(one) for one in docs.get("scenarios") or []]
+        scenarios[0]["sub_goals"] = [{"name": "w_check", "subject": "worker:refund"}]
+        docs["scenarios"] = scenarios
+        HarnessSuiteVersion._base_manager.filter(id=draft.id).update(documents=docs)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _save_drafts(environment, user=user)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        worker_key = scenarios[0].get("scenario_key") or scenarios[0].get("name")
+        assert worker_key in refused.value.message
+        assert "worker sub-goals" in refused.value.message
+
+        scenarios[0]["sub_goals"] = [
+            {"name": "refunded", "subject": "task"},
+            {"name": "w_check", "subject": "worker:refund"},
+        ]
+        docs["scenarios"] = scenarios
+        HarnessSuiteVersion._base_manager.filter(id=draft.id).update(documents=docs)
+        saved = _save_drafts(environment, user=user)
+        assert saved["saved"]["suite"]["id"] == str(draft.id)
+
+    def test_validate_drafts_refuses_worker_only_scenario(
+        self, user, workspace, storage
+    ):
+        from simulate.services.harness_versioning import candidates, review
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.tests.test_harness_versioning_backfill import (
+            _agent_version,
+            _definition,
+        )
+        from simulate.tests.test_harness_versioning_record import _scenario
+
+        environment = _built(user, workspace, "d-validate-worker-only")
+        agent = _agent_version(_definition(user, workspace))
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=agent
+        )
+        environment.refresh_from_db()
+        scenarios = [
+            *(_scenario(name) for name in NAMES[:2]),
+            _scenario(
+                EXTRA,
+                sub_goals=[{"name": "w_check", "subject": "worker:refund"}],
+            ),
+        ]
+        _publish(
+            environment,
+            storage,
+            sequence=10,
+            **{"scenarios.json": json.dumps(scenarios)},
+        )
+        draft = _draft(environment)
+        reviewed = review.draft_review(environment)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(candidates, "validation_available", lambda _env: True)
+            with pytest.raises(HostedHarnessError) as refused:
+                candidates.validate_drafts(
+                    environment,
+                    expected_revisions={"suite": draft.revision},
+                    expected_review_digest=reviewed["review_digest"],
+                    user=user,
+                )
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert "refund-status" in refused.value.message
+        assert "worker sub-goals" in refused.value.message
+
     def test_save_after_a_roll_back_is_stale(
         self, user, workspace, storage, auth_client
     ):
@@ -1505,7 +1588,7 @@ class TestRetiredKeys:
         self, user, workspace, storage
     ):
         environment = self._dropped(user, workspace, storage, "d-retired-save")
-        with patch.object(drafts, "_refuse"):
+        with patch.object(drafts, "refuse_scenario_keys"):
             _publish(environment, storage, NAMES[:2], sequence=10)
 
         with pytest.raises(HostedHarnessError) as refused:
@@ -1572,8 +1655,17 @@ class TestApi:
 
         assert response.status_code == 200
         body = response.json()
-        assert set(body) == {"environment", "suite", "set_aside"}
+        assert set(body) == {
+            "environment",
+            "suite",
+            "set_aside",
+            "validation",
+            "candidates",
+            "validation_required",
+        }
         assert body["environment"] is None and body["set_aside"] == []
+        # Nothing validated yet.
+        assert (body["validation"], body["candidates"]) == (None, None)
         suite = body["suite"]
         assert suite["status"] == "draft" and suite["label"] is None
         assert suite["stale"] is False and suite["revision"] == 1
@@ -1647,7 +1739,8 @@ class TestApi:
         )
 
         assert saved.status_code == 200, saved.content
-        assert set(saved.json()) == {"saved", "versions"}
+        # `not_active`: the saved cases that cannot run until validated (section 4.14).
+        assert set(saved.json()) == {"saved", "versions", "not_active"}
         assert saved.json()["saved"]["suite"]["label"] == "v2"
         # The save route takes only POST; no route takes another piece.
         assert (
@@ -2318,7 +2411,7 @@ class TestStepFourteenInterface:
         )
 
         with (
-            patch.object(drafts, "_default_pair", return_value=pair) as ladder,
+            patch.object(drafts, "pair_archive", return_value=pair) as ladder,
             transaction.atomic(),
         ):
             locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -2505,3 +2598,111 @@ class TestChatReads:
         settings.HARNESS_VERSIONING_ENABLED = False
 
         assert "drafts" not in conversation_overview(conversation)
+
+
+def test_failed_change_blocks_only_its_key(user, workspace, storage, auth_client):
+    from unittest.mock import patch
+
+    from simulate.services import hosted_harness_conversation as conversation_service
+
+    environment = _built(user, workspace, "d-failed-change")
+    conversation = _conversation(environment)
+    conversation_service.HostedHarnessConversation.no_workspace_objects.filter(
+        id=conversation.id
+    ).update(latest_workspace_digest="sha256:abc")
+    with (
+        patch.object(
+            conversation_service, "promote_latest_checkpoint", return_value=environment
+        ),
+        patch.object(drafts, "drafts_apply", return_value=True),
+        patch.object(drafts, "draft_changes", return_value={}),
+    ):
+        said = conversation_service.publish_conversation_workspace(
+            conversation,
+            digest="sha256:abc",
+            failed_scenarios=[{"scenario_key": "refund-a", "reason": "bad check"}],
+        )
+
+    assert said["applied"] is True
+    assert said["failed"] == [{"scenario_key": "refund-a", "reason": "bad check"}]
+    environment.refresh_from_db()
+    assert conversation_service.failed_changes(environment) == {"refund-a": "bad check"}
+
+
+def test_failed_scenarios_must_name_a_key_and_a_text_reason():
+    from simulate.serializers.hosted_harness_conversation import (
+        HarnessConversationPublishSerializer,
+    )
+
+    def valid(failed):
+        return HarnessConversationPublishSerializer(
+            data={"digest": "sha256:abc", "failed_scenarios": failed}
+        ).is_valid()
+
+    assert valid([{"scenario_key": "refund-a", "reason": "bad check"}])
+    assert valid([{"scenario_key": "refund-a"}])
+    assert not valid([{"reason": "no key"}])
+    assert not valid([{"scenario_key": "refund-a", "reason": {"nested": 1}}])
+    assert not valid(["refund-a"])
+    assert not valid([{"scenario_key": "k"}] * 201)
+
+
+def test_failed_change_reason_is_its_first_written_line(user, workspace, storage):
+    from simulate.services.hosted_harness_conversation import record_failed_changes
+
+    environment = _built(user, workspace, "d-failed-reason")
+
+    kept = record_failed_changes(
+        environment,
+        [
+            {"scenario_key": " refund-a ", "reason": "\n\n  bad check  \nTraceback"},
+            {"scenario_key": "refund-b", "reason": "   "},
+            {"scenario_key": "  ", "reason": "no key"},
+        ],
+    )
+
+    assert kept == {"refund-a": "bad check", "refund-b": "it could not be loaded"}
+
+
+def test_a_later_save_of_the_same_environment_keeps_the_cleared_set(
+    user, workspace, storage
+):
+    from simulate.services.hosted_harness_conversation import (
+        failed_changes,
+        record_failed_changes,
+    )
+
+    environment = _built(user, workspace, "d-failed-stale")
+    record_failed_changes(environment, [{"scenario_key": "refund-a", "reason": "bad"}])
+    record_failed_changes(environment, [])
+    # What discard_draft's candidate drop does with the locked row it holds.
+    environment.save(update_fields=["payload", "updated_at"])
+
+    environment.refresh_from_db()
+    assert failed_changes(environment) == {}
+
+
+def test_discard_with_no_suite_draft_clears_a_failed_change(user, workspace, storage):
+    from simulate.services.hosted_harness_conversation import (
+        failed_changes,
+        record_failed_changes,
+    )
+
+    environment = _built(user, workspace, "d-failed-no-draft")
+    record_failed_changes(environment, [{"scenario_key": "refund-a", "reason": "bad"}])
+    assert drafts.open_draft(environment, "suite") is None
+
+    drafts.discard_draft(environment, "suite", user=user)
+
+    environment.refresh_from_db()
+    assert failed_changes(environment) == {}
+
+
+def test_a_changed_contract_field_counts_as_an_unsaved_change():
+    """A builder change to a contract field such as the participants counts, so the bar never reads 0 changes."""
+    draft = type("Draft", (), {"diff": {"contract": {"fields": ["workers"]}}})()
+
+    changes = drafts._changes(draft, "environment")
+
+    assert changes["contract_fields"] == 1
+    assert sum(changes.values()) == 1

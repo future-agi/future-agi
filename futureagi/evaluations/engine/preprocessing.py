@@ -11,6 +11,7 @@ network access or ML models inside the sandbox.
 import base64
 import json
 import os
+import subprocess
 
 import structlog
 
@@ -19,6 +20,7 @@ from agentic_eval.core.embeddings.serving_client import (
     require_serving,
     serving_base_url,
 )
+from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
 
 logger = structlog.get_logger(__name__)
@@ -54,7 +56,7 @@ def _fetch_url_bytes(url):
             logger.warning(
                 "image_preprocess_bad_status",
                 status=response.status_code,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
         ct = (
@@ -67,13 +69,15 @@ def _fetch_url_bytes(url):
             logger.warning(
                 "image_preprocess_rejected_content_type",
                 content_type=ct,
-                url=stripped[:120],
+                url=redact_media_url(stripped),
             )
             return None
         return response.content, ct or "application/octet-stream"
     except Exception as e:
         logger.warning(
-            "image_preprocess_fetch_failed", url=stripped[:120], error=str(e)
+            "image_preprocess_fetch_failed",
+            url=redact_media_url(stripped),
+            error=redact_media_error(e, raw_url=stripped),
         )
         return None
 
@@ -187,7 +191,11 @@ def preprocess_inputs(eval_name, inputs):
         # Fail the eval with the reason, not a score computed without data.
         raise
     except Exception as e:
-        logger.warning(f"Preprocessing failed for {eval_name}: {e}")
+        logger.warning(
+            "eval_preprocessing_failed",
+            eval_name=eval_name,
+            error=redact_media_error(e),
+        )
         return inputs
 
 
@@ -278,7 +286,8 @@ def _preprocess_clip(inputs):
         # the eval body will see no embeddings and return its standard
         # "preprocessing required" error, which is the right UX.
         logger.warning(
-            f"CLIP preprocessing failed (eval will return preprocessing-required error): {e}"
+            "clip_preprocessing_failed",
+            error=redact_media_error(e),
         )
 
     return inputs
@@ -358,7 +367,10 @@ def _preprocess_fid(inputs):
     except ImportError as e:
         logger.warning(f"FID preprocessing requires torch/torchmetrics: {e}")
     except Exception as e:
-        logger.warning(f"FID preprocessing failed: {e}")
+        logger.warning(
+            "fid_preprocessing_failed",
+            error=redact_media_error(e),
+        )
 
     return inputs
 
@@ -418,7 +430,10 @@ def _preprocess_dead_air_detection(inputs):
             pad_silence=False,
         )
     except Exception as e:
-        logger.warning("dead_air_preprocess_load_failed", error=str(e))
+        logger.warning(
+            "dead_air_preprocess_load_failed",
+            error=redact_media_error(e, raw_url=audio_value),
+        )
         inputs["_dead_air_error"] = f"Could not load audio: {e}"
         return inputs
 
@@ -438,9 +453,22 @@ def _preprocess_dead_air_detection(inputs):
     try:
         y, sr = librosa.load(io.BytesIO(audio_bytes), sr=None)
     except Exception as e:
-        logger.warning("dead_air_preprocess_decode_failed", error=str(e))
-        inputs["_dead_air_error"] = f"Could not decode audio: {e}"
-        return inputs
+        # Raw uploads and own-bucket recordings aren't always readable by
+        # libsndfile. A PCM retry avoids adding an MP3 encoder delay.
+        from evaluations.engine.dead_air_audio import RecordingDecodeError, aac_to_wav
+        from tfc.utils.media_tools import MediaToolUnavailable
+
+        try:
+            y, sr = librosa.load(io.BytesIO(aac_to_wav(audio_bytes)), sr=None)
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as retry:
+            reason = str(e)
+            if isinstance(retry, MediaToolUnavailable):
+                reason = f"{reason} {retry}"
+            elif isinstance(retry, RecordingDecodeError):
+                reason = str(retry)
+            logger.warning("dead_air_preprocess_decode_failed", error=reason)
+            inputs["_dead_air_error"] = f"Could not decode audio: {reason}"
+            return inputs
 
     duration = float(librosa.get_duration(y=y, sr=sr))
     if duration <= 0:
@@ -506,9 +534,10 @@ def _preprocess_audio_signal_metrics(inputs):
             min_duration_seconds=None,
             pad_silence=False,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - best-effort load; no URL traceback
         logger.warning(
-            "audio_metrics_preprocess_load_failed", error=str(exc), exc_info=True
+            "audio_metrics_preprocess_load_failed",
+            error=redact_media_error(exc, raw_url=audio_value),
         )
         inputs["_audio_metrics_error"] = f"Could not load audio: {exc}"
         return inputs

@@ -67,6 +67,7 @@ export function isSimpleSamplingPolicy(policy) {
   if (
     !onlyKeys(policy, [
       "version",
+      "attribute_semantics",
       "sampling_unit",
       "unit_attribute",
       "missing_id",
@@ -81,6 +82,7 @@ export function isSimpleSamplingPolicy(policy) {
     return false;
   if (
     policy.version !== 1 ||
+    ![undefined, "overflow-v1"].includes(policy.attribute_semantics) ||
     !pickLevels("spans").includes(policy.sampling_unit) ||
     ![undefined, "exclude"].includes(policy.missing_id) ||
     ![undefined, "independent"].includes(policy.coordination) ||

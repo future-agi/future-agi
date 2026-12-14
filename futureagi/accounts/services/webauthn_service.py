@@ -130,10 +130,17 @@ def get_authentication_options(user=None):
             except Exception:
                 pass
 
+    # Passwordless sign-in has no other factor, so the authenticator must
+    # verify the person (PIN or biometric). As a second factor after the
+    # password, a touch-only security key is still enough.
     options = generate_authentication_options(
         rp_id=_get_rp_id(),
         allow_credentials=allow_credentials if allow_credentials else None,
-        user_verification=UserVerificationRequirement.PREFERRED,
+        user_verification=(
+            UserVerificationRequirement.REQUIRED
+            if user is None
+            else UserVerificationRequirement.PREFERRED
+        ),
     )
 
     # Store challenge in Redis
@@ -177,6 +184,8 @@ def verify_authentication(credential_response, expected_challenge, user=None):
         expected_origin=_get_origin(),
         credential_public_key=base64url_to_bytes(credential.public_key),
         credential_current_sign_count=credential.sign_count,
+        # Passwordless sign-in (no user given) must carry the verified flag.
+        require_user_verification=user is None,
     )
 
     # Update sign count and last used

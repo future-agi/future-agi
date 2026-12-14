@@ -19,6 +19,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers/azure"
 	"github.com/futureagi/agentcc-gateway/internal/providers/bedrock"
 	"github.com/futureagi/agentcc-gateway/internal/providers/cohere"
+	"github.com/futureagi/agentcc-gateway/internal/providers/deepgram"
 	"github.com/futureagi/agentcc-gateway/internal/providers/gemini"
 	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
@@ -32,6 +33,7 @@ type Registry struct {
 	providers      map[string]Provider
 	modelMap       map[string]string   // model name → provider ID
 	modelProviders map[string][]string // model name → all provider IDs that serve it
+	skipped        map[string]bool     // immutable after startup; unknown provider formats
 	router         *routing.Router     // nil if no routing configured
 }
 
@@ -40,12 +42,18 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 	r := &Registry{
 		providers:      make(map[string]Provider),
 		modelMap:       make(map[string]string),
+		skipped:        make(map[string]bool),
 		modelProviders: make(map[string][]string),
 	}
 
 	for name, pcfg := range cfg.Providers {
 		// Apply provider presets (auto-fill base_url, api_format from type).
 		applyProviderPreset(&pcfg)
+		if !slices.Contains(providerFormats, pcfg.APIFormat) {
+			r.skipped[name] = true
+			slog.Warn("skipping provider with unsupported api_format", "provider", name, "api_format", pcfg.APIFormat)
+			continue
+		}
 
 		// Apply optimized defaults for local/self-hosted providers.
 		applyLocalDefaults(&pcfg)
@@ -55,13 +63,13 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 			pcfg.Models = append(pcfg.Models, discovered...)
 		}
 
-		p, err := createProvider(name, pcfg)
+		p, err := createProvider(name, operatorProviderConfig(pcfg))
 		if err != nil {
 			return nil, fmt.Errorf("creating provider %q: %w", name, err)
 		}
 		r.providers[name] = p
 
-		attrs := []any{"name", name, "format", pcfg.APIFormat, "base_url", pcfg.BaseURL}
+		attrs := []any{"name", name, "format", pcfg.APIFormat, "base_url", models.RedactCredentials(pcfg.BaseURL)}
 		if IsLocalProvider(pcfg) {
 			attrs = append(attrs, "local", true)
 		}
@@ -81,7 +89,9 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 
 	// Apply explicit model map from config (overrides provider-level).
 	for model, providerID := range cfg.ModelMap {
-		r.modelMap[model] = providerID
+		if !r.skipped[providerID] {
+			r.modelMap[model] = providerID
+		}
 	}
 
 	// Create router if routing config is present or if models have multiple providers.
@@ -90,7 +100,7 @@ func NewRegistry(cfg *config.Config) (*Registry, error) {
 		for id := range r.providers {
 			providerIDs[id] = true
 		}
-		router, err := routing.NewRouter(cfg.Routing, providerIDs, r.modelProviders)
+		router, err := routing.NewRouter(r.activeTargets(cfg.Routing), providerIDs, r.modelProviders)
 		if err != nil {
 			return nil, fmt.Errorf("creating router: %w", err)
 		}
@@ -114,6 +124,32 @@ func (r *Registry) hasMultiProviderModels() bool {
 		}
 	}
 	return false
+}
+
+// activeTargets drops only targets of deliberately skipped providers. A target
+// naming an unconfigured provider is still a configuration error.
+func (r *Registry) activeTargets(cfg config.RoutingConfig) config.RoutingConfig {
+	if len(r.skipped) == 0 {
+		return cfg
+	}
+	targets := make(map[string][]config.RoutingTargetConfig, len(cfg.Targets))
+	for model, entries := range cfg.Targets {
+		for _, target := range entries {
+			if !r.skipped[target.Provider] {
+				targets[model] = append(targets[model], target)
+			}
+		}
+	}
+	cfg.Targets = targets
+	return cfg
+}
+
+var providerFormats = []string{"openai", "anthropic", "gemini", "google", "bedrock", "cohere", "azure", APIFormatSystemOne, apiFormatTypeSafe, "deepgram", "cartesia"}
+
+// operatorProviderConfig grants ambient auth to the registry's copy only.
+func operatorProviderConfig(cfg config.ProviderConfig) config.ProviderConfig {
+	cfg.AllowAmbientGoogleAuth = true
+	return cfg
 }
 
 func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
@@ -141,10 +177,12 @@ func createProvider(name string, cfg config.ProviderConfig) (Provider, error) {
 			cfg.Proxy = decisionProxy
 		}
 		return systemone.New(name, cfg)
-	case "deepgram", "cartesia":
+	case "deepgram":
+		return deepgram.New(name, cfg)
+	case "cartesia":
 		return speech.New(name, cfg)
 	default:
-		return nil, fmt.Errorf("unsupported api_format %q (supported: openai, anthropic, gemini, bedrock, cohere, azure, systemone, deepgram, cartesia)", cfg.APIFormat)
+		return nil, fmt.Errorf("unsupported api_format %q (supported: %s)", cfg.APIFormat, strings.Join(providerFormats, ", "))
 	}
 }
 
@@ -197,6 +235,11 @@ type ResolveResult struct {
 	Provider      Provider
 	StrategyName  string // Non-empty if routing was used
 	ModelOverride string // Non-empty if model should be overridden for this provider
+
+	// ModelMapAfterRouting is true when the model has routing targets, none
+	// of them could be picked, and the model map's provider for the model was
+	// resolved instead.
+	ModelMapAfterRouting bool
 }
 
 // Resolve finds the provider for a given model name.
@@ -210,25 +253,145 @@ func (r *Registry) Resolve(model string) (Provider, error) {
 
 // ResolveWithRouting finds the provider for a model, using load balancing if available.
 func (r *Registry) ResolveWithRouting(model string) (*ResolveResult, error) {
+	return r.ResolveExcluding(model, nil)
+}
+
+// ResolveExcluding retains the model's routing semantics while skipping refused providers.
+func (r *Registry) ResolveExcluding(model string, excluded map[string]bool) (*ResolveResult, error) {
+	return r.ResolveForScope(model, excluded, nil)
+}
+
+// routerFor returns the router and whether model is named in the model map, in
+// which case routing for it keeps to targets that send it under its own name.
+func (r *Registry) routerFor(model string) (*routing.Router, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	_, explicitModelRequested := r.modelMap[model]
+	return r.router, explicitModelRequested
+}
 
+// ExcludeTargets runs the router's ExcludeTargets for model's routing targets.
+// It returns nil, nil when there is no router.
+func (r *Registry) ExcludeTargets(model string, admit func(string) error) (map[string]bool, error) {
+	router, _ := r.routerFor(model)
+	if router == nil {
+		return nil, nil
+	}
+	return router.ExcludeTargets(model, admit)
+}
+
+// UnrestrictedResolution reports, without changing any routing state, where
+// ResolveForScope(model, nil, independent) would go when model has routing
+// targets: picks are the providers of the targets its routing pick could land
+// on (the router's PickableTargets under the same exact-model rule), and
+// lookup is the provider of the model-map entry for model, which it goes to
+// when picks is empty. lookup is "" when the model map names no registered
+// provider for model; with picks empty that resolution then fails. Both are
+// empty when there is no router.
+func (r *Registry) UnrestrictedResolution(model string, independent func(string) bool) (picks []string, lookup string) {
+	router, explicitModelRequested := r.routerFor(model)
+	if router == nil {
+		return nil, ""
+	}
+	u := r.unrestrictedFrom(router.Snapshot(model), explicitModelRequested, model, independent)
+	return u.Picks, u.Lookup
+}
+
+// Unrestricted is where a resolution of a model with nothing excluded would
+// go when the model has routing targets: Picks are the providers of the
+// targets its routing pick could land on, and Lookup is the provider of the
+// model-map entry for the model, where it goes when Picks is empty. Lookup is
+// "" when the model map names no registered provider for the model.
+type Unrestricted struct {
+	Picks  []string
+	Lookup string
+}
+
+// ResolveForScopeWithUnrestricted is ResolveForScope together with, when
+// excluded is not empty, where the resolution of model with nothing excluded
+// would go (as UnrestrictedResolution reports it). Both are judged from one
+// read of model's routing targets and their health, and independent is asked
+// at most once per provider, so a target readmitted or put in cooldown while
+// it runs cannot make the two disagree about that target. With excluded empty
+// the Unrestricted half is zero and is not computed.
+func (r *Registry) ResolveForScopeWithUnrestricted(model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, Unrestricted, error) {
+	router, explicitModelRequested := r.routerFor(model)
+	var snap routing.TargetSnapshot
+	if router != nil {
+		snap = router.Snapshot(model)
+	}
+	independent = askOnceEach(independent)
+	result, err := r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent)
+	var u Unrestricted
+	if router != nil && len(excluded) > 0 {
+		u = r.unrestrictedFrom(snap, explicitModelRequested, model, independent)
+	}
+	return result, u, err
+}
+
+// unrestrictedFrom is UnrestrictedResolution judged from snap. independent is
+// called without the registry lock held.
+func (r *Registry) unrestrictedFrom(snap routing.TargetSnapshot, explicitModelRequested bool, model string, independent func(string) bool) Unrestricted {
+	r.mu.RLock()
+	lookup, _, _ := r.mappedProvider(model)
+	r.mu.RUnlock()
+	return Unrestricted{Picks: snap.Pickable(explicitModelRequested, independent), Lookup: lookup}
+}
+
+// askOnceEach returns independent answering at most once per provider, the
+// first answer being kept, or nil when independent is nil (nil means no
+// target is independently served, which a non-nil predicate does not).
+func askOnceEach(independent func(string) bool) func(string) bool {
+	if independent == nil {
+		return nil
+	}
+	answers := make(map[string]bool)
+	return func(id string) bool {
+		v, ok := answers[id]
+		if !ok {
+			v = independent(id)
+			answers[id] = v
+		}
+		return v
+	}
+}
+
+// mappedProvider is the direct model-map lookup for model: the registered
+// provider the model map names for it, with its ID, and whether the model map
+// names one at all. id is "" when the named provider is not registered. The
+// caller holds r.mu.
+func (r *Registry) mappedProvider(model string) (id string, p Provider, mapped bool) {
+	providerID, mapped := r.modelMap[model]
+	if !mapped {
+		return "", nil, false
+	}
+	p, ok := r.providers[providerID]
+	if !ok {
+		return "", nil, true
+	}
+	return providerID, p, true
+}
+
+// ResolveForScope preserves normal model matching. An independently credentialed
+// adapter can serve a routing target whose operator instance is unhealthy.
+func (r *Registry) ResolveForScope(model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, error) {
+	router, explicitModelRequested := r.routerFor(model)
+	var snap routing.TargetSnapshot
+	if router != nil {
+		snap = router.Snapshot(model)
+	}
+	return r.resolveFrom(router, explicitModelRequested, snap, model, excluded, independent)
+}
+
+// resolveFrom is ResolveForScope with model's routing targets and their
+// health read once, in snap.
+func (r *Registry) resolveFrom(router *routing.Router, explicitModelRequested bool, snap routing.TargetSnapshot, model string, excluded map[string]bool, independent func(string) bool) (*ResolveResult, error) {
 	// Try routing first if the model has routing targets. A single target
 	// routes too: it can name the provider and the model_override to send.
-	if r.router != nil && r.router.TargetCount(model) > 0 {
-		var (
-			routingResult *routing.RoutingResult
-			err           error
-		)
-
-		_, explicitModelRequested := r.modelMap[model]
-		if explicitModelRequested {
-			routingResult, err = r.router.SelectExactModel(model)
-		} else {
-			routingResult, err = r.router.Select(model)
-		}
+	if router != nil && snap.Len() > 0 {
+		routingResult, err := router.SelectFromSnapshot(snap, excluded, explicitModelRequested, independent)
 		if err == nil {
-			if p, ok := r.providers[routingResult.Target.ProviderID]; ok {
+			if p, ok := r.GetProvider(routingResult.Target.ProviderID); ok {
 				return &ResolveResult{
 					Provider:      p,
 					StrategyName:  routingResult.StrategyName,
@@ -239,30 +402,35 @@ func (r *Registry) ResolveWithRouting(model string) (*ResolveResult, error) {
 		}
 
 		if !explicitModelRequested {
-			return nil, models.ErrServiceUnavailable(err.Error())
+			return nil, models.ErrProvidersUnavailable(err.Error())
 		}
 	}
 
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	// Direct lookup.
-	if providerID, ok := r.modelMap[model]; ok {
-		if p, ok := r.providers[providerID]; ok {
-			return &ResolveResult{Provider: p}, nil
+	if providerID, p, ok := r.mappedProvider(model); ok {
+		if p != nil && !excluded[providerID] {
+			routed := router != nil && snap.Len() > 0
+			return &ResolveResult{Provider: p, ModelMapAfterRouting: routed}, nil
 		}
-		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", providerID, model))
+		return nil, models.ErrInternal(fmt.Sprintf("provider %q configured for model %q but not found", r.modelMap[model], model))
 	}
 
 	// Try prefix match: "openai/gpt-4o" → provider "openai", model "gpt-4o".
 	if idx := strings.Index(model, "/"); idx > 0 {
 		providerID := model[:idx]
-		if p, ok := r.providers[providerID]; ok {
+		if p, ok := r.providers[providerID]; ok && !excluded[providerID] {
 			return &ResolveResult{Provider: p}, nil
 		}
 	}
 
 	// If only one provider is configured, use it as default.
-	if len(r.providers) == 1 {
-		for _, p := range r.providers {
-			return &ResolveResult{Provider: p}, nil
+	if len(r.providers) == 1 && len(r.skipped) == 0 {
+		for id, p := range r.providers {
+			if !excluded[id] {
+				return &ResolveResult{Provider: p}, nil
+			}
 		}
 	}
 
@@ -413,7 +581,7 @@ func autoDiscoverModels(name string, cfg *config.ProviderConfig) []string {
 	resp, err := client.Get(modelsURL)
 	if err != nil {
 		slog.Warn("auto-discover: failed to reach provider",
-			"provider", name, "url", modelsURL, "error", err)
+			"provider", name, "url", models.RedactCredentials(modelsURL), "error", models.RedactRequestError(err))
 		return nil
 	}
 	defer resp.Body.Close()
@@ -457,7 +625,7 @@ func connectivityCheck(name, baseURL, pathPrefix string) {
 	resp, err := client.Get(url)
 	if err != nil {
 		slog.Warn("connectivity check: provider unreachable (may start later)",
-			"provider", name, "url", url, "error", err)
+			"provider", name, "url", models.RedactCredentials(url), "error", models.RedactRequestError(err))
 		return
 	}
 	resp.Body.Close()
@@ -486,7 +654,7 @@ func (r *Registry) ReloadRouter(routingCfg config.RoutingConfig, health ...*rout
 	var newRouter *routing.Router
 	if routingCfg.DefaultStrategy != "" || len(routingCfg.Targets) > 0 {
 		var err error
-		newRouter, err = routing.NewRouter(routingCfg, providerIDs, modelProviders, sharedHealth)
+		newRouter, err = routing.NewRouter(r.activeTargets(routingCfg), providerIDs, modelProviders, sharedHealth)
 		if err != nil {
 			return err
 		}

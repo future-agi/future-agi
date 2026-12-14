@@ -1,15 +1,20 @@
 from __future__ import annotations
 
 import re
+import shlex
 import sys
 from types import SimpleNamespace
 
 import pytest
+import structlog
+import structlog.testing
 
+from simulate.services.hosted_harness_diagnostics import redact_log_text
 from simulate.services.hosted_sandbox import (
     DaytonaSandboxRuntimeProvider,
     E2BSandboxRuntimeProvider,
     SandboxCommandRequest,
+    SandboxCommandStep,
     SandboxFileNotFoundError,
     SandboxLaunchSpec,
     SandboxNotFoundError,
@@ -18,7 +23,13 @@ from simulate.services.hosted_sandbox import (
     sandbox_provider_name,
     sandbox_runtime_reference,
 )
+from simulate.services.hosted_sandbox.command_env import (
+    PLATFORM_COMMAND_ENV,
+    hosted_command_env,
+)
 from simulate.services.hosted_sandbox.e2b import E2BFilesystem, E2BProcess
+from simulate.tests.e2b_commands import RecordingCommands
+from simulate.tests.sandbox_reads import Read, answer_read, reading_exec
 
 
 def _spec(**overrides) -> SandboxLaunchSpec:
@@ -193,20 +204,29 @@ class _E2BFiles:
 class _E2BCommands:
     bootstrap_exit_code = 0
 
-    def __init__(self):
+    def __init__(self, files=None):
         self.calls = []
+        # What a bounded read through exec finds: the sandbox's files, by path.
+        self.files = {} if files is None else files
 
     def run(self, command, **kwargs):
         self.calls.append((command, kwargs))
+        # An isolated session starts with `install -d` too, so a background command is answered first.
+        if kwargs.get("background"):
+            return SimpleNamespace(pid=73)
         if command.startswith("install -d "):
             return SimpleNamespace(
                 stdout="",
                 stderr="",
                 exit_code=type(self).bootstrap_exit_code,
             )
-        if kwargs.get("background"):
-            return SimpleNamespace(pid=73)
         marker = re.search(r"(__FUTUREAGI_EXIT_[0-9a-f]+__)", command).group(1)
+        wrapped = command.removeprefix("set +e; ( ")
+        read = answer_read(self.files, wrapped.partition(" ); _futureagi_code=")[0])
+        if read is not None:
+            return SimpleNamespace(
+                stdout=f"{read.result}\n{marker}{read.exit_code}\n", stderr=""
+            )
         return SimpleNamespace(stdout=f"output\n{marker}7\n", stderr="problem")
 
     def list(self, **_kwargs):
@@ -219,7 +239,7 @@ class _E2BSandbox:
 
     def __init__(self):
         self.files = _E2BFiles()
-        self.commands = _E2BCommands()
+        self.commands = _E2BCommands(self.files.values)
         self.killed = False
         self.renewed_timeout = None
 
@@ -358,9 +378,248 @@ def test_e2b_process_preserves_exit_code_and_reconnectable_command(monkeypatch):
         process.get_session_command("alk-harness", command.cmd_id).status == "running"
     )
 
-    submitted_command, submitted_options = raw.commands.calls[-1]
+    [(submitted_command, submitted_options)] = [
+        call for call in raw.commands.calls if call[1].get("background")
+    ]
     assert secret not in submitted_command
-    assert submitted_options["envs"] == {"PROVIDER_TOKEN": secret}
+    assert submitted_options["envs"] == {
+        "PROVIDER_TOKEN": secret,
+        "ALK_HANDLER_ISOLATION": "namespace",
+    }
+
+
+class _E2BIsolationCommands(_E2BCommands):
+    """An image that has, or lacks, the per-user isolation marker."""
+
+    def __init__(self, marker: bool):
+        super().__init__()
+        self.marker = marker
+
+    def run(self, command, **kwargs):
+        if "test -f /opt/alk/process-isolation" in command:
+            self.calls.append((command, kwargs))
+            found = re.search(r"(__FUTUREAGI_EXIT_[0-9a-f]+__)", command).group(1)
+            return SimpleNamespace(
+                stdout=f"{found}{0 if self.marker else 1}\n", stderr=""
+            )
+        return super().run(command, **kwargs)
+
+
+# A build's session: the two harness entrypoints around a step that is not one.
+_STEPS = (
+    SandboxCommandStep(
+        "python -m fi.alk.harness.hosted_authoring_entrypoint /work/job.json",
+        harness=True,
+    ),
+    SandboxCommandStep("python -m fi.alk.harness.cli scenarios extend --count 4"),
+    SandboxCommandStep(
+        "python -m fi.alk.harness.hosted_entrypoint /work/job.json", harness=True
+    ),
+)
+_COMMAND = " && ".join(step.command for step in _STEPS)
+
+
+def _session(process, *, isolate):
+    process.execute_session_command(
+        "alk-harness",
+        SandboxCommandRequest(
+            command=_COMMAND,
+            env={"PATH": "/usr/bin"},
+            run_async=True,
+            steps=_STEPS if isolate else (),
+        ),
+    )
+    return process._sandbox.commands.calls[-1]
+
+
+def _drops(command):
+    """Each step's drop to the sandbox user: its setpriv flags and env, and the step it runs."""
+    tokens = shlex.split(command)
+    drops = []
+    for index, token in enumerate(tokens):
+        if token == "setpriv":
+            end = tokens.index("-c", index)
+            drops.append((tokens[index:end], tokens[end + 1]))
+    return drops
+
+
+def test_e2b_isolation_grants_only_the_harness_steps(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+
+    command, options = _session(E2BProcess(raw, "svc-control"), isolate=True)
+
+    assert options["user"] == "root"  # only to wrap each step
+    assert options["envs"] == {"PATH": "/usr/bin", "ALK_HANDLER_ISOLATION": "namespace"}
+    drops = _drops(command)
+    assert [step for _, step in drops] == [
+        f"umask 077; {step.command}" for step in _STEPS
+    ]
+    caps = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
+    for (flags, _), step in zip(drops, _STEPS, strict=True):
+        assert flags[1:4] == [
+            "--reuid=svc-control",
+            "--regid=svc-control",
+            "--init-groups",
+        ]
+        assert "HOME=/home/svc-control" in flags and "sh" == flags[-1]
+        if step.harness:
+            assert f"--inh-caps={caps}" in flags and f"--ambient-caps={caps}" in flags
+            assert "ALK_PROCESS_ISOLATION=required" in flags
+        else:
+            # Extend and everything else between the entrypoints holds no capability.
+            assert "--inh-caps=-all" in flags and "--ambient-caps=-all" in flags
+            assert not [flag for flag in flags if caps in flag]
+            assert "ALK_PROCESS_ISOLATION=required" not in flags
+
+
+def test_e2b_isolation_locks_work_down_as_root_and_always_writes_the_exit_code(
+    monkeypatch,
+):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+
+    command, _options = _session(E2BProcess(raw, "svc-control"), isolate=True)
+
+    # The commands directory and the log stay the sandbox user's, so its later sessions can write
+    # theirs and the poller can read them.
+    assert command.startswith(
+        "install -d -m 0700 -o svc-control -g svc-control /run/futureagi/provider-commands && "
+        "install -m 0600 -o svc-control -g svc-control /dev/null /run/futureagi/provider-commands/"
+    )
+    # /work is closed before the first step, by root: a relaunch can find files a declared user owns.
+    assert "( chmod -R go-rwx /work && chmod 0711 /work && setpriv " in command
+    # The exit code is written by the root shell after the steps, so a drop that fails to start
+    # still ends with its code instead of reading as a command that disappeared.
+    steps_end = command.rindex(") >> /run/futureagi/provider-commands/")
+    written = command.index("python3 -I -c ")
+    assert steps_end < written
+    tail = command[written:]
+    assert "/run/futureagi/provider-commands/" in tail
+    assert ".exit" in tail
+    assert "O_NOFOLLOW" in tail
+    assert "fchown" in tail
+    assert "svc-control" in tail
+    assert "chown svc-control:svc-control" not in tail
+
+
+def test_e2b_without_the_image_marker_runs_exactly_today_s_command(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=False)
+    process = E2BProcess(raw, "svc-control")
+
+    with structlog.testing.capture_logs() as logged:
+        asked, asked_options = _session(process, isolate=True)
+    plain, plain_options = _session(process, isolate=False)
+
+    pattern = re.compile(r"provider-commands/[0-9a-f]+\.")
+    assert pattern.sub("X.", asked) == pattern.sub("X.", plain)
+    assert asked_options["user"] == plain_options["user"] == "svc-control"
+    assert "ALK_PROCESS_ISOLATION" not in asked and "setpriv" not in asked
+    # Isolation is expected once the image carries it: an image without it says so.
+    assert [one["event"] for one in logged] == ["hosted_isolation_marker_missing"]
+
+
+def test_a_request_s_steps_must_be_its_command():
+    with pytest.raises(ValueError):
+        SandboxCommandRequest(command="python -m one", steps=_STEPS)
+
+
+def test_e2b_a_request_without_isolation_never_checks_the_image(monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+
+    command, options = _session(E2BProcess(raw, "svc-control"), isolate=False)
+
+    assert options["user"] == "svc-control" and "setpriv" not in command
+    assert not any("process-isolation" in sent for sent, _ in raw.commands.calls)
+
+
+@pytest.mark.parametrize("weaker", ["process", "in-process", ""])
+def test_the_platform_s_command_settings_are_applied_last(weaker):
+    asked = {"PATH": "/usr/bin", "ALK_HANDLER_ISOLATION": weaker}
+
+    env = hosted_command_env(asked)
+
+    assert env == {"PATH": "/usr/bin", "ALK_HANDLER_ISOLATION": "namespace"}
+    # The caller's own settings are left as they were.
+    assert asked["ALK_HANDLER_ISOLATION"] == weaker
+    assert hosted_command_env() == {"ALK_HANDLER_ISOLATION": "namespace"}
+    assert hosted_command_env(None) == dict(PLATFORM_COMMAND_ENV)
+    with pytest.raises(TypeError):
+        PLATFORM_COMMAND_ENV["ALK_HANDLER_ISOLATION"] = "process"
+
+
+# A caller can ask for in-process handlers, or clear the setting; neither reaches the SDK.
+_WEAKER = [
+    None,
+    {},
+    {"ALK_HANDLER_ISOLATION": "process"},
+    {"ALK_HANDLER_ISOLATION": "in-process"},
+    {"ALK_HANDLER_ISOLATION": ""},
+]
+
+
+@pytest.mark.parametrize("asked", _WEAKER)
+def test_every_e2b_command_runs_with_handler_isolation(monkeypatch, asked):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+    process = E2BProcess(raw, "svc-control")
+    env = None if asked is None else {"PATH": "/usr/bin", **asked}
+
+    process.exec("echo output", env=env)
+    process.execute_session_command(
+        "alk-harness", SandboxCommandRequest(command="python -m one", env=env)
+    )
+    process.execute_session_command(
+        "alk-harness",
+        SandboxCommandRequest(command="sleep 60", env=env, run_async=True),
+    )
+    isolated, isolated_options = _session(process, isolate=True)
+    if env is not None:
+        process.execute_session_command(
+            "alk-harness",
+            SandboxCommandRequest(
+                command=_COMMAND, env=env, run_async=True, steps=_STEPS
+            ),
+        )
+
+    assert "setpriv" in isolated and isolated_options["user"] == "root"
+    # exec, a session run in the foreground and one in the background, and an isolated session
+    # (its image check and its root shell).
+    assert len(raw.commands.calls) == (5 if env is None else 7)
+    for _command, options in raw.commands.calls:
+        assert options["envs"]["ALK_HANDLER_ISOLATION"] == "namespace"
+        if env is not None and "PATH" in options["envs"]:
+            assert options["envs"]["PATH"] == "/usr/bin"
+    if env is not None:
+        assert env.get("ALK_HANDLER_ISOLATION") == asked.get("ALK_HANDLER_ISOLATION")
+
+
+def test_e2b_bootstrap_runs_with_handler_isolation(settings, monkeypatch):
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    monkeypatch.setattr(_E2BSandboxClass, "sandbox", _E2BSandbox())
+
+    E2BSandboxRuntimeProvider().create(_spec(), timeout=300)
+
+    [(bootstrap, options)] = _E2BSandboxClass.sandbox.commands.calls
+    assert bootstrap.startswith("install -d -o svc-control ")
+    assert options["user"] == "root"
+    assert options["envs"] == {"ALK_HANDLER_ISOLATION": "namespace"}
+    # The template's build is not the kit's build id; the platform passes none of its own.
+    assert "ALK_BUILD_ID" not in options["envs"]
 
 
 def test_e2b_process_fails_when_command_disappears_without_exit_marker(monkeypatch):
@@ -386,6 +645,205 @@ def test_e2b_reports_a_missing_file_apart_from_a_missing_sandbox(monkeypatch):
 
     raw.files.values["/work/builder-cost.json"] = b"{}"
     assert files.download_file("/work/builder-cost.json") == b"{}"
+
+
+class _E2BReaderGonePartWay:
+    """A stream whose file is reported missing after its first chunk."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def __iter__(self):
+        from e2b import FileNotFoundException
+
+        yield b"{"
+        raise FileNotFoundException("/work/seed-result.json")
+
+
+@pytest.mark.parametrize("when", ["on-open", "part-way"])
+def test_e2b_reports_a_missing_file_from_a_stream_as_missing(monkeypatch, when):
+    """A stream reports a missing file as download_file does, not as a lost sandbox.
+    'on-open' is existing behaviour, kept so it stays covered; 'part-way' is the case
+    a stream read that fails after its first chunk needs."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    if when == "part-way":
+        raw.files.read = lambda *_args, **_kwargs: _E2BReaderGonePartWay()
+    files = E2BFilesystem(raw, "svc-control")
+
+    with pytest.raises(SandboxFileNotFoundError) as missing:
+        list(files.download_file_stream("/work/seed-result.json"))
+    assert not isinstance(missing.value, SandboxNotFoundError)
+
+
+_LOG_ID = "73:tok"
+_LOG_PATH = "/run/futureagi/provider-commands/tok.log"
+_OVER_CEILING = "[command log exceeded the 16 MiB read ceiling]"
+# A key file's text; the header is built at run time so none sits in the source.
+_KEY_HEADER = "-----" + "BEGIN PRIVATE KEY-----"
+_KEY_FILE = (
+    f"{_KEY_HEADER}\n"
+    "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDf3kz9Wq7nRt2L\n"
+    "x8Hc1vYb6PsMe4Ju0aGi5NoKd3TrQ9wZl7FhXc2UyB8mVe1OqS4gIa6jDp0EtRn\n"
+    "-----END PRIVATE KEY-----"
+)
+
+
+def _whole_read(*_args, **_kwargs):
+    raise AssertionError("a command's file was read whole")
+
+
+def _log_process(monkeypatch, files, *, ceiling, reads):
+    """The E2B adapter, its log ceiling ``ceiling`` bytes, over a guest that answers
+    bounded reads from ``files``. Reading a command's log or exit file whole fails
+    the test."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    monkeypatch.setattr(
+        "simulate.services.hosted_sandbox.e2b._COMMAND_LOG_CEILING_BYTES", ceiling
+    )
+    raw = SimpleNamespace(
+        sandbox_id="e2b-sandbox",
+        commands=RecordingCommands(reading_exec(files, reads=reads)),
+        files=SimpleNamespace(read=_whole_read),
+    )
+    return E2BProcess(raw, "svc-control")
+
+
+def test_an_e2b_command_log_over_the_ceiling_comes_back_as_a_note_alone(monkeypatch):
+    reads = []
+    log = b"guest-log-line\n" * 8
+    process = _log_process(monkeypatch, {_LOG_PATH: log}, ceiling=64, reads=reads)
+
+    logs = process.get_session_command_logs("alk-harness", _LOG_ID, request_timeout=30)
+
+    # Not one byte of the log, so no part of a secret in it reaches a sink.
+    assert logs.output == _OVER_CEILING
+    assert "guest-log" not in logs.output
+    # The guest was asked for the ceiling and one byte, as the adapter's user, with
+    # time to move a whole ceiling even when the caller allows less.
+    assert reads == [Read("head", _LOG_PATH, 65)]
+    [(_command, options)] = process._sandbox.commands.calls
+    assert (options["user"], options["timeout"]) == ("svc-control", 60)
+
+
+def test_an_e2b_command_log_under_the_ceiling_is_read_whole(monkeypatch):
+    reads = []
+    text = f"loading the key\n{_KEY_FILE}\ncafé ready\r\n"
+    process = _log_process(
+        monkeypatch, {_LOG_PATH: text.encode()}, ceiling=4096, reads=reads
+    )
+
+    output = process.get_session_command_logs("alk-harness", _LOG_ID).output
+
+    # The text E2B's whole-file read gave, so redaction sees the whole key.
+    assert output == text
+    assert reads == [Read("head", _LOG_PATH, 4097)]
+    redacted = redact_log_text(output, [_KEY_FILE])
+    assert redacted == "loading the key\n[REDACTED]\ncafé ready\r\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, ""),
+        ({_LOG_PATH: b""}, ""),
+        ({_LOG_PATH: b"caf\xc3\xa9\r\n\xff"}, "café\r\n\N{REPLACEMENT CHARACTER}"),
+    ],
+    ids=["missing", "empty", "not-utf-8"],
+)
+def test_an_e2b_command_log_reads_as_e2b_s_text_read_did(monkeypatch, files, expected):
+    reads = []
+    process = _log_process(monkeypatch, files, ceiling=64, reads=reads)
+
+    logs = process.get_session_command_logs("alk-harness", _LOG_ID)
+
+    assert logs.output == expected
+    assert reads == [Read("head", _LOG_PATH, 65)]
+
+
+def _erased(size):
+    """``size`` bytes that redaction deletes: ANSI resets, then NULs."""
+    ansi = b"\x1b[0m" * (size // 8)
+    return ansi + b"\x00" * (size - len(ansi))
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["at-the-ceiling", "past-it"])
+def test_padding_cannot_cut_an_e2b_command_log_inside_a_secret(monkeypatch, over):
+    """Padding that redaction deletes still counts toward the ceiling. The log is
+    read whole, so redaction sees all of the key, or not at all: never cut in it."""
+    key = _KEY_FILE.encode()
+    # Past it, a cut at the ceiling would end half way through the key.
+    log = _erased(1024 - (len(key) // 2 if over else len(key))) + key
+    reads = []
+    process = _log_process(monkeypatch, {_LOG_PATH: log}, ceiling=1024, reads=reads)
+
+    output = process.get_session_command_logs("alk-harness", _LOG_ID).output
+    redacted = redact_log_text(output, [_KEY_FILE])
+
+    assert reads == [Read("head", _LOG_PATH, 1025)]
+    if over:
+        assert output == _OVER_CEILING
+    else:
+        assert output == log.decode()
+        assert redacted == "[REDACTED]"
+    for line in _KEY_FILE.splitlines():
+        assert line not in redacted
+
+
+def test_the_command_log_ceiling_stays_above_the_diagnostics_cuts():
+    """Diagnostics keep a cut of a log read whole: a log they would cut must not come
+    back as the over-ceiling note instead."""
+    from simulate.services import hosted_harness_diagnostics as diagnostics
+    from simulate.services.hosted_sandbox import e2b
+
+    assert e2b._COMMAND_LOG_CEILING_BYTES > diagnostics._ENTRYPOINT_LOG_LIMIT_BYTES
+    assert e2b._COMMAND_LOG_CEILING_BYTES > diagnostics._EPHEMERAL_LOG_LIMIT_BYTES
+
+
+_EXIT_PATH = "/run/futureagi/provider-commands/tok.exit"
+
+
+@pytest.mark.parametrize(
+    ("marker", "code"),
+    [(b"0", 0), (b"137", 137), (b" 2\n", 2)],
+    ids=["success", "killed", "padded"],
+)
+def test_an_e2b_exit_file_is_read_capped_and_parsed_as_before(
+    monkeypatch, marker, code
+):
+    reads = []
+    process = _log_process(monkeypatch, {_EXIT_PATH: marker}, ceiling=64, reads=reads)
+
+    command = process.get_session_command("alk-harness", _LOG_ID, request_timeout=7)
+
+    assert command.exit_code == code
+    assert (command.cmd_id, command.status) == (_LOG_ID, "finished")
+    # The cap and one byte, as the adapter's user, in the caller's time.
+    assert reads == [Read("head", _EXIT_PATH, 33)]
+    [(_command, options)] = process._sandbox.commands.calls
+    assert (options["user"], options["timeout"]) == ("svc-control", 7)
+
+
+@pytest.mark.parametrize(
+    "marker",
+    # Padded past the cap, a whole read would have parsed it as a success.
+    [b"exited", b"0" + b" " * 64],
+    ids=["malformed", "over-the-cap"],
+)
+def test_an_e2b_exit_file_over_its_cap_fails_as_a_malformed_one_does(
+    monkeypatch, marker
+):
+    reads = []
+    process = _log_process(monkeypatch, {_EXIT_PATH: marker}, ceiling=64, reads=reads)
+
+    with pytest.raises(ValueError):
+        process.get_session_command("alk-harness", _LOG_ID)
+
+    # Only the cap and one byte left the guest; the file was never read whole.
+    assert reads == [Read("head", _EXIT_PATH, 33)]
 
 
 def test_e2b_template_capacity_fails_closed(settings):
@@ -417,3 +875,61 @@ def test_unknown_sandbox_provider_fails_closed(settings):
 
     with pytest.raises(SandboxProviderConfigurationError, match="unsupported"):
         sandbox_provider_name()
+
+
+def test_e2b_require_isolation_without_marker_raises(monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=False)
+    process = E2BProcess(raw, "svc-control")
+
+    with pytest.raises(SandboxIsolationUnavailable, match="isolation marker missing"):
+        process.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                run_async=True,
+                require_isolation=True,
+            ),
+        )
+
+
+def test_e2b_require_isolation_on_synchronous_command_raises(monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+    process = E2BProcess(raw, "svc-control")
+
+    with pytest.raises(
+        SandboxIsolationUnavailable, match="synchronous session commands cannot isolate"
+    ):
+        process.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                run_async=False,
+                require_isolation=True,
+            ),
+        )
+
+
+def test_daytona_refuses_require_isolation():
+    from simulate.services.hosted_sandbox.base import SandboxIsolationUnavailable
+    from simulate.services.hosted_sandbox.daytona import DaytonaProcessProxy
+
+    proxy = DaytonaProcessProxy(object())
+    with pytest.raises(SandboxIsolationUnavailable, match="provider cannot isolate"):
+        proxy.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                require_isolation=True,
+            ),
+        )

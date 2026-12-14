@@ -243,7 +243,7 @@ func TestResponsesDecisionBRateAndBudgetErrorsRemainErrors(t *testing.T) {
 				if kind == "rate_limit_exceeded" {
 					limiter := ratelimit.NewRateLimiter()
 					t.Cleanup(limiter.Stop)
-					limiter.Allow("global", 1)
+					limiter.Allow("key:global", 1)
 					gate = ratelimit.New(config.RateLimitConfig{Enabled: true, GlobalRPM: 1}, nil, limiter)
 				} else {
 					tracker := budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, DefaultPeriod: "monthly", Org: &config.BudgetLevelConfig{Limit: 1}})
@@ -346,7 +346,7 @@ func (p *responsesAttemptNotesPlugin) ProcessRequest(_ context.Context, rc *mode
 	rc.Metadata["translation_drops"] = "forged-secret\r\nx-fake: yes"
 	w := httptest.NewRecorder()
 	for i := 0; i < 2; i++ {
-		noteResponsesRouteDrops(w, rc, p.provider, rc.Request)
+		noteRouteDrops(w, rc, p.provider, rc.Request)
 		if got := rc.Metadata["translation_drops"]; got != "top_k_unsupported,stop" {
 			p.t.Errorf("attempt %d notes=%q", i, got)
 		}

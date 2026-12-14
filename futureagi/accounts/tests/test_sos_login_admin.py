@@ -8,11 +8,10 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
 from django.test import RequestFactory
-from django.urls import reverse
 from structlog.testing import capture_logs
 
 from accounts.admin import SOSLoginProxy
-from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.auth_token import SOS_ORIGIN, AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.user import User
 
@@ -247,6 +246,23 @@ class TestSOSLoginAdminSession:
             == 1
         )
         assert AuthToken.objects.filter(user=sos_operator).count() == 0
+
+    def test_marks_both_tokens_as_a_support_session(
+        self, sos_admin, sos_operator, user, settings
+    ):
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        request = _request(
+            RequestFactory().post, LOGIN_URL, sos_operator, {"user_id": str(user.id)}
+        )
+
+        sos_admin.start_sos_session_view(request)
+
+        minted = AuthToken.objects.filter(user=user, is_active=True)
+        assert sorted(minted.values_list("auth_type", "auth_origin")) == [
+            (AuthTokenType.ACCESS.value, SOS_ORIGIN),
+            (AuthTokenType.REFRESH.value, SOS_ORIGIN),
+        ]
 
     def test_does_not_revoke_the_targets_existing_session(
         self, sos_admin, sos_operator, user, settings
@@ -483,11 +499,7 @@ class TestSOSCopyLink:
 
 @pytest.mark.django_db
 class TestSOSAuditLog:
-    """Every SOS mint emits `sos_login_started`, whichever path issued it.
-
-    The shared-key Appsmith path is the one with no operator identity, so it
-    is the path where a missing audit line would matter most.
-    """
+    """Every SOS mint emits `sos_login_started` with the operator's identity."""
 
     def _started(self, logs):
         return next(entry for entry in logs if entry["event"] == "sos_login_started")
@@ -510,22 +522,92 @@ class TestSOSAuditLog:
         assert entry["target_user_id"] == str(user.id)
         assert entry["source"] == "django_admin"
 
-    def test_appsmith_path_records_an_unattributed_mint(
-        self, client, user, monkeypatch
+
+@pytest.mark.django_db
+class TestSOSRefusesStaffAndSuperuserTargets:
+    """Support sessions cannot target staff or superuser accounts."""
+
+    @pytest.mark.parametrize("flags", [{"is_staff": True}, {"is_superuser": True}])
+    def test_build_sos_handoff_url_refuses_privileged_target(
+        self, sos_operator, organization, settings, flags
     ):
-        monkeypatch.setenv("API_KEY", "test-api-key")
+        from accounts.services.sos_service import build_sos_handoff_url
+
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        suffix = "staff" if flags.get("is_staff") else "super"
+        target = User.objects.create(
+            email=f"sos-target-{suffix}@example.com",
+            name="Target",
+            organization=organization,
+            is_active=True,
+            **flags,
+        )
+        tokens_before = AuthToken.objects.filter(user=target).count()
 
         with capture_logs() as logs:
-            response = client.post(
-                reverse("sos_login"),
-                data=json.dumps({"email": user.email}),
-                content_type="application/json",
-                HTTP_X_API_KEY="test-api-key",
+            url, error = build_sos_handoff_url(
+                str(target.id), source="django_admin", operator=sos_operator
             )
 
-        assert response.status_code == 200, response.content
-        entry = self._started(logs)
-        assert entry["operator_id"] is None
-        assert entry["operator_email"] is None
-        assert entry["target_user_id"] == str(user.id)
-        assert entry["source"] == "appsmith_api"
+        assert url is None
+        assert error
+        assert AuthToken.objects.filter(user=target).count() == tokens_before
+        assert not any(entry.get("event") == "sos_login_started" for entry in logs)
+
+    @pytest.mark.parametrize("flags", [{"is_staff": True}, {"is_superuser": True}])
+    def test_start_sos_session_refuses_privileged_target(
+        self, sos_operator, organization, flags
+    ):
+        from accounts.services.sos_service import start_sos_session
+
+        suffix = "staff2" if flags.get("is_staff") else "super2"
+        target = User.objects.create(
+            email=f"sos-target-{suffix}@example.com",
+            name="Target",
+            organization=organization,
+            is_active=True,
+            **flags,
+        )
+        tokens_before = AuthToken.objects.filter(user=target).count()
+
+        with pytest.raises(ValueError):
+            start_sos_session(target, source="django_admin", operator=sos_operator)
+
+        assert AuthToken.objects.filter(user=target).count() == tokens_before
+
+    def test_sos_search_excludes_staff_and_superusers(
+        self, sos_admin, sos_operator, organization
+    ):
+        regular = User.objects.create(
+            email="sos-search-regular@example.com",
+            name="Regular",
+            organization=organization,
+            is_active=True,
+        )
+        staff_user = User.objects.create(
+            email="sos-search-staff@example.com",
+            name="Staff",
+            organization=organization,
+            is_active=True,
+            is_staff=True,
+        )
+        super_user = User.objects.create(
+            email="sos-search-super@example.com",
+            name="Super",
+            organization=organization,
+            is_active=True,
+            is_superuser=True,
+        )
+        request = _request(
+            RequestFactory().get,
+            "/admin/accounts/sosloginproxy/?q=sos-search-",
+            sos_operator,
+        )
+
+        response = sos_admin.sos_login_view(request)
+        returned_ids = {u.id for u in response.context_data["users"]}
+
+        assert regular.id in returned_ids
+        assert staff_user.id not in returned_ids
+        assert super_user.id not in returned_ids

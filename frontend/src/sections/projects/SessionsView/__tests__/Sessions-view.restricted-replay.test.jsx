@@ -3,11 +3,9 @@ import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SessionsView from "../Sessions-view";
-import {
-  EVIDENCE_ACTION_ID,
-  EVIDENCE_COPY,
-} from "src/sections/simulate/environments/evidence/evidence.constants";
-import { MAX_EVIDENCE_SOURCES } from "src/api/simulate-environments/evidenceImports";
+import { EVIDENCE_ACTION_ID } from "src/sections/simulate/environments/evidence/evidence.constants";
+import { HANDOFF_COPY } from "src/sections/simulate/environments/evidence/reviewCopy";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 // Replaying sessions creates scenarios and a Run Simulation run, which an org
 // restricted to Environments cannot open, so Sessions drops "Replay Sessions"
@@ -106,15 +104,12 @@ vi.mock("src/sections/projects/SessionsView/ReplaySessions/store", () => ({
   useSessionsGridStoreShallow: (selector) =>
     selector({ ...harness.grid, setToggledNodes: vi.fn() }),
 }));
-vi.mock(
-  "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog",
-  () => ({
-    default: (props) => {
-      harness.evidenceDialogProps = props;
-      return null;
-    },
-  }),
-);
+vi.mock("src/sections/simulate/environments/evidence/ObserveHandoff", () => ({
+  default: (props) => {
+    harness.handoffProps = props;
+    return null;
+  },
+}));
 vi.mock("src/api/project/replay-sessions", () => ({
   useCreateReplaySessions: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -157,9 +152,10 @@ describe("Sessions replay for an org restricted to Environments", () => {
   it("drops Replay Sessions from a restricted org's bulk actions", async () => {
     harness.user = { restrict_simulate_to_environments: true };
     renderView();
+    // The environment test comes first (Vel's Add scenarios flow).
     expect(await lastBulkActionIds()).toEqual([
-      "annotation-queue",
       EVIDENCE_ACTION_ID,
+      "annotation-queue",
     ]);
   });
 
@@ -167,9 +163,9 @@ describe("Sessions replay for an org restricted to Environments", () => {
     harness.user = { restrict_simulate_to_environments: false };
     renderView();
     expect(await lastBulkActionIds()).toEqual([
+      EVIDENCE_ACTION_ID,
       "replay",
       "annotation-queue",
-      EVIDENCE_ACTION_ID,
     ]);
   });
 });
@@ -189,43 +185,87 @@ describe("Sessions create environment test", () => {
     });
   });
 
-  it("refuses select-all: its ids are the ones left out", async () => {
-    harness.grid = { toggledNodes: ["s1"], selectAll: true };
+  // Drafting runs 20 at a time, so any selection goes.
+  it.each([
+    ["select-all", { toggledNodes: ["s1"], selectAll: true }],
+    [
+      "more than 20",
+      {
+        toggledNodes: Array.from({ length: 21 }, (_, i) => `s${i}`),
+        selectAll: false,
+      },
+    ],
+  ])("takes %s", async (_, grid) => {
+    harness.grid = grid;
     renderView();
     expect(await evidenceAction()).toMatchObject({
-      disabled: true,
-      disabledReason: EVIDENCE_COPY.actionAll,
+      disabled: false,
+      disabledReason: null,
     });
   });
 
-  it("refuses more sessions than one import takes", async () => {
-    harness.grid = {
-      toggledNodes: Array.from(
-        { length: MAX_EVIDENCE_SOURCES + 1 },
-        (_, i) => `s${i}`,
-      ),
-      selectAll: false,
-    };
+  it("is locked for a Viewer, with the reason", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: false,
+      canRun: false,
+    });
+    harness.grid = { toggledNodes: ["s1"], selectAll: false };
     renderView();
     expect(await evidenceAction()).toMatchObject({
       disabled: true,
-      disabledReason: EVIDENCE_COPY.actionTooMany,
+      disabledReason: HANDOFF_COPY.viewer,
+    });
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canEdit: true,
+      canRun: true,
     });
   });
 
-  it("opens the dialog with this project's picked sessions", async () => {
+  it("hands this project's picked sessions to the environment, on the action", async () => {
     harness.grid = { toggledNodes: ["s1", null, "s2"], selectAll: false };
-    harness.evidenceDialogProps = null;
+    harness.handoffProps = null;
     renderView();
     await evidenceAction();
-    act(() => harness.toolbarProps.at(-1).onBulkAction(EVIDENCE_ACTION_ID));
+    const anchor = document.createElement("button");
+    act(() =>
+      harness.toolbarProps
+        .at(-1)
+        .onBulkAction(EVIDENCE_ACTION_ID, { currentTarget: anchor }),
+    );
     await waitFor(() =>
-      expect(harness.evidenceDialogProps).toMatchObject({
-        open: true,
+      expect(harness.handoffProps).toMatchObject({
+        anchorEl: anchor,
         projectId: "project-1",
-        sourceKind: "session",
+        kind: "session",
         ids: ["s1", "s2"],
       }),
     );
+    expect(harness.handoffProps.selection).toBeUndefined();
+  });
+
+  it("hands a select-all over as the grid's filter, minus the rows left out", async () => {
+    harness.grid = { toggledNodes: ["s7"], selectAll: true };
+    harness.handoffProps = null;
+    renderView();
+    await evidenceAction();
+    act(() =>
+      harness.toolbarProps.at(-1).onBulkAction(EVIDENCE_ACTION_ID, {
+        currentTarget: document.createElement("button"),
+      }),
+    );
+    await waitFor(() =>
+      expect(harness.handoffProps).toMatchObject({
+        projectId: "project-1",
+        kind: "session",
+        selection: {
+          mode: "filter",
+          source_type: "trace_session",
+          project_id: "project-1",
+          exclude_ids: ["s7"],
+          filter: expect.any(Array),
+        },
+      }),
+    );
+    expect(harness.handoffProps.ids).toBeUndefined();
   });
 });

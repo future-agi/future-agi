@@ -5,15 +5,18 @@ dict matching the SDK's JSON schema, and the child process
 (``fi.simulate.hosted.child_entrypoint``) validates it. Keeping this a service
 (not activity/view code) means it is unit-testable and reusable.
 
-Slice 1 supports the chat mode. The target agent-under-test is resolved from the
-run test's agent definition:
+Slice 1 supports the chat mode. The target agent-under-test is a configured
+local ``callable`` target (``ALK_RUNNER_DEFAULT_CHAT_TARGET``) used for the
+local proof and tests.
 
-- an HTTP chat surface (``ProviderCredentials.server_url``) → an ``http`` target;
-- otherwise a configured local ``callable`` target (``ALK_RUNNER_DEFAULT_CHAT_TARGET``)
-  used for the local proof and tests.
+An ``http`` target is built only when :func:`_chat_target_credentials` returns a
+stored chat-endpoint row, and no such source exists yet (see that function).
+When one does, the target authenticates only with the customer's own key from
+that same row (a ``provider_credentials`` ref), or with no key at all when none
+is stored; it never takes a value from the worker's environment.
 
-Secrets are emitted as references only (env-var names); the runner activity
-resolves them into the child's environment.
+Secrets are emitted as references only; the runner activity resolves them into
+the child's environment.
 """
 
 from __future__ import annotations
@@ -22,7 +25,6 @@ import ast
 import json
 import math
 import os
-import re
 import uuid
 from collections import defaultdict
 from enum import StrEnum
@@ -33,6 +35,12 @@ from django.conf import settings
 
 from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecution
+from simulate.services.call_provider import record_hosted_voice_target
+from simulate.services.phone_telephony import E164_PATTERN as _E164
+from simulate.temporal.constants import (
+    HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS,
+    HOSTED_RUNNER_PARENT_SLACK_SECONDS,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -65,6 +73,26 @@ def _fixed_overhead_seconds() -> float:
 def _leased_overhead_seconds() -> float:
     """A leased-room case also pays the room drain's connect timeout."""
     return _fixed_overhead_seconds() + _CONNECT_TIMEOUT_SECONDS
+
+
+# One chat case is a synthetic-user conversation of at most the environment's
+# ``max_turns`` exchanges; this is its share of the run's wall-clock budget.
+_CHAT_CASE_SECONDS = 180.0
+# The kit's own default outer deadline (``TimeoutPolicy.run_seconds``).
+_CHAT_MIN_RUN_SECONDS = 300.0
+
+
+def _chat_run_seconds(case_count: int) -> int:
+    """The chat child's outer run deadline.
+
+    The kit runs a chat spec's cases one after another inside a single
+    ``wait_for(run_seconds)``, so the deadline has to grow with the number of
+    cases. It stays inside the parent activity's fixed chat budget, less the
+    slack the parent keeps for spawning, uploads and finalizing.
+    """
+    ceiling = HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS - HOSTED_RUNNER_PARENT_SLACK_SECONDS
+    wanted = max(_CHAT_MIN_RUN_SECONDS, max(1, case_count) * _CHAT_CASE_SECONDS)
+    return int(min(wanted, ceiling))
 
 
 def _leased_room_run_seconds(case_count: int, max_seconds: float) -> float:
@@ -145,12 +173,6 @@ def _require(value, label: str):
     if value is None or (isinstance(value, str) and not value.strip()):
         raise HostedRunnerBuildError(f"voice runner job missing {label}")
     return value
-
-
-# Duplicated from the SDK's source of truth (agent-learning-kit
-# src/fi/simulate/agent/definition.py:7) so a malformed number is caught here,
-# before any DID is leased, rather than only at SDK hydration.
-_E164 = re.compile(r"^\+[1-9]\d{6,14}$")
 
 
 def _require_e164(value, label: str):
@@ -325,7 +347,7 @@ def build_start_runner_job(
 
     if mode in _VOICE_MODES:
         simulator_agent = test_execution.simulator_agent or run_test.simulator_agent
-        return _build_voice_job(
+        job = _build_voice_job(
             mode=mode,
             run_id=run_id,
             run_test=run_test,
@@ -335,8 +357,21 @@ def build_start_runner_job(
             simulator_agent=simulator_agent,
             selected_keys=selected_keys,
         )
+        # Freeze the identity resolved by this job, not a fresh lookup of a
+        # mutable version or credentials at result time. Leave sibling calls
+        # untouched when rebuilding only selected attempts.
+        calls = test_execution.calls.filter(
+            scenario_id__in=ordered_ids,
+            deleted=False,
+            status=CallExecution.CallStatus.PENDING,
+        )
+        if call_execution_ids:
+            calls = calls.filter(id__in=call_execution_ids)
+        record_hosted_voice_target(calls, agent_version, job["metadata"]["provider"])
+        return job
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
+    dataset = _personas_for_scenarios(scenarios, selected_keys=selected_keys)
 
     spec = {
         "schema_version": _SPEC_SCHEMA_VERSION,
@@ -348,7 +383,7 @@ def build_start_runner_job(
             "config": {"max_turns": 6, "min_turns": 2, "modality": "text"},
             "secret_refs": {},
         },
-        "target": _build_target(agent_definition),
+        "target": _build_target(agent_definition, run_id=run_id),
         "simulator": {
             "adapter": "synthetic_user",
             "adapter_version": "1",
@@ -357,8 +392,9 @@ def build_start_runner_job(
         },
         "scenario": {
             "name": run_test.name or "hosted-run",
-            "dataset": _personas_for_scenarios(scenarios, selected_keys=selected_keys),
+            "dataset": dataset,
         },
+        "execution": {"timeout": {"run_seconds": _chat_run_seconds(len(dataset))}},
         "evidence": {"sources": [], "required_capabilities": []},
         "metadata": {
             "run_test_id": str(run_test.id),
@@ -498,16 +534,34 @@ def _parse_persona(value: str | None) -> dict[str, Any]:
     return {"description": value}
 
 
-def _build_target(agent_definition) -> dict[str, Any]:
-    server_url = _provider_server_url(agent_definition)
+_TARGET_API_KEY_ENV = "ALK_RUNNER_TARGET_API_KEY"
+
+
+def _build_target(agent_definition, *, run_id: str | None = None) -> dict[str, Any]:
+    credentials = _chat_target_credentials(agent_definition)
+    server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
+        from tracer.services.simulation_mark import simulation_request_headers
+
+        # The http target authenticates only with the customer's own stored
+        # key for this endpoint, resolved by the runner activity from
+        # ProviderCredentials. With no stored key the target gets no secret
+        # ref at all (no Authorization header); it never takes a value from
+        # the worker's environment.
+        secret_refs: dict[str, dict[str, Any]] = {}
+        if getattr(credentials, "api_key", ""):
+            secret_refs["api_key"] = {
+                **_provider_credential_ref(_TARGET_API_KEY_ENV, credentials, "api_key"),
+                "purpose": "api_key",
+            }
         return {
             "adapter": "http",
             "adapter_version": "1",
-            "config": {"url": server_url},
-            "secret_refs": {
-                "api_key": _env_secret_ref("ALK_RUNNER_TARGET_API_KEY", "api_key"),
+            "config": {
+                "url": server_url,
+                "headers": simulation_request_headers(run_id=run_id),
             },
+            "secret_refs": secret_refs,
             "required_capabilities": ["text"],
         }
 
@@ -516,7 +570,7 @@ def _build_target(agent_definition) -> dict[str, Any]:
     ) or os.getenv("ALK_RUNNER_DEFAULT_CHAT_TARGET")
     if not default_target:
         raise HostedRunnerBuildError(
-            "no chat target: agent definition has no server_url and "
+            "no chat target: no stored chat endpoint source and "
             "ALK_RUNNER_DEFAULT_CHAT_TARGET is unset"
         )
     return {
@@ -528,10 +582,20 @@ def _build_target(agent_definition) -> dict[str, Any]:
     }
 
 
-def _provider_server_url(agent_definition) -> str | None:
-    credentials = getattr(agent_definition, "provider_credentials", None)
-    server_url = getattr(credentials, "server_url", None) if credentials else None
-    return server_url or None
+def _chat_target_credentials(agent_definition):
+    """The stored row naming the http chat endpoint and its key, if any.
+
+    Always None for now: no chat-endpoint source exists. ``ProviderCredentials``
+    rows (``agent_version.credentials`` and ``agent_definition.credentials_legacy``)
+    belong to the voice providers (Vapi, Retell, LiveKit), and a LiveKit
+    ``server_url`` may be stored as ``https://``. Reading them here would turn a
+    text agent with a voice row into an http target that sends the voice
+    provider's key to the voice server, so chat jobs use the callable target.
+    A future chat-specific source returns its row here; that one row then
+    supplies both the URL and the customer's key, so the target ref always
+    names the credential that owns the URL.
+    """
+    return None
 
 
 def _sink_api_url() -> str | None:
@@ -984,6 +1048,13 @@ def _voice_agent_definition(
                 }
             secret_env.append(_credential_or_env(env_var, credentials, "api_key"))
     elif transport_kind == "sip_outbound":
+        sip_call_to = _require_e164(field("contact_number"), "agent contact_number")
+        from simulate.services.phone_telephony import dial_destination_error
+
+        if destination_error := dial_destination_error(sip_call_to):
+            raise HostedRunnerBuildError(
+                f"voice runner job disallowed agent contact_number: {destination_error}"
+            )
         agent_def["transport"] = {
             "kind": "sip_outbound",
             "sip_trunk_id": _require(
@@ -992,7 +1063,7 @@ def _voice_agent_definition(
             "sip_number": _require(
                 _voice_setting("PSTN_CALLER_NUMBER"), "PSTN_CALLER_NUMBER"
             ),
-            "sip_call_to": _require(field("contact_number"), "agent contact_number"),
+            "sip_call_to": sip_call_to,
             "participant_identity": "sip-caller-{invocation_id}-{test_case_id}",
             "answer_timeout_seconds": 60,
         }

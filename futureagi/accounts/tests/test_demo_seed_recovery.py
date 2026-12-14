@@ -12,6 +12,7 @@ from accounts.demo_seeding import (
 )
 from accounts.models.demo_seed import DemoSeedRequest, DemoTracePublication
 from accounts.utils import first_signup
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -38,6 +39,11 @@ def signup(monkeypatch):
             },
             **kwargs,
         )
+
+
+# The accounts migrations from the publication outbox onwards. Other apps that
+# depend on them stay applied: none points at an accounts table they create.
+PUBLICATION_OUTBOX = ("accounts", "0029_demotracepublication_demoseedrequest")
 
 
 def identities(user):
@@ -299,24 +305,24 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
     from accounts.user_onboard import create_demo_traces_and_spans
 
     user = signup(seed_demo_data=False)
-    old = ("accounts", "0028_merge_authtoken_scope_and_simulation_agent_key")
     new = ("accounts", "0030_queue_existing_demo_trace_publications")
     executor = MigrationExecutor(connection)
+    current_targets = executor.loader.graph.leaf_nodes()
+    current_tables = set(connection.introspection.table_names())
+    state = None
     try:
-        executor.migrate([old])
+        state = unapply_app_from(executor, PUBLICATION_OUTBOX)
         assert (
             "accounts_demotracepublication"
             not in connection.introspection.table_names()
         )
-        # 0020 explicitly uses this historical-compatible seeding path.
-        assert (
-            create_demo_traces_and_spans(str(user.organization_id), publish=False)
-            is None
-        )
+        # The shipped accounts.0020 call shape, before the publication table exists.
+        assert create_demo_traces_and_spans(str(user.organization_id)) is None
         trace_ids = identities(user)
         assert len(trace_ids) == 2
-        executor = MigrationExecutor(connection)
-        executor.migrate([new])
+        executor.loader.build_graph()
+        step_state, state = state, None
+        state = migrate_from_state(executor, [new], step_state)
         assert (
             set(DemoTracePublication.objects.values_list("trace_id", flat=True))
             == trace_ids
@@ -326,15 +332,57 @@ def test_legacy_reseed_works_before_publication_table_exists(signup):
             "accounts.migrations.0030_queue_existing_demo_trace_publications"
         )
         with connection.schema_editor() as editor:
-            operation.queue_existing_demo_traces(
-                executor.loader.project_state([new]).apps, editor
-            )
+            operation.queue_existing_demo_traces(state.apps, editor)
         assert DemoTracePublication.objects.count() == 2
     finally:
-        # Back to the latest accounts migration, not to 0030: a later one must not
-        # stay unapplied for the rest of the test session.
-        executor = MigrationExecutor(connection)
-        executor.migrate(executor.loader.graph.leaf_nodes("accounts"))
+        # Re-apply the accounts range; the app's leaf is in it.
+        executor.loader.build_graph()
+        migrate_from_state(executor, current_targets, state)
+        executor.loader.build_graph()
+        assert not executor.migration_plan(current_targets)
+        assert current_tables <= set(connection.introspection.table_names())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_shipped_0020_reseeds_a_broken_demo_org_before_the_outbox_exists(signup):
+    from importlib import import_module
+
+    from django.db import connection
+    from django.db.migrations.executor import MigrationExecutor
+
+    from model_hub.models.develop_dataset import Dataset, Row
+
+    user = signup(seed_demo_data=False)
+    broken = Dataset.objects.create(
+        name="Demo-dataset", source="demo", organization_id=user.organization_id
+    )
+
+    def fake_upload(org_id, user_id):
+        dataset = Dataset.objects.create(
+            name="Demo-dataset", source="demo", organization_id=org_id
+        )
+        Row.objects.create(dataset=dataset, order=1, metadata={})
+
+    executor = MigrationExecutor(connection)
+    current_targets = executor.loader.graph.leaf_nodes()
+    state = None
+    try:
+        state = unapply_app_from(executor, PUBLICATION_OUTBOX)
+        assert (
+            "accounts_demotracepublication"
+            not in connection.introspection.table_names()
+        )
+        operation = import_module("accounts.migrations.0020_reseed_broken_demo_data")
+        with (
+            patch("accounts.user_onboard.upload_demo_dataset", fake_upload),
+            connection.schema_editor() as editor,
+        ):
+            operation.reseed_broken_demo_data(state.apps, editor)
+        assert len(identities(user)) == 2
+        assert not Dataset.objects.filter(pk=broken.pk, deleted=False).exists()
+    finally:
+        executor.loader.build_graph()
+        migrate_from_state(executor, current_targets, state)
 
 
 @pytest.mark.django_db(transaction=True)

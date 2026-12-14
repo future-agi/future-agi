@@ -368,7 +368,7 @@ def test_dispatch_reads_selected_provider_not_typesafe_or_chat():
             return_value="synthetic",
         ) as key,
         patch("evaluations.engine.instance._get_typesafe_api_key") as typesafe,
-        patch("evaluations.engine.instance._get_api_key") as chat,
+        patch("evaluations.engine.instance._get_credentials") as chat,
         patch("tfc.capabilities.service.check_or_raise") as capability,
     ):
         evaluator, _ = create_eval_instance(Mock(), template, model=None)

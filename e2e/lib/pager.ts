@@ -2,8 +2,8 @@ import { expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
 
 // Pager helpers shared by the Observe pager flows, list-pagination.spec.ts and
-// agent-call-log-pager.spec.ts (a spec cannot import another spec). Moved
-// verbatim from list-pagination.spec.ts; only `export` was added.
+// agent-call-log-pager.spec.ts (a spec cannot import another spec), plus
+// `collectGridRowIds` for reading a virtualised grid page by scrolling.
 
 // AG Grid virtualises rows outside the viewport even within one server-side
 // page — the default 800x600-ish viewport only paints ~14 rows regardless of
@@ -11,6 +11,63 @@ import type { Page } from '@playwright/test';
 // for) paints in one screen, so row-count assertions reflect the loaded page
 // rather than scroll position.
 export const PAGER_VIEWPORT = { width: 1440, height: 1700 };
+
+/** Reads every row id an AG Grid table renders for its current page, in
+ * row-index order, whatever the viewport height.
+ *
+ * AG Grid paints only the rows inside the body viewport plus `rowBuffer`, so a
+ * single DOM read of a page taller than that window misses rows, and the
+ * window shifts by a row whenever a notice or the pager above or below the
+ * grid changes height. This walks the body viewport from the top, collecting
+ * `row-id` by `row-index` two animation frames after each position, until
+ * scrolling no longer moves it, then restores the original scroll position.
+ * Same walk as saved-view-preset-dates.spec.ts, driven through `scrollTop`
+ * rather than the mouse wheel so an open popover over the grid cannot block
+ * it.
+ *
+ * Never throws, so it can sit inside `expect.poll`: a grid that is not mounted
+ * yet (or not exactly one match for `table`) reads as `[]`, an interrupted walk
+ * returns what it read, and a row index whose id changes during the walk (the
+ * grid re-rendered) comes back as `row-index-<n>-changed`, so the caller's
+ * comparison fails and polls again. */
+export async function collectGridRowIds(page: Page, table = '.clean-data-table:visible'): Promise<string[]> {
+  const viewport = page.locator(`${table} .ag-body-viewport`);
+  const rows = page.locator(`${table} .ag-center-cols-container .ag-row[row-id]`);
+  const short = { timeout: 5_000 };
+  const byIndex = new Map<number, string>();
+  const changed = new Set<number>();
+  let origin: number | undefined;
+  try {
+    if ((await viewport.count()) !== 1) return [];
+    origin = await viewport.evaluate(el => el.scrollTop, undefined, short);
+    let top = await viewport.evaluate(el => { el.scrollTop = 0; return el.scrollTop; }, undefined, short);
+    for (let step = 0; step < 50; step += 1) {
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      const painted = await rows.evaluateAll(list => list.map(row =>
+        [Number(row.getAttribute('row-index')), row.getAttribute('row-id') ?? ''] as [number, string]));
+      for (const [index, id] of painted) {
+        if (byIndex.has(index) && byIndex.get(index) !== id) changed.add(index);
+        byIndex.set(index, id);
+      }
+      const next = await viewport.evaluate(el => {
+        el.scrollTop += Math.max(1, Math.floor(el.clientHeight * 0.8));
+        return el.scrollTop;
+      }, undefined, short);
+      if (next <= top) break;
+      top = next;
+    }
+  } catch {
+    // Unmounted or navigating mid-walk: the partial read below cannot equal a
+    // complete expectation unless every row was actually seen.
+  } finally {
+    if (origin !== undefined) {
+      const restore = origin;
+      await viewport.evaluate((el, value) => { el.scrollTop = value; }, restore, short).catch(() => undefined);
+    }
+  }
+  return [...byIndex.entries()].sort(([a], [b]) => a - b)
+    .map(([index, id]) => changed.has(index) ? `row-index-${index}-changed` : id);
+}
 
 // Browser-side waits. Modelled on span-filter-parity.spec.ts: the local stack
 // slows several-fold under parallel specs, so this is sized off whole-flow

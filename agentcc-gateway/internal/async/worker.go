@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -23,6 +25,27 @@ const DefaultCleanupInterval = 5 * time.Minute
 // ProviderFunc is the function that actually calls the provider for a chat completion.
 // It receives a context and request, returns the response and metadata.
 type ProviderFunc func(ctx context.Context, req *models.ChatCompletionRequest, metadata map[string]string) (*models.ChatCompletionResponse, map[string]string, error)
+
+type callerMetadataKeysContextKey struct{}
+
+// WithCallerMetadataKeys attaches the caller-supplied metadata key names from a
+// queued job to ctx so a ProviderFunc can restore RequestContext.CustomMetadataKeys.
+func WithCallerMetadataKeys(ctx context.Context, keys []string) context.Context {
+	if len(keys) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, callerMetadataKeysContextKey{}, slices.Clone(keys))
+}
+
+// CallerMetadataKeysFromContext returns a fresh copy of the caller-supplied
+// metadata key names carried on ctx, or nil if none were attached.
+func CallerMetadataKeysFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	keys, _ := ctx.Value(callerMetadataKeysContextKey{}).([]string)
+	return slices.Clone(keys)
+}
 
 // Worker processes async jobs from a queue.
 type Worker struct {
@@ -123,7 +146,8 @@ func (w *Worker) processJob(jobID string) {
 	slog.Debug("processing async job", "job_id", jobID, "model", snap.Request.Model)
 
 	// Call the provider function.
-	resp, respMeta, err := w.providerFn(ctx, snap.Request, snap.Metadata)
+	providerCtx := WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys)
+	resp, respMeta, err := w.providerFn(providerCtx, snap.Request, snap.Metadata)
 
 	completedAt := time.Now()
 
@@ -159,7 +183,16 @@ func (w *Worker) processJob(jobID string) {
 	})
 
 	if err != nil {
-		slog.Debug("async job failed", "job_id", jobID, "error", err)
+		// Upstream error text stays out of this line; the engine's
+		// provider-failure line records it with secrets removed.
+		var apiErr *models.APIError
+		if errors.As(err, &apiErr) {
+			slog.Debug("async job failed", "job_id", jobID,
+				"code", apiErr.Code, "status", apiErr.Status)
+		} else {
+			slog.Debug("async job failed", "job_id", jobID,
+				"error", models.RedactSecrets(err.Error()))
+		}
 	} else {
 		slog.Debug("async job completed", "job_id", jobID)
 	}

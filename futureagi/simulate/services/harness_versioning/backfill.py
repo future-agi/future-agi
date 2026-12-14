@@ -481,6 +481,14 @@ def legacy_source(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
                 "repository": source.get("repository"),
                 "ref": source.get("ref"),
                 "commit_sha": source.get("commit_sha"),
+                "subfolder": source.get("subfolder"),
+            }
+        )
+    if kind == "bundle":
+        return Kind.BUNDLE, _clean(
+            {
+                "archive_artifact_id": str(source.get("archive_artifact_id") or ""),
+                "bundle_artifact_id": str(source.get("bundle_artifact_id") or ""),
             }
         )
     if kind == "archive":
@@ -511,6 +519,8 @@ def legacy_source(payload: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         {
             "provider": connector,
             "assistant_id": config.get("assistant_id") or config.get("agent_id"),
+            # What the provider held when the version was made; a Sync compares it.
+            "profile_digest": source.get("profile_digest"),
         }
     )
 
@@ -727,6 +737,8 @@ def effective_runtime(environment: Any, runtime: Any, *, version: Any = None) ->
     own = copy.copy(runtime)
     for name, value in _legacy_facts(environment.payload or {}).items():
         setattr(own, name, value)
+    if (own.source_kind, own.source) != (runtime.source_kind, runtime.source):
+        own.source_fingerprint = None
     own.hash = hashing.agent_hash(runtime_identity(own))
     return own
 
@@ -1285,7 +1297,12 @@ def backfill_environment(
         if job.environment_id is not None:
             result.outcome = "not_environment"
             return result
-        if not str(_metadata(job).get("authoring_object_key") or "").strip():
+        # A key not written for this environment is no archive of its own.
+        if not archives.own_key(
+            job,
+            _metadata(job).get("authoring_object_key"),
+            archives.AUTHORING_KEY_ROOTS,
+        ):
             result.outcome = "no_archive"
             return result
         if _backfill_once(models, job, result):

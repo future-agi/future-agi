@@ -22,7 +22,10 @@ import { useNudgeActions } from "src/api/simulate-environments/nudgeActions";
 import {
   AGENT_VERSIONS_COPY as COPY,
   VERSIONS_COPY,
+  WORKSPACE_COPY,
 } from "../workspace.constants";
+import ViewerLock from "../../components/ViewerLock";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
 import { NudgeStateLine } from "../../buildEnvironment/console/NudgeCard";
 import { refusalText } from "../evals/refusalText";
 import MakeDefaultConfirm from "../versions/MakeDefaultConfirm";
@@ -99,8 +102,10 @@ const errorFor = (mutation, version, fallback) =>
     : null;
 
 function AgentVersionRow({
+  agentId = null,
   version,
   busy,
+  canEdit = true,
   retrying,
   onMakeDefault,
   onDiscard,
@@ -121,7 +126,14 @@ function AgentVersionRow({
       <Stack direction="row" spacing={1} alignItems="flex-start">
         <Box flex={1} minWidth={0}>
           <VersionHeader version={version} />
-          <PreflightReport report={version.preflightReport} />
+          <PreflightReport
+            report={version.preflightReport}
+            agentId={agentId}
+            versionId={version.id}
+            status={version.preflightStatus}
+            versionLabel={label}
+            fetchExcerpt={Boolean(version.isDefault)}
+          />
           {activation && (
             <Typography
               sx={{ typography: "s3", color: "status.warning.fg", mt: 0.5 }}
@@ -132,40 +144,55 @@ function AgentVersionRow({
         </Box>
         <Stack direction="row" spacing={1} flexShrink={0}>
           {canRetry(version) && (
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              disabled={busy}
-              onClick={onRetry}
-              aria-label={retrying ? undefined : COPY.retry.actionFor(label)}
+            <ViewerLock
+              locked={!canEdit}
+              title={WORKSPACE_COPY.viewer.versions}
             >
-              {retrying ? COPY.retry.pending : COPY.retry.action}
-            </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={!canEdit || busy}
+                onClick={onRetry}
+                aria-label={retrying ? undefined : COPY.retry.actionFor(label)}
+              >
+                {retrying ? COPY.retry.pending : COPY.retry.action}
+              </Button>
+            </ViewerLock>
           )}
           {canDiscard(version) && (
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              disabled={busy}
-              onClick={onDiscard}
-              aria-label={COPY.discard.actionFor(label)}
+            <ViewerLock
+              locked={!canEdit}
+              title={WORKSPACE_COPY.viewer.versions}
             >
-              {COPY.discard.action}
-            </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={!canEdit || busy}
+                onClick={onDiscard}
+                aria-label={COPY.discard.actionFor(label)}
+              >
+                {COPY.discard.action}
+              </Button>
+            </ViewerLock>
           )}
           {canMakeDefault("agent", version) && (
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              disabled={busy}
-              onClick={onMakeDefault}
-              aria-label={VERSIONS_COPY.makeDefault.actionFor(label)}
+            <ViewerLock
+              locked={!canEdit}
+              title={WORKSPACE_COPY.viewer.versions}
             >
-              {VERSIONS_COPY.makeDefault.action}
-            </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                disabled={!canEdit || busy}
+                onClick={onMakeDefault}
+                aria-label={VERSIONS_COPY.makeDefault.actionFor(label)}
+              >
+                {VERSIONS_COPY.makeDefault.action}
+              </Button>
+            </ViewerLock>
           )}
         </Stack>
       </Stack>
@@ -173,8 +200,10 @@ function AgentVersionRow({
   );
 }
 AgentVersionRow.propTypes = {
+  agentId: PropTypes.string,
   version: PropTypes.object.isRequired,
   busy: PropTypes.bool,
+  canEdit: PropTypes.bool,
   retrying: PropTypes.bool,
   onMakeDefault: PropTypes.func.isRequired,
   onDiscard: PropTypes.func.isRequired,
@@ -224,6 +253,7 @@ DiscardConfirm.propTypes = {
 // environment nudge on the version that raised it.
 export default function AgentVersionsPanel({ env }) {
   const envId = env?.id;
+  const agentId = env?.testSubject?.id || null;
   const enabled = Boolean(env?.versioning?.enabled);
   const { data, isLoading, error } = useEnvironmentVersions(envId, {
     enabled,
@@ -233,6 +263,7 @@ export default function AgentVersionsPanel({ env }) {
   const retry = useRetryAgentVersion(envId);
   const { data: nudges } = useNudges(envId, { enabled });
   const nudgeActions = useNudgeActions(envId);
+  const { canEdit } = useSimulationAccess();
   const [confirming, setConfirming] = useState(null);
   const announcement = useCheckAnnouncement(data?.agent);
 
@@ -295,6 +326,7 @@ export default function AgentVersionsPanel({ env }) {
       />
       <AgentCredentials
         envId={envId}
+        agentId={agentId}
         defaultVersion={defaultVersion}
         versions={versions}
       />
@@ -316,8 +348,10 @@ export default function AgentVersionsPanel({ env }) {
               return (
                 <Box key={version.id}>
                   <AgentVersionRow
+                    agentId={agentId}
                     version={version}
                     busy={busy}
+                    canEdit={canEdit}
                     retrying={
                       retry.isPending &&
                       retry.variables?.versionId === version.id
@@ -395,6 +429,9 @@ export default function AgentVersionsPanel({ env }) {
 AgentVersionsPanel.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
+    testSubject: PropTypes.shape({
+      id: PropTypes.string,
+    }),
     versioning: PropTypes.shape({
       enabled: PropTypes.bool,
       nudges_enabled: PropTypes.bool,

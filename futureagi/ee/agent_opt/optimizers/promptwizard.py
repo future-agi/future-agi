@@ -4,9 +4,6 @@ import re
 from typing import Any, Dict, List, Optional, Set, Callable
 
 import structlog
-
-logger = structlog.get_logger(__name__)
-
 from pydantic import BaseModel, Field, ValidationError
 
 from ..base.base_generator import BaseGenerator
@@ -14,9 +11,15 @@ from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
 from ..generators.litellm_generator import LiteLLMGenerator
-from ..types import IterationHistory, OptimizationResult
+from ..types import (
+    IterationHistory,
+    OptimizationResult,
+    average_score,
+)
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from .stepper import PromptWizardStepper
+
+logger = structlog.get_logger(__name__)
 
 # Type for the per-trial callback
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
@@ -89,7 +92,10 @@ class PromptWizardOptimizer(BaseOptimizer):
             f"Initialized with: mutate_rounds={mutate_rounds}, "
             f"refine_iterations={refine_iterations}, beam_size={beam_size}"
         )
-        self.api_key = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # generator maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
 
     def optimize(
         self,
@@ -112,6 +118,8 @@ class PromptWizardOptimizer(BaseOptimizer):
 
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
 
@@ -312,9 +320,12 @@ class PromptWizardOptimizer(BaseOptimizer):
                 prompt_instruction=base_instruction,
             )
 
-            generate_kwargs = {"response_format": {"type": "json_object"}}
+            generate_kwargs: dict[str, Any] = {
+                "response_format": {"type": "json_object"},
+            }
             if self.api_key:
                 generate_kwargs["api_key"] = self.api_key
+                generate_kwargs["api_key_provider"] = self.api_key_provider
 
             response_text = temp_generator.generate(
                 {"prompt": prompt}, **generate_kwargs
@@ -336,9 +347,10 @@ class PromptWizardOptimizer(BaseOptimizer):
         logger.debug("Generating critique...")
         critique_prompt = CRITIQUE_PROMPT.format(instruction=prompt, examples=error_str)
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         critique_response = self.teacher.generate(
             {"prompt": critique_prompt}, **generate_kwargs
@@ -361,6 +373,7 @@ class PromptWizardOptimizer(BaseOptimizer):
         generate_kwargs = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         refined_text = self.teacher.generate(
             {"prompt": refine_prompt}, **generate_kwargs
@@ -396,7 +409,14 @@ class PromptWizardOptimizer(BaseOptimizer):
             for gen_out, ex in zip(generated_outputs, subset)
         ]
         results = evaluator.evaluate(eval_inputs)
-        scored = sorted(enumerate(results), key=lambda x: x[1].score)
+        # A row refused unsent has no score to rank: it is not an error
+        # example. With nothing measured there is none to learn from.
+        scored = sorted(
+            ((i, res) for i, res in enumerate(results) if res.measured),
+            key=lambda x: x[1].score,
+        )
+        if not scored:
+            return []
         num_errors = max(1, len(scored) // 2)
         errors = [
             {"inputs": subset[i], "output": generated_outputs[i], "score": res.score}
@@ -437,9 +457,9 @@ class PromptWizardOptimizer(BaseOptimizer):
                 if repaired != prompt:
                     stored_prompt = repaired
 
-            avg_score = (
-                sum(res.score for res in results) / len(results) if results else 0.0
-            )
+            # A row whose every eval was refused unsent is not measured: it
+            # is kept in the results but left out of the average.
+            avg_score = average_score(results)
             logger.debug(
                 f"  - Scored prompt {i + 1}/{len(prompts)} (Avg Score: {avg_score:.4f}): '{prompt[:100]}...'"
             )

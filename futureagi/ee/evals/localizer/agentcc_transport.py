@@ -271,7 +271,11 @@ class AgentCCTransport:
             )
         finally:
             # Anthropic message_delta reports cumulative output, not a delta.
-            self.usage["prompt_tokens"] += int(usage.get("input_tokens") or 0)
+            # Tokens read from cache are counted apart from input_tokens; the
+            # prompt is the two together.
+            self.usage["prompt_tokens"] += int(usage.get("input_tokens") or 0) + int(
+                usage.get("cache_read_input_tokens") or 0
+            )
             self.usage["completion_tokens"] += int(usage.get("output_tokens") or 0)
 
     @asynccontextmanager

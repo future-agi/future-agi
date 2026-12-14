@@ -1,5 +1,20 @@
 # Overlay on docker-compose.distributed.yml (the distributed topology) for the futureagi-e2e stack.
 services:
+  postgres:
+    # Preserves docker-compose.distributed.yml's CDC/connection settings and
+    # disables crash-safety fsyncs: E2E Postgres is throwaway per run, and
+    # Postgres 16 otherwise fsyncs every DDL/index across 880+ migrations.
+    command: >
+      postgres
+      -c wal_level=logical
+      -c max_wal_senders=25
+      -c max_replication_slots=25
+      -c max_connections=300
+      -c fsync=off
+      -c synchronous_commit=off
+      -c full_page_writes=off
+      -c checkpoint_timeout=1h
+      -c max_wal_size=2GB
   clickhouse:
     # Seatbelt on 16GB CI runners: CH is the first OOM-kill victim otherwise.
     mem_limit: 3g
@@ -29,12 +44,24 @@ services:
           "peerdb-temporal:7233",
         ]
   backend:
-    networks: [default, link-public]
+    # Here the executor is on link-public instead of the base file's executor
+    # network; !override keeps each caller's membership exact (managed-mock
+    # attests it), as on the workers below.
+    networks: !override [default, link-public]
     depends_on:
       mock-google:
         condition: service_healthy
       sql-workbench-bootstrap:
         condition: service_completed_successfully
+      metrics-schema-bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-I", "-S", "/usr/local/lib/futureagi/healthcheck.py"]
+      interval: 2s
+      timeout: 10s
+      start_period: 600s
+      start_interval: 2s
+      retries: 3
     restart: "no"
     # Replace the production outbox: the ONLY application mount permitted by
     # managed-mock is this public, read-only status directory (never the worker).
@@ -60,6 +87,9 @@ services:
       # webhook rejects every batch the gateway sends.
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-e2e-agentcc-webhook-secret}
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      E2E_SKILLS_FIXTURES: "1"
+      SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       # The app and worker must share one key to decrypt OAuth credentials.
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_CLIENT_ID: e2e-client
@@ -71,75 +101,174 @@ services:
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: "2026-10-01T00:00:00Z"
       # Environment versions and drafts, as production runs them. Evidence imports and
       # the suite's unsaved changes exist only with versioning on.
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
+      HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
+      # Actors and test conditions, which the actor flows cover.
+      HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_AGENT_READING_ENABLED: "true"
+      # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
+      # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
+      # Metrics (/dashboard/metrics, /tracer/derived-metrics/) is a deployment
+      # rollout flag, off by default (tracer/services/derived_metrics/feature_flag.py).
+      # Off, MetricsGate routes to /404 and the API 404s. The API and both workers
+      # that run metric activities (tasks_s/tasks_l, exact_aggregation) need it.
+      METRICS_ENABLED: "1"
+      # Ask's cost confirm appears above this many rows (5,000 in production,
+      # tfc/settings/settings.py); OBS-E2E-064 reaches it with four traces.
+      INSTANT_EVAL_CONFIRM_ROWS: "3"
+      # E2E throughput & latency tuning (production defaults stay unchanged).
+      # postgres-schema-bootstrap already migrated Postgres and depends_on gates
+      # postgres: service_healthy, so backend skips redundant wait_for_db (and
+      # collect_static skips when the image baked /etc/futureagi/static-collected).
+      FAST_STARTUP: "true"
+      GRANIAN_RELOAD: "false"
+      ENABLE_GRPC: "false"
+      GRANIAN_WORKERS: "2"
+      GRANIAN_THREADS: "2"
+      CH_POOL_SIZE: "16"
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   worker:
     # Async code evals use the same isolated executor as the playground.
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     # Keep the worker mount-free for the managed-mock attestation as well.
     volumes: !reset []
     environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
       HARNESS_VERSIONING_ENABLED: "true"
+      HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_AGENT_READING_ENABLED: "true"
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      E2E_SKILLS_FIXTURES: "1"
+      SKILLS_CONTEXT_CAMPAIGNS_ENABLED: ${E2E_SKILLS_CAMPAIGNS_ENABLED:-false}
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
       INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
       SLACK_API_URL: http://mock-slack:8080/api
+      HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
+      # Metric activities re-check the rollout flag at execution (see backend).
+      METRICS_ENABLED: "1"
+      # Route unlicensed agent evaluator calls through the mock gateway instead of live providers.
+      FALCON_AI_LLM_URL: http://agentcc-gateway:8080
+      FALCON_AI_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
+    depends_on:
+      metrics-schema-bootstrap:
+        condition: service_completed_successfully
   # Keep explicit queue workers connected too when a profile selects them.
   # Their base YAML anchor is expanded before this overlay is merged.
   worker-default:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      METRICS_ENABLED: "1"
   worker-tasks-s:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      METRICS_ENABLED: "1"
+    depends_on:
+      metrics-schema-bootstrap:
+        condition: service_completed_successfully
   worker-tasks-l:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      METRICS_ENABLED: "1"
+    depends_on:
+      metrics-schema-bootstrap:
+        condition: service_completed_successfully
   worker-tasks-xl:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      METRICS_ENABLED: "1"
   worker-exact-aggregation:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
       DJANGO_SETTINGS_MODULE: tfc.settings.e2e
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      # Metric calculation and snapshot activities run on exact_aggregation.
+      METRICS_ENABLED: "1"
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
     depends_on:
       sql-workbench-bootstrap:
         condition: service_completed_successfully
+      metrics-schema-bootstrap:
+        condition: service_completed_successfully
   worker-trace-ingestion:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   worker-agent-compass:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   worker-simulation-runner:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+  worker-reading:
+    extends:
+      file: ./docker-compose.distributed.yml
+      service: worker
+    networks: !override [default, link-public]
+    restart: "no"
+    volumes: !reset []
+    environment:
+      HARNESS_BUNDLE_GENERATOR_VERSIONS: "2" # fixtures/bundle_v2_min.tgz
+      HARNESS_VERSIONING_ENABLED: "true"
+      HARNESS_ACTORS_ENABLED: "true"
+      HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
+      HARNESS_AGENT_READING_ENABLED: "true"
+      MODEL_SERVING_URL: http://mock-llm:8080
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      DJANGO_SETTINGS_MODULE: tfc.settings.e2e
+      INTEGRATION_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+      TEMPORAL_ALL_QUEUES: "false"
+      TEMPORAL_TASK_QUEUE: simulation_runner
+      TEMPORAL_EXCLUDED_QUEUES: ""
+      HOSTED_SANDBOX_PROVIDER: daytona
+      DAYTONA_API_URL: http://mock-daytona:8080/api
+      DAYTONA_API_KEY: e2e-mock
+      DAYTONA_TARGET: e2e
+      DAYTONA_USE_DEPRECATED_POLLING: "true"
+      ALK_DAYTONA_SNAPSHOT: e2e-mock
+      AGENTCC_BASE_URL: http://agentcc-gateway:8080
+    depends_on:
+      mock-daytona:
+        condition: service_started
+  mock-daytona:
+    image: node:22-alpine
+    command: ["node", "/srv/server.mjs"]
+    volumes:
+      - ./e2e/stack/mock-daytona/server.mjs:/srv/server.mjs:ro
+    ports:
+      - "127.0.0.1:28084:8080"
+    restart: "no"
   worker-sql-workbench:
-    networks: [default, link-public]
+    networks: !override [default, link-public]
     restart: "no"
     volumes: !reset []
     environment:
@@ -172,18 +301,44 @@ services:
     depends_on:
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
+  # docker-compose.distributed.yml's metrics-schema-bootstrap applies the Metrics
+  # ClickHouse schema (009, 011, 028-038) only while METRICS_ENABLED is on, which
+  # this stack sets per service rather than in .env. Without it every refresh
+  # fails (metric_schema_not_installed) and no Metrics value is ever published.
+  metrics-schema-bootstrap:
+    environment:
+      METRICS_ENABLED: "1"
+      # Passed to the runner through the environment, never argv.
+      CH_PASSWORD: ${CH_PASSWORD:-e2e-clickhouse-password}
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
   fi-collector:
     # Collector and consumer must run the same checked-out transport protocol.
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+    environment:
+      FI_BATCH_MAX_AGE: "200ms"
   fi-property-catalog-consumer:
     image: futureagi/fi-collector:${E2E_FI_COLLECTOR_VERSION:-latest}
+  agentcc-gateway:
+    environment:
+      AGENTCC_LOG_FLUSH_INTERVAL: "250ms"
+      AGENTCC_OTLP_FLUSH_INTERVAL: "250ms"
   peerdb-init:
     environment:
       # Root compose never passes the flag to peerdb-init, so the setup script
       # attempts the retired tracer_observation_span mirror.
       CH25_DROP_LEGACY_CDC_CHAIN: "true"
+      PEERDB_IDLE_TIMEOUT_SECONDS: "2"
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+  skills-fakes:
+    image: node:22-alpine
+    command: ["node", "/srv/server.mjs"]
+    volumes:
+      - ./e2e/stack/skills-fakes/server.mjs:/srv/server.mjs:ro
+    ports:
+      - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
+    restart: "no"
   mock-llm:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -207,6 +362,11 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      FI_SCHEDULE_PROCESS_INLINE_EVALS_SECONDS: "3"
+      FI_SCHEDULE_CHECK_ALERTS_SECONDS: "10"
+      FI_SCHEDULE_DRAIN_FEED_ALERTS_SECONDS: "3"
+      FI_SCHEDULE_RUN_EVALS_ON_SPANS_SECONDS: "3"
+      FI_SCHEDULE_DISPATCH_DERIVED_METRICS_SECONDS: "10"
   clickhouse-native-bootstrap:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
@@ -226,8 +386,11 @@ services:
 
   # Dedicated executor selection/fallback policy reuses the executor harness.
   # Its only networks are internal: no default route to real destinations.
+  # !override drops the base file's executor network instead of adding to it.
   code-executor:
-    networks: [link-public, link-private]
+    networks: !override
+      link-public: {}
+      link-private: {}
     extra_hosts:
       - "allowed.example:11.23.0.10"
       - "worker-allowed.example:11.23.0.11"
@@ -241,6 +404,11 @@ services:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
     ports:
       - "127.0.0.1:28082:80"
+    healthcheck: &link-canary-health
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/health"]
+      interval: 5s
+      timeout: 2s
+      retries: 6
     networks:
       # Host-only readout port needs a non-internal bridge. This listener never
       # makes outbound requests; the executor stays on internal networks only.
@@ -251,8 +419,8 @@ services:
         ipv4_address: 172.30.91.10
     restart: "no"
 
-  # A separate journal keeps asynchronous harness traffic out of the browser
-  # flow's full-journal assertion when Playwright runs the files in parallel.
+  # Separate listeners identify browser versus Temporal regressions; both
+  # journals must stay empty because the shipped link evaluators are offline.
   link-worker-canary:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -260,6 +428,7 @@ services:
       - ./e2e/stack/link-canary/server.mjs:/srv/server.mjs:ro
     ports:
       - "127.0.0.1:28083:80"
+    healthcheck: *link-canary-health
     networks:
       default: {}
       link-public:
@@ -279,11 +448,24 @@ services:
     ports:
       - "127.0.0.1:28443:28443"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; import ssl; urllib.request.urlopen('https://localhost:28443/health', context=ssl.create_default_context(cafile='/tls/ca.pem'))"]
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; import ssl; urllib.request.urlopen('https://localhost:28443/health', context=ssl.create_default_context(cafile='/tls/ca.pem'))",
+        ]
       interval: 2s
       timeout: 3s
       retries: 30
     restart: "no"
+
+  frontend:
+    # Runtime UI feature flags written to /config.js by docker-entrypoint.sh so
+    # ordinary, Skills and Error Feed E2E legs share one frontend image.
+    environment:
+      VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
+      VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
 
 networks:
   link-public:

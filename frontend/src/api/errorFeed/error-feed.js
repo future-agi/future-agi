@@ -1,6 +1,15 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
+import {
+  fetchProjectDetail,
+  projectDetailQueryKey,
+} from "src/api/project/project-detail";
 
 // Mirrors `DeepAnalysisResponse.status` on the backend
 // (futureagi/tracer/types/feed_types.py:DeepAnalysisResponse).
@@ -12,6 +21,12 @@ export const DEEP_ANALYSIS_STATUS = Object.freeze({
 });
 
 const KEYS = {
+  escalationSettings: (organizationId, workspaceId) => [
+    "errorFeed",
+    "escalationSettings",
+    organizationId,
+    workspaceId,
+  ],
   list: (params) => ["errorFeed", "list", params],
   stats: (params) => ["errorFeed", "stats", params],
   detail: (clusterId) => ["errorFeed", "detail", clusterId],
@@ -30,6 +45,54 @@ const KEYS = {
   projects: ["errorFeed", "projects"],
 };
 
+const scopeHeaders = (organizationId, workspaceId) => ({
+  "X-Organization-Id": organizationId,
+  "X-Workspace-Id": workspaceId,
+});
+
+export const useErrorFeedEscalationSettings = ({
+  organizationId,
+  workspaceId,
+  enabled = true,
+}) =>
+  useQuery({
+    queryKey: KEYS.escalationSettings(organizationId, workspaceId),
+    queryFn: ({ signal }) =>
+      axios.get(endpoints.errorFeed.escalationSettings, {
+        headers: scopeHeaders(organizationId, workspaceId),
+        signal,
+      }),
+    select: (response) => response.data.result,
+    enabled: enabled && !!organizationId && !!workspaceId,
+    retry: false,
+    staleTime: 30_000,
+  });
+
+export const useUpdateErrorFeedEscalationSettings = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ organizationId, workspaceId, values, revision }) =>
+      axios.patch(
+        endpoints.errorFeed.escalationSettings,
+        { ...values, revision },
+        {
+          headers: scopeHeaders(organizationId, workspaceId),
+        },
+      ),
+    onSuccess: (response, variables) => {
+      queryClient.setQueryData(
+        KEYS.escalationSettings(
+          variables.organizationId,
+          variables.workspaceId,
+        ),
+        response,
+      );
+      queryClient.invalidateQueries({ queryKey: ["errorFeed", "list"] });
+      queryClient.invalidateQueries({ queryKey: ["errorFeed", "stats"] });
+    },
+  });
+};
+
 /**
  * Fetch the list of observe projects the user has access to.
  * Used to populate the Project filter dropdown.
@@ -40,10 +103,61 @@ export const useObserveProjectList = (options = {}) => {
     queryKey: KEYS.projects,
     queryFn: ({ signal }) => fetchAllObserveProjects({ signal }),
     select: (rows) =>
-      rows.map((project) => ({ value: project.id, label: project.name })),
+      rows.map((project) => ({
+        value: project.id,
+        label: project.name,
+        last30DaysVol: project.last_30_days_vol ?? null,
+        lastActive: project.last_active ?? null,
+      })),
     staleTime: 5 * 60 * 1000,
     retry: false,
   });
+};
+
+// Bound project-detail sampling reads when Error Feed is empty so large orgs
+// never fan out unbounded requests. Prioritize projects that have recent traces.
+const MAX_SCAN_STATUS_PROJECTS = 10;
+
+export const useObserveProjectScanStatus = (
+  projects = [],
+  { enabled = false } = {},
+) => {
+  const validProjects = Array.isArray(projects) ? projects : [];
+  const truncated = validProjects.length > MAX_SCAN_STATUS_PROJECTS;
+  const targets = enabled
+    ? [...validProjects]
+        .sort((a, b) => (b?.last30DaysVol ?? 0) - (a?.last30DaysVol ?? 0))
+        .slice(0, MAX_SCAN_STATUS_PROJECTS)
+    : [];
+
+  const results = useQueries({
+    queries: targets.map((project) => ({
+      queryKey: projectDetailQueryKey(project.value),
+      queryFn: ({ signal }) => fetchProjectDetail(project.value, { signal }),
+      select: (res) => res?.data?.result,
+      enabled: Boolean(enabled && project?.value),
+      staleTime: 60 * 1000,
+      retry: false,
+    })),
+  });
+
+  return {
+    isLoading: results.some((q) => q.isLoading),
+    hasError: results.some((q) => q.isError),
+    truncated,
+    projects: targets.map((project, index) => {
+      const detail = results[index]?.data;
+      const rate = detail?.sampling_rate;
+      return {
+        id: project.value,
+        name: project.label,
+        samplingRate:
+          typeof rate === "number" && Number.isFinite(rate) ? rate : null,
+        last30DaysVol: project.last30DaysVol ?? null,
+        hasTraces: detail?.has_traces === true,
+      };
+    }),
+  };
 };
 
 /**
@@ -126,15 +240,16 @@ export const useErrorFeedOverview = (clusterId, options = {}) => {
 export const EXPORT_TRACE_LIMIT = 200;
 
 /**
- * One-shot Overview read for the traces CSV export. Kept apart from
- * useErrorFeedOverview so the larger payload never replaces the tab's cache.
+ * One-shot Overview read for the issue exports: every card up to the max for
+ * the traces CSV, or a smaller sample for the analysis. Kept apart from
+ * useErrorFeedOverview so an export payload never replaces the tab's cache.
  */
 export const useExportErrorFeedTraces = () => {
   return useMutation({
-    mutationFn: (clusterId) =>
+    mutationFn: ({ clusterId, repLimit = EXPORT_TRACE_LIMIT }) =>
       axios
         .get(endpoints.errorFeed.overview(clusterId), {
-          params: { rep_limit: EXPORT_TRACE_LIMIT },
+          params: { rep_limit: repLimit },
         })
         .then((res) => res?.data?.result),
   });

@@ -1,6 +1,15 @@
 import Section from "src/components/section";
-import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
+import { useQuery } from "@tanstack/react-query";
+import { enqueueSnackbar } from "notistack";
 import {
   Alert,
   Box,
@@ -15,16 +24,20 @@ import {
   MenuItem,
   Skeleton,
   Stack,
+  Tab,
   Typography,
 } from "@mui/material";
-import { keyframes } from "@mui/material/styles";
 import { Link as RouterLink, useNavigate } from "react-router-dom";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
+import { CustomTabs } from "src/components/tabs/tabs";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { insightsReportLink } from "src/sections/projects/observeHandoff";
 import {
   VIEWER_CANT_RUN,
@@ -32,7 +45,7 @@ import {
 } from "src/sections/projects/runPermission";
 import { ANSWER_TYPES, readOption } from "../instantEvalPayloads";
 import { answerText, quoted } from "../instantEvalAnswers";
-import { formatWhen, unitMeta } from "../instantEvalUnits";
+import { formatCount, formatWhen, unitMeta } from "../instantEvalUnits";
 import {
   AI_PROVIDERS_SETTINGS_PATH,
   AskBusy,
@@ -40,6 +53,7 @@ import {
   AskNoCredits,
   AskRefused,
   askError,
+  findContinuousTask,
 } from "../useInstantEval";
 import KeepAnswering from "../results/KeepAnswering";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
@@ -74,11 +88,6 @@ import {
 
 const TracesDrawer = lazy(() => import("../../../TracesDrawer/TracesDrawer"));
 
-const pulse = keyframes`
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
-`;
-
 const CONTENT_WIDTH = 1180;
 
 // An alert's reason takes the room beside its buttons. Where the buttons
@@ -95,6 +104,14 @@ const ALERT_ACTIONS_WRAP = {
 const LIVE_STATES = new Set(["running", "preparing", "loading"]);
 // Paused, or pausing while the answers already being read land.
 const PAUSED_STATES = new Set(["paused", "pausing"]);
+// Jev reading the run's rows; "loading" is the page, not the run.
+const ANSWERING_STATES = new Set(["running", "preparing", "pausing"]);
+// A live task that is answering new rows, or about to.
+const LIVE_TASK_STATES = new Set(["running", "pending"]);
+const isLiveTask = (task) => LIVE_TASK_STATES.has(task?.status ?? "");
+// Runs whose finish the hub has said, so a run started here says it once,
+// even when it is already done by the time its page first reads it.
+const finishAnnounced = new Set();
 
 /**
  * A run that finished without one answer: every row it read failed (a
@@ -105,17 +122,47 @@ const answeredNothing = (run) =>
   run.failed > 0 &&
   !savedAnswerCount(run.summary?.counts);
 
-// "Cancel this run? The 8 answers so far are kept; it can't be resumed."
+// "Stop this run? The 8 answers so far are kept; it can't be resumed."
 const cancelWords = (answers) =>
   answers
-    ? `Cancel this run? The ${answers.toLocaleString()} ${answers === 1 ? "answer" : "answers"} so far ${answers === 1 ? "is" : "are"} kept; it can't be resumed.`
-    : "Cancel this run? Nothing has been answered yet, and it can't be resumed.";
+    ? `Stop this run? The ${answers.toLocaleString()} ${answers === 1 ? "answer" : "answers"} so far ${answers === 1 ? "is" : "are"} kept; it can't be resumed.`
+    : "Stop this run? Nothing has been answered yet, and it can't be resumed.";
 
 // "2 of 49 sessions done with both questions": with several questions a row
 // is done once each has its answer, so the progress says so beside the
 // answers to the question shown.
 const doneWords = (questions) =>
   questions === 2 ? "done with both questions" : `done with all ${questions}`;
+
+// The toast when a run seen answering finishes: "“Resolved?” · 53 sessions
+// answered", or "3 questions · 53 sessions answered".
+function finishedWords(run, unit) {
+  const meta = unitMeta(unit);
+  const questions = run.questions || [];
+  const subject =
+    questions.length > 1
+      ? `${questions.length} questions`
+      : questions[0]?.question
+        ? quoted(questions[0].question)
+        : null;
+  const answered = `${run.answered.toLocaleString()}${
+    run.answered < run.total ? ` of ${run.total.toLocaleString()}` : ""
+  } ${run.total === 1 ? meta.noun : meta.plural} answered`;
+  return [subject, answered].filter(Boolean).join(" · ");
+}
+
+// "Random 1,000 of 184,000" for a sample, else null: the rows it picked.
+// Until they are picked it is the size asked for, "Picking 1,000 of …".
+function sampleWords(run) {
+  const sample = run.sample;
+  const size = sample?.read ?? sample?.requested ?? run.total;
+  if (!sample?.is_sample || !size) return null;
+  const lead = run.summary?.preparing ? "Picking" : "Random";
+  return `${lead} ${size.toLocaleString()} of ${formatCount(
+    sample.population,
+    sample.population_is_lower_bound,
+  )}`;
+}
 
 function StatusLine({ run, unit, creating }) {
   const meta = unitMeta(unit);
@@ -142,8 +189,8 @@ function StatusLine({ run, unit, creating }) {
   else if (run.status === "stalled")
     // Its workflow went before it picked its rows: Resume picks them.
     text = run.summary?.preparing
-      ? `This run stopped before it picked the ${run.total.toLocaleString()} ${noun(run.total)} to read`
-      : `This run stopped before finishing: ${run.answered.toLocaleString()} of ${run.total.toLocaleString()} answered`;
+      ? `This run was interrupted before it picked the ${run.total.toLocaleString()} ${noun(run.total)} to read`
+      : `This run was interrupted before finishing: ${run.answered.toLocaleString()} of ${run.total.toLocaleString()} answered`;
   else if (run.status === "failed")
     text = !answersSaved
       ? "Failed before answering"
@@ -169,7 +216,8 @@ function StatusLine({ run, unit, creating }) {
       run.summary.waiting_s / 60,
     )} min · ${settled.toLocaleString()} of ${run.total.toLocaleString()} answered`;
   else if (run.status === "cancelled")
-    text = `Cancelled · ${run.answered.toLocaleString()} of ${run.total.toLocaleString()} answered`;
+    // Stopped by the user from Stop; a run the system cut off is Interrupted.
+    text = `Stopped · ${run.answered.toLocaleString()} of ${run.total.toLocaleString()} answered`;
   else
     text = [
       questions > 1
@@ -191,51 +239,50 @@ function StatusLine({ run, unit, creating }) {
         : null;
   return (
     <Stack spacing={0.75} sx={{ width: "100%" }}>
-      <Stack direction="row" spacing={1} alignItems="center">
-        <Box
-          aria-hidden
-          sx={{
-            width: 8,
-            height: 8,
-            borderRadius: "50%",
-            flexShrink: 0,
-            bgcolor:
-              run.status === "failed" || nothing
-                ? "error.main"
-                : run.status === "stalled"
-                  ? "warning.main"
-                  : live || creating
-                    ? "info.main"
-                    : run.status === "done"
-                      ? "success.main"
-                      : "text.disabled",
-            ...((live || creating) && {
-              animation: `${pulse} 1.6s ease-in-out infinite`,
-              "@media (prefers-reduced-motion: reduce)": { animation: "none" },
-            }),
-          }}
-        />
-        <Typography
-          variant="body2"
-          aria-live="polite"
-          noWrap
-          title={[text, failedRows].filter(Boolean).join(" · ")}
-          sx={{
-            fontVariantNumeric: "tabular-nums",
-            minWidth: 0,
-            ...((run.status === "failed" || nothing) && {
-              color: "error.main",
-            }),
-          }}
-        >
-          {text}
-          {failedRows && run.status !== "loading" && (
-            <Box component="span" sx={{ color: "error.main" }}>
-              {` · ${failedRows}`}
+      {/* The run's state through the one status map; the line beside it
+          says where it stands. A finished run is Completed, neutral even
+          with rows it couldn't answer; only one that answered nothing is
+          failed. */}
+      <StatusBadge
+        variant="dot"
+        status={
+          run.status === "failed" || nothing
+            ? "failed"
+            : run.status === "stalled"
+              ? "stalled"
+              : live || creating
+                ? "running"
+                : run.status === "done"
+                  ? "completed"
+                  : run.status
+        }
+        role={run.status === "stalled" ? "warning" : undefined}
+        aria-live="polite"
+        title={[text, failedRows].filter(Boolean).join(" · ")}
+        sx={{ fontVariantNumeric: "tabular-nums" }}
+        label={
+          <>
+            {/* A status label is fg.secondary beside its dot (design
+                system · status dot); red when the run answered nothing. */}
+            <Box
+              component="span"
+              sx={{
+                color:
+                  run.status === "failed" || nothing
+                    ? "status.danger.fg"
+                    : "text.secondary",
+              }}
+            >
+              {text}
             </Box>
-          )}
-        </Typography>
-      </Stack>
+            {failedRows && run.status !== "loading" && (
+              <Box component="span" sx={{ color: "status.danger.fg" }}>
+                {` · ${failedRows}`}
+              </Box>
+            )}
+          </>
+        }
+      />
       {(live || creating || PAUSED_STATES.has(run.status)) && (
         <LinearProgress
           variant={
@@ -244,9 +291,17 @@ function StatusLine({ run, unit, creating }) {
               : "determinate"
           }
           value={progress}
-          color={PAUSED_STATES.has(run.status) ? "inherit" : "primary"}
+          color={PAUSED_STATES.has(run.status) ? "inherit" : "secondary"}
           aria-label="Answers so far"
-          sx={{ height: 4, borderRadius: 2 }}
+          sx={{
+            height: 4,
+            borderRadius: "4px",
+            bgcolor: "background.muted",
+            // A paused run's bar takes its status dot's fill (paused: warning).
+            ...(PAUSED_STATES.has(run.status) && {
+              color: "status.warning.solid",
+            }),
+          }}
         />
       )}
       {run.createdBy && (
@@ -266,9 +321,25 @@ StatusLine.propTypes = {
   creating: PropTypes.bool,
 };
 
-// Pause, resume, cancel and retry the failed rows of a run. A cancelled run
-// is over: it is asked again (Run again), not resumed or retried, so Cancel
-// asks first (`onCancel`); Pause is instant.
+// A question's tab: its number and words on one line, like the workspace
+// tabs (the theme styles the tab and its selected state).
+function QuestionTabLabel({ label }) {
+  return (
+    <Typography
+      component="span"
+      noWrap
+      sx={{ typography: "s1", color: "inherit", maxWidth: 360 }}
+    >
+      {label}
+    </Typography>
+  );
+}
+
+QuestionTabLabel.propTypes = { label: PropTypes.string.isRequired };
+
+// Pause, resume, stop and retry the failed rows of a run. A stopped run is
+// over: it is asked again (Run again), not resumed or retried, so Stop asks
+// first (`onCancel`); Pause is instant.
 function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
   const live = run.status === "running" || run.status === "preparing";
   const cancelled = run.status === "cancelled";
@@ -284,7 +355,7 @@ function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
           size="small"
           variant="outlined"
           disabled={busy}
-          startIcon={<Iconify icon="mdi:pause" width={16} />}
+          startIcon={<Iconify icon="solar:pause-linear" width={16} />}
           onClick={() => onControl("pause")}
         >
           Pause
@@ -296,15 +367,21 @@ function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
             size="small"
             variant="outlined"
             disabled={busy}
-            startIcon={<Iconify icon="mdi:play" width={16} />}
+            startIcon={<Iconify icon="solar:play-linear" width={16} />}
             onClick={() => onControl("resume")}
           >
             Resume
           </Button>
         )}
       {(live || PAUSED_STATES.has(run.status)) && (
-        <Button size="small" color="inherit" disabled={busy} onClick={onCancel}>
-          Cancel
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={busy}
+          startIcon={<Iconify icon="solar:stop-circle-linear" width={16} />}
+          onClick={onCancel}
+        >
+          Stop
         </Button>
       )}
       {run.failed > 0 &&
@@ -315,9 +392,9 @@ function RunControls({ run, onControl, onCancel, busy, retryElsewhere }) {
           <Button
             size="small"
             variant="outlined"
-            color="error"
+            color="inherit"
             disabled={busy}
-            startIcon={<Iconify icon="mdi:refresh" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
             onClick={() => onControl("retry_failed")}
           >
             Retry {run.failed.toLocaleString()}{" "}
@@ -378,7 +455,7 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
       }}
     >
       <Iconify
-        icon="mdi:chart-bell-curve"
+        icon="solar:graph-new-linear"
         width={20}
         sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
       />
@@ -424,9 +501,9 @@ function SampleBanner({ run, unit, question, focusAnswer, onControl, busy }) {
               <Button
                 size="small"
                 variant="outlined"
-                color="error"
+                color="inherit"
                 disabled={busy || live}
-                startIcon={<Iconify icon="mdi:refresh" width={16} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
                 onClick={() => onControl("retry_failed")}
               >
                 Retry {run.failed.toLocaleString()}{" "}
@@ -511,7 +588,7 @@ function MoreMenu({ questions, onCopyLink }) {
         onClick={(event) => setAnchor(event.currentTarget)}
         sx={{ border: "1px solid", borderColor: "divider" }}
       >
-        <Iconify icon="mdi:dots-horizontal" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={18} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -529,7 +606,7 @@ function MoreMenu({ questions, onCopyLink }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="mdi:pencil-outline" width={18} />
+              <Iconify icon="solar:pen-linear" width={18} />
             </ListItemIcon>
             <ListItemText>
               Edit evaluator{editable.length > 1 ? ` ${index + 1}` : ""}
@@ -543,7 +620,7 @@ function MoreMenu({ questions, onCopyLink }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:link-variant" width={18} />
+            <Iconify icon="solar:link-linear" width={18} />
           </ListItemIcon>
           <ListItemText>Copy link to this run</ListItemText>
         </MenuItem>
@@ -612,7 +689,8 @@ function SelectionBar({
         <Button
           size="small"
           variant="contained"
-          startIcon={<Iconify icon="mdi:chart-box-outline" width={16} />}
+          color="primary"
+          startIcon={<Iconify icon="solar:chart-square-linear" width={16} />}
           endIcon={
             patternsLocked ? (
               <EnterpriseMark compact sx={{ color: "inherit" }} />
@@ -628,7 +706,7 @@ function SelectionBar({
           size="small"
           variant="outlined"
           onClick={gridLink}
-          startIcon={<Iconify icon="mdi:filter-outline" width={16} />}
+          startIcon={<Iconify icon="solar:filter-linear" width={16} />}
         >
           Show in Traces
         </Button>
@@ -686,6 +764,7 @@ export default function AskRunView({
   unit,
   scope,
   creating,
+  launched = false,
   onRunAgain,
   rerunning,
   needsEvaluator = false,
@@ -694,6 +773,8 @@ export default function AskRunView({
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
+  const { inHub } = useInsightsHub();
+  const { user } = useSafeAuthContext();
   const meta = unitMeta(unit);
   // What a run reads: a user question reads its users' sessions.
   const rowNoun = unit === "users" ? "sessions" : meta.plural;
@@ -709,7 +790,7 @@ export default function AskRunView({
   const [acting, setActing] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [confirmMore, setConfirmMore] = useState(null);
-  // Cancel asks first: a cancelled run can't be resumed.
+  // Stop asks first: a stopped run can't be resumed.
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [handing, setHanding] = useState(false);
   // Why a hand-off of the selection was refused: {label, message}, shown
@@ -729,7 +810,7 @@ export default function AskRunView({
   const question =
     questions.find((item) => item.configId === focus.configId) || questions[0];
   const live = run.status === "running" || run.status === "preparing";
-  // While Cancel asks, the answers it says are kept are counted again from
+  // While Stop asks, the answers it says are kept are counted again from
   // the moment it opens and every 2 s: they land in bursts, and a busy
   // server's summary is otherwise read only every 5 or 10 s.
   const askingCancel = confirmCancel && (live || run.status === "pausing");
@@ -773,12 +854,25 @@ export default function AskRunView({
           run.total === 1 ? meta.noun : meta.plural
         } answered${live || PAUSED_STATES.has(run.status) ? " so far" : ""}.`
       : null;
+  // Inside the hub the answer type is a chip at the start of the meta line.
+  const answerTypeChip =
+    inHub && question
+      ? question.answerType === ANSWER_TYPES.CATEGORY
+        ? `Categories · ${question.labels.length}`
+        : "Yes / No"
+      : null;
   const metaLine = [
+    !inHub &&
+      question &&
+      (question.answerType === ANSWER_TYPES.CATEGORY
+        ? `${question.labels.length} categories`
+        : "Yes / No"),
     sourceViewTitle(unit),
     runScopeWords(scope?.label || summary?.scope?.label, run.window),
-    run.total
-      ? `${run.total.toLocaleString()} ${run.total === 1 ? meta.noun : meta.plural}`
-      : null,
+    (inHub && sampleWords(run)) ||
+      (run.total
+        ? `${run.total.toLocaleString()} ${run.total === 1 ? meta.noun : meta.plural}`
+        : null),
     // A user question counts users; it also read their sessions.
     unit === "users" &&
       summary?.sessions_read != null &&
@@ -1027,6 +1121,68 @@ export default function AskRunView({
     ? null
     : scope?.filters ?? summary?.scope?.filters ?? null;
 
+  // Inside the hub, a live task already answering these questions over this
+  // view shows as a Live dot. Only trace and span runs have live tasks.
+  const configIds = questions.map((item) => item.configId);
+  // Filters read back from the server are already bound to whoever started
+  // the run, so another member reading it sees that person's live task.
+  const liveFiltersBound = scope?.filters == null;
+  const liveLookup =
+    inHub &&
+    (unit === "traces" || unit === "spans") &&
+    Boolean(liveFilters) &&
+    configIds.length > 0 &&
+    configIds.every(Boolean);
+  const liveTask = useQuery({
+    queryKey: [
+      "instant-eval-live-task",
+      projectId,
+      unit,
+      configIds,
+      liveFilters,
+      liveFiltersBound,
+      user?.id ?? null,
+    ],
+    enabled: liveLookup,
+    queryFn: async () =>
+      (await findContinuousTask({
+        projectId,
+        items: questions,
+        scopeFilters: liveFilters,
+        unit,
+        userId: user?.id,
+        bound: liveFiltersBound,
+        accept: isLiveTask,
+      })) ?? null,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const answeredLive = inHub && isLiveTask(liveTask.data);
+
+  // Inside the hub, a run seen answering, or started here, says so once when
+  // it finishes. A run opened already finished, or one that answered
+  // nothing, doesn't.
+  const finishSeen = useRef({ taskId: run.taskId, answering: false });
+  const finishedText = run.status === "done" ? finishedWords(run, unit) : null;
+  const finishedEmpty =
+    run.status === "done" && (answeredNothing(run) || !run.answered);
+  useEffect(() => {
+    if (!inHub) return;
+    if (finishSeen.current.taskId !== run.taskId)
+      finishSeen.current = { taskId: run.taskId, answering: false };
+    const seen = finishSeen.current;
+    if (ANSWERING_STATES.has(run.status)) seen.answering = true;
+    else if (
+      run.status === "done" &&
+      (seen.answering ||
+        (launched && run.taskId && !finishAnnounced.has(run.taskId)))
+    ) {
+      seen.answering = false;
+      if (run.taskId) finishAnnounced.add(run.taskId);
+      if (!finishedEmpty) enqueueSnackbar(finishedText, { variant: "success" });
+    }
+  }, [inHub, launched, run.taskId, run.status, finishedText, finishedEmpty]);
+
   // Charts: the server's counts always; every row as well when there are
   // few enough to draw one square each.
   const onSelect = (selected, label) => {
@@ -1080,7 +1236,7 @@ export default function AskRunView({
             variant="body2"
             sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
           >
-            <Iconify icon="mdi:arrow-left" width={16} />
+            <Iconify icon="solar:arrow-left-linear" width={16} />
             {sourceViewTitle(unit)}
           </Link>
           <Stack
@@ -1111,18 +1267,6 @@ export default function AskRunView({
                     <Skeleton variant="text" width={420} />
                   ))}
               </Typography>
-              {question && (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={
-                    question.answerType === ANSWER_TYPES.CATEGORY
-                      ? `${question.labels.length} categories`
-                      : "Yes / No"
-                  }
-                  sx={{ mt: 0.5, flexShrink: 0 }}
-                />
-              )}
             </Box>
             <Stack
               direction="row"
@@ -1153,10 +1297,18 @@ export default function AskRunView({
               {onRunAgain && RERUNNABLE_STATES.has(run.status) && (
                 <Button
                   size="small"
-                  // The way forward from a cancelled or failed run.
-                  variant={run.status === "done" ? "outlined" : "contained"}
+                  // The way forward from a cancelled or failed run; a
+                  // selection's Find patterns takes the primary while it's on.
+                  variant={
+                    run.status === "done" || filterLabel
+                      ? "outlined"
+                      : "contained"
+                  }
+                  color={
+                    run.status === "done" || filterLabel ? "inherit" : "primary"
+                  }
                   disabled={!canRun || rerunning || Boolean(runAgainConfirm)}
-                  startIcon={<Iconify icon="mdi:refresh" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
                   onClick={() => onRunAgain()}
                 >
                   {rerunning
@@ -1178,6 +1330,8 @@ export default function AskRunView({
                     unit={unit}
                     billed={run.creditsUsed != null}
                     disabled={!canRun}
+                    // The Live dot reads its lookup again once a task is on.
+                    onSaved={liveLookup ? () => liveTask.refetch() : undefined}
                   />
                 )}
               <MoreMenu questions={questions} onCopyLink={copyLink} />
@@ -1193,45 +1347,76 @@ export default function AskRunView({
               {VIEWER_CANT_RUN}
             </Typography>
           )}
-          {questions.length > 1 && (
+          {inHub ? (
             <Stack
               direction="row"
-              gap={0.75}
+              spacing={1}
+              alignItems="center"
               flexWrap="wrap"
-              sx={{ mt: 1 }}
-              role="tablist"
-              aria-label="Questions"
+              useFlexGap
+              sx={{ mt: 0.5 }}
             >
-              {questions.map((item, index) => (
-                <Chip
-                  key={item.configId || index}
-                  role="tab"
-                  aria-selected={item.configId === question?.configId}
-                  size="small"
-                  label={`${index + 1} · ${item.question}`}
-                  title={item.fullQuestion || item.question}
-                  color={
-                    item.configId === question?.configId ? "primary" : "default"
-                  }
-                  variant={
-                    item.configId === question?.configId ? "filled" : "outlined"
-                  }
-                  onClick={() => {
-                    setFocus({ configId: item.configId, answer: null });
-                    setSelection(null);
-                  }}
-                  sx={{ maxWidth: 420 }}
+              {answerTypeChip && (
+                <Chip size="small" variant="outlined" label={answerTypeChip} />
+              )}
+              <Typography
+                variant="body2"
+                color="text.subtitle"
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {metaLine.join(" · ")}
+              </Typography>
+              {answeredLive && (
+                <StatusBadge
+                  variant="dot"
+                  status="live"
+                  title={`A live task answers new matching ${meta.plural}`}
                 />
-              ))}
+              )}
             </Stack>
+          ) : (
+            <Typography
+              variant="body2"
+              color="text.subtitle"
+              sx={{ mt: 0.5, fontVariantNumeric: "tabular-nums" }}
+            >
+              {metaLine.join(" · ")}
+            </Typography>
           )}
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{ mt: 0.5, fontSize: 12, fontVariantNumeric: "tabular-nums" }}
-          >
-            {metaLine.join(" · ")}
-          </Typography>
+          {questions.length > 1 && (
+            <Box sx={{ mt: 1 }}>
+              <CustomTabs
+                value={
+                  questions.some((item) => item.configId === question?.configId)
+                    ? question.configId
+                    : false
+                }
+                variant="scrollable"
+                scrollButtons="auto"
+                allowScrollButtonsMobile
+                aria-label="Questions"
+              >
+                {questions.map((item, index) => (
+                  <Tab
+                    key={item.configId || index}
+                    value={item.configId}
+                    // On click, not Tabs' onChange: choosing the question
+                    // already shown still clears its filter.
+                    onClick={() => {
+                      setFocus({ configId: item.configId, answer: null });
+                      setSelection(null);
+                    }}
+                    title={item.fullQuestion || item.question}
+                    label={
+                      <QuestionTabLabel
+                        label={`${index + 1} · ${item.question}`}
+                      />
+                    }
+                  />
+                ))}
+              </CustomTabs>
+            </Box>
+          )}
         </Box>
 
         {answerHeadline.length > 0 && !failedBeforeAnswering && (
@@ -1277,6 +1462,8 @@ export default function AskRunView({
                 <Button
                   key={item.configId}
                   size="small"
+                  variant="outlined"
+                  color="inherit"
                   component={RouterLink}
                   to={`/dashboard/evaluations/${item.templateId}`}
                 >
@@ -1316,7 +1503,7 @@ export default function AskRunView({
                   variant="outlined"
                   color="inherit"
                   disabled={acting || !canRun}
-                  startIcon={<Iconify icon="mdi:refresh" width={16} />}
+                  startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
                   onClick={() => control("retry_failed")}
                 >
                   Retry {run.failed.toLocaleString()}{" "}
@@ -1353,14 +1540,14 @@ export default function AskRunView({
                 <Button
                   size="small"
                   variant="contained"
-                  color="warning"
+                  color="error"
                   disabled={acting}
                   onClick={async () => {
                     setConfirmCancel(false);
                     await control("cancel");
                   }}
                 >
-                  Cancel run
+                  Stop run
                 </Button>
               </Stack>
             }
@@ -1379,7 +1566,7 @@ export default function AskRunView({
                 <Button
                   size="small"
                   variant="contained"
-                  color="warning"
+                  color="primary"
                   disabled={acting}
                   onClick={() =>
                     control("read_more", {
@@ -1410,7 +1597,7 @@ export default function AskRunView({
                 <Button
                   size="small"
                   variant="contained"
-                  color="warning"
+                  color="primary"
                   disabled={rerunning}
                   onClick={() => onRunAgain({ confirm: true })}
                 >
@@ -1425,7 +1612,7 @@ export default function AskRunView({
             {runAgainConfirm.credits != null
               ? ` That is ${creditWords(runAgainConfirm.credits)}.`
               : ""}{" "}
-            You can pause or cancel it while it runs.
+            You can pause or stop it while it runs.
           </Alert>
         )}
 
@@ -1506,6 +1693,20 @@ export default function AskRunView({
               total={tableTotal}
               runTotal={run.total}
               loading={!selectedRecords && rows.isLoading}
+              // Rows land while Jev reads: until the run ends, no rows means
+              // none read yet, not none matching. A paused or stalled run
+              // reads nothing more until it is resumed, so it says so.
+              waiting={
+                !filterLabel &&
+                (Boolean(creating) ||
+                  LIVE_STATES.has(run.status) ||
+                  PAUSED_STATES.has(run.status) ||
+                  run.status === "stalled")
+              }
+              paused={
+                !creating &&
+                (run.status === "paused" || run.status === "stalled")
+              }
               error={!selectedRecords && rows.isError}
               onRetry={rows.refetch}
               hasMore={!selectedRecords && rows.hasMore}
@@ -1571,6 +1772,8 @@ AskRunView.propTypes = {
     filters: PropTypes.array,
   }),
   creating: PropTypes.bool,
+  // Started on this page: the hub says when it finishes, once.
+  launched: PropTypes.bool,
   // Run again; `{confirm: true}` once the person confirmed its credits.
   onRunAgain: PropTypes.func,
   rerunning: PropTypes.bool,

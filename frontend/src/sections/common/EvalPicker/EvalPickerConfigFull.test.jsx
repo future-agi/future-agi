@@ -7,7 +7,12 @@ import EvalPickerProvider from "./context/EvalPickerProvider";
 import EvalPickerConfigFull from "./EvalPickerConfigFull";
 
 const { capturedProps } = vi.hoisted(() => ({
-  capturedProps: { tracing: null, llmPrompt: null, instruction: null },
+  capturedProps: {
+    tracing: null,
+    simulation: null,
+    llmPrompt: null,
+    instruction: null,
+  },
 }));
 
 vi.mock("src/sections/evals/components/TracingTestMode", () => {
@@ -26,7 +31,10 @@ vi.mock("src/sections/evals/components/DatasetTestMode", () => {
 });
 
 vi.mock("src/sections/evals/components/SimulationTestMode", () => {
-  const M = React.forwardRef(() => <div />);
+  const M = React.forwardRef((props, _ref) => {
+    capturedProps.simulation = props;
+    return <div />;
+  });
   M.displayName = "SimulationTestModeMock";
   return { default: M };
 });
@@ -147,7 +155,7 @@ vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
 }));
 
 vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
-  useCompositeChildrenUnionKeys: () => stableUnionKeys,
+  useCompositeChildrenInputs: () => ({ keys: stableUnionKeys }),
 }));
 
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
@@ -199,16 +207,18 @@ const DEFAULT_DETAIL = {
 };
 
 const configFullTree = ({
+  source = "task",
+  sourceColumns = [],
   sourceTimeWindow,
   evalData,
   requireInputs,
   onSave = () => {},
 } = {}) => (
   <EvalPickerProvider
-    source="task"
+    source={source}
     sourceId="project-1"
     sourceRowType="traces"
-    sourceColumns={[]}
+    sourceColumns={sourceColumns}
     existingEvals={[]}
     onEvalAdded={() => {}}
     onClose={() => {}}
@@ -226,6 +236,14 @@ const configFullTree = ({
 );
 
 const renderConfigFull = (options = {}) => render(configFullTree(options));
+
+it("supplies the simulation's configured fields to the variable mapper", async () => {
+  const sourceColumns = [{ field: "call.transcript" }];
+  renderConfigFull({ source: "simulation", sourceColumns });
+  await waitFor(() =>
+    expect(capturedProps.simulation?.sourceColumns).toEqual(sourceColumns),
+  );
+});
 
 it("authors a decision rubric in the attach drawer and forwards the exact route and mapping to preview and binding", async () => {
   const previous = stableEvalDetail.data;
@@ -909,5 +927,129 @@ describe("EvalPickerConfigFull — no-variables copy outside the environment", (
       await screen.findByRole("button", { name: "Add Evaluation" }),
     ).toBeDisabled();
     expect(screen.queryByText(NO_INPUTS_TOOLTIP)).toBeNull();
+  });
+});
+
+describe("EvalPickerConfigFull: host default context options", () => {
+  const renderWithDefaults = ({ initialEval = null, evalData } = {}) =>
+    render(
+      <EvalPickerProvider
+        source="simulation"
+        sourceId="run-test-1"
+        existingEvals={[]}
+        onEvalAdded={() => {}}
+        onClose={() => {}}
+        initialEval={initialEval}
+        defaultContextOptions={["call_context"]}
+      >
+        <EvalPickerConfigFull
+          evalData={evalData || { id: "tpl-1", templateId: "tpl-1" }}
+          onBack={() => {}}
+          onSave={() => {}}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+
+  it("starts a new eval with the host's context options ticked", async () => {
+    renderWithDefaults();
+    await waitFor(() =>
+      expect(capturedProps.instruction?.activeContextOptions).toEqual([
+        "call_context",
+      ]),
+    );
+  });
+
+  describe("only for an eval that reads call context", () => {
+    afterEach(() => {
+      Object.keys(stableEvalDetail.data).forEach((k) => {
+        delete stableEvalDetail.data[k];
+      });
+      Object.assign(stableEvalDetail.data, DEFAULT_STABLE_EVAL_DETAIL_DATA);
+    });
+
+    const addedConfig = async (detail) => {
+      Object.assign(stableEvalDetail.data, detail);
+      const onSave = vi.fn();
+      render(
+        <EvalPickerProvider
+          source="simulation"
+          sourceId="run-test-1"
+          existingEvals={[]}
+          onEvalAdded={() => {}}
+          onClose={() => {}}
+          defaultContextOptions={["call_context"]}
+        >
+          <EvalPickerConfigFull
+            evalData={{ id: "tpl-1", templateId: "tpl-1" }}
+            onBack={() => {}}
+            onSave={onSave}
+            isSaving={false}
+          />
+        </EvalPickerProvider>,
+      );
+      await waitFor(() => expect(capturedProps.simulation).toBeTruthy());
+      await act(async () =>
+        capturedProps.simulation.onReadyChange(true, {
+          output: "call.transcript",
+        }),
+      );
+      const add = await screen.findByRole("button", {
+        name: "Add Evaluation",
+      });
+      await waitFor(() => expect(add).toBeEnabled());
+      await userEvent.click(add);
+      await waitFor(() => expect(onSave).toHaveBeenCalled());
+      return onSave.mock.calls[0][0];
+    };
+
+    it("sends call context for a new agent eval", async () => {
+      const saved = await addedConfig({
+        eval_type: "agent",
+        instructions: "Judge {{output}}",
+      });
+      expect(JSON.stringify(saved)).toContain('"call_context":true');
+    });
+
+    it.each([
+      [
+        "code",
+        {
+          eval_type: "code",
+          config: {
+            code: "def evaluate(output):\n    return 1",
+            language: "python",
+          },
+        },
+      ],
+      ["LLM-judge", { eval_type: "llm", instructions: "Rate {{output}}" }],
+      [
+        "decision-model agent",
+        {
+          eval_type: "agent",
+          instructions: "Judge {{output}}",
+          config: { model: "jev-latest", agent_mode: "quick" },
+        },
+      ],
+    ])("sends no call context for a new %s eval", async (_name, detail) => {
+      const saved = await addedConfig(detail);
+      expect(JSON.stringify(saved)).not.toContain("call_context");
+    });
+  });
+
+  it("keeps an edited eval's own options instead of the host's", async () => {
+    const saved = {
+      id: "tpl-1",
+      templateId: "tpl-1",
+      userEvalId: "c1",
+      name: "toxicity",
+      config: { run_config: { data_injection: { full_row: true } } },
+    };
+    renderWithDefaults({ initialEval: saved, evalData: saved });
+    await waitFor(() =>
+      expect(capturedProps.instruction?.activeContextOptions).toEqual([
+        "dataset_row",
+      ]),
+    );
   });
 });

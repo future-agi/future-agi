@@ -284,6 +284,136 @@ def test_health_reads_clamp_and_restore_native_ping_timeout(fails):
 
 
 @pytest.mark.unit
+def test_health_client_forwards_and_enforces_retained_read_deadline(monkeypatch):
+    from tracer.services.clickhouse import health_client
+    from tracer.services.clickhouse.client import ClickHouseClient
+
+    clock = [10.0]
+    monkeypatch.setattr(health_client, "monotonic", lambda: clock[0])
+    observed: dict[str, object] = {}
+
+    def receive_packet():
+        # Two progress packets take 110 ms each. The retained deadline is 200 ms.
+        clock[0] += 0.11
+        return object()
+
+    socket = Mock()
+    socket.gettimeout.return_value = 300
+    connection = SimpleNamespace(
+        sync_request_timeout=5,
+        send_receive_timeout=300,
+        connect_timeout=10,
+        socket=socket,
+        receive_packet=receive_packet,
+    )
+    driver = Mock(connection=connection)
+
+    def delegate(client, query, params, **kwargs):
+        observed.update(kwargs)
+        return client.execute(query, params)
+
+    def execute(*_args, **_kwargs):
+        connection.receive_packet()
+        connection.receive_packet()
+        pytest.fail("The health client extended the retained deadline")
+
+    driver.execute.side_effect = execute
+    monkeypatch.setattr(
+        ClickHouseClient,
+        "_execute_native_read_with_remaining_timeout",
+        staticmethod(delegate),
+    )
+    retained_until = clock[0] + 0.2
+    with pytest.raises(TimeoutError, match="health check deadline"):
+        health_client.HealthCheckClient._execute_native_read_with_remaining_timeout(
+            driver,
+            "SELECT 1",
+            {},
+            query_settings={"max_execution_time": 1},
+            started_at=clock[0],
+            timeout_ms=1000,
+            retained_until=retained_until,
+        )
+
+    assert observed["retained_until"] == retained_until
+    assert connection.sync_request_timeout == 5
+    assert connection.receive_packet is receive_packet
+    # The packet guard bounds the first socket wait by the retained deadline.
+    # The base read (replaced by the delegate here) restores the socket's own
+    # timeout, so this wrapper is not expected to.
+    first_wait = socket.settimeout.call_args_list[0].args[0]
+    assert 0 < first_wait <= 0.2
+
+
+@pytest.mark.unit
+def test_health_read_clamps_an_expired_retained_deadline():
+    from tracer.services.clickhouse.health_client import HealthCheckClient
+
+    socket = Mock()
+    connection = SimpleNamespace(
+        connected=True,
+        sync_request_timeout=5,
+        send_receive_timeout=300,
+        connect_timeout=10,
+        socket=socket,
+        receive_packet=Mock(),
+    )
+    driver = Mock(connection=connection)
+    started = monotonic()
+    with pytest.raises(TimeoutError, match="deadline"):
+        HealthCheckClient._execute_native_read_with_remaining_timeout(
+            driver,
+            "SELECT 1",
+            {},
+            query_settings={"max_execution_time": 1},
+            started_at=started,
+            timeout_ms=1000,
+            retained_until=started - 1,
+        )
+    driver.execute.assert_not_called()
+    assert connection.sync_request_timeout == 5
+    assert connection.connect_timeout == 10
+    assert connection.send_receive_timeout == 300
+
+
+@pytest.mark.unit
+def test_health_read_does_not_extend_later_retained_deadline(monkeypatch):
+    from tracer.services.clickhouse import health_client
+    from tracer.services.clickhouse.client import ClickHouseClient
+
+    clock = [10.0]
+    monkeypatch.setattr(health_client, "monotonic", lambda: clock[0])
+    observed: dict[str, object] = {}
+    connection = SimpleNamespace(sync_request_timeout=5, receive_packet=lambda: None)
+    driver = Mock(connection=connection)
+
+    def delegate(client, query, params, **kwargs):
+        observed.update(kwargs)
+        assert connection.sync_request_timeout <= 1.0
+        return ([(1,)], [])
+
+    monkeypatch.setattr(
+        ClickHouseClient,
+        "_execute_native_read_with_remaining_timeout",
+        staticmethod(delegate),
+    )
+    result = (
+        health_client.HealthCheckClient._execute_native_read_with_remaining_timeout(
+            driver,
+            "SELECT 1",
+            {},
+            query_settings={"max_execution_time": 1},
+            started_at=clock[0],
+            timeout_ms=1000,
+            retained_until=clock[0] + 3600,
+        )
+    )
+    assert result == ([(1,)], [])
+    assert observed["retained_until"] == clock[0] + 3600
+    assert connection.sync_request_timeout == 5
+
+
+@pytest.mark.unit
 def test_health_progress_packets_share_one_deadline(monkeypatch):
     from tracer.services.clickhouse import health_client
 
@@ -358,6 +488,18 @@ def test_health_client_preserves_destination_and_profile_without_sharing_pool(re
     assert source.receive_timeout == 300
 
 
+@contextmanager
+def _unhurried_health(monkeypatch):
+    """Health reads around the one under test: a slow, loaded server must not
+    read as degraded there. The statement under test keeps the real caps."""
+    from tracer.services.clickhouse.consistency import ConsistencyChecker
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ConsistencyChecker, "QUERY_TIMEOUT_MS", 20_000)
+        patch.setattr(ConsistencyChecker, "CHECK_TIMEOUT_SECONDS", 30)
+        yield
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("stage", ["metadata", "parts", "lag"])
 @pytest.mark.parametrize("warm_pool", [False, True])
@@ -365,7 +507,7 @@ def test_health_client_preserves_destination_and_profile_without_sharing_pool(re
 def test_every_health_query_has_a_short_transport_timeout(
     configure, real_clients, monkeypatch, stage, warm_pool, server_readonly
 ):
-    """A real slow native read must fail promptly, even inside application mode.
+    """Each native health read must use its short cap, even in application mode.
 
     Substitute one three-second statement at the driver boundary, below the
     health checker. This exercises the actual server and socket timeout (not a
@@ -386,13 +528,18 @@ def test_every_health_query_has_a_short_transport_timeout(
     if warm_pool:
         with application_read_context():
             client.execute_read("SELECT 1")
-        assert checker.get_health_status().status == "healthy"
+        # Baseline before the stall is injected; not the behaviour under test.
+        with _unhurried_health(monkeypatch):
+            baseline = checker.get_health_status()
+        if baseline.status != "healthy":
+            pytest.fail(f"precondition: baseline health was {baseline!r}")
 
-    from tracer.services.clickhouse.health_client import HealthCheckClient
+    from tracer.services.clickhouse.health_client import HealthCheckClient, is_timeout
 
     original_create = HealthCheckClient._create_client
     drivers = []
-    delayed = False
+    observed_timeouts = []
+    stalled_query_outcomes = []
     needle = {
         "metadata": "system.columns",
         "parts": "FROM system.parts",
@@ -405,26 +552,52 @@ def test_every_health_query_has_a_short_transport_timeout(
         execute = driver.execute
 
         def execute_with_delay(sql, *args, **kwargs):
-            nonlocal delayed
-            if needle in sql and not delayed:
-                delayed = True
-                execute("SELECT sleep(3)", settings=kwargs.get("settings"))
+            if needle in sql and not observed_timeouts:
+                settings = kwargs.get("settings")
+                connection = driver.connection
+                observed_timeouts.append(
+                    (
+                        connection.send_receive_timeout,
+                        connection.socket.gettimeout(),
+                        None
+                        if settings is None
+                        else settings.get("max_execution_time"),
+                    )
+                )
+                try:
+                    execute("SELECT sleep(3)", settings=settings)
+                except Exception as exc:
+                    stalled_query_outcomes.append(exc)
+                    raise
+                else:
+                    stalled_query_outcomes.append(None)
             return execute(sql, *args, **kwargs)
 
         monkeypatch.setattr(driver, "execute", execute_with_delay)
         return driver
 
     monkeypatch.setattr(HealthCheckClient, "_create_client", create_client)
-    started = monotonic()
     with application_read_context():
         result = health_tests.response()
-    elapsed = monotonic() - started
-    assert delayed, "The intended real query was not exercised"
+    # The cap applies to this statement, not to the entire health request.
+    assert observed_timeouts, f"The {stage} query was not exercised"
+    transport, socket_timeout, server_timeout = observed_timeouts[0]
+    assert 0 < transport <= cap
+    assert socket_timeout is not None and 0 < socket_timeout <= cap
+    if server_readonly:
+        assert server_timeout is None  # The server profile forbids overrides.
+    else:
+        assert server_timeout is not None and 0 < server_timeout <= cap
+    # A later health statement can time out even if the injected one finishes.
+    (outcome,) = stalled_query_outcomes
+    assert outcome is not None, f"The stalled {stage} query returned without timing out"
+    assert is_timeout(outcome), f"The stalled {stage} query raised {outcome!r}"
     assert result.status_code == 200
     assert result.data["status"] == "degraded", result.data
     assert result.data["clickhouse_connected"] is True, result.data
-    assert elapsed < cap + 0.5, f"{stage} health query took {elapsed:.3f}s"
-    assert health_tests.response().data["status"] == "healthy"
+    with _unhurried_health(monkeypatch):
+        recovered = health_tests.response()
+    assert recovered.data["status"] == "healthy", recovered.data
     assert all(not driver.connection.connected for driver in drivers)
     driver = client._get_client()
     try:

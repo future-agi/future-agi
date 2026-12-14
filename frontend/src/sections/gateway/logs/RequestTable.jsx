@@ -13,6 +13,7 @@ import {
   Skeleton,
   Stack,
   Tooltip,
+  Chip,
   Alert,
   Button,
 } from "@mui/material";
@@ -22,8 +23,14 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { statusColors } from "src/utils/runStatus";
 import useRequestLogs from "./hooks/useRequestLogs";
-import { formatCost } from "../utils/formatters";
+import {
+  formatCost,
+  isUnpriced,
+  UNPRICED_LABEL,
+  UNPRICED_TOOLTIP,
+} from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
+import { providerDisplayName } from "../providers/providerDisplayName";
 import {
   BUILTIN_COLUMNS,
   CUSTOM_COLUMN_TEXT_WIDTH,
@@ -110,10 +117,11 @@ function renderBuiltinCell(colKey, log, ctx) {
         </TableCell>
       );
     case "provider":
+      // Named as on the provider pages; filters and sorting keep the raw ID.
       return (
         <TableCell>
           <Typography variant="body2" noWrap>
-            {log.provider || "-"}
+            {log.provider ? providerDisplayName({ name: log.provider }) : "-"}
           </Typography>
         </TableCell>
       );
@@ -161,6 +169,20 @@ function renderBuiltinCell(colKey, log, ctx) {
         </TableCell>
       );
     case "cost":
+      if (isUnpriced(log)) {
+        return (
+          <TableCell>
+            <Tooltip title={UNPRICED_TOOLTIP} placement="top" arrow>
+              <Chip
+                label={UNPRICED_LABEL}
+                size="small"
+                variant="outlined"
+                color="warning"
+              />
+            </Tooltip>
+          </TableCell>
+        );
+      }
       return (
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
           <Typography variant="body2">{formatCost(log.cost)}</Typography>
