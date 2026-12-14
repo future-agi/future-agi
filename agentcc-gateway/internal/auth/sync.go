@@ -158,7 +158,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		// A null or missing result is not a key set: the store is left as it is.
 		if envelope.Result == nil {
 			if page == 0 {
-				slog.Warn("key sync: response has no result list, keeping current keys", "url", endpoint)
+				slog.Warn("key sync: response has no result list, keeping current keys")
 				return nil
 			}
 			return fmt.Errorf("key sync: page %d response has no result list", page)
@@ -227,9 +227,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 	// No keys is normal until the first one is created, and every periodic
 	// sync sees it. Without complete, the guard keeps keys synced earlier.
 	if totalReceived == 0 {
-		slog.Debug("key sync: control plane returned empty key set",
-			"url", endpoint,
-		)
+		slog.Debug("key sync: control plane returned empty key set")
 	}
 
 	loaded, ok := ks.ApplyPulledKeys(pull, allKeys, syncState)

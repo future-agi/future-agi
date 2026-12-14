@@ -10417,7 +10417,12 @@ class HostedHarnessGateway:
         skip_offline_recovery: bool = False,
     ) -> HostedHarnessJob | None:
         poll_active = [True]
-        result = self._reconcile_completed(attempt, poll_active)
+        result = self._reconcile_completed(
+            attempt,
+            poll_active,
+            defer_offline_recovery=defer_offline_recovery,
+            skip_offline_recovery=skip_offline_recovery,
+        )
         self._last_poll_active = poll_active[0]
         return result
 
@@ -10437,7 +10442,12 @@ class HostedHarnessGateway:
         return result, bool(getattr(self, "_last_poll_active", True))
 
     def _reconcile_completed(
-        self, attempt: HostedHarnessAttempt, poll_active: list[bool]
+        self,
+        attempt: HostedHarnessAttempt,
+        poll_active: list[bool],
+        *,
+        defer_offline_recovery: bool = False,
+        skip_offline_recovery: bool = False,
     ) -> HostedHarnessJob | None:
         from simulate.services.harness_versioning.validation import (
             CHECK_TIMED_OUT,

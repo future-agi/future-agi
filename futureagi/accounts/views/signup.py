@@ -1569,12 +1569,15 @@ def accept_invitation_mail(request, uidb64, token):
             status=status.HTTP_200_OK,
         )
 
-    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError, ValidationError):
+    except (
+        binascii.Error,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+        ValidationError,
+        User.DoesNotExist,
+    ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
-    except User.DoesNotExist:
-        return _gm.bad_request(
-            "An Error Occured! Please ask your Administrator to Resend Invitation Link"
-        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(

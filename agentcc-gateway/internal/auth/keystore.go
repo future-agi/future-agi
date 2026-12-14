@@ -340,6 +340,7 @@ func NewKeyStore(cfg config.AuthConfig, controlPlane ...bool) *KeyStore {
 		}
 
 		key := &APIKey{
+			keyUsage:            &keyUsage{},
 			ID:                  id,
 			KeyHash:             hash,
 			KeyPrefix:           prefix,
@@ -471,6 +472,7 @@ func (ks *KeyStore) Snapshot(key *APIKey) *APIKey {
 	ks.mu.RLock()
 	defer ks.mu.RUnlock()
 	view := &APIKey{
+		keyUsage:         &keyUsage{},
 		ID:               key.ID,
 		KeyHash:          key.KeyHash,
 		KeyPrefix:        key.KeyPrefix,
@@ -607,6 +609,7 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 
 	now := ks.now()
 	key := &APIKey{
+		keyUsage:         &keyUsage{},
 		ID:               id,
 		KeyHash:          hash,
 		KeyPrefix:        prefix,
@@ -1037,6 +1040,7 @@ func syncedKeyToAPIKey(sk SyncedKey, id string) *APIKey {
 		createdAt = *sk.CreatedAt
 	}
 	return &APIKey{
+		keyUsage:            &keyUsage{},
 		ID:                  id,
 		KeyHash:             sk.KeyHash,
 		KeyPrefix:           sk.KeyPrefix,
@@ -1206,7 +1210,6 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 			"fetched_earlier_by", ks.lastListFetchedAt.Sub(fetchedAt).String())
 		return 0, false
 	}
-	ks.lastListFetchedAt = fetchedAt
 	// Only an answer this sync applies latches: an older one ignored above
 	// never does.
 	ks.noteAnswerGenerationLocked(state)
@@ -1226,6 +1229,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		slog.Warn("key sync: non-authoritative empty list; keeping unlisted keys")
 		return 0, false
 	}
+	ks.lastListFetchedAt = fetchedAt
 
 	// One set can list a hash twice: the later entry takes the byHash slot and
 	// the earlier ID stays in byID alone. Drop each synced entry that is no
@@ -1267,7 +1271,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 		if key.createdExpiresAt != nil {
 			createdExpiry[hash] = *key.createdExpiresAt
 		}
-		if !key.mintedAt.IsZero() && !listedHash[hash] && !listedID[key.ID] {
+		if ks.syncGrace > 0 && !key.mintedAt.IsZero() && !listedHash[hash] && !listedID[key.ID] {
 			age := fetchedAt.Sub(key.mintedAt)
 			if age < ks.syncGrace {
 				slog.Info("key sync: keeping a key created here that the control plane does not list yet",
@@ -1288,7 +1292,7 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 
 	// Load the new set from the control plane.
 	requireOwner := ks.latched733
-	loaded := 0
+	loaded = 0
 	for _, sk := range keys {
 		if sk.KeyHash == "" || refused[sk.ID] {
 			continue
@@ -1335,6 +1339,11 @@ func (ks *KeyStore) syncFromListLocked(keys []SyncedKey, fetchedAt time.Time, st
 // revoked is in the store. The caller holds ks.mu.
 func (ks *KeyStore) hasUnrevokedSyncedLocked() bool {
 	for _, key := range ks.byHash {
+		if key.Source == "sync" && key.Status != "revoked" {
+			return true
+		}
+	}
+	for _, key := range ks.byID {
 		if key.Source == "sync" && key.Status != "revoked" {
 			return true
 		}

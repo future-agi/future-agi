@@ -217,8 +217,6 @@ class TestToolReplies:
                 return httpx.Response(400)
             return httpx.Response(200, json=_found(request_body))
 
-        from ee.falcon_ai.credentials import encrypt_falcon_token
-
         server.handler = reply
         result = _call(mode, _connector())
 

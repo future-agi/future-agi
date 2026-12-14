@@ -41,6 +41,7 @@ func (ks *KeyStore) BindScheduledKey(ctx context.Context, id ScheduledIdentity) 
 	now := time.Now()
 	key.lastUsedAt.Store(&now)
 	snap := &APIKey{
+		keyUsage:         &keyUsage{},
 		ID:               key.ID,
 		KeyHash:          key.KeyHash,
 		KeyPrefix:        key.KeyPrefix,

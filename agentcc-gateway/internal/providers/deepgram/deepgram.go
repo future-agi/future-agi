@@ -186,7 +186,7 @@ func (p *Provider) CreateTranscription(ctx context.Context, req *models.Transcri
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("deepgram: transcription request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: transcription request failed: %v", err))
+		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: transcription request failed: %s", common.TransportCause(err)))
 	}
 	defer resp.Body.Close()
 
@@ -276,7 +276,7 @@ func (p *Provider) CreateSpeech(ctx context.Context, req *models.SpeechRequest) 
 		if common.TimedOut(ctx, err) {
 			return nil, "", models.ErrGatewayTimeout("deepgram: speech request timed out")
 		}
-		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: speech request failed: %v", err))
+		return nil, "", models.ErrUpstreamProvider(0, fmt.Sprintf("deepgram: speech request failed: %s", common.TransportCause(err)))
 	}
 
 	if resp.StatusCode != http.StatusOK {

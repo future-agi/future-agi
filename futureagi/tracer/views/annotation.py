@@ -951,7 +951,18 @@ class BulkAnnotationView(APIView):
                     existing_obj.value_history,
                     existing_obj.updated_at or existing_obj.created_at,
                 )
+            from model_hub.utils.annotation_queue_helpers import (
+                span_source_trace_id,
+                tracer_project_id_for_source,
+            )
+
+            span_trace_id = span_source_trace_id("observation_span", span)
+            tracer_project_id = tracer_project_id_for_source("observation_span", span)
             existing_obj.value = value_fields
+            if span_trace_id and not existing_obj.trace_id:
+                existing_obj.trace_id = span_trace_id
+            if tracer_project_id and not existing_obj.tracer_project_id:
+                existing_obj.tracer_project_id = tracer_project_id
             # The span loaded from the primary above: the save's queue
             # step reads score.observation_span, and a lazy load would go
             # to a replica that may not have a span exported moments ago.
@@ -977,6 +988,13 @@ class BulkAnnotationView(APIView):
         # already filters by ``organization`` for tenancy, and the
         # ``project`` FK is only used for DevelopAI scoping (which doesn't
         # apply to tracer-side annotations), so it's safe to leave NULL.
+        from model_hub.utils.annotation_queue_helpers import (
+            span_source_trace_id,
+            tracer_project_id_for_source,
+        )
+
+        span_trace_id = span_source_trace_id("observation_span", span)
+        tracer_project_id = tracer_project_id_for_source("observation_span", span)
         score = Score(
             observation_span=span,
             label=annotation_label,
@@ -986,7 +1004,8 @@ class BulkAnnotationView(APIView):
             score_source="human",
             organization=span.project.organization,
             workspace=getattr(request, "workspace", None) or span.project.workspace,
-            tracer_project_id=span.project_id,
+            **({"trace_id": span_trace_id} if span_trace_id else {}),
+            tracer_project_id=tracer_project_id,
         )
         return {
             "error": None,
@@ -1296,7 +1315,13 @@ class BulkAnnotationView(APIView):
                 obj.updated_at = timezone.now()
             Score.objects.bulk_update(
                 annotations_to_update,
-                ["value", "value_history", "updated_at"],
+                [
+                    "value",
+                    "value_history",
+                    "trace_id",
+                    "tracer_project_id",
+                    "updated_at",
+                ],
             )
             annotations_updated = len(annotations_to_update)
 

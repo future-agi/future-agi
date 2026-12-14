@@ -62,6 +62,22 @@ class HTMLTextExtractor(HTMLParser):
         return " ".join(p for p in self.text_parts if p).strip()
 
 
+def _url_for_log(url: str) -> str:
+    """Return scheme, host/port, and path without userinfo, query, or fragment."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        if parsed.port is not None:
+            host = f"{host}:{parsed.port}"
+        if parsed.scheme and host:
+            return f"{parsed.scheme}://{host}{parsed.path}"
+        return parsed.path or "<redacted-url>"
+    except (ValueError, TypeError, AttributeError):
+        return "<redacted-url>"
+
+
 def extract_urls(text):
     """Extract URLs from text."""
     return URL_PATTERN.findall(text)
@@ -179,7 +195,11 @@ def fetch_url_content(url, timeout=15):
         return f"[URL: {url}]\n{response_text[:MAX_CONTENT_LENGTH]}"
     except Exception as e:
         # One line for every link that could not be fetched, whatever the reason.
-        logger.warning("url_fetch_failed", url=url, error=type(e).__name__)
+        logger.warning(
+            "url_fetch_failed",
+            url=_url_for_log(url),
+            error_type=type(e).__name__,
+        )
         return _could_not_fetch(url)
 
 

@@ -355,6 +355,7 @@ func TestKeySyncPulls_OlderResponseArrivingLaterIsLeftOut(t *testing.T) {
 // during-pull mark apply to a complete, empty set only.
 func TestApplyPulledKeys_NonEmptySetStillReplacesKeysItDoesNotList(t *testing.T) {
 	ks := seededKeyStore(t)
+	ks.syncGrace = 0
 	withFakeClock(ks, time.Duration(config.MaxKeySyncNewKeyGraceSeconds)*time.Second)
 
 	pull := ks.BeginKeySyncPull()
