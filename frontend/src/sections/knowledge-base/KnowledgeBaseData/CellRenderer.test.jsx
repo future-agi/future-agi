@@ -42,4 +42,25 @@ describe("knowledge base ProcessingStatusCell", () => {
     expect(screen.getByText("Completed")).toBeInTheDocument();
     expect(screen.queryByTestId("kb-file-error-icon")).not.toBeInTheDocument();
   });
+
+  it("exposes the failed-file error affordance as a keyboard-focusable button with aria-label", () => {
+    const error = "Embedding service unavailable";
+    render(<ProcessingStatusCell value="Failed" data={{ error }} />);
+
+    const btn = screen.getByRole("button", {
+      name: `Indexing error: ${error}`,
+    });
+    btn.focus();
+    expect(btn).toHaveFocus();
+  });
+
+  it("renders a Retry indexing button for failed rows when onRetry is supplied", () => {
+    const onRetry = vi.fn();
+    const row = { id: "file-1", error: "Embedding service unavailable" };
+    render(<ProcessingStatusCell value="Failed" data={row} onRetry={onRetry} />);
+
+    const retryBtn = screen.getByRole("button", { name: "Retry indexing" });
+    fireEvent.click(retryBtn);
+    expect(onRetry).toHaveBeenCalledWith(row);
+  });
 });
