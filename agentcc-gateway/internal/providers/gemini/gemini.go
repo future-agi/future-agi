@@ -509,7 +509,7 @@ func nextStreamData(scanner *bufio.Scanner) (string, error) {
 		value = bytes.TrimPrefix(value, []byte(" "))
 		// The previous field's newline counts only if another field follows.
 		if data.Len()+len(value) > maxStreamData {
-			return "", errors.New("SSE event data exceeds 1 MiB")
+			return "", common.ErrStreamEventTooLarge
 		}
 		data.Write(value)
 		data.WriteByte('\n')
