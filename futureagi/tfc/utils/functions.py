@@ -828,6 +828,25 @@ def get_eval_stats(
     return result
 
 
+def _scoped_metric_ids_for_org(
+    dataset_id, eval_template_id, user_eval_metric_ids, organization_id
+):
+    """Restrict metric IDs to those owned by ``organization_id`` before SQL lookup."""
+    if organization_id is None:
+        return user_eval_metric_ids
+    from model_hub.models.evals_metric import UserEvalMetric
+
+    qs = UserEvalMetric.objects.filter(
+        dataset_id=dataset_id,
+        template_id=eval_template_id,
+        organization_id=organization_id,
+        deleted=False,
+    )
+    if user_eval_metric_ids:
+        qs = qs.filter(id__in=user_eval_metric_ids)
+    return [str(mid) for mid in qs.values_list("id", flat=True)]
+
+
 def get_pass_fail_stats(
     eval_template,
     dataset_id,
@@ -835,12 +854,17 @@ def get_pass_fail_stats(
     row_ids=None,
     organization_id=None,
 ):
+    scoped_metric_ids = _scoped_metric_ids_for_org(
+        dataset_id, eval_template.id, user_eval_metric_ids, organization_id
+    )
+    if organization_id is not None and not scoped_metric_ids:
+        return {"result": [], "total_pass_rate": None}
+
     sql_result = SQLQueryHandler.get_cells_pass_fail_rates(
         dataset_id=dataset_id,
         eval_template_id=str(eval_template.id),
-        user_eval_metric_ids=user_eval_metric_ids,
+        user_eval_metric_ids=scoped_metric_ids,
         row_ids=row_ids,
-        organization_id=organization_id,
     )
 
     result = []
@@ -889,12 +913,17 @@ def get_score_stats(
     row_ids=None,
     organization_id=None,
 ):
+    scoped_metric_ids = _scoped_metric_ids_for_org(
+        dataset_id, eval_template.id, user_eval_metric_ids, organization_id
+    )
+    if organization_id is not None and not scoped_metric_ids:
+        return {"result": [], "total_avg": None}
+
     sql_result = SQLQueryHandler.get_cells_percentile_distribution(
         dataset_id=dataset_id,
         eval_template_id=str(eval_template.id),
-        user_eval_metric_ids=user_eval_metric_ids,
+        user_eval_metric_ids=scoped_metric_ids,
         row_ids=row_ids,
-        organization_id=organization_id,
     )
 
     result = []
@@ -962,13 +991,18 @@ def get_choices_stats(
     row_ids=None,
     organization_id=None,
 ):
+    scoped_metric_ids = _scoped_metric_ids_for_org(
+        dataset_id, eval_template.id, user_eval_metric_ids, organization_id
+    )
+    if organization_id is not None and not scoped_metric_ids:
+        return {"result": [], "total_avg": {}}
+
     sql_result = SQLQueryHandler.get_cells_choices_analysis(
         dataset_id=dataset_id,
         eval_template_id=str(eval_template.id),
         choices=eval_template.choices,
-        user_eval_metric_ids=user_eval_metric_ids,
+        user_eval_metric_ids=scoped_metric_ids,
         row_ids=row_ids,
-        organization_id=organization_id,
     )
 
     result = []

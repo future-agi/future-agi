@@ -431,12 +431,7 @@ class SQLQueryHandler:
 
     @classmethod
     def get_cells_percentile_distribution(
-        cls,
-        dataset_id,
-        eval_template_id,
-        user_eval_metric_ids=None,
-        row_ids=None,
-        organization_id=None,
+        cls, dataset_id, eval_template_id, user_eval_metric_ids=None, row_ids=None
     ):
         """
         Fetches cells based on UserEvalMetric IDs and calculates percentile distributions.
@@ -451,14 +446,9 @@ class SQLQueryHandler:
         """
 
         # Build the query with conditional filtering
-        org_condition = ""
         user_eval_metrics_condition = ""
         row_ids_condition = ""
         params = [dataset_id, eval_template_id]
-
-        if organization_id is not None:
-            org_condition = "AND uem.organization_id = %s"
-            params.append(str(organization_id))
 
         if user_eval_metric_ids and len(user_eval_metric_ids) > 0:
             user_eval_metrics_condition = "AND uem.id = ANY(%s)"
@@ -480,7 +470,6 @@ class SQLQueryHandler:
             WHERE uem.dataset_id = %s
             AND uem.template_id = %s
             AND uem.deleted = FALSE
-            {org_condition}
             {user_eval_metrics_condition}
         ),
         relevant_cells AS (
@@ -596,12 +585,7 @@ class SQLQueryHandler:
 
     @classmethod
     def get_cells_pass_fail_rates(
-        cls,
-        dataset_id,
-        eval_template_id,
-        user_eval_metric_ids=None,
-        row_ids=None,
-        organization_id=None,
+        cls, dataset_id, eval_template_id, user_eval_metric_ids=None, row_ids=None
     ):
         """
         Fetches cells based on UserEvalMetric IDs and calculates pass/fail rates.
@@ -613,14 +597,9 @@ class SQLQueryHandler:
         Returns:
             List of tuples containing pass/fail rate data grouped by column
         """
-        org_condition = ""
         user_eval_metrics_condition = ""
         row_ids_condition = ""
         params = [dataset_id, eval_template_id]
-
-        if organization_id is not None:
-            org_condition = "AND uem.organization_id = %s"
-            params.append(str(organization_id))
 
         if user_eval_metric_ids and len(user_eval_metric_ids) > 0:
             user_eval_metrics_condition = "AND uem.id = ANY(%s)"
@@ -643,7 +622,6 @@ class SQLQueryHandler:
             WHERE uem.dataset_id = %s
             AND uem.template_id = %s
             AND uem.deleted = FALSE
-            {org_condition}
             {user_eval_metrics_condition}
         ),
         relevant_cells AS (
@@ -746,7 +724,6 @@ class SQLQueryHandler:
         choices,
         user_eval_metric_ids=None,
         row_ids=None,
-        organization_id=None,
     ):
         """
         Fetches cells based on UserEvalMetric IDs and analyzes choice distributions.
@@ -759,14 +736,9 @@ class SQLQueryHandler:
         Returns:
             List of tuples containing choice analysis data grouped by column
         """
-        org_condition = ""
         user_eval_metrics_condition = ""
         row_ids_condition = ""
         params = [dataset_id, eval_template_id]
-
-        if organization_id is not None:
-            org_condition = "AND uem.organization_id = %s"
-            params.append(str(organization_id))
 
         if user_eval_metric_ids and len(user_eval_metric_ids) > 0:
             user_eval_metrics_condition = "AND uem.id = ANY(%s)"
@@ -849,7 +821,6 @@ class SQLQueryHandler:
             WHERE uem.dataset_id = %s
             AND uem.template_id = %s
             AND uem.deleted = FALSE
-            {org_condition}
             {user_eval_metrics_condition}
         ),
         relevant_cells AS (

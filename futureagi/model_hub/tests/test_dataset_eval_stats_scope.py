@@ -20,9 +20,9 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
-from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.eval_runner import DatasetEvalStatsView
 from tfc.constants.roles import OrganizationRoles
+from tfc.utils.functions import get_score_stats
 
 User = get_user_model()
 
@@ -164,17 +164,17 @@ class TestDatasetEvalStatsScope:
         org_a, _, _, dataset_a, template_a, metric_a = _create_org_user_dataset("sql-a")
         org_b = Organization.objects.create(name="EvalStatsOrg-sql-b")
 
-        own_rows = SQLQueryHandler.get_cells_percentile_distribution(
-            dataset_id=str(dataset_a.id),
-            eval_template_id=str(template_a.id),
+        own_stats = get_score_stats(
+            template_a,
+            str(dataset_a.id),
             user_eval_metric_ids=[str(metric_a.id)],
             organization_id=str(org_a.id),
         )
-        other_rows = SQLQueryHandler.get_cells_percentile_distribution(
-            dataset_id=str(dataset_a.id),
-            eval_template_id=str(template_a.id),
+        other_stats = get_score_stats(
+            template_a,
+            str(dataset_a.id),
             user_eval_metric_ids=[str(metric_a.id)],
             organization_id=str(org_b.id),
         )
-        assert len(own_rows) == 1
-        assert other_rows == []
+        assert len(own_stats["result"]) == 1
+        assert other_stats["result"] == []

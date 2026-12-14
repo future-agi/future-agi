@@ -1882,6 +1882,7 @@ _ItemIdsByOwner = dict[tuple[uuid.UUID, uuid.UUID], dict[str, list[object]]]
 
 def _eval_metrics_for_queue_items(items):
     from collections import defaultdict
+
     from tracer.models.observation_span import ObservationSpan
 
     if not items:
@@ -1894,8 +1895,8 @@ def _eval_metrics_for_queue_items(items):
     # owner is one query and a span or trace id shared across owners never
     # crosses them. When an item records no project, resolve its owner from
     # the source row (never from the queue's project).
-    missing_span_ids_by_org: dict[object, set[object]] = defaultdict(set)
-    missing_trace_ids_by_org: dict[object, set[object]] = defaultdict(set)
+    missing_span_ids_by_org: dict[uuid.UUID | str, set[object]] = defaultdict(set)
+    missing_trace_ids_by_org: dict[uuid.UUID | str, set[object]] = defaultdict(set)
     for item in items:
         if item.project_id or not item.organization_id:
             continue
@@ -1907,7 +1908,7 @@ def _eval_metrics_for_queue_items(items):
         elif item.source_type == QueueItemSourceType.TRACE.value and item.trace_id:
             missing_trace_ids_by_org[item.organization_id].add(item.trace_id)
 
-    resolved_span_projects: dict[tuple[object, str], uuid.UUID] = {}
+    resolved_span_projects: dict[tuple[uuid.UUID | str, str], uuid.UUID] = {}
     for org_id, span_ids in missing_span_ids_by_org.items():
         for span_id, proj_id in (
             ObservationSpan.no_workspace_objects.using("default")
@@ -1920,7 +1921,7 @@ def _eval_metrics_for_queue_items(items):
         ):
             resolved_span_projects[(org_id, str(span_id))] = proj_id
 
-    resolved_trace_projects: dict[tuple[object, str], uuid.UUID] = {}
+    resolved_trace_projects: dict[tuple[uuid.UUID | str, str], uuid.UUID] = {}
     for org_id, trace_ids in missing_trace_ids_by_org.items():
         for trace_id, proj_id in (
             Trace.no_workspace_objects.using("default")
