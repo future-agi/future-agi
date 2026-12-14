@@ -22,6 +22,7 @@ from django.core.cache import cache
 from django.test import RequestFactory
 
 from accounts.models.organization import Organization
+from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from ee.agenthub.insights import broker, evidence, evidence_store
 from ee.agenthub.insights.tests.test_evidence import FakeClickHouse, span
@@ -60,11 +61,16 @@ def _storage_url(object_key: str) -> str:
 def _make_org_project(label: str) -> tuple[Organization, Workspace, Project]:
     suffix = uuid.uuid4().hex[:8]
     org = Organization.objects.create(name=f"{label} Org {suffix}")
+    creator = User.objects.create(
+        email=f"{label.lower()}-{suffix}@example.test",
+        organization=org,
+    )
     ws = Workspace.no_workspace_objects.create(
         name=f"{label} WS {suffix}",
         organization=org,
         is_default=True,
         is_active=True,
+        created_by=creator,
     )
     project = Project.objects.create(
         name=f"{label} Project {suffix}",
