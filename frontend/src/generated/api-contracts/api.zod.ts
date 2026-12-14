@@ -90505,7 +90505,7 @@ export const simulateApiHarnessEnvironmentsObservabilityBodyConfirmMoveDefault =
 
 export const SimulateApiHarnessEnvironmentsObservabilityBody = zod.object({
   observability_enabled: zod.boolean().optional(),
-  production_project_id: zod.string().uuid().optional(),
+  production_project_id: zod.guid().optional(),
   production_project_name: zod
     .string()
     .min(1)
@@ -90545,7 +90545,7 @@ export const SimulateApiHarnessEnvironmentsObservabilityResponse = zod.object({
   message: zod.string().min(1).optional(),
   agent: zod
     .object({
-      id: zod.string().uuid().optional(),
+      id: zod.guid().optional(),
       agent_name: zod
         .string()
         .min(1)
@@ -90657,31 +90657,27 @@ export const SimulateApiHarnessEnvironmentsObservabilityResponse = zod.object({
         .optional(),
       authentication_method: zod.enum(["api_key"]).optional(),
       websocket_url: zod
-        .string()
         .url()
         .min(1)
         .optional()
         .describe("WebSocket URL for real-time communication with the agent"),
       websocket_headers: zod
-        .object({})
-        .passthrough()
+        .looseObject({})
         .optional()
         .describe("Headers to be sent to the websocket server"),
-      workspace: zod.string().uuid().optional(),
-      knowledge_base: zod.string().uuid().optional(),
+      workspace: zod.guid().optional(),
+      knowledge_base: zod.guid().optional(),
       organization: zod
-        .string()
-        .uuid()
+        .guid()
         .optional()
         .describe("Organization this agent definition belongs to"),
       api_key: zod.string().optional(),
-      observability_provider: zod.string().uuid().optional(),
-      created_at: zod.string().datetime({ offset: true }).optional(),
-      updated_at: zod.string().datetime({ offset: true }).optional(),
+      observability_provider: zod.guid().optional(),
+      created_at: zod.iso.datetime({ offset: true }).optional(),
+      updated_at: zod.iso.datetime({ offset: true }).optional(),
       model: zod.string().min(1).optional().describe("Model of the agent"),
       model_details: zod
-        .object({})
-        .passthrough()
+        .looseObject({})
         .optional()
         .describe("Details of the model"),
       livekit_url: zod.string().optional(),
@@ -91046,8 +91042,7 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
       "The source run's scenarios to re-run, by their result over all trials.",
     ),
   persona_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe(
       "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
@@ -98555,8 +98550,7 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
       "The source run's scenarios to re-run, by their result over all trials.",
     ),
   persona_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe(
       "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
@@ -103808,7 +103802,7 @@ export const SimulateApiRlAccessReadParams = zod.object({
 });
 
 export const SimulateApiRlAccessReadResponse = zod.object({
-  environment_id: zod.string().uuid(),
+  environment_id: zod.guid(),
   locked: zod.boolean(),
   lock: zod.object({
     label: zod.string().optional(),
@@ -103831,9 +103825,9 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       session_id: zod.union([zod.string().min(1), zod.null()]),
       task: zod.union([zod.string().min(1), zod.null()]).optional(),
       split: zod.string().min(1).optional(),
-      release: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      release: zod.union([zod.looseObject({}), zod.null()]).optional(),
       reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
-      grading: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      grading: zod.union([zod.looseObject({}), zod.null()]).optional(),
       status: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended: zod.union([zod.string().min(1), zod.null()]).optional(),
       reward: zod.union([zod.number(), zod.null()]).optional(),
