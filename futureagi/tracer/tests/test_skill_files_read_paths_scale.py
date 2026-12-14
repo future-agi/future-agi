@@ -142,6 +142,15 @@ NESTED_NONSPAN = {
     "kept": "value",
 }
 KEPT_NESTED_NONSPAN = {"app": OTHER_NESTED, "kept": "value"}
+# The same map as the ClickHouse JSON columns (metadata, resource_attrs) return
+# it: each dotted key is a path, so it reads back as nested maps.
+KEPT_NESTED_STORED = {
+    "app": {
+        "fi": {"skill": {"files_reader": "kept"}},
+        "other": {"files_read": {"path": "kept"}},
+    },
+    "kept": "value",
+}
 KEPT_NESTED_EVENTS = [{"name": "read", "attributes": KEPT_NESTED_NONSPAN}]
 NESTED_STRING_ATTRIBUTES = {
     "fi.skill": json.dumps({NESTED_NAME: PATHS[0], **LOAD}),
@@ -412,7 +421,9 @@ def test_trace_detail_one_span_past_the_cap_is_refused(evidence_store):
 @pytest.mark.integration
 @pytest.mark.parametrize(
     "trace,status_code,expected_code",
-    [("capped", 200, None), ("over", 503, "span_limit_exceeded")],
+    # Past the cap the read raises span_limit_exceeded (asserted above); the
+    # view logs that code and answers service_unavailable.
+    [("capped", 200, None), ("over", 503, "service_unavailable")],
     ids=["at-span-cap", "one-past-span-cap"],
 )
 def test_span_detail_at_and_past_the_span_cap(
@@ -767,8 +778,8 @@ def test_read_trace_span_tool_sections_carry_no_evidence_at_their_limit(
 
 # Every column of a span the dataset export can name that holds a map.
 NESTED_EXPORT_CELLS = {
-    "metadata": KEPT_NESTED_NONSPAN,
-    "resource_attrs": KEPT_NESTED_NONSPAN,
+    "metadata": KEPT_NESTED_STORED,
+    "resource_attrs": KEPT_NESTED_STORED,
     "span_events": KEPT_NESTED_EVENTS,
     "eval_attributes": KEPT_ATTRIBUTES,
     "attrs_string": {"fi.skill": LOAD, "kept": "value"},
@@ -824,10 +835,10 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
     assert sorted(_span_index(span["id"]) for span in spans) == [0, 1]
     for span in spans:
         index = _span_index(span["id"])
-        assert span["metadata"] == KEPT_NESTED_NONSPAN, index
+        assert span["metadata"] == KEPT_NESTED_STORED, index
         assert span["span_events"] == KEPT_NESTED_EVENTS, index
         assert span["span_attributes"] == _nested_merged_kept(index), index
-    assert result["trace"]["metadata"] == KEPT_NESTED_NONSPAN
+    assert result["trace"]["metadata"] == KEPT_NESTED_STORED
     served.append(result)
 
     # Span detail.
@@ -857,7 +868,7 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
         )
     assert response.status_code == 200, response.data
     span = response.data["result"]["observation_span"]
-    assert span["metadata"] == KEPT_NESTED_NONSPAN
+    assert span["metadata"] == KEPT_NESTED_STORED
     assert span["span_events"] == KEPT_NESTED_EVENTS
     assert span["span_attributes"] == _nested_merged_kept(1)
     served.append(response.data)
@@ -889,8 +900,8 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
     for span in voice["observation_span"]:
         index = _span_index(span["id"])
         assert span["span_attributes"] == _nested_merged_kept(index), index
-        assert span["metadata"] == KEPT_NESTED_NONSPAN, index
-    assert voice["call_metadata"] == KEPT_NESTED_NONSPAN
+        assert span["metadata"] == KEPT_NESTED_STORED, index
+    assert voice["call_metadata"] == KEPT_NESTED_STORED
     served.append(voice)
 
     # Span conversions, replay, and the dataset export's cells, from a span
@@ -900,16 +911,16 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
     for span in spans:
         index = _span_index(span.id)
         django = CHSpanReader.to_django_dict(span)
-        assert django["metadata"] == KEPT_NESTED_NONSPAN, index
+        assert django["metadata"] == KEPT_NESTED_STORED, index
         assert django["span_events"] == KEPT_NESTED_EVENTS, index
         assert django["span_attributes"] == _nested_merged_kept(index), index
         source = chspan_to_annotation_source_dict(span)
         assert source["events"] == KEPT_NESTED_EVENTS, index
-        assert source["resource_attributes"] == KEPT_NESTED_NONSPAN, index
+        assert source["resource_attributes"] == KEPT_NESTED_STORED, index
         assert source["span_attributes"] == _nested_merged_kept(index), index
         view = _chspan_to_eval_playground_view(span)
-        assert view.metadata == KEPT_NESTED_NONSPAN, index
-        assert view.resource_attributes == KEPT_NESTED_NONSPAN, index
+        assert view.metadata == KEPT_NESTED_STORED, index
+        assert view.resource_attributes == KEPT_NESTED_STORED, index
         legacy = _chspan_to_legacy_dict(span)
         assert legacy["span_attributes"] == _nested_span_kept(index), index
         assert legacy["eval_attributes"] == KEPT_ATTRIBUTES, index
@@ -936,9 +947,9 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
     assert len(heavy) == 2
     for obj in [*heavy, single]:
         index = _span_index(obj.id)
-        assert obj.metadata == KEPT_NESTED_NONSPAN, index
+        assert obj.metadata == KEPT_NESTED_STORED, index
         assert obj.span_events == KEPT_NESTED_EVENTS, index
-        assert obj.resource_attributes == KEPT_NESTED_NONSPAN, index
+        assert obj.resource_attributes == KEPT_NESTED_STORED, index
         assert obj.span_attributes == _nested_merged_kept(index), index
         served.append(
             [
@@ -964,7 +975,7 @@ def test_a_file_read_key_nested_under_its_own_name_reaches_no_read_path(
     )
     assert not tool.is_error, tool.content
     for section, shown in (
-        ("Metadata", KEPT_NESTED_NONSPAN),
+        ("Metadata", KEPT_NESTED_STORED),
         ("Events", KEPT_NESTED_EVENTS),
     ):
         text = json.dumps(shown, separators=(",", ":"), ensure_ascii=False)
