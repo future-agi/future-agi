@@ -812,6 +812,17 @@ def build_numeric_filter_predicate(
     return f"{expression} {comparison_op} %({param_prefix})s"
 
 
+def thumbs_vote_sql_expr(col: str = "s.value") -> str:
+    """Normalize wrapped {'value': 'up'/'down'}, bare 'up'/'down', or JSON Bool."""
+    return (
+        f"multiIf("
+        f"JSONExtractString({col}, 'value') != '', JSONExtractString({col}, 'value'), "
+        f"JSONExtractString({col}) != '', JSONExtractString({col}), "
+        f"JSONType({col}) = 'Bool', if(JSONExtractBool({col}), 'up', 'down'), "
+        f"'')"
+    )
+
+
 def build_annotation_value_predicate(
     filter_type: str,
     filter_op: str | None,
@@ -908,7 +919,7 @@ def build_annotation_value_predicate(
                 raise ValueError("invalid annotation thumbs value")
             if token not in tokens:
                 tokens.append(token)
-        expression = "JSONExtractString(s.value, 'value')"
+        expression = thumbs_vote_sql_expr("s.value")
         # Blank/null/wrong-type votes are not down votes or negative witnesses.
         domain = f"{expression} IN ('up', 'down')"
         if kind == "boolean":

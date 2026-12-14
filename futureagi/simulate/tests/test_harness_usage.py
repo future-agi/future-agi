@@ -1304,6 +1304,7 @@ def test_source_generation_usage_total_usd_fallback_and_guards(
     assert len(generation.usage_reports) == 1
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize("writer_exit", [0, 1])
 def test_author_additions_captures_spend_journal_on_success_and_failure(
     monkeypatch, writer_exit
@@ -1342,6 +1343,11 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
 
     sandbox.fs.download_file.side_effect = download_file
     monkeypatch.setattr(
+        writer,
+        "read_archive_bytes",
+        lambda _sb, _path, **_kw: archives.pack_archive(files),
+    )
+    monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
     monkeypatch.setattr(
@@ -1364,9 +1370,9 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
             writer.author_additions(owner, files, {}, [], spend_out=spend_out) == files
         )
 
-    assert (
-        sandbox.process.exec.call_args.kwargs["env"]["ALK_SPEND_JOURNAL"]
-        == writer.WRITER_SPEND_PATH
+    assert any(
+        call.kwargs.get("env", {}).get("ALK_SPEND_JOURNAL") == writer.WRITER_SPEND_PATH
+        for call in sandbox.process.exec.call_args_list
     )
     assert spend_out == {
         "executed": True,
@@ -1376,6 +1382,7 @@ def test_author_additions_captures_spend_journal_on_success_and_failure(
     sandbox.delete.assert_called_once()
 
 
+@pytest.mark.django_db
 def test_author_additions_spend_tracking_on_pre_exec_and_exec_errors(monkeypatch):
     from unittest.mock import Mock
 

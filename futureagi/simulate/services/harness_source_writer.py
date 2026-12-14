@@ -255,13 +255,14 @@ def author_additions(
                 if overlay:
                     sandbox.fs.upload_file(overlay, "/work/alk-src.tar.gz")
                     prepare = "mkdir -p /work/alk-src && tar xzf /work/alk-src.tar.gz -C /work/alk-src && export PYTHONPATH=/work/alk-src && "
+                exec_env = {**env, "ALK_SPEND_JOURNAL": WRITER_SPEND_PATH}
                 try:
                     result = sandbox.process.exec(
                         prepare
                         + "mkdir -p /work/current /work/additions && tar xzf /work/current-suite.tgz -C /work/current && "
                         "python -m fi.alk.harness.reviewed_append /work/current /work/approved-cases.json /work/additions && "
                         "tar czf /work/additions.tgz -C /work/additions .",
-                        env=env,
+                        env=exec_env,
                         timeout=ttl - 15,
                     )
                 finally:

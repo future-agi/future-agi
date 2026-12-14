@@ -310,6 +310,8 @@ def _authorization_address_allowed(address) -> bool:
 
 def build_authorization_url(connector, redirect_uri: str, initiated_by=None) -> str:
     """Read fresh registration, perform HTTP unlocked, then generation-CAS save."""
+    if initiated_by is None:
+        initiated_by = getattr(connector, "oauth_initiated_by", None)
     require_persistent_key()
     with registration_operation(connector) as current:
         return _build_authorization_url(

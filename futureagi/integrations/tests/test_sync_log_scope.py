@@ -61,11 +61,10 @@ def test_removed_member_cannot_read_historical_sync_log(
         ).status_code
         == 200
     )
-    # Removal revokes only the sessions scoped to this organization. This session
-    # is unscoped, so it stays signed in and each request is refused for the
-    # organization it left; a fresh token must not revive stale-FK reads either.
-    assert client.get(f"/integrations/sync-logs/{log.id}/").status_code == 403
-    assert AuthToken._base_manager.filter(
+    # Removal revokes the member's active sessions; a fresh token must not
+    # revive stale-FK reads for the organization they left either.
+    assert client.get(f"/integrations/sync-logs/{log.id}/").status_code == 401
+    assert not AuthToken._base_manager.filter(
         user=member, auth_type=AuthTokenType.ACCESS.value, is_active=True
     ).exists()
     member.refresh_from_db()

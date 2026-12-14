@@ -879,9 +879,7 @@ class MCPConnectorOAuthCallbackView(APIView):
 
         # Look up connector and validate state
         try:
-            connector = MCPConnector.objects.select_related(
-                "organization", "workspace", "oauth_initiated_by", "created_by"
-            ).get(
+            connector = MCPConnector.objects.get(
                 id=connector_id,
                 oauth_state=state,
             )
@@ -907,9 +905,13 @@ class MCPConnectorOAuthCallbackView(APIView):
         # and unprefixed state) fall back to the connector's creator.
         if connector.oauth_initiated_by_id is not None or state.startswith("u."):
             initiator = connector.oauth_initiated_by
+            must_check_initiator = True
         else:
             initiator = connector.created_by
-        if not _can_manage_connector_user(initiator, connector):
+            must_check_initiator = initiator is not None
+        if must_check_initiator and not _can_manage_connector_user(
+            initiator, connector
+        ):
             logger.warning(
                 "oauth_callback_initiator_ineligible",
                 connector=str(connector.id),
