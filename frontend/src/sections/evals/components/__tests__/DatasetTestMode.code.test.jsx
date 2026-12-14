@@ -97,6 +97,33 @@ describe("Code dataset playground model override", () => {
     else expect(payload.config).not.toHaveProperty("run_config");
     if (model) expect(payload.model).toBe(model);
     else expect(payload).not.toHaveProperty("model");
+    expect(payload).not.toHaveProperty("use_working_copy");
+  });
+
+  it("sends use_working_copy when enabled", async () => {
+    mockOneRowDataset();
+    axios.post.mockResolvedValue({
+      data: { status: true, result: { output: 1, ran_working_copy: true } },
+    });
+    const ref = React.createRef();
+    render(
+      <DatasetTestMode
+        ref={ref}
+        templateId="eval"
+        initialDatasetId="dataset"
+        model="turing_large"
+        variables={["input"]}
+        useWorkingCopy
+      />,
+    );
+    await screen.findByTitle("Example input");
+    await waitFor(() => expect(ref.current.isReady).toBe(true));
+    await act(async () => {
+      ref.current.runTest();
+    });
+    await waitFor(() => expect(axios.post).toHaveBeenCalled());
+    const payload = axios.post.mock.calls.at(-1)[1];
+    expect(payload.use_working_copy).toBe(true);
   });
 });
 

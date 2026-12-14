@@ -52,6 +52,7 @@ from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_viewset import without_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -125,16 +126,28 @@ def _rename_credential_error(ai_model, new_model_name):
     return custom_model_credential_error(provider, ai_model.actual_json or {})
 
 
+def _workspace_scoped(queryset, request):
+    if request_workspace(request) is None:
+        return without_workspace(queryset, request)
+    return queryset.filter(request_workspace_filter(request))
+
+
 def _custom_ai_model_queryset(request):
-    return CustomAIModel.no_workspace_objects.filter(
-        organization=get_request_organization(request),
-    ).filter(request_workspace_filter(request))
+    return _workspace_scoped(
+        CustomAIModel.no_workspace_objects.filter(
+            organization=get_request_organization(request),
+        ),
+        request,
+    )
 
 
 def _api_key_queryset(request):
-    return ApiKey.no_workspace_objects.filter(
-        organization=get_request_organization(request),
-    ).filter(request_workspace_filter(request))
+    return _workspace_scoped(
+        ApiKey.no_workspace_objects.filter(
+            organization=get_request_organization(request),
+        ),
+        request,
+    )
 
 
 def _normalize_custom_model_environment(environment):

@@ -111,6 +111,57 @@ type typedProjectResolver interface {
 	ResolveProjectsWithTypes(context.Context, string, string, []string) (map[string]ResolvedProject, error)
 }
 
+// typeScopedProjectResolver is a typedProjectResolver that also returns, in
+// the same lookup, every live project of each name keyed by trace_type
+// (PGResolver does), so a resource that names its project_type reaches the
+// project of that type; an experiment resource whose name has none, on the
+// read pool and the writer, takes the name's own project. A resolver that
+// does not cannot show that no project of a type exists: a resource whose
+// project_type it leaves unanswered is retried
+// (ErrProjectResolutionUnavailable), never dropped or given the project of
+// another type.
+type typeScopedProjectResolver interface {
+	ResolveProjectsByType(context.Context, string, string, []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error)
+}
+
+// primaryProjectResolver is a typeScopedProjectResolver that can repeat the
+// lookup on the primary (PGResolver does). Its read pool may lag: when a
+// requested Experiment project is not on the read pool, the writer is read
+// once with the same organization and workspace predicates. When the writer
+// shows no Experiment project for the name either, the name's experiment
+// resources take the name's own project (experimentProjectID); a name with no
+// project of its own is handed to the retry path.
+type primaryProjectResolver interface {
+	ResolveProjectsByTypeOnPrimary(context.Context, string, string, []string) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error)
+}
+
+// projectRequest is what a request's resources ask of one project name.
+type projectRequest struct {
+	// untyped: a resource names no supported project_type, so it takes the
+	// name's default project.
+	untyped bool
+	// observe, experiment: a resource names that project_type.
+	observe, experiment bool
+	// lookup: set only when a resource names project_type experiment and the
+	// name has no cached Experiment project, so the name is looked up even
+	// when it is cached.
+	lookup bool
+	// noExperiment: set by resolveProjectsForKey, for this request only, when
+	// the type-scoped lookup and the writer read have both answered that the
+	// name has no Experiment project. The name's experiment resources then
+	// take the name's own project (experimentProjectID).
+	noExperiment bool
+}
+
+// requestFor is the request for name; a caller that names no types asks for
+// each name's default project.
+func requestFor(requests map[string]projectRequest, name string) projectRequest {
+	if req, ok := requests[name]; ok {
+		return req
+	}
+	return projectRequest{untyped: true}
+}
+
 // piiProjectCreator is a projectResolver whose auto-create also reads the PII
 // redaction setting of the project it returns (PGResolver does). With a
 // resolver that does not, an auto-created project has no recorded setting,
@@ -122,6 +173,11 @@ type piiProjectCreator interface {
 // ProjectTypeObserve is tracer_project.trace_type for an Observe project, the
 // type the collector auto-creates projects with.
 const ProjectTypeObserve = "observe"
+
+// ProjectTypeExperiment is tracer_project.trace_type for an Experiment
+// project. When a name has projects of both types, a resource reaches the
+// Experiment one only by naming this project_type.
+const ProjectTypeExperiment = "experiment"
 
 // New creates an Authenticator. If cfg.PGWrite is empty, returns nil
 // (all interceptor/middleware checks become no-ops).
@@ -335,6 +391,14 @@ func (a *Authenticator) authenticateUncached(ctx context.Context, apiKey, secret
 // cacheKey is the hashed key from CacheKey(). Uses the cached project map
 // first, queries PG for unknown names, and auto-creates projects that don't exist.
 func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey string, result *ResolveResult, names []string) error {
+	return a.resolveProjectsForKey(ctx, cacheKey, result, names, nil)
+}
+
+// resolveProjectsForKey is ResolveProjectsForKey for the project types each
+// name's resources ask for (requests; nil asks for each name's default). It
+// marks projectRequest.noExperiment on the requests of the names it shows have
+// no Experiment project.
+func (a *Authenticator) resolveProjectsForKey(ctx context.Context, cacheKey string, result *ResolveResult, names []string, requests map[string]projectRequest) error {
 	if a == nil || result == nil {
 		return nil
 	}
@@ -350,7 +414,7 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 	if a.cache.projectEntry(cacheKey, result) == nil {
 		return &ProjectAuthChangedError{}
 	}
-	missing, scoped := result.MissingProjectsInWorkspace(result.WorkspaceID, names)
+	missing, scoped := result.missingProjectsInWorkspace(result.WorkspaceID, names, requests)
 	if !scoped {
 		return errors.New("resolve projects workspace scope does not match authentication result")
 	}
@@ -375,24 +439,57 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 	}
 
 	// Batch resolve from PG read pool
-	resolved, types, piiRedaction, err := resolveProjectsTyped(ctx, resolver, result.OrgID, result.WorkspaceID, missing)
+	lookup, err := resolveProjectsTyped(ctx, resolver, result.OrgID, result.WorkspaceID, missing)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrProjectResolutionUnavailable, err)
 	}
-
-	// Settings go in before the names, so a project id found through the map
-	// already has its setting.
-	if !a.recordProjectPIIRedaction(cacheKey, result, piiRedaction) {
+	if !a.publishProjectLookup(cacheKey, result, lookup) {
 		return &ProjectAuthChangedError{}
 	}
-	if !a.cache.addProjectsScoped(cacheKey, result, resolved) {
-		return &ProjectAuthChangedError{}
-	}
-	a.recordProjectTypes(cacheKey, result, types)
 
-	// Auto-create any still-missing projects via write pool
+	// The read pool may lag the writer. The Experiment projects that resources
+	// ask for and the read pool does not show yet are read once more, on the
+	// writer, in one statement with the same organization and workspace
+	// predicates. Only counts are logged. A name that a type-scoped read pool
+	// lookup and the writer both show without an Experiment project is marked
+	// noExperiment.
+	var unconfirmed []string
 	for _, name := range missing {
-		if _, ok := result.GetProjectInWorkspace(result.WorkspaceID, name); ok {
+		if !requestFor(requests, name).experiment {
+			continue
+		}
+		if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); !ok {
+			unconfirmed = append(unconfirmed, name)
+		}
+	}
+	if primary, ok := resolver.(primaryProjectResolver); ok && len(unconfirmed) > 0 {
+		found, foundByType, err := primary.ResolveProjectsByTypeOnPrimary(ctx, result.OrgID, result.WorkspaceID, unconfirmed)
+		if err != nil {
+			return fmt.Errorf("%w: typed project lookup on the writer: %w", ErrProjectResolutionUnavailable, err)
+		}
+		if !a.publishProjectLookup(cacheKey, result, lookupFromTyped(found, foundByType)) {
+			return &ProjectAuthChangedError{}
+		}
+		_, typeScoped := resolver.(typeScopedProjectResolver)
+		n := 0
+		for _, name := range unconfirmed {
+			if _, ok := result.GetProjectOfTypeInWorkspace(result.WorkspaceID, name, ProjectTypeExperiment); ok {
+				n++
+			} else if req, listed := requests[name]; listed && typeScoped && !isReservedProjectName(name) {
+				req.noExperiment = true
+				requests[name] = req
+			}
+		}
+		a.logger().Info("typed project lookup read the writer", "names", len(unconfirmed), "found", n)
+	}
+
+	// Auto-create via the write pool: an Observe project, for a name whose
+	// untyped or "observe" resources find no project at all. A name only
+	// Experiment resources ask for is never created.
+	failed := make(map[string]bool)
+	for _, name := range missing {
+		req := requestFor(requests, name)
+		if _, ok := result.GetProjectInWorkspace(result.WorkspaceID, name); ok || !(req.untyped || req.observe) {
 			continue
 		}
 		// A hidden-project name that no key's routing has put in the map is
@@ -422,6 +519,7 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && (pgErr.Code == "22001" || pgErr.Code == "23514") {
 				result.markFailed(name, time.Now())
+				failed[name] = true
 				continue
 			}
 			return fmt.Errorf("%w: %w", ErrProjectResolutionUnavailable, err)
@@ -431,16 +529,57 @@ func (a *Authenticator) ResolveProjectsForKey(ctx context.Context, cacheKey stri
 		if project.piiKnown && !a.recordProjectPIIRedaction(cacheKey, result, map[string]bool{id: project.piiRedaction}) {
 			return &ProjectAuthChangedError{}
 		}
+		// GetOrCreateProject returns the Observe project of that name, new
+		// or existing. Its type goes in before its name, so a project id
+		// found through the map already has its type.
+		a.recordProjectTypes(cacheKey, result, map[string]string{id: ProjectTypeObserve})
 		created := map[string]string{name: id}
 		if !a.cache.addProjectsScoped(cacheKey, result, created) {
 			return &ProjectAuthChangedError{}
 		}
-		// GetOrCreateProject returns the Observe project of that name, new
-		// or existing.
-		a.recordProjectTypes(cacheKey, result, map[string]string{id: ProjectTypeObserve})
+	}
+
+	// A requested Experiment project that neither the read pool nor the writer
+	// shows, or that a resolver unable to read projects by type cannot show, is
+	// not proof that none will exist: the request is retried, never dropped.
+	// The one exception is a name marked noExperiment that has its own project
+	// (found, cached or created above): its experiment resources take that
+	// project (experimentProjectID, which the stamp uses too). A name whose
+	// create failed permanently is dropped as before.
+	pending := 0
+	for _, name := range missing {
+		if isReservedProjectName(name) || failed[name] || !requestFor(requests, name).experiment {
+			continue
+		}
+		if _, ok := experimentProjectID(result, name, requests); !ok {
+			pending++
+		}
+	}
+	if pending > 0 {
+		// Every such retryable refusal is logged: the resource kind and a
+		// count, never a name, id, organization or workspace.
+		a.logger().Info("typed project lookup found no experiment project; retrying",
+			"kind", ProjectTypeExperiment, "names", pending)
+		return fmt.Errorf("%w: %d typed project(s) not visible yet", ErrProjectResolutionUnavailable, pending)
 	}
 
 	return nil
+}
+
+// publishProjectLookup records one lookup on the request's result and its
+// cache entry: settings, then types, then the projects by type, then the
+// names, so a project id found through the map already has its setting and
+// type. A false answer means the authenticated cache entry disappeared or was
+// replaced meanwhile.
+func (a *Authenticator) publishProjectLookup(cacheKey string, result *ResolveResult, l projectLookup) bool {
+	if !a.recordProjectPIIRedaction(cacheKey, result, l.piiRedaction) {
+		return false
+	}
+	a.recordProjectTypes(cacheKey, result, l.types)
+	if len(l.byType) > 0 && !a.cache.addTypedProjectsScoped(cacheKey, result, l.byType) {
+		return false
+	}
+	return a.cache.addProjectsScoped(cacheKey, result, l.ids)
 }
 
 // createdProject is the project an auto-create returned, new or existing, and
@@ -472,28 +611,56 @@ func getOrCreateObserveProject(
 // resolveProjectsTyped looks names up through resolver, reading their
 // trace_types and PII redaction settings too when the resolver can. types
 // maps project id → trace_type and piiRedaction maps project id → setting;
-// both are nil when the resolver cannot read them.
+// both are nil when the resolver cannot read them. byType maps name →
+// trace_type → project id for every live project of the name, when the
+// resolver can read them (typeScopedProjectResolver); every project in it has
+// its type and setting in types and piiRedaction too.
 func resolveProjectsTyped(
 	ctx context.Context, resolver projectResolver, orgID, workspaceID string, names []string,
-) (ids, types map[string]string, piiRedaction map[string]bool, err error) {
-	typed, ok := resolver.(typedProjectResolver)
-	if !ok {
-		ids, err = resolver.ResolveProjects(ctx, orgID, workspaceID, names)
-		return ids, nil, nil, err
+) (projectLookup, error) {
+	var found map[string]ResolvedProject
+	var foundByType map[string]map[string]ResolvedProject
+	var err error
+	if scoped, ok := resolver.(typeScopedProjectResolver); ok {
+		found, foundByType, err = scoped.ResolveProjectsByType(ctx, orgID, workspaceID, names)
+	} else if typed, ok := resolver.(typedProjectResolver); ok {
+		found, err = typed.ResolveProjectsWithTypes(ctx, orgID, workspaceID, names)
+	} else {
+		ids, err := resolver.ResolveProjects(ctx, orgID, workspaceID, names)
+		return projectLookup{ids: ids}, err
 	}
-	found, err := typed.ResolveProjectsWithTypes(ctx, orgID, workspaceID, names)
 	if err != nil {
-		return nil, nil, nil, err
+		return projectLookup{}, err
 	}
-	ids = make(map[string]string, len(found))
-	types = make(map[string]string, len(found))
-	piiRedaction = make(map[string]bool, len(found))
+	return lookupFromTyped(found, foundByType), nil
+}
+
+// lookupFromTyped is the projectLookup of a typed lookup's projects.
+func lookupFromTyped(found map[string]ResolvedProject, foundByType map[string]map[string]ResolvedProject) projectLookup {
+	l := projectLookup{
+		ids:          make(map[string]string, len(found)),
+		types:        make(map[string]string, len(found)),
+		piiRedaction: make(map[string]bool, len(found)),
+	}
 	for name, p := range found {
-		ids[name] = p.ID
-		types[p.ID] = p.TraceType
-		piiRedaction[p.ID] = p.PIIRedaction
+		l.ids[name] = p.ID
+		l.types[p.ID] = p.TraceType
+		l.piiRedaction[p.ID] = p.PIIRedaction
 	}
-	return ids, types, piiRedaction, nil
+	for name, projects := range foundByType {
+		for traceType, p := range projects {
+			if l.byType == nil {
+				l.byType = make(map[string]map[string]string, len(foundByType))
+			}
+			if l.byType[name] == nil {
+				l.byType[name] = make(map[string]string, len(projects))
+			}
+			l.byType[name][traceType] = p.ID
+			l.types[p.ID] = p.TraceType
+			l.piiRedaction[p.ID] = p.PIIRedaction
+		}
+	}
+	return l
 }
 
 // recordProjectPIIRedaction keeps the PII redaction settings of resolved

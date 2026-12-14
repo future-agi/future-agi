@@ -764,6 +764,89 @@ class TestSave:
             job=environment, scenario_key=_key(NAMES[1])
         ).deleted
 
+    def test_save_drafts_refuses_worker_only_scenario_and_accepts_task_plus_worker(
+        self, user, workspace, storage
+    ):
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        environment = _built(user, workspace, "d-save-worker-only")
+        _publish(environment, storage, sequence=10)
+        draft = _draft(environment)
+        docs = dict(draft.documents or {})
+        scenarios = [dict(one) for one in docs.get("scenarios") or []]
+        scenarios[0]["sub_goals"] = [{"name": "w_check", "subject": "worker:refund"}]
+        docs["scenarios"] = scenarios
+        HarnessSuiteVersion._base_manager.filter(id=draft.id).update(documents=docs)
+
+        with pytest.raises(HostedHarnessError) as refused:
+            _save_drafts(environment, user=user)
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        worker_key = scenarios[0].get("scenario_key") or scenarios[0].get("name")
+        assert worker_key in refused.value.message
+        assert "worker sub-goals" in refused.value.message
+
+        scenarios[0]["sub_goals"] = [
+            {"name": "refunded", "subject": "task"},
+            {"name": "w_check", "subject": "worker:refund"},
+        ]
+        docs["scenarios"] = scenarios
+        HarnessSuiteVersion._base_manager.filter(id=draft.id).update(documents=docs)
+        saved = _save_drafts(environment, user=user)
+        assert saved["saved"]["suite"]["id"] == str(draft.id)
+
+    def test_validate_drafts_refuses_worker_only_scenario(
+        self, user, workspace, storage
+    ):
+        from simulate.services.harness_versioning import candidates, review
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.tests.test_harness_versioning_backfill import (
+            _agent_version,
+            _definition,
+        )
+        from simulate.tests.test_harness_versioning_record import _scenario
+
+        environment = _built(user, workspace, "d-validate-worker-only")
+        agent = _agent_version(_definition(user, workspace))
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            agent_version=agent
+        )
+        environment.refresh_from_db()
+        scenarios = [
+            *(_scenario(name) for name in NAMES[:2]),
+            _scenario(
+                EXTRA,
+                sub_goals=[{"name": "w_check", "subject": "worker:refund"}],
+            ),
+        ]
+        _publish(
+            environment,
+            storage,
+            sequence=10,
+            **{"scenarios.json": json.dumps(scenarios)},
+        )
+        draft = _draft(environment)
+        reviewed = review.draft_review(environment)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(candidates, "validation_available", lambda _env: True)
+            with pytest.raises(HostedHarnessError) as refused:
+                candidates.validate_drafts(
+                    environment,
+                    expected_revisions={"suite": draft.revision},
+                    expected_review_digest=reviewed["review_digest"],
+                    user=user,
+                )
+
+        assert (refused.value.code, refused.value.status_code) == (
+            "scenario_ungradable",
+            422,
+        )
+        assert "refund-status" in refused.value.message
+        assert "worker sub-goals" in refused.value.message
+
     def test_save_after_a_roll_back_is_stale(
         self, user, workspace, storage, auth_client
     ):

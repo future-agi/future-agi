@@ -45,10 +45,12 @@ function readQuotedValue(lines, startLine, firstValue) {
 }
 
 export function parseDotEnv(text) {
+  const raw = String(text || "");
+  if (raw.includes("\u0000")) {
+    throw new Error("Choose a plain text .env file.");
+  }
   const values = {};
-  const lines = String(text || "")
-    .replace(/^\uFEFF/, "")
-    .split(/\r?\n/);
+  const lines = raw.replace(/^\uFEFF/, "").split(/\r?\n/);
   for (let index = 0; index < lines.length; index++) {
     let line = lines[index].trimStart();
     if (!line || line.startsWith("#")) continue;

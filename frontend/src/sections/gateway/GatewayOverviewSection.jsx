@@ -18,6 +18,7 @@ import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useGatewayContext } from "./context/useGatewayContext";
 import { useProviderHealth } from "./providers/hooks/useGatewayConfig";
+import { providerDisplayName } from "./providers/providerDisplayName";
 import { useAnalyticsOverview } from "./analytics/hooks/useAnalyticsOverview";
 
 import { val } from "./utils/analyticsHelpers";
@@ -361,7 +362,7 @@ const GatewayOverviewSection = () => {
               return (
                 <Chip
                   key={p.name || idx}
-                  label={p.name || `Provider ${idx + 1}`}
+                  label={providerDisplayName(p, idx)}
                   variant="outlined"
                   size="small"
                   sx={

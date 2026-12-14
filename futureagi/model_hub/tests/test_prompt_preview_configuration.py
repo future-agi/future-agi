@@ -10,10 +10,13 @@ import litellm
 import pytest
 from structlog.testing import capture_logs
 
+from accounts.models import OrgApiKey
+from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.develop_dataset import Dataset, Row
+from model_hub.views import run_prompt
 
 pytestmark = pytest.mark.django_db
 
@@ -143,6 +146,32 @@ def test_supported_model_preserves_generated_rows(
     assert_no_error_logs(logs)
 
 
+@pytest.mark.parametrize("template_format", [None, "mustache", "f-string", "jinja2"])
+def test_preview_renders_with_default_template_format(
+    auth_client,
+    preview_dataset,
+    provider_key,
+    provider,
+    monkeypatch,
+    template_format,
+) -> None:
+    # Preview renders every prompt with the default Jinja renderer, whatever
+    # template format the request names, so the Jinja character limit applies.
+    monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_CHARS", 8)
+    body = payload(preview_dataset)
+    if template_format is not None:
+        body["config"]["run_prompt_config"] = {"template_format": template_format}
+    body["config"]["messages"][0]["content"][0]["text"] = "abcdefghi"
+
+    with capture_logs() as logs:
+        response = auth_client.post(URL, body, format="json")
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["responses"] == ["Prompt exceeds 8 characters."]
+    provider.assert_not_called()
+    assert_no_error_logs(logs)
+
+
 @pytest.mark.parametrize("rows,completed_rows", [(2, 1), (3, 1), (3, 2)])
 def test_midrun_key_removal_preserves_completed_preview(
     auth_client, preview_dataset, provider_key, provider, rows, completed_rows
@@ -243,6 +272,63 @@ def test_midrun_key_removal_uses_existing_organization_fallback(
         fallback_key,
         fallback_key,
     ]
+
+
+@pytest.mark.parametrize("keys", ["organization", "both", "sibling"])
+def test_preview_key_precedence_in_authenticated_nondefault_workspace(
+    api_client, organization, user, workspace, provider, keys
+):
+    selected = Workspace.objects.create(
+        name="Preview workspace", organization=organization, created_by=user
+    )
+    assert not selected.is_default and user.can_write_to_workspace(selected)
+    dataset = Dataset.objects.create(
+        name="One-row preview", organization=organization, workspace=selected
+    )
+    Row.objects.bulk_create([Row(dataset=dataset, order=0)])
+    auth_key = OrgApiKey.objects.create(
+        type="user", user=user, organization=organization, workspace=selected
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY=auth_key.api_key, HTTP_X_SECRET_KEY=auth_key.secret_key
+    )
+
+    org_key = "synthetic-preview-org-key"
+    if keys == "sibling":
+        ApiKey.objects.create(
+            organization=organization,
+            workspace=workspace,
+            provider="openai",
+            key="synthetic-sibling-key",
+        )
+    else:
+        fallback = ApiKey.objects.create(
+            organization=organization, provider="openai", key=org_key
+        )
+        # Persist an org key independently of the fixture's auto-assign signal.
+        saved = ApiKey.no_workspace_objects.filter(pk=fallback.pk)
+        saved.update(workspace=None)
+        assert saved.filter(workspace__isnull=True).exists()
+        if keys == "both":
+            ApiKey.objects.create(
+                organization=organization,
+                workspace=selected,
+                provider="openai",
+                key=PROVIDER_KEY,
+            )
+
+    response = api_client.post(URL, payload(dataset), format="json")
+
+    if keys == "sibling":
+        assert response.status_code == 400, response.json()
+        assert MISSING_KEY_MESSAGE in str(response.json())
+        provider.assert_not_called()
+    else:
+        assert response.status_code == 200, response.json()
+        assert response.json()["result"]["responses"] == [COMPLETED]
+        provider.assert_called_once()
+        expected = org_key if keys == "organization" else PROVIDER_KEY
+        assert provider.call_args.kwargs["api_key"] == expected
 
 
 def test_custom_model_uses_its_own_credentials(

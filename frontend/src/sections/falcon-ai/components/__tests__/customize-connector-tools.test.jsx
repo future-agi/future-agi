@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, fireEvent, act } from "src/utils/test-utils";
 
+import { HOST_API } from "src/config-global";
 import CustomizePanel from "../CustomizePanel";
 import { isOnlyEnabledTool, resolveEnabledNames } from "../connectorTools";
 import { falconAIQueryKeys } from "../../hooks/useFalconAPI";
@@ -22,6 +23,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../hooks/useFalconAPI", () => mocks);
+
+// The OAuth callback page is served by the API host.
+const API_ORIGIN = new URL(HOST_API, window.location.href).origin;
 
 // What GET /mcp-connectors/ returns: MCPConnectorListSerializer, which carries
 // neither discovered_tools nor enabled_tool_names.
@@ -719,23 +723,56 @@ describe("Customize panel — connector tools", () => {
     // user had just authorised.
     mocks.getConnector.mockResolvedValue(DETAIL);
     mocks.discoverConnectorTools.mockResolvedValue({});
-
-    await openConnector();
-    await screen.findByText("ask_question");
-
-    await act(async () => {
-      window.dispatchEvent(
-        new MessageEvent("message", {
-          data: { type: "falcon_oauth_callback", status: "success" },
-        }),
-      );
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    mocks.authenticateConnector.mockResolvedValue({
+      authorization_url: "https://auth.example.test/authorize?x=1",
     });
+    // Only a message from the popup this panel opened is believed.
+    const popup = { closed: false };
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(popup);
+    const post = async (source, origin = API_ORIGIN) => {
+      const event = new MessageEvent("message", {
+        data: { type: "falcon_oauth_callback", status: "success" },
+        origin,
+      });
+      Object.defineProperty(event, "source", { value: source });
+      await act(async () => {
+        window.dispatchEvent(event);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
 
-    expect(await screen.findByText("ask_question")).toBeInTheDocument();
-    expect(
-      screen.queryByText(/No tools discovered yet/i),
-    ).not.toBeInTheDocument();
+    try {
+      await openConnector();
+      await screen.findByText("ask_question");
+      fireEvent.click(screen.getByRole("button", { name: /re-authenticate/i }));
+      await waitFor(() => expect(openSpy).toHaveBeenCalledTimes(1));
+      const listLoads = mocks.fetchConnectors.mock.calls.length;
+
+      // A forged success from any other window does nothing.
+      await post(window);
+      await post({ closed: false });
+      // The popup, but on a page that is not the API's callback page.
+      await post(popup, "https://auth.attacker.test");
+      expect(mocks.discoverConnectorTools).not.toHaveBeenCalled();
+      expect(mocks.fetchConnectors.mock.calls.length).toBe(listLoads);
+
+      await post(popup);
+      await waitFor(() =>
+        expect(mocks.discoverConnectorTools).toHaveBeenCalledWith("conn-1"),
+      );
+      await waitFor(() =>
+        expect(mocks.fetchConnectors.mock.calls.length).toBeGreaterThan(
+          listLoads,
+        ),
+      );
+
+      expect(await screen.findByText("ask_question")).toBeInTheDocument();
+      expect(
+        screen.queryByText(/No tools discovered yet/i),
+      ).not.toBeInTheDocument();
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 
   it("allows a whole group in one request instead of racing per tool", async () => {

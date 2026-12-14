@@ -31,7 +31,7 @@ After the initialization prerequisite below has been independently satisfied:
 `--confirm-initialized` is an operator acknowledgement, not proof of initialization.
 The existing check-only startup jobs still validate the actual schema/mirror state.
 `--non-interactive` preserves an existing file; for a new one it requires explicit
-`FRONTEND_URL`, `VITE_HOST_API`, all image versions listed below and both catalog-password
+`BASE_URL`, `FRONTEND_URL`, `VITE_HOST_API`, all image versions listed below and both catalog-password
 inputs. Missing required input or closed stdin fails instead of looping. Optional
 provider-key prompts disable terminal echo; supplied provider keys are preserved. Supply
 secrets through a protected environment/file, not command-line arguments or logs.
@@ -56,7 +56,7 @@ docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml up -d --no-build --wait --wait-timeout 1200
 ```
 
-If any required value is empty, compose exits with `must be set for production` and names the missing var.
+Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, `docker compose config` names it and exits before any service starts.
 
 ## Prerequisites
 
@@ -166,8 +166,10 @@ or overwrites a row, and only reports a built-in persona that differs from its
 template, is not in the template, or is duplicated. A built-in persona that was
 soft-deleted is added again, and the output names the deleted row. It fails the
 step if any of the 18 could not be added or is still missing afterwards. In
-between, `seed_ready_environments` downloads the ready environments from GitHub
-and registers them; without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
+between, `seed_ready_environments --lock` downloads the ready environments from GitHub,
+registers them, and publishes verified locks using their sealed Train/Test assignments.
+Legacy packages are backfilled deterministically; publication failures remain unlocked
+and are reported. Without egress to github.com it logs "seed_ready_environments failed (continuing)" and the
 install starts without them.
 
 Then boot normally. From that point the overlay is check-only for the lifetime of
@@ -313,6 +315,9 @@ the [Configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 SECRET_KEY=$(openssl rand -hex 32)
 AGENTCC_INTERNAL_API_KEY=$(openssl rand -hex 32)
 AGENTCC_ADMIN_TOKEN=$(openssl rand -hex 32)
+# Shared by the gateway and the backend: the gateway sends its request logs
+# with it, and the backend records only batches that carry it.
+AGENTCC_WEBHOOK_SECRET=$(openssl rand -hex 32)
 PG_PASSWORD=$(openssl rand -hex 16)
 MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)
 # Fernet key for integration credentials stored in Postgres (optional until
@@ -322,7 +327,12 @@ INTEGRATION_ENCRYPTION_KEY=$(python3 -c "import base64, os; print(base64.urlsafe
 
 For a new installation, paste each into `deploy/.env.production`. For retained
 installations, reuse the original values: a new `INTEGRATION_ENCRYPTION_KEY`
-cannot decrypt credentials stored with the old one. Also supply
+cannot decrypt credentials stored with the old one. A retained file without
+`AGENTCC_WEBHOOK_SECRET` records no gateway request logs: add the line with a
+new value (it is safe to set at any time), then run the production `up -d`
+command again so `backend` and `agentcc-gateway` are recreated with it. Only those
+two containers read `AGENTCC_WEBHOOK_SECRET`. Setup clears ambient secret variables,
+so a value exported in the shell is not used: put it in the env file. Also supply
 `PROPERTY_CATALOG_API_PASSWORD` and `PROPERTY_CATALOG_CONSUMER_PASSWORD` matching
 the separately provisioned `observed_catalog_reader`/`observed_catalog_writer`.
 Setup never generates or rotates catalog passwords; changing an env value does not
@@ -426,7 +436,7 @@ TLS proxy (Caddy/nginx)
    └── api.example.com → backend   (port 8000)
 ```
 
-Set `FRONTEND_URL=https://app.example.com` and `VITE_HOST_API=https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
+Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
 
 ### B. Single-origin via reverse proxy route-split
 
@@ -437,7 +447,7 @@ TLS proxy (Caddy/nginx)
      └── /*    → frontend  (port 3000)
 ```
 
-Set `VITE_HOST_API=/api` and let the proxy do the routing. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
+Set `VITE_HOST_API=/api` for the browser and `BASE_URL=https://app.example.com/api` for the backend. The backend needs the full public address, not just the path. Backend doesn't need CORS for cross-origin since SPA calls same origin. The skill and context install commands use `https://app.example.com/api` (the UI's address plus `/api`); set `VITE_PUBLIC_API_ORIGIN` to override that address (Distributed: pass it to the `frontend` service in a compose override; Helm: `frontend.extraEnv`).
 
 On Kubernetes, use the [Helm chart](helm/futureagi/README.md) instead (`helm install futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z`, signed and published with every release): it covers the Gateway API and Ingress, TLS, external datastores, secrets, upgrades and backups.
 
@@ -583,6 +593,11 @@ that path, as the Helm chart does.
 
 ## Reverse proxy + TLS
 
+For the API to use forwarded client addresses, set `AUTH_TRUSTED_PROXY_CIDRS`
+when configuring the proxy: list the proxy's address as the API sees it and
+any earlier proxies that append to `X-Forwarded-For`. Without this setting,
+request logs and per-IP limits use the connection address instead.
+
 ### Caddy
 
 ```
@@ -654,6 +669,10 @@ initialization jobs have to run on the **new** images before those images
 start. The jobs take their images from the pins in `deploy/.env.production`,
 so the order is: check out the release, pin it, pull, initialize, start.
 
+If your `deploy/.env.production` predates the required `BASE_URL`, add it first
+(`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
+refuses to start the production overlay without it.
+
 ```bash
 COMPOSE="docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
@@ -686,6 +705,8 @@ topics, volumes and obsolete workloads until their explicit retirement is approv
 [automatic-update setup](update/README.md#automatic-updates-standalone) supports
 only the qualified base Standalone layout. Production and Distributed upgrades
 remain operator-run; Helm uses its [own upgrade flow](helm/futureagi/README.md#upgrading).
+For a production install, make sure `deploy/.env.production` sets `BASE_URL` to the
+public HTTPS address of the API before you upgrade; the production overlay requires it.
 
 `./bin/update --production` does the same upgrade with a signed release, in
 two steps around your initialization jobs. `apply --stage` runs your backup
@@ -758,16 +779,16 @@ docker volume rm futureagi_property-catalog-sequencer-data
 
 ## Pre-flight checklist
 
-- [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN` are 32+ random bytes
+- [ ] `SECRET_KEY`, `AGENTCC_INTERNAL_API_KEY`, `AGENTCC_ADMIN_TOKEN`, `AGENTCC_WEBHOOK_SECRET` are 32+ random bytes
 - [ ] `PG_PASSWORD`, `MINIO_ROOT_PASSWORD` set to non-default values; `INTEGRATION_ENCRYPTION_KEY` set before connecting integrations
 - [ ] Both catalog passwords match the provisioned identities; retained credentials were not rotated
 - [ ] Check-only initialization prerequisite independently verified; no implicit production migrations or mirror repair
 - [ ] Backend/workers/frontend and collector/consumer/backfill have matching source, registry digest and architecture receipts; `FI_COLLECTOR_VERSION` is explicit (not `local`/`latest`); remaining image versions are pinned
 - [ ] `FRONTEND_URL` matches the public URL behind your reverse proxy, and `APP_URL` is the same URL (invite and password-reset links; unset, they point at `localhost:3000`)
-- [ ] `VITE_HOST_API` matches the public backend URL (or `/api` if route-split at the proxy)
+- [ ] `BASE_URL` is the full public HTTPS address of the API; `VITE_HOST_API` matches it or uses `/api` if the proxy routes by path
 - [ ] Backend CORS allows the frontend origin (split-domain only)
 - [ ] Reverse proxy terminates TLS; frontend container is not exposed publicly on port 3000
-- [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`
+- [ ] `code-executor` is running and reachable from the backend and workers; `CODE_EXECUTOR_LOCAL_FALLBACK` is unset or `false`; it is on the `executor` network only, and any service your overrides add that calls it lists `networks: [default, executor]`
 - [ ] Postgres, ClickHouse, MinIO data volumes are on persistent storage
 - [ ] Backup crons (Postgres + ClickHouse) scheduled and tested with restore dry-run
 - [ ] Docker daemon and host OS get security patches on a known cadence

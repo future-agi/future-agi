@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -79,16 +78,16 @@ func gatewayContractOrgConfigMapToTenant(configs map[string]*gatewayadmin.OrgCon
 // OrgConfigHandlers provides admin CRUD for per-org gateway configurations.
 type OrgConfigHandlers struct {
 	store            *tenant.Store
-	adminToken       string
+	checkBearer      adminBearerCheck
 	orgProviderCache *providers.OrgProviderCache // nil-safe
 	onConfigChange   func(orgID string)          // called after org config changes (e.g. invalidate caches)
 }
 
 // NewOrgConfigHandlers creates org config admin handlers.
-func NewOrgConfigHandlers(store *tenant.Store, adminToken string, orgProviderCache *providers.OrgProviderCache) *OrgConfigHandlers {
+func NewOrgConfigHandlers(store *tenant.Store, checkBearer adminBearerCheck, orgProviderCache *providers.OrgProviderCache) *OrgConfigHandlers {
 	return &OrgConfigHandlers{
 		store:            store,
-		adminToken:       adminToken,
+		checkBearer:      checkBearer,
 		orgProviderCache: orgProviderCache,
 	}
 }
@@ -99,14 +98,13 @@ func (h *OrgConfigHandlers) SetOnConfigChange(fn func(orgID string)) {
 }
 
 func (h *OrgConfigHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if h.adminToken == "" {
+	configured, authorized := h.checkBearer(r.Header.Get("Authorization"))
+	if !configured {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
 		return false
 	}
-	token := r.Header.Get("Authorization")
-	expected := "Bearer " + h.adminToken
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if !authorized {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
@@ -258,15 +256,21 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	h.store.LoadBulk(configs)
+	// The store reports the orgs the load removed, read under the same lock
+	// as the swap, so an org written concurrently is never missed.
+	removed := h.store.LoadBulk(configs)
 
 	// Evict all cached provider instances since all configs changed.
 	if h.orgProviderCache != nil {
 		h.orgProviderCache.EvictAll()
 	}
-	// Invalidate all dynamic guardrail caches.
+	// Invalidate all dynamic guardrail caches, including those of orgs the
+	// new set drops: their guardrail snapshots must be replaced as well.
 	if h.onConfigChange != nil {
 		for orgID := range configs {
+			h.onConfigChange(orgID)
+		}
+		for _, orgID := range removed {
 			h.onConfigChange(orgID)
 		}
 	}

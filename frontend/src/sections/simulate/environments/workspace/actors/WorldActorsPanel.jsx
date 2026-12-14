@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { harnessEnvironmentQuery } from "src/api/simulate-environments/environment";
-import { Alert, Box, Button, Collapse, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import {
   useActors,
@@ -62,7 +62,6 @@ export default function WorldActorsPanel({
       },
     });
   };
-  const [settings, setSettings] = useState(false);
   const upload = useUploadEnvironmentFile(envId);
   const [inUse, setInUse] = useState(null);
   // Pins the revision when the form opens so a refresh cannot move it under the open form.
@@ -82,6 +81,7 @@ export default function WorldActorsPanel({
         <Button
           size="small"
           variant={variant}
+          color={variant === "contained" ? "primary" : undefined}
           disabled={edit.isPending || held}
           onClick={addNew}
           startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
@@ -339,29 +339,20 @@ export default function WorldActorsPanel({
           <ActorRelations cast={cast} />
         </Box>
       )}
-      <Button
-        size="small"
-        sx={{ mt: 2 }}
-        onClick={() => setSettings((open) => !open)}
-      >
-        {settings ? ACTORS_COPY.hideSettings : ACTORS_COPY.showSettings}
-      </Button>
-      <Collapse in={settings} unmountOnExit>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          {/* Not keyed on the revision, so typed limits survive a cast refresh. */}
-          <ActorLimits
-            limits={data.limits}
-            fields={data.limit_fields}
-            models={data.actor_models}
-            locked={locked || !canEdit}
-            busy={limits.isPending || held}
-            error={limits.error}
-            onSave={(next, done) =>
-              once(limits, { limits: next, revision }, { onSuccess: done })
-            }
-          />
-        </Stack>
-      </Collapse>
+      <Box sx={{ mt: 2 }}>
+        {/* Not keyed on the revision, so typed limits survive a cast refresh. */}
+        <ActorLimits
+          limits={data.limits}
+          fields={data.limit_fields}
+          models={data.actor_models}
+          locked={locked || !canEdit}
+          busy={limits.isPending || held}
+          error={limits.error}
+          onSave={(next, done) =>
+            once(limits, { limits: next, revision }, { onSuccess: done })
+          }
+        />
+      </Box>
       <ActorForm
         key={form ? form.actor.id || "new" : "closed"}
         envId={envId}

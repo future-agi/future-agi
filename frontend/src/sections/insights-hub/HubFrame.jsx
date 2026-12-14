@@ -8,6 +8,8 @@ import FixedTab from "src/components/observe-tabs/FixedTab";
 import { useObserveProjectList } from "src/api/errorFeed/error-feed";
 import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
 import { Events, trackEvent } from "src/utils/Mixpanel";
+import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
+import InsightsReplayScope from "src/components/insights-replay-scope";
 import { InsightsHubContext } from "./hubContext";
 import { HUB_TABS, hubPath } from "./insightsHubLinks";
 
@@ -119,64 +121,68 @@ export default function HubFrame({
     [projectId, setProject],
   );
 
+  // Session Replay records the hub as an empty box, portals included.
   return (
     <InsightsHubContext.Provider value={context}>
       <Helmet>
         <title>Insights</title>
       </Helmet>
-      <Box
-        sx={{
-          display: "flex",
-          flexDirection: "column",
-          height: "100vh",
-          backgroundColor: "background.paper",
-        }}
-      >
-        <Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>
-          <PageHeader
-            title="Insights"
-            info={HUB_INFO}
-            actions={
-              <ProjectPicker projectId={projectId} onChange={setProject} />
-            }
-          />
-        </Box>
+      <InsightsReplayScope>
         <Box
-          role="navigation"
-          aria-label="Insights tabs"
+          {...INSIGHTS_REPLAY_BLOCK_PROPS}
           sx={{
             display: "flex",
-            alignItems: "center",
-            gap: 0.5,
-            px: 2,
-            pb: 1,
-            flexShrink: 0,
-          }}
-        >
-          {tabs.map((key) => (
-            <FixedTab
-              key={key}
-              tabKey={key}
-              label={TAB_META[key].label}
-              icon={TAB_META[key].icon}
-              isActive={key === activeTab}
-              locked={denied[TAB_META[key].feature]}
-              onClick={handleTab}
-            />
-          ))}
-        </Box>
-        <Box
-          sx={{
-            flex: 1,
-            minHeight: 0,
-            height: "100%",
-            overflow: "auto",
+            flexDirection: "column",
+            height: "100vh",
             backgroundColor: "background.paper",
           }}
         >
-          {children}
+          <Box sx={{ px: 2, pt: 2, flexShrink: 0 }}>
+            <PageHeader
+              title="Insights"
+              info={HUB_INFO}
+              actions={
+                <ProjectPicker projectId={projectId} onChange={setProject} />
+              }
+            />
+          </Box>
+          <Box
+            role="navigation"
+            aria-label="Insights tabs"
+            sx={{
+              display: "flex",
+              alignItems: "center",
+              gap: 0.5,
+              px: 2,
+              pb: 1,
+              flexShrink: 0,
+            }}
+          >
+            {tabs.map((key) => (
+              <FixedTab
+                key={key}
+                tabKey={key}
+                label={TAB_META[key].label}
+                icon={TAB_META[key].icon}
+                isActive={key === activeTab}
+                locked={denied[TAB_META[key].feature]}
+                onClick={handleTab}
+              />
+            ))}
+          </Box>
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              height: "100%",
+              overflow: "auto",
+              backgroundColor: "background.paper",
+            }}
+          >
+            {children}
+          </Box>
         </Box>
-      </Box>
+      </InsightsReplayScope>
     </InsightsHubContext.Provider>
   );
 }

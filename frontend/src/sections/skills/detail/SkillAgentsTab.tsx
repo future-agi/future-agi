@@ -100,7 +100,9 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
 
   const [selectedAgentId, setSelectedAgentId] = useState("");
   const [selectorValue, setSelectorValue] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [attaching, setAttaching] = useState(false);
+  const [detaching, setDetaching] = useState(false);
+  const busy = attaching || detaching;
   const [errorText, setErrorText] = useState("");
   const [detachError, setDetachError] = useState("");
   const [detachRow, setDetachRow] = useState<SkillAttachedAgentRow | null>(
@@ -177,7 +179,7 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
 
   const handleAttach = async () => {
     if (!selectedAgentId || busy) return;
-    setBusy(true);
+    setAttaching(true);
     setErrorText("");
     try {
       const response = (
@@ -206,13 +208,13 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
         errorMessage(err) || "Could not attach this skill to the agent.",
       );
     } finally {
-      setBusy(false);
+      setAttaching(false);
     }
   };
 
   const handleConfirmDetach = async () => {
     if (!detachRow || busy) return;
-    setBusy(true);
+    setDetaching(true);
     setDetachError("");
     try {
       const response = (
@@ -238,7 +240,7 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
         errorMessage(err) || "Could not detach this skill from the agent.",
       );
     } finally {
-      setBusy(false);
+      setDetaching(false);
     }
   };
 
@@ -445,7 +447,7 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
                   alignSelf: { xs: "flex-start", sm: "center" },
                 }}
               >
-                {busy ? "Attaching…" : "Attach"}
+                {attaching ? "Attaching…" : "Attach"}
               </Button>
             </Stack>
           )}
@@ -481,7 +483,7 @@ export default function SkillAgentsTab({ skill }: SkillAgentsTabProps) {
             disabled={busy}
             onClick={handleConfirmDetach}
           >
-            {busy ? "Detaching…" : "Detach"}
+            {detaching ? "Detaching…" : "Detach"}
           </Button>
         }
       />

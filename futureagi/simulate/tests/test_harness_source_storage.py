@@ -65,3 +65,18 @@ def test_private_objects_go_to_the_upload_bucket(settings, monkeypatch):
     )
     with pytest.raises(ValueError):
         harness_storage.put_private("uploads/doc.md", b"x", "text/plain")
+
+
+def test_presigned_private_url_requires_private_prefix(settings, monkeypatch):
+    settings.UPLOAD_BUCKET_NAME = "uploads"
+    presign = Mock(return_value="https://signed.example/media")
+    monkeypatch.setattr(harness_storage, "get_presigned_object_url", presign)
+
+    assert (
+        harness_storage.presigned_private_url("harness-trial-media/org/job/abc")
+        == "https://signed.example/media"
+    )
+    assert presign.call_args.args == ("uploads", "harness-trial-media/org/job/abc")
+
+    with pytest.raises(ValueError):
+        harness_storage.presigned_private_url("alk-harness/org/job/abc")
