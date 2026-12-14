@@ -960,21 +960,26 @@ def _is_guardrail_secret_key(key: object) -> bool:
 
 
 def _has_secret_value(value: object) -> bool:
+    # A credential is text: a non-empty string, or a dict or list holding one.
+    # A number or boolean under a secret-named key is a setting, such as the
+    # secret-detection check's max_secrets, and is neither refused nor masked.
     if isinstance(value, str):
         return bool(value.strip())
-    return value not in (None, [], {})
+    if isinstance(value, dict):
+        return any(_has_secret_value(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_has_secret_value(v) for v in value)
+    return False
 
 
 def _is_plaintext_secret_value(value: object) -> bool:
-    if not _has_secret_value(value):
-        return False
     if isinstance(value, str):
-        return value.strip() != ENCRYPTED_SENTINEL
+        return bool(value.strip()) and value.strip() != ENCRYPTED_SENTINEL
     if isinstance(value, dict):
         return any(_is_plaintext_secret_value(v) for v in value.values())
     if isinstance(value, list):
         return any(_is_plaintext_secret_value(v) for v in value)
-    return True
+    return False
 
 
 def _check_names_below(key: object, item: object, root: bool) -> bool:

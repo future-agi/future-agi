@@ -249,3 +249,86 @@ def test_config_read_masks_credential_under_a_nested_checks_map(auth_client, use
     body = str(read.json())
     assert DUMMY not in body
     assert ENCRYPTED_SENTINEL in body
+
+
+# The secret-detection check's max_secrets setting is a number whose name
+# holds "secret". A number or boolean is a setting, not a credential.
+COUNTED_SECRET_DETECTION = {
+    "enabled": True,
+    "action": "block",
+    "config": {"types": ["jwt"], "max_secrets": 2},
+}
+
+
+@pytest.mark.unit
+def test_a_numeric_setting_with_a_secret_name_is_not_a_credential():
+    check_config = {"types": ["jwt"], "max_secrets": 2}
+    assert not contains_plaintext_guardrail_secret(check_config, section=False)
+    assert not contains_plaintext_guardrail_secret(
+        COUNTED_SECRET_DETECTION, section=False
+    )
+    section = {"checks": {"secret-detection": COUNTED_SECRET_DETECTION}}
+    assert not contains_plaintext_guardrail_secret(section)
+    assert mask_guardrail_secrets(section) == section
+    for flag in (True, False, 0, 1.5):
+        assert not contains_plaintext_guardrail_secret(
+            {"max_secrets": flag}, section=False
+        )
+        assert mask_guardrail_secrets({"max_secrets": flag}) == {"max_secrets": flag}
+    # A string under the same name is still read as a credential.
+    assert contains_plaintext_guardrail_secret({"max_secrets": DUMMY}, section=False)
+    assert mask_guardrail_secrets({"max_secrets": DUMMY}) == {
+        "max_secrets": ENCRYPTED_SENTINEL
+    }
+    nested = {"client_secret": {"value": DUMMY, "max_secrets": 2}}
+    assert contains_plaintext_guardrail_secret(nested, section=False)
+    assert mask_guardrail_secrets(nested) == {
+        "client_secret": {"value": ENCRYPTED_SENTINEL, "max_secrets": 2}
+    }
+
+
+def _assert_reads_max_secrets(auth_client, user):
+    saved = AgentccOrgConfig.no_workspace_objects.get(
+        organization=user.organization, is_active=True, deleted=False
+    )
+    stored = saved.guardrails["checks"]["secret-detection"]["config"]
+    assert stored["max_secrets"] == 2
+    read = auth_client.get("/agentcc/gateways/default/config/")
+    assert read.status_code == 200, read.json()
+    assert ENCRYPTED_SENTINEL not in str(read.json())
+    assert "'max_secrets': 2" in str(read.json())
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_update_guardrail_accepts_max_secrets(push, auth_client, user):
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=user.organization,
+        version=1,
+        is_active=True,
+        guardrails={"checks": {"secret-detection": SECRET_DETECTION}},
+    )
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-guardrail/",
+        {"name": "secret-detection", "config": COUNTED_SECRET_DETECTION},
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    _assert_reads_max_secrets(auth_client, user)
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+@patch("agentcc.views.gateway.push_org_config", return_value=True)
+def test_update_config_accepts_max_secrets(push, auth_client, user):
+    _start(user)
+    response = auth_client.post(
+        "/agentcc/gateways/default/update-config/",
+        {"guardrails": {"checks": {"secret-detection": COUNTED_SECRET_DETECTION}}},
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    _assert_reads_max_secrets(auth_client, user)
