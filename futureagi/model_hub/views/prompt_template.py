@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import json  # Add this import at the top of the file
 import re
 import time
@@ -1657,7 +1658,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             try:
                                 cache.set(pending_key, pending_run_id, timeout=3600)
                             except Exception:
-                                logger.warning(
+                                logger.exception(
                                     "prompt_template_pending_run_cache_set_failed",
                                     template_id=str(parent_template.id),
                                     version=version_to_run,
@@ -1681,11 +1682,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             )
                         except Exception:
                             if pending_key is not None:
-                                try:
+                                with contextlib.suppress(Exception):
                                     if cache.get(pending_key) == pending_run_id:
                                         cache.delete(pending_key)
-                                except Exception:
-                                    pass
                             raise
 
                         return self._gm.success_response(
@@ -1928,13 +1927,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             error_message = None
             still_streaming = False
-            try:
+            with contextlib.suppress(Exception):
                 if cache.get(
                     f"prompt_template_{template.id}_{version_to_use}_pending_run"
                 ):
                     still_streaming = True
-            except Exception:
-                pass
             for i in range(max_len):
                 cache_key = (
                     f"prompt_template_{template.id}_{version_to_use}_run_prompt_{i}"
@@ -2345,11 +2342,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     f"prompt_template_{template.id}_"
                     f"{version_to_run or execution.template_version}_pending_run"
                 )
-                try:
+                with contextlib.suppress(Exception):
                     if cache.get(pending_key) == pending_run_id:
                         cache.delete(pending_key)
-                except Exception:
-                    pass
             close_old_connections()
 
     @action(detail=True, methods=["get"], url_path="evaluation-configs")

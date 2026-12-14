@@ -273,7 +273,7 @@ class CreateSyntheticDataset(APIView):
                             request_uuid=request_uuid,
                         )
 
-                    except Exception as dispatch_err:
+                    except Exception:
                         logger.exception(
                             f" ===== Error : {traceback.format_exc()} ===== "
                         )
@@ -281,10 +281,11 @@ class CreateSyntheticDataset(APIView):
                             mark_synthetic_dataset_failed,
                         )
 
-                        mark_synthetic_dataset_failed(dataset.id, str(dispatch_err))
-                        return self._gm.internal_server_error_response(
-                            get_error_message("FAILED_TO_CREATE_SYNTHETIC_DATASET")
+                        error_msg = get_error_message(
+                            "FAILED_TO_CREATE_SYNTHETIC_DATASET"
                         )
+                        mark_synthetic_dataset_failed(dataset.id, error_msg)
+                        return self._gm.internal_server_error_response(error_msg)
 
                     return self._gm.success_response(
                         {

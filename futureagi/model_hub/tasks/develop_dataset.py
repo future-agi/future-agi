@@ -644,8 +644,11 @@ def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
             config["synthetic_generation_error"] = reason
             dataset.dataset_config = config
             dataset.save(update_fields=["dataset_config", "updated_at"])
-    except Exception as inner_e:
-        logger.error(f"Error updating synthetic dataset failure state: {str(inner_e)}")
+    except Exception:
+        logger.exception(
+            "synthetic_dataset_failure_state_update_failed",
+            dataset_id=str(dataset_id),
+        )
 
 
 def _file_metadata_with_error(metadata, error):
