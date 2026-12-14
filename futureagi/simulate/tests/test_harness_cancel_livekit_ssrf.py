@@ -10,8 +10,7 @@ from structlog.testing import capture_logs
 
 from simulate.services import harness_cancel
 from simulate.services.harness_cancel import ProviderCalls, provider_calls
-from simulate.services.phone_telephony import cleanup_livekit_rooms
-from tfc.utils.ssrf_guard import SsrfBlocked
+from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
 
 pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("readiness_on")]
 
@@ -61,7 +60,6 @@ def test_blocked_livekit_urls_refused_with_zero_http_requests(monkeypatch, block
     monkeypatch.setattr(
         "simulate.services.phone_telephony.requests.post", fail_if_called
     )
-    monkeypatch.setattr("simulate.services.phone_telephony.safe_fetch", fail_if_called)
     monkeypatch.setattr(
         "simulate.services.harness_credential_probes.safe_fetch", fail_if_called
     )
@@ -96,7 +94,6 @@ def test_hostname_resolving_to_private_or_metadata_ip_is_refused(
     monkeypatch.setattr(
         "simulate.services.phone_telephony.requests.post", fail_if_called
     )
-    monkeypatch.setattr("simulate.services.phone_telephony.safe_fetch", fail_if_called)
     monkeypatch.setattr(
         "simulate.services.harness_credential_probes.safe_fetch", fail_if_called
     )
@@ -214,38 +211,66 @@ def test_valid_public_non_redirecting_livekit_url_succeeds(monkeypatch):
     assert all(follow is False for _, follow in seen_calls)
 
 
-def test_non_customer_livekit_cleanup_blocks_private_urls_and_redirects(monkeypatch):
-    monkeypatch.setattr(
-        "simulate.services.phone_telephony.socket.getaddrinfo",
-        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", port or 443))],
-    )
-    with pytest.raises(SsrfBlocked):
-        cleanup_livekit_rooms(
-            room_prefixes=("hosted-1-",),
-            url="http://127.0.0.1:7880",
-            api_key="lk-test-key",
-            api_secret="lk-test-secret",
-        )
+@pytest.mark.parametrize(
+    "operator_url, expected_origin",
+    [
+        ("ws://livekit:7880", "http://livekit:7880"),
+        ("ws://10.0.0.12:7880", "http://10.0.0.12:7880"),
+        ("wss://livekit.svc.cluster.local", "https://livekit.svc.cluster.local"),
+    ],
+)
+def test_operator_livekit_cleanup_reaches_private_network_url(
+    settings, monkeypatch, operator_url, expected_origin
+):
+    """The platform LIVEKIT_URL is operator-set: a private or in-cluster
+    LiveKit must still get its rooms hung up when a hosted phone run is
+    stopped. Only a customer-supplied URL is held to the public-IP guard."""
+    settings.LIVEKIT_URL = operator_url
+    settings.LIVEKIT_API_KEY = "lk-test-key"
+    settings.LIVEKIT_API_SECRET = "lk-test-secret"
+    execution_id = "execution-1"
+    active_rooms = {f"hosted-{execution_id}-case-a", "hosted-other-case-a"}
+    seen_urls = []
 
-    seen_calls = []
-
-    def fake_post(url, *, headers, json, timeout, allow_redirects=True):
-        del headers, json, timeout
-        seen_calls.append((url, allow_redirects))
+    def fake_post(url, *, headers, json, timeout):
+        del headers, timeout
+        seen_urls.append(url)
+        if url.endswith("/DeleteRoom"):
+            active_rooms.discard(json["room"])
+            payload = {}
+        else:
+            payload = {"rooms": [{"name": name} for name in sorted(active_rooms)]}
         return SimpleNamespace(
-            status_code=302,
-            headers={"Location": "http://169.254.169.254/latest/meta-data"},
-            content=b"",
+            content=b"{}",
+            json=lambda: payload,
+            raise_for_status=lambda: None,
         )
+
+    def never_guarded_fetch(*_args, **_kwargs):
+        raise AssertionError("The operator LiveKit URL must not use the customer guard")
 
     monkeypatch.setattr("simulate.services.phone_telephony.requests.post", fake_post)
-    with pytest.raises(SsrfBlocked, match="redirected"):
-        cleanup_livekit_rooms(
-            room_prefixes=("hosted-1-",),
-            url="wss://platform.livekit.example",
-            api_key="lk-test-key",
-            api_secret="lk-test-secret",
-        )
-    assert seen_calls == [
-        ("https://platform.livekit.example/twirp/livekit.RoomService/ListRooms", False)
+    monkeypatch.setattr(
+        "simulate.services.harness_credential_probes.safe_fetch", never_guarded_fetch
+    )
+    job = SimpleNamespace(
+        payload={
+            "agent": {
+                "connector": "phone",
+                "mode": "connect_only",
+                "config": {"phone_number": "+14155550123"},
+            }
+        },
+        id="12345678-1234-1234-1234-123456789abc",
+        test_execution_id=execution_id,
+    )
+
+    result = cleanup_hosted_phone_rooms(job)
+
+    assert result.deleted_rooms == (f"hosted-{execution_id}-case-a",)
+    assert active_rooms == {"hosted-other-case-a"}
+    assert seen_urls == [
+        f"{expected_origin}/twirp/livekit.RoomService/ListRooms",
+        f"{expected_origin}/twirp/livekit.RoomService/DeleteRoom",
+        f"{expected_origin}/twirp/livekit.RoomService/ListRooms",
     ]

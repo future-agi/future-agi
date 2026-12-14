@@ -122,3 +122,52 @@ def test_non_object_config_returns_clean_400(auth_client):
     response = auth_client.post(TEST_EVAL_URL, payload, format="json")
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
     assert "config must be a JSON object" in str(response.data)
+
+
+def _futureagi_test_payload(model):
+    return {
+        "name": "futureagi-judge-model-check",
+        "template_type": "Futureagi",
+        "output_type": "Pass/Fail",
+        "required_keys": ["input"],
+        "criteria": "Grade {{input}}",
+        "model": model,
+        "config": {"mapping": {"input": "Synthetic content"}},
+    }
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "turing_large",
+        "turing_large_xl",
+        "turing_small",
+        "turing_flash",
+        "protect",
+        "protect_flash",
+    ],
+)
+def test_test_evaluation_accepts_every_turing_model(model):
+    from model_hub.utils.evals import prepare_user_eval_config
+
+    prepared = prepare_user_eval_config(_futureagi_test_payload(model), True)
+
+    assert prepared["config"]["model_type"] == model
+
+
+def test_test_evaluation_rejects_non_turing_futureagi_model():
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        UnavailableModelError,
+    )
+    from model_hub.utils.evals import prepare_user_eval_config
+
+    with pytest.raises(UnavailableModelError):
+        prepare_user_eval_config(_futureagi_test_payload("gpt-4o-mini"), True)
+
+
+def test_saving_futureagi_template_does_not_apply_the_test_only_model_check():
+    from model_hub.utils.evals import prepare_user_eval_config
+
+    prepared = prepare_user_eval_config(_futureagi_test_payload("gpt-4o-mini"), False)
+
+    assert prepared["config"]["eval_type_id"] == "DeterministicEvaluator"

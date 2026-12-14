@@ -3039,17 +3039,14 @@ def prepare_user_eval_config(
         config["eval_type_id"] = "DeterministicEvaluator"
         if bypass:
             futureagi_model = processed_data.get("model")
-            futureagi_supported = {
-                ModelChoices.TURING_LARGE.value,
-                ModelChoices.TURING_SMALL.value,
-                ModelChoices.TURING_FLASH.value,
-                ModelChoices.PROTECT.value,
-                ModelChoices.PROTECT_FLASH.value,
-            }
+            # Test evaluation only: a FutureAGI eval runs on a Turing model
+            # (turing_large_xl included) or a decision model. Stored templates
+            # keep the runner's turing_large fallback in evaluations/engine.
             if isinstance(futureagi_model, str) and futureagi_model.strip():
                 from evaluations.decision_models import is_decision_model
+                from tfc.ee_gates import is_turing_model
 
-                if futureagi_model not in futureagi_supported and not is_decision_model(
+                if not is_turing_model(futureagi_model) and not is_decision_model(
                     futureagi_model
                 ):
                     from agentic_eval.core_evals.run_prompt.litellm_models import (
