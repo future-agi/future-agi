@@ -702,7 +702,10 @@ class WorkflowTests(unittest.TestCase):
         # The admin rule runs in every mode; the devflow job decides dev only.
         self.assertNotIn("APPROVAL_MODE", admin)
         self.assertIn("github.event.pull_request.base.ref == 'dev' &&", devflow)
-        self.assertIn('contains(fromJSON(\'["opened", "reopened", "synchronize", "ready_for_review"]\'), github.event.action)', admin)
+        self.assertIn(
+            "contains(fromJSON('[\"opened\", \"synchronize\"]'), github.event.action)",
+            admin.split("runs-on:", 1)[0],
+        )
         self.assertIn("(vars.APPROVAL_MODE == 'devflow' || vars.APPROVAL_MODE == 'observe')", devflow)
         self.assertIn("vars.APPROVAL_MODE == 'devflow' || vars.APPROVAL_MODE == 'observe'", job(SWEEP, "sweep"))
 

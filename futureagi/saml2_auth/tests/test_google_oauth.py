@@ -474,6 +474,20 @@ def test_personal_email_signup_redirects_with_work_email_message(
     assert not User.objects.filter(email=personal).exists()
 
 
+@pytest.mark.django_db
+def test_google_login_includes_select_account_prompt_when_requested(identity_server):
+    client = APIClient()
+
+    default_query = start_oauth_login(client, "google")
+    assert "prompt" not in default_query
+
+    chooser_query = start_oauth_login(client, "google", select_account="1")
+    assert chooser_query["prompt"] == "select_account"
+
+    github_query = start_oauth_login(client, "github", select_account="1")
+    assert "prompt" not in github_query
+
+
 def _assert_signed_in(response, user, before):
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
