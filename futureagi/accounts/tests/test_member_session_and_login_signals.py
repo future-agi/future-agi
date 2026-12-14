@@ -1,4 +1,4 @@
-"""Tests for Wave-10A session revocation, member removal, and sign-in signals."""
+"""Tests for account session revocation, member removal, and sign-in signals."""
 
 import hashlib
 from unittest.mock import patch
@@ -24,12 +24,12 @@ from tfc.constants.levels import Level
 
 
 def _make_org_and_users():
-    org = Organization.objects.create(name="Wave10A Org")
+    org = Organization.objects.create(name="Sample Org")
     ws1 = Workspace.objects.create(name="WS One", organization=org)
     ws2 = Workspace.objects.create(name="WS Two", organization=org)
 
     owner = User.objects.create_user(
-        email="owner@wave10a.test",
+        email="owner@example.test",
         password="TestPassword123!",
         name="Owner",
         organization=org,
@@ -51,7 +51,7 @@ def _make_org_and_users():
     )
 
     member = User.objects.create_user(
-        email="member@wave10a.test",
+        email="member@example.test",
         password="TestPassword123!",
         name="Member",
         organization=org,
@@ -150,7 +150,7 @@ class TestFailClosedSessionRevocation:
         # Invited member full removal revokes sessions and rolls back on cache outage
         other_org = Organization.objects.create(name="Home Org")
         invited_user = User.objects.create_user(
-            email="invited@wave10a.test",
+            email="invited@example.test",
             password="TestPassword123!",
             name="Invited",
             organization=other_org,
@@ -241,7 +241,7 @@ class TestWorkspaceRemovalAndLegacyMembers:
     def test_legacy_fk_only_member_can_be_removed_via_member_remove_and_ai_tool(self):
         org, ws1, _, owner, _ = _make_org_and_users()
         legacy_user = User.objects.create_user(
-            email="legacy@wave10a.test",
+            email="legacy@example.test",
             password="TestPassword123!",
             name="Legacy",
             organization=org,
@@ -287,7 +287,7 @@ class TestWorkspaceRemovalAndLegacyMembers:
     def test_admin_cannot_remove_legacy_fk_only_owner_or_peer_admin(self):
         org, ws1, _, owner, _ = _make_org_and_users()
         actor_admin = User.objects.create_user(
-            email="actor-admin@wave10a.test",
+            email="actor-admin@example.test",
             password="TestPassword123!",
             name="Actor Admin",
             organization=org,
@@ -309,14 +309,14 @@ class TestWorkspaceRemovalAndLegacyMembers:
         )
 
         legacy_owner = User.objects.create_user(
-            email="legacy-owner@wave10a.test",
+            email="legacy-owner@example.test",
             password="TestPassword123!",
             name="Legacy Owner",
             organization=org,
             organization_role=OrganizationRoles.OWNER,
         )
         legacy_admin = User.objects.create_user(
-            email="legacy-admin@wave10a.test",
+            email="legacy-admin@example.test",
             password="TestPassword123!",
             name="Legacy Admin",
             organization=org,
@@ -369,7 +369,7 @@ class TestSourceFailureLoginSignal:
         client = APIClient()
 
         # Two wrong passwords from same IP for different accounts
-        for target_email in ("missing1@wave10a.test", "missing2@wave10a.test"):
+        for target_email in ("missing1@example.test", "missing2@example.test"):
             resp = client.post(
                 "/accounts/token/",
                 {"email": target_email, "password": "WrongPassword123!"},
