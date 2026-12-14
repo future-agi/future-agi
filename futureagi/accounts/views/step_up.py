@@ -9,8 +9,10 @@ redirects to a fixed in-app path that carries no token.
 ``GET  /accounts/step-up/status/``
 
 A success stamps the request's own browser session and returns
-``{"stepped_up_until": <ISO 8601>}``. A refusal is 401 with ``error_code`` one of
-``step_up_invalid``, ``step_up_unavailable`` or ``step_up_rate_limited``.
+``{"stepped_up_until": <ISO 8601>}``. A refusal is 400 with ``error_code`` one of
+``step_up_invalid``, ``step_up_unavailable`` or ``step_up_rate_limited``. It is
+not 401: the client treats a 401 as an expired session and would sign the
+person out (or refresh and replay the wrong password) on a typo.
 """
 
 import json
@@ -103,14 +105,14 @@ class StepUpSSOCallbackQuerySerializer(serializers.Serializer):
 
 STEP_UP_RESPONSES = {
     **ACCOUNTS_ERROR_RESPONSES,
-    401: StepUpErrorResponseSerializer,
+    400: StepUpErrorResponseSerializer,
 }
 
 
 def _refusal(exc):
     response = Response(
         {"error": exc.message, "error_code": exc.code},
-        status=status.HTTP_401_UNAUTHORIZED,
+        status=status.HTTP_400_BAD_REQUEST,
     )
     response["Cache-Control"] = "no-store"
     return response
@@ -175,7 +177,11 @@ class StepUpPasskeyOptionsView(_StepUpView):
                 )
         except step_up.StepUpError as exc:
             return _refusal(exc)
-        options_json, _ = get_authentication_options(user=request.user)
+        # Step-up stands alone as proof of presence, so the authenticator
+        # must verify the person (PIN or biometric), as for passwordless.
+        options_json, _ = get_authentication_options(
+            user=request.user, require_user_verification=True
+        )
         response = Response(options_json)
         response["Cache-Control"] = "no-store"
         return response
@@ -228,7 +234,10 @@ class StepUpPasskeyVerifyView(_StepUpView):
                 from webauthn.helpers import base64url_to_bytes
 
                 verify_authentication(
-                    credential, base64url_to_bytes(data["challenge"]), user=user
+                    credential,
+                    base64url_to_bytes(data["challenge"]),
+                    user=user,
+                    require_user_verification=True,
                 )
                 verified = True
             except Exception as exc:
