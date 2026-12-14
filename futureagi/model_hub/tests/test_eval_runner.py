@@ -1354,6 +1354,18 @@ class TestTestEvaluationTemplateAPIView(EvalRunnerBaseTestCase):
         """Set up test data for the entire test class."""
         super().setUpTestData()
 
+    def setUp(self):
+        super().setUp()
+        from conftest import WorkspaceAwareAPIClient
+
+        self.client = WorkspaceAwareAPIClient()
+        self.client.force_authenticate(user=self.user)
+        self.client.set_workspace(self.workspace)
+
+    def tearDown(self):
+        self.client.stop_workspace_injection()
+        super().tearDown()
+
     def test_function_eval_missing_eval_type_id(self):
         """Function eval without eval_type_id returns error."""
         data = {
