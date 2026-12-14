@@ -58,7 +58,7 @@ function renderVerify(mode) {
 
 async function verifyWithCode() {
   const user = userEvent.setup();
-  await user.type(screen.getByPlaceholderText("Enter 6-digit code"), "123456");
+  await user.type(screen.getByLabelText("Authentication code"), "123456");
   await user.click(screen.getByRole("button", { name: "Verify" }));
 }
 
