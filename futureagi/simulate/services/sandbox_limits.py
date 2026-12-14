@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Protocol
 from uuid import UUID
 
 import structlog
 from django.conf import settings
 
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.sandbox_job_limit_registry import get_org_job_limit_resolver
 from tfc.ee_gating import is_oss
 
 logger = structlog.get_logger(__name__)
@@ -26,34 +26,6 @@ class OrgSandboxLimitDisabled(HostedHarnessError):
             retryable=False,
         )
         self.organization_id = str(organization_id)
-
-
-class OrgJobLimitResolver(Protocol):
-    def get_org_hosted_job_limit(self, organization_id: UUID) -> int | None:
-        """Concurrent-job cap for the org's plan.
-
-        ``None`` means none is configured, ``-1`` unlimited and ``0`` disabled.
-        """
-        ...
-
-
-class NullOrgJobLimitResolver:
-    def get_org_hosted_job_limit(self, organization_id: UUID) -> int | None:
-        del organization_id
-        return None
-
-
-_RESOLVER_STATE: dict[str, OrgJobLimitResolver] = {
-    "resolver": NullOrgJobLimitResolver()
-}
-
-
-def register_org_job_limit_resolver(resolver: OrgJobLimitResolver) -> None:
-    _RESOLVER_STATE["resolver"] = resolver
-
-
-def get_org_job_limit_resolver() -> OrgJobLimitResolver:
-    return _RESOLVER_STATE["resolver"]
 
 
 def provider_concurrent_limit() -> int:
@@ -104,7 +76,7 @@ def alert_cooldown_seconds() -> int:
 def _plan_job_limit(organization_id: UUID) -> int | None:
     """The plan's cap, with unlimited expressed as the platform limit."""
     try:
-        limit = _RESOLVER_STATE["resolver"].get_org_hosted_job_limit(organization_id)
+        limit = get_org_job_limit_resolver().get_org_hosted_job_limit(organization_id)
     except Exception:
         logger.exception(
             "sandbox_org_job_limit_resolve_failed",

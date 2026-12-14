@@ -8,7 +8,7 @@ from ee.usage.models.usage import PlanEntitlement
 from ee.usage.services import entitlements
 from ee.usage.services.config import BillingConfig
 from ee.usage.services.sandbox_job_limit import EntitlementJobLimitResolver
-from simulate.services import sandbox_limits
+from simulate.services import sandbox_job_limit_registry, sandbox_limits
 
 pytestmark = [pytest.mark.requires_ee, pytest.mark.django_db]
 
@@ -41,7 +41,8 @@ def _row(value, *, organization=None, plan="boost"):
 
 def test_ee_registers_its_limit_resolver_at_startup():
     assert isinstance(
-        sandbox_limits.get_org_job_limit_resolver(), EntitlementJobLimitResolver
+        sandbox_job_limit_registry.get_org_job_limit_resolver(),
+        EntitlementJobLimitResolver,
     )
 
 

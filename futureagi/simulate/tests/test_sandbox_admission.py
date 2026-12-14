@@ -12,7 +12,12 @@ from django.utils import timezone
 
 from accounts.models import Organization
 from simulate.models import HostedHarnessAttempt, HostedHarnessJob, SandboxSlot
-from simulate.services import sandbox_admission, sandbox_alerts, sandbox_limits
+from simulate.services import (
+    sandbox_admission,
+    sandbox_alerts,
+    sandbox_job_limit_registry,
+    sandbox_limits,
+)
 from simulate.services.hosted_harness import (
     create_hosted_job,
     request_cancellation,
@@ -163,10 +168,10 @@ def plan_limit(settings, monkeypatch):
     settings.HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = 5
     monkeypatch.setattr(sandbox_limits, "is_oss", lambda: False)
     resolver = _FakeLimitResolver()
-    previous = sandbox_limits.get_org_job_limit_resolver()
-    sandbox_limits.register_org_job_limit_resolver(resolver)
+    previous = sandbox_job_limit_registry.get_org_job_limit_resolver()
+    sandbox_job_limit_registry.register_org_job_limit_resolver(resolver)
     yield resolver
-    sandbox_limits.register_org_job_limit_resolver(previous)
+    sandbox_job_limit_registry.register_org_job_limit_resolver(previous)
 
 
 @pytest.mark.parametrize(

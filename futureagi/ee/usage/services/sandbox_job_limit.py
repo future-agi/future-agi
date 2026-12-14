@@ -12,7 +12,9 @@ from uuid import UUID
 
 from ee.usage.deployment import DeploymentMode
 from ee.usage.services.entitlements import Entitlements
-from simulate.services.sandbox_limits import register_org_job_limit_resolver
+from simulate.services.sandbox_job_limit_registry import (
+    register_org_job_limit_resolver,
+)
 
 FEATURE = "max_hosted_sandbox_jobs"
 
