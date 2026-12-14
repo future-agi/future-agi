@@ -13,6 +13,7 @@ import { ShareDialog } from "src/components/share-dialog";
 import AddTagsPopover from "src/components/traceDetail/AddTagsPopover";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
 import AddDataset from "src/components/traceDetailDrawer/addToDataset/add-dataset";
+import ErrorState from "src/components/error-state";
 import { LLM_TABS } from "src/sections/projects/LLMTracing/common";
 import useImagineStore from "src/components/imagine/useImagineStore";
 import {
@@ -72,6 +73,11 @@ const VoiceDetailDrawerV2 = ({
   onCompareBaseline,
   scenarioId,
   isLoading = false,
+  // The call's detail could not be loaded: show an error with a Retry in
+  // place of the panels, so the list row's partial fields are not shown as
+  // if they were the whole call.
+  loadError = false,
+  onRetry,
   initialFullscreen = false,
   // When embedded (e.g. inside the annotation workspace content panel),
   // hide the outer drawer chrome — the DrawerToolbar (Imagine tabs) and
@@ -419,6 +425,14 @@ const VoiceDetailDrawerV2 = ({
       >
         {isLoading || isFetching === "initial" ? (
           <VoiceDrawerSkeleton leftWidth={leftPanelWidth} />
+        ) : loadError ? (
+          <ErrorState
+            data-testid="voice-detail-load-error"
+            role="alert"
+            title="Couldn't load call details"
+            detail="Something went wrong while loading this call. Please try again."
+            onRetry={onRetry}
+          />
         ) : isImagineActive ? (
           <ImagineTab
             traceId={data?.trace_id || data?.id}
@@ -655,6 +669,8 @@ VoiceDetailDrawerV2.propTypes = {
   onCompareBaseline: PropTypes.func,
   scenarioId: PropTypes.string,
   isLoading: PropTypes.bool,
+  loadError: PropTypes.bool,
+  onRetry: PropTypes.func,
   initialFullscreen: PropTypes.bool,
   embedded: PropTypes.bool,
   hiddenActionIds: PropTypes.arrayOf(PropTypes.string),
