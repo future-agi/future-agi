@@ -79,6 +79,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/api/public/ingestion",
     # A single-span ingest request carries raw span content, before PII redaction.
     "/tracer/observation-span/create_otel_span/",
+    # Carries a single-use AWS Marketplace link code, read before authentication.
+    "/accounts/aws-marketplace/launch-claim/",
     # A bulk span create carries every span's raw content, before PII redaction.
     "/tracer/observation-span/bulk_create/",
     # A bulk trace create carries each trace's raw input, output and metadata.

@@ -679,7 +679,20 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Scheduled completions.
 	if cfg.Routing.Scheduled.Enabled {
-		scheduledStore := scheduled.NewMemoryStore(cfg.Routing.Scheduled.MaxPendingJobs)
+		var scheduledStore scheduled.Store
+		if redisClient != nil {
+			schedPrefix := cfg.Redis.Prefix
+			if schedPrefix == "" {
+				schedPrefix = "agentcc:"
+			}
+			scheduledStore = scheduled.NewRedisStore(redisClient, schedPrefix+"scheduled:v1:", cfg.Routing.Scheduled.MaxPendingJobs, cfg.Routing.Scheduled.MaxScheduleAhead)
+			if policy, err := redisClient.MaxMemoryPolicy(startup); err == nil && policy != "" && policy != "noeviction" {
+				slog.Warn("redis maxmemory-policy can evict scheduled jobs", "maxmemory_policy", policy)
+			}
+		} else {
+			scheduledStore = scheduled.NewMemoryStore(cfg.Routing.Scheduled.MaxPendingJobs)
+			slog.Info("scheduled jobs are kept in this replica's memory; enable redis so every replica can read and cancel them")
+		}
 		handlers.scheduledStore = scheduledStore
 		handlers.scheduledMaxAhead = cfg.Routing.Scheduled.MaxScheduleAhead
 		retryAttempts := cfg.Routing.Scheduled.RetryAttempts
@@ -1256,6 +1269,9 @@ func (s *Server) shutdown(ctx context.Context) error {
 	if s.batchProcessor != nil {
 		s.batchProcessor.Stop()
 	}
+	if s.scheduler != nil {
+		s.scheduler.BeginStop()
+	}
 	drainBatches := func() error {
 		if s.batchProcessor == nil {
 			return nil
@@ -1274,11 +1290,17 @@ func (s *Server) shutdown(ctx context.Context) error {
 		}
 		return s.a2aServer.Drain(ctx)
 	}
+	drainScheduled := func() error {
+		if s.scheduler == nil {
+			return nil
+		}
+		return s.scheduler.Drain(ctx)
+	}
 
 	// Stop video calls and release leases before closing shared Redis.
 	if s.videoWorker != nil {
 		if err := s.videoWorker.Stop(ctx); err != nil {
-			return errors.Join(err, drainBatches(), drainAsync(), drainA2A())
+			return errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled())
 		}
 	}
 	// Stop async workers from claiming new jobs while listeners shut down.
@@ -1313,7 +1335,7 @@ func (s *Server) shutdown(ctx context.Context) error {
 	s.keyScopes.stop(ctx)
 	// A listener or worker drain that ran out of time is reported, but never
 	// skips the closes below: they release what the process still holds.
-	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A())
+	shutdownErr := errors.Join(err, drainBatches(), drainAsync(), drainA2A(), drainScheduled())
 	if shutdownErr != nil {
 		slog.Warn("shutdown: listeners or the batch drain did not finish in time; closing the remaining resources")
 	}

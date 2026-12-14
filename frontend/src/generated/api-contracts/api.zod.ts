@@ -312,6 +312,29 @@ export const AccountsActivateReadParams = zod.object({
 });
 
 /**
+ * Takes the single-use code from the "Launch software" redirect. The code
+works once; every refusal (unknown, expired or used code, or a user who is
+not an active Owner of the organization) answers the same 400.
+ * @summary Link an AWS Marketplace subscription to the signed-in user's organization.
+ */
+export const accountsAwsMarketplaceLaunchClaimCreateBodyCodeMax = 128;
+
+export const AccountsAwsMarketplaceLaunchClaimCreateBody = zod.object({
+  code: zod
+    .string()
+    .min(1)
+    .max(accountsAwsMarketplaceLaunchClaimCreateBodyCodeMax),
+});
+
+export const AccountsAwsMarketplaceLaunchClaimCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    message: zod.string().min(1),
+    linked: zod.boolean(),
+  }),
+});
+
+/**
  * This endpoint is called after token verification to create a new user account
 for an AWS Marketplace customer.
  * @summary Complete AWS Marketplace customer signup
