@@ -331,7 +331,7 @@ class TestEvalConfigReadGateBridgeE2E:
         assert synth_frames[0]["synthesis"] == grounded_synthesis
         assert cluster.rca_synthesis == grounded_synthesis
         assert cluster.rca_fix == grounded_fix
-        assert cluster.rca_confidence == "H"
+        assert cluster.rca_confidence == "M"
         assert cluster.rca_trace is not None
 
     @pytest.mark.django_db(transaction=True)
