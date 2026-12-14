@@ -1,0 +1,18 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}We couldn't find your post{% endblock %}
+{% block preheader %}Your spot on the list is safe.{% endblock %}
+{% block txid %}◦ EARLY ACCESS{% endblock %}
+{% block content %}
+  <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:28px; line-height:1.22; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:16px 0 14px 0;">
+    We couldn't find your post
+  </h1>
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:#d4d4d8; margin:0 0 20px 0;">
+    Hi{% if name %} {{ name }}{% endif %}, we couldn't use the post you shared.{% if reason_label %} Reason: {{ reason_label }}.{% endif %}
+  </p>
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:#d4d4d8; margin:0 0 20px 0;">
+    No worries, your spot on the list is safe. We'll email you as soon as it's ready. You can share a new link from your early-access page.
+  </p>
+  <p style="font-family:'Inter',sans-serif; font-size:13px; line-height:1.6; color:#a1a1aa; margin:24px 0 0 0;">
+    You get this email because you signed up for early access to Future AGI.
+  </p>
+{% endblock %}

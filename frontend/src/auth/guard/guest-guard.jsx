@@ -42,6 +42,7 @@ function Container({ children }) {
         pathname.startsWith("/auth/jwt/invitation/") ||
         pathname.startsWith("/auth/jwt/verify/") ||
         pathname === "/auth/jwt/setup-org" ||
+        pathname === "/auth/jwt/waitlist" ||
         pathname === "/auth/jwt/org-removed";
       if (!isExemptPath) {
         router.replace(returnTo);

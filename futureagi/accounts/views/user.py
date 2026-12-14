@@ -49,6 +49,8 @@ from accounts.services.simulate_access import restrict_simulate_to_environments
 # from accounts.user_onboard import upload_demo_dataset
 from accounts.utils import record_hubspot_login
 from accounts.views.signup import verify_recaptcha
+from accounts.waitlist import services as waitlist_services
+from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -273,12 +275,22 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # a user whose only membership is a pending invite gets into it.
             accept_pending_invites(user)
 
-            _first_active_membership = (
+            _active_memberships = (
                 _OrgMembership.no_workspace_objects.filter(user=user, is_active=True)
                 .select_related("organization")
                 .order_by("created_at")
-                .first()
             )
+            _first_active_membership = _active_memberships.first()
+            if _first_active_membership is not None and waitlist_env_enabled():
+                # The gate is per org: prefer an org this user can work in.
+                _first_active_membership = next(
+                    (
+                        m
+                        for m in _active_memberships
+                        if not org_is_gated(m.organization)
+                    ),
+                    _first_active_membership,
+                )
 
             # Deactivate all previous refresh tokens for this user
             AuthToken.objects.filter(
@@ -638,6 +650,11 @@ def get_user_info(request):
         )
         if _first_membership:
             current_org = _first_membership.organization
+
+    # Launch waitlist state; read from the DB on every call, never from the token.
+    data["waitlist_status"] = waitlist_services.waitlist_status(current_org)
+    data["profiling_step"] = waitlist_services.profiling_step(user, current_org)
+    data["org_setup_pending"] = waitlist_services.org_setup_pending(user, current_org)
 
     # Handle org-less users (removed from their org)
     if not current_org:
@@ -1007,6 +1024,22 @@ class FirstChecksView(APIView):
             )
 
 
+def _onboarding_context(request) -> dict[str, bool]:
+    """Waitlist profiling mode: the env is on and the user has an entry for the request org."""
+    entry = waitlist_services.profiling_entry(
+        request.user, getattr(request, "organization", None)
+    )
+    return {"waitlist_profiling": entry is not None}
+
+
+def _build_fields(entry) -> dict[str, str]:
+    return {
+        "building": entry.building,
+        "stage": entry.stage,
+        "needed_by": entry.needed_by,
+    }
+
+
 @swagger_auto_schema(
     method="get",
     responses={200: UserOnboardingResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
@@ -1019,6 +1052,7 @@ class FirstChecksView(APIView):
 @api_view(["POST", "GET"])
 @permission_classes([IsAuthenticated])
 @validated_api_request(
+    serializer_context=_onboarding_context,
     request_serializer=UserOnboardingSerializer,
     responses={
         200: UserOnboardingSaveResponseSerializer,
@@ -1053,13 +1087,18 @@ def user_onboarding(request):
                 goals = goals if goals else onboarding_data.get("goals", [])
                 completed = onboarding_data.get("completed", False)
 
-            return _gm.success_response(
-                {
-                    "role": role or "",
-                    "goals": goals or [],
-                    "completed": completed,
-                }
+            result = {
+                "role": role or "",
+                "goals": goals or [],
+                "completed": completed,
+            }
+            # Prefill for the build step; only for the user's own waitlist entry.
+            entry = waitlist_services.profiling_entry(
+                user, getattr(request, "organization", None)
             )
+            if entry is not None:
+                result.update(_build_fields(entry))
+            return _gm.success_response(result)
         except User.DoesNotExist:
             return _gm.bad_request("User not found")
         except Exception as e:
@@ -1072,6 +1111,9 @@ def user_onboarding(request):
 
             # Get the user
             user = User.objects.get(id=request.user.id)
+
+            if request.validated_serializer.context.get("waitlist_profiling"):
+                return _save_waitlist_profiling(request, user, validated_data)
 
             # Save to model fields
             user.role = validated_data.get("role")
@@ -1105,3 +1147,40 @@ def user_onboarding(request):
         except Exception as e:
             logger.exception(f"Error saving onboarding data: {e}")
             return _gm.internal_server_error_response("Failed to save onboarding data")
+
+
+def _save_waitlist_profiling(request, user, validated_data):
+    """Waitlist profiling save: only keys present are written, nothing is cleared."""
+    user.role = validated_data["role"]
+    update_fields = ["role"]
+    has_goals = "goals" in validated_data
+    if has_goals:
+        user.goals = validated_data["goals"]
+        update_fields.append("goals")
+    user.save(update_fields=update_fields)
+    if has_goals:
+        user.update_config(onboarding_completed_at=timezone.now().isoformat())
+        try:
+            properties = get_mixpanel_properties(user=user)
+            properties["role"] = user.role
+            properties["goals"] = user.goals
+            track_mixpanel_event("Onboarding Completed", properties)
+        except Exception as e:
+            logger.warning("onboarding_event_track_failed", error=str(e))
+
+    if "building" in validated_data:
+        entry = waitlist_services.save_build_fields(
+            user,
+            request.organization,
+            validated_data["building"],
+            validated_data["stage"],
+            validated_data["needed_by"],
+        )
+    else:
+        entry = waitlist_services.profiling_entry(user, request.organization)
+    data = {"role": user.role, "goals": user.goals or []}
+    if entry is not None:
+        data.update(_build_fields(entry))
+    return GeneralMethods().success_response(
+        {"message": "Onboarding data saved successfully", "data": data}
+    )

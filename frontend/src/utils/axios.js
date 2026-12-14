@@ -99,6 +99,28 @@ const avoidRedirect = [
   "/shared/",
 ];
 
+// A waitlisted account gets 403 code=waitlisted from gated endpoints. Send the
+// tab to the waitlist screen once; the hard load re-reads user-info.
+const WAITLIST_PATH = "/auth/jwt/waitlist";
+const WAITLIST_SAFE_PATHS = [WAITLIST_PATH, "/auth/jwt/setup-org"];
+const WAITLIST_REDIRECT_KEY = "fai_waitlist_redirect_at"; // loop breaker only, never a gate
+const WAITLIST_REDIRECT_COOLDOWN_MS = 10_000;
+let waitlistRedirecting = false;
+
+function sendToWaitlist() {
+  const { pathname } = window.location;
+  if (waitlistRedirecting || WAITLIST_SAFE_PATHS.includes(pathname)) return;
+  try {
+    const last = Number(sessionStorage.getItem(WAITLIST_REDIRECT_KEY) || 0);
+    if (Date.now() - last < WAITLIST_REDIRECT_COOLDOWN_MS) return;
+    sessionStorage.setItem(WAITLIST_REDIRECT_KEY, String(Date.now()));
+  } catch {
+    // Storage blocked: still redirect at most once per page load.
+  }
+  waitlistRedirecting = true;
+  window.location.replace(WAITLIST_PATH);
+}
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
@@ -121,6 +143,13 @@ axiosInstance.interceptors.response.use(
     return checkResponseContract(res);
   },
   async (error) => {
+    // Checked on the raw response, before a strict contract check can reject.
+    const waitlisted =
+      !usesContextCredential(error?.config) &&
+      error?.response?.status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === "waitlisted";
+    if (waitlisted) sendToWaitlist();
+
     if (error?.response) {
       try {
         error.response = await checkResponseContract(error.response);
@@ -300,6 +329,7 @@ axiosInstance.interceptors.response.use(
     // a 403 (forbidden) error specifically from authentication endpoints
 
     const isAuthError =
+      !waitlisted &&
       status === RESPONSE_CODES.FORBIDDEN &&
       authEndpoints.some((endpoint) => url?.includes(endpoint));
 
@@ -420,6 +450,8 @@ export const endpoints = {
     login: apiPath("/accounts/token/"),
     register: apiPath("/accounts/signup/"),
     user_onboarding_info: apiPath("/accounts/onboarding/"),
+    waitlistStatus: "/accounts/waitlist/", // TODO: contract
+    waitlistPost: "/accounts/waitlist/post/", // TODO: contract
     passwordResetInitiate: apiPath("/accounts/password-reset-initiate/"),
     passwordReset: (uidb64, token) =>
       apiPath("/accounts/password-reset-confirm/{uidb64}/{token}/", {

@@ -25,3 +25,12 @@ SHARED_MAIL_PROVIDER_DOMAINS = FREE_EMAIL_DOMAINS | frozenset(
         "msn.com",
     ]
 )
+
+
+def normalize_email_domain(email: str) -> str:
+    """The lowercased domain of ``email``; internationalised names as punycode."""
+    domain = email.rsplit("@", 1)[-1].lower()
+    try:
+        return domain.encode("idna").decode("ascii")
+    except UnicodeError:
+        return domain

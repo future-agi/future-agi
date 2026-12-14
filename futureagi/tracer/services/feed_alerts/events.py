@@ -19,6 +19,7 @@ from integrations.models import (
 )
 from integrations.services.credentials import CredentialManager
 from tfc.temporal import temporal_activity
+from tfc.utils.slack import escape_slack_text as _escape_slack
 from tracer.models.feed_alert import (
     ErrorFeedAlertDelivery,
     ErrorFeedAlertIssueState,
@@ -175,10 +176,6 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
                 state.save(update_fields=fields)
         event.processed_at = timezone.now()
         event.save(update_fields=["processed_at", "updated_at"])
-
-
-def _escape_slack(value: str) -> str:
-    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _message(delivery: ErrorFeedAlertDelivery) -> tuple[str, list[dict]]:

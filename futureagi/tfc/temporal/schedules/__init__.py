@@ -29,6 +29,7 @@ from tfc.temporal.schedules.saml import SAML_SCHEDULES
 from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
+from tfc.temporal.schedules.waitlist import WAITLIST_SCHEDULES
 
 # All schedules to be registered
 ALL_SCHEDULES = [
@@ -46,6 +47,7 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
+    *WAITLIST_SCHEDULES,
 ]
 
 # Manager functions
@@ -90,6 +92,7 @@ __all__ = [
     "ALL_SCHEDULES",
     "SAML_SCHEDULES",
     "SQL_WORKBENCH_SCHEDULES",
+    "WAITLIST_SCHEDULES",
     # Async functions (a_ prefix)
     "a_schedule_exists",
     "a_create_schedule",

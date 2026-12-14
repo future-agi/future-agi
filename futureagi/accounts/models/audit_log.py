@@ -19,6 +19,8 @@ class AuditAction:
     WS_MEMBER_ADDED = "workspace_member.added"
     WS_MEMBER_REMOVED = "workspace_member.removed"
     WS_MEMBER_ROLE_UPDATED = "workspace_member.role_updated"
+    WAITLIST_GRANTED = "waitlist.granted"
+    WAITLIST_REJECTED = "waitlist.rejected"
 
     CHOICES = [
         (MEMBER_INVITED, "Member Invited"),
@@ -31,6 +33,8 @@ class AuditAction:
         (WS_MEMBER_ADDED, "Workspace Member Added"),
         (WS_MEMBER_REMOVED, "Workspace Member Removed"),
         (WS_MEMBER_ROLE_UPDATED, "Workspace Member Role Updated"),
+        (WAITLIST_GRANTED, "Waitlist Granted"),
+        (WAITLIST_REJECTED, "Waitlist Rejected"),
     ]
 
 
