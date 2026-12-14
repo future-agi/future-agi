@@ -10,6 +10,7 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_workspace,
 )
+from tfc.utils.base_viewset import no_workspace_q, withholds_workspace_rows
 
 
 def request_organization(request=None):
@@ -21,6 +22,7 @@ def request_organization(request=None):
         organization = getattr(user, "organization", None)
         if organization is not None:
             return organization
+        return None
     return get_current_organization()
 
 
@@ -33,7 +35,34 @@ def request_workspace(request=None):
 
 
 def request_workspace_filter(request=None, field_name="workspace"):
-    return workspace_filter(request_workspace(request), field_name=field_name)
+    """``workspace_filter`` for the request's workspace.
+
+    With no workspace, a request reads every workspace only for an
+    organization Admin or Owner and none otherwise (``no_workspace_q``).
+    Without a request (tasks) the current context's workspace is used as is;
+    inside a request that reads no workspace rows, no rows.
+    """
+    workspace = request_workspace(request)
+    if workspace is None and (request is not None or withholds_workspace_rows()):
+        return no_workspace_q(request)
+    return workspace_filter(workspace, field_name=field_name)
+
+
+def request_workspace_or_org_filter(request=None, field_name="workspace"):
+    """Visibility filter for workspace rows plus organization-level rows.
+
+    Any workspace (default or non-default) sees its own rows alongside
+    organization-level rows that have no workspace. Requests without a
+    workspace follow ``no_workspace_q`` (organization Admin or Owner only).
+    """
+    workspace = request_workspace(request)
+    if workspace is None and (request is not None or withholds_workspace_rows()):
+        return no_workspace_q(request)
+    if workspace is None:
+        return Q()
+    return workspace_filter(workspace, field_name=field_name) | Q(
+        **{f"{field_name}__isnull": True}
+    )
 
 
 def workspace_filter(workspace, field_name="workspace"):
@@ -62,65 +91,70 @@ def workspace_filter(workspace, field_name="workspace"):
 
 
 def scoped_dataset_queryset(request=None):
-    queryset = Dataset.no_workspace_objects.filter(
+    organization = request_organization(request)
+    if organization is None:
+        return Dataset.no_workspace_objects.none()
+    return Dataset.no_workspace_objects.filter(
         request_workspace_filter(request),
+        organization=organization,
         deleted=False,
     )
-    organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(organization=organization)
-    return queryset
 
 
 def scoped_column_queryset(request=None):
-    queryset = Column.no_workspace_objects.filter(
+    organization = request_organization(request)
+    if organization is None:
+        return Column.no_workspace_objects.none()
+    return Column.no_workspace_objects.filter(
         request_workspace_filter(request, field_name="dataset__workspace"),
+        dataset__organization=organization,
         dataset__deleted=False,
         deleted=False,
     )
-    organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(dataset__organization=organization)
-    return queryset
 
 
 def scoped_user_eval_metric_queryset(request=None):
-    queryset = UserEvalMetric.no_workspace_objects.filter(
+    organization = request_organization(request)
+    if organization is None:
+        return UserEvalMetric.no_workspace_objects.none()
+    return UserEvalMetric.no_workspace_objects.filter(
         request_workspace_filter(request, field_name="workspace"),
         request_workspace_filter(request, field_name="dataset__workspace"),
+        organization=organization,
         dataset__deleted=False,
         deleted=False,
     )
-    organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(organization=organization)
-    return queryset
 
 
 def scoped_optimization_queryset(request=None):
-    queryset = OptimizationDataset.no_workspace_objects.select_related(
+    organization = request_organization(request)
+    if organization is None:
+        return OptimizationDataset.no_workspace_objects.none()
+    return OptimizationDataset.no_workspace_objects.select_related(
         "dataset",
         "column",
     ).filter(
         request_workspace_filter(request, field_name="dataset__workspace"),
+        dataset__organization=organization,
         dataset__deleted=False,
         deleted=False,
     )
-    organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(dataset__organization=organization)
-    return queryset
 
 
 def scoped_ai_model_queryset(request=None):
-    queryset = AIModel.objects.filter(request_workspace_filter(request))
     organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(organization=organization)
-    return queryset
+    if organization is None:
+        return AIModel.objects.none()
+    return AIModel.objects.filter(
+        request_workspace_filter(request),
+        organization=organization,
+    )
 
 
 def scoped_optimize_dataset_queryset(request=None):
+    organization = request_organization(request)
+    if organization is None:
+        return OptimizeDataset.no_workspace_objects.none()
     queryset = OptimizeDataset.no_workspace_objects.select_related(
         "model",
         "optimizer_model",
@@ -129,79 +163,56 @@ def scoped_optimize_dataset_queryset(request=None):
         "knowledge_base",
     ).prefetch_related("metrics")
 
-    organization = request_organization(request)
-    workspace = request_workspace(request)
-    scope = Q()
+    # With no workspace this is Q() for tasks and Admins and Owners, and
+    # no rows for anyone else (see request_workspace_filter).
+    scope = Q(organization=organization) & request_workspace_filter(request)
 
-    if organization is not None:
-        direct_scope = Q(organization=organization)
-        if workspace is not None:
-            direct_scope &= request_workspace_filter(request)
-        scope |= direct_scope
+    model_scope = Q(model__organization=organization, model__deleted=False)
+    model_scope &= request_workspace_filter(request, field_name="model__workspace")
+    scope |= model_scope
 
-        model_scope = Q(model__organization=organization, model__deleted=False)
-        model_scope &= request_workspace_filter(request, field_name="model__workspace")
-        scope |= model_scope
+    optimizer_model_scope = Q(
+        optimizer_model__organization=organization,
+        optimizer_model__deleted=False,
+    )
+    optimizer_model_scope &= request_workspace_filter(
+        request, field_name="optimizer_model__workspace"
+    )
+    scope |= optimizer_model_scope
 
-        optimizer_model_scope = Q(
-            optimizer_model__organization=organization,
-            optimizer_model__deleted=False,
-        )
-        optimizer_model_scope &= request_workspace_filter(
-            request, field_name="optimizer_model__workspace"
-        )
-        scope |= optimizer_model_scope
+    column_scope = Q(
+        column__dataset__organization=organization,
+        column__dataset__deleted=False,
+        column__deleted=False,
+    )
+    column_scope &= request_workspace_filter(
+        request, field_name="column__dataset__workspace"
+    )
+    scope |= column_scope
 
-        column_scope = Q(
-            column__dataset__organization=organization,
-            column__dataset__deleted=False,
-            column__deleted=False,
-        )
-        column_scope &= request_workspace_filter(
-            request, field_name="column__dataset__workspace"
-        )
-        scope |= column_scope
+    develop_scope = Q(develop__organization=organization, develop__deleted=False)
+    develop_scope &= request_workspace_filter(request, field_name="develop__workspace")
+    scope |= develop_scope
 
-        develop_scope = Q(develop__organization=organization, develop__deleted=False)
-        develop_scope &= request_workspace_filter(
-            request, field_name="develop__workspace"
-        )
-        scope |= develop_scope
+    knowledge_base_scope = Q(
+        knowledge_base__organization=organization,
+        knowledge_base__deleted=False,
+    )
+    knowledge_base_scope &= request_workspace_filter(
+        request, field_name="knowledge_base__workspace"
+    )
+    scope |= knowledge_base_scope
 
-        knowledge_base_scope = Q(
-            knowledge_base__organization=organization,
-            knowledge_base__deleted=False,
-        )
-        knowledge_base_scope &= request_workspace_filter(
-            request, field_name="knowledge_base__workspace"
-        )
-        scope |= knowledge_base_scope
-    elif workspace is not None:
-        scope |= request_workspace_filter(request)
-        scope |= request_workspace_filter(request, field_name="model__workspace")
-        scope |= request_workspace_filter(
-            request, field_name="optimizer_model__workspace"
-        )
-        scope |= request_workspace_filter(
-            request, field_name="column__dataset__workspace"
-        )
-        scope |= request_workspace_filter(request, field_name="develop__workspace")
-        scope |= request_workspace_filter(
-            request, field_name="knowledge_base__workspace"
-        )
-
-    if scope:
-        queryset = queryset.filter(scope).distinct()
-
-    return queryset
+    return queryset.filter(scope).distinct()
 
 
 def scoped_column_config_for_identifier(request, table_name, identifier):
+    organization = request_organization(request)
+    if organization is None:
+        return None
     queryset = ColumnConfig.objects.filter(
         table_name=table_name,
         identifier=identifier,
+        organization=organization,
     ).filter(request_workspace_filter(request))
-    organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(organization=organization)
     return queryset.order_by("-updated_at").first()

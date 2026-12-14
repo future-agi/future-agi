@@ -38,7 +38,7 @@ export function installerPreview({ qualification, profile } = {}) {
   return qualification?.released !== true || profile?.state !== 'verified';
 }
 
-/** The registry address and workspace identity, checked the same way for both kinds. */
+/** The registry address (origin plus any path prefix) and workspace identity, checked the same way for both kinds. */
 export function registryScope({ origin, organizationId, workspaceId }) {
   let url;
   try { url = new URL(origin); } catch { throw new Error('Use an HTTPS origin and explicit workspace identity.'); }
@@ -55,8 +55,14 @@ export function checkProfile({ profile, packageVersion, preview }) {
   }
 }
 
+// The API base keeps a path prefix (`https://app.example.com/api` behind a single-origin proxy):
+// the curl lines join the consumption routes onto "$FI_CONTEXT_ORIGIN". The `python -m fi.*`
+// commands and the SDK snippets pass the same value as the base URL, so they work under a prefix
+// only if the paired SDK appends its routes to that base rather than resolving them from the host.
+const registryBase = (url) => `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+
 export const registryEnvLines = ({ url, organizationId, workspaceId }) => [
-  `export FI_CONTEXT_ORIGIN=${shellQuote(url.origin)}`,
+  `export FI_CONTEXT_ORIGIN=${shellQuote(registryBase(url))}`,
   `export FI_CONTEXT_ORGANIZATION_ID=${shellQuote(organizationId)}`,
   `export FI_CONTEXT_WORKSPACE_ID=${shellQuote(workspaceId)}`,
 ];
@@ -207,7 +213,8 @@ export function buildMcpSnippet({ names = [], label, version }) {
 // calling it (for example by opening the Install tab) so this function can be deleted. Nothing
 // on the Install tabs uses it.
 function legacyApiUrl(hostApi, endpoint, params) {
-  const base = new URL(hostApi);
+  // A path-only value (`VITE_HOST_API=/api`) resolves against the page origin, as in origin.js.
+  const base = new URL(hostApi, typeof hostApi === 'string' && hostApi.startsWith('/') && typeof window !== 'undefined' ? window.location.origin : undefined);
   if (!['https:', 'http:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
     throw new Error('Use an HTTP API base URL without credentials or a query.');
   }

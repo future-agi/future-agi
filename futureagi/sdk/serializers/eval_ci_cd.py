@@ -8,6 +8,21 @@ from tracer.models.eval_ci_cd import EvaluationRun
 from tracer.models.project import Project
 
 
+def _request_organization(context):
+    """The organization authentication resolved for this request.
+
+    These serializers run only under CICDEvaluationsView, whose one
+    authentication class, APIKeyAuthentication, sets ``request.organization``
+    on every request it lets through outside /accounts/ and refuses the rest.
+    The legacy ``User.organization`` FK is not read: it can name an
+    organization the user does not work in or was removed from.
+    """
+    organization = getattr(context.get("request"), "organization", None)
+    if organization is None:
+        raise serializers.ValidationError("No organization for this request.")
+    return organization
+
+
 class CICDEvaluationItemSerializer(serializers.Serializer):
     eval_template = serializers.CharField(required=True, allow_blank=False)
     inputs = serializers.DictField(required=True, allow_empty=False)
@@ -16,12 +31,12 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
     )
     config = serializers.DictField(required=False, default={})
 
-    def _get_eval_template(self, eval_template_name, user):
+    def _get_eval_template(self, eval_template_name, organization):
         """Fetches and returns the evaluation template."""
         try:
             return EvalTemplate.no_workspace_objects.get(
                 Q(name=eval_template_name)
-                & (Q(organization=user.organization) | Q(organization__isnull=True))
+                & (Q(organization=organization) | Q(organization__isnull=True))
             )
         except EvalTemplate.DoesNotExist:
             raise serializers.ValidationError(  # noqa: B904
@@ -95,12 +110,12 @@ class CICDEvaluationItemSerializer(serializers.Serializer):
                 )
 
     def validate(self, data):
-        user = self.context.get("request").user if self.context.get("request") else None
+        organization = _request_organization(self.context)
         eval_template_name = data.get("eval_template")
         model_name = data.get("model_name")
         inputs = data.get("inputs")
 
-        eval_template = self._get_eval_template(eval_template_name, user)
+        eval_template = self._get_eval_template(eval_template_name, organization)
         self._check_model(eval_template, model_name)
         self._check_input_keys(eval_template, inputs)
         self._check_input_values(inputs)
@@ -145,8 +160,7 @@ class CICDJobSerializer(serializers.Serializer):
     def validate(self, data):
         project_name = data.get("project_name")
         version = data.get("version")
-        request = self.context.get("request")
-        organization = request.user.organization
+        organization = _request_organization(self.context)
 
         project = self._validate_project(project_name, organization)
         self._validate_version(project, version)
@@ -191,8 +205,7 @@ class CICDEvaluationRunsQuerySerializer(serializers.Serializer):
     def validate(self, data):
         project_name = data.get("project_name")
         versions_param = data.get("versions")
-        request = self.context.get("request")
-        organization = request.user.organization
+        organization = _request_organization(self.context)
 
         versions = self._parse_versions(versions_param)
 

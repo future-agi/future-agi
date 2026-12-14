@@ -7,8 +7,11 @@ from copy import deepcopy
 from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, cast
 
+from tracer.services.eval_tasks.sampling.overflow import SpanAttribute, SpanAttributes
 from tracer.services.eval_tasks.sampling.policy import (
+    ATTRIBUTE_SEMANTICS,
     HASH_SPACE,
+    OVERFLOW_V1,
     RATE_DENOMINATOR,
     parse_time,
     prn_start_offset,
@@ -88,6 +91,7 @@ class SamplingQuery:
         )
         self.params.policy = policy
         self._counter = 0
+        self._span_attrs = self._new_span_attributes()
         self.live_floor: datetime | None = None
         self.proof_row_ids: tuple[str, ...] | None = None
         self.proof_unit_ids: list[str] | None = None
@@ -100,7 +104,19 @@ class SamplingQuery:
         self.params[key] = value
         return f"%({key})s"
 
+    def _new_span_attributes(self) -> SpanAttributes | None:
+        if self.policy.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1:
+            return SpanAttributes(self.policy, self.bind)
+        return None
+
+    def _slot(self, item: dict) -> SpanAttribute | None:
+        if self._span_attrs is not None and item.get("source", "span") == "span":
+            return self._span_attrs.slots.get(item["key"])
+        return None
+
     def attribute(self, item: dict) -> tuple[str, str]:
+        if self._span_attrs is not None and item.get("source", "span") == "span":
+            return self._span_attrs.resolve(item["key"])
         key = self.bind(item["key"])
         if item.get("source", "span") == "span":
             exists = f"(mapContains(s.attrs_string, {key}) OR mapContains(s.attrs_number, {key}) OR mapContains(s.attrs_bool, {key}) OR JSONHas(toJSONString(s.attributes_extra), {key}))"
@@ -160,6 +176,13 @@ class SamplingQuery:
                 f"AND toString({parsed}) = {value}, 0)"
             )
         matched = " OR ".join(matches)
+        if slot := self._slot(item):
+            scalar_match = f"{slot.scalar} AND ({matched})"
+            return (
+                f"({exists} AND {scalar_match})"
+                if op == "in"
+                else f"({exists} AND NOT ({scalar_match}))"
+            )
         return (
             f"({exists} AND ({matched}))"
             if op == "in"
@@ -233,6 +256,7 @@ class SamplingQuery:
         )
         from tracer.services.clickhouse.v2.id_remap_sql import resolved_id_expr
 
+        self._span_attrs = self._new_span_attributes()
         filters = deepcopy(self.task.filters or {})
         filters["filters"] = list(filters.get("filters") or [])
         filters["filters"].append(
@@ -268,7 +292,8 @@ class SamplingQuery:
         unit = self.policy["sampling_unit"]
         if unit == "attribute":
             exists, value = self.attribute(self.policy["unit_attribute"])
-            identity = f"if({exists}, {value}, '')"
+            slot = self._slot(self.policy["unit_attribute"])
+            identity = slot.identity() if slot else f"if({exists}, {value}, '')"
         else:
             identity = {
                 "span": "s.id",
@@ -309,7 +334,13 @@ class SamplingQuery:
         groups = []
         for item in self.policy["group_by"]:
             exists, value = self.attribute(item)
-            groups.append(f"toJSONString(tuple({exists}, {value}))")
+            if slot := self._slot(item):
+                groups.append(
+                    f"if({exists} AND NOT {slot.scalar}, '[1,null]', "
+                    f"toJSONString(tuple(toUInt8({exists}), toString({value}))))"
+                )
+            else:
+                groups.append(f"toJSONString(tuple({exists}, {value}))")
         groups_expr = (
             "[" + ", ".join(groups) + "]" if groups else "CAST([], 'Array(String)')"
         )
@@ -374,7 +405,12 @@ class SamplingQuery:
             attribute_value = None
             if unit == "attribute":
                 exists, value = self.attribute(self.policy["unit_attribute"])
-                attribute_value = f"if({exists}, {value}, '')".replace("s.", "")
+                slot = self._slot(self.policy["unit_attribute"])
+                attribute_value = (
+                    slot.identity(physical=True)
+                    if slot
+                    else f"if({exists}, {value}, '')".replace("s.", "")
+                )
             if self.proof_unit_ids is not None:
                 unit_scope, unit_params = physical_unit_scope(
                     unit_ids=self.proof_unit_ids,
@@ -472,6 +508,9 @@ class SamplingQuery:
                 "project_id trace_id id start_time parent_span_id trace_session_id end_user_id is_deleted",
             ]
         )
+        with_clause = self._span_attrs.with_clause() if self._span_attrs else ""
+        if with_clause:
+            consumer += " " + with_clause
         latest = latest_builder._latest_state_source_sql(
             "sampling_latest",
             scope_sql=scope,
@@ -527,7 +566,7 @@ class SamplingQuery:
             SELECT {row_id} AS row_id, max(s.source_arrival) AS arrival
             FROM dependency_source AS s GROUP BY row_id
         ), eligible AS ({eligible}), projected AS (
-            SELECT {row_id} AS row_id, {unit_id} AS unit_id, {rule_expr} AS rule_index,
+            {with_clause}SELECT {row_id} AS row_id, {unit_id} AS unit_id, {rule_expr} AS rule_index,
                    {groups_expr} AS groups, s.start_time AS event_time, s.id AS span_id, {dependency_arrival} AS arrival
             FROM sampling_source AS s {dependency_join}
             WHERE {eligible_key} IN (SELECT {eligible_id} FROM eligible) {output_scope}
@@ -653,7 +692,13 @@ class SamplingQuery:
             predicates.append("r.unit_id IN %(sp_member_units)s")
         if arrival_floor is not None:
             self.params["sp_floor"] = arrival_floor
-            predicates.append("r.arrival >= %(sp_floor)s")
+            arrival = "r.arrival >= %(sp_floor)s"
+            if self.policy["mode"] == "closed":
+                score_cte, score_rows = self._changed_annotation_rows(arrival_floor)
+                if score_rows:
+                    ctes += score_cte
+                    arrival = f"({arrival} OR r.row_id IN ({score_rows}))"
+            predicates.append(arrival)
         predicate = "WHERE " + " AND ".join(predicates)
         if self.policy["mode"] == "closed":
             # Frozen membership/probabilities come from PostgreSQL. Never rank
@@ -668,6 +713,71 @@ class SamplingQuery:
             + f""" SELECT r.row_id, r.unit_id, c.stratum, c.inclusion_probability, c.selected
             FROM rows AS r INNER JOIN classified AS c ON r.unit_id = c.unit_id {predicate}""",
             self.params,
+        )
+
+    def _changed_annotation_rows(self, floor: datetime) -> tuple[str, str]:
+        """Map score changes to rows in this frozen member page's span source."""
+        from tracer.selectors.eval_tasks.continuous_candidates import (
+            _arrival_window_bounds,
+            _cdc_arrival_window_sql,
+            _trigger_domains,
+        )
+        from tracer.selectors.eval_tasks.row_resolver import _task_ui_filters
+        from tracer.services.clickhouse.v2.id_remap_sql import resolved_id_expr
+
+        filters = _task_ui_filters(self.task.filters, row_type=self.task.row_type)
+        _, annotation_dependent = _trigger_domains(
+            [
+                item
+                for item in filters
+                if (item.get("filter_config") or {}).get("col_type") != "SPAN_ATTRIBUTE"
+            ]
+        )
+        if not annotation_dependent:
+            return "", ""
+        self.params.update(_arrival_window_bounds(floor, self.params["sp_snapshot"]))
+        window = _cdc_arrival_window_sql("_peerdb_synced_at", "updated_at")
+        cte = f""", changed_scores AS (
+            SELECT ifNull(toString(trace_id), '') AS score_trace,
+                   ifNull(observation_span_id, '') AS score_span, trace_session_id
+            FROM model_hub_score WHERE tracer_project_id = %(sp_project)s AND {window}
+        )"""
+        untraced_spans = """SELECT score_span FROM changed_scores
+            WHERE score_span != ''
+              AND score_trace IN ('', '00000000-0000-0000-0000-000000000000')"""
+        if self.task.row_type == "spans":
+            # An explicit (trace, span) identifies that pair. Only a score
+            # without a span uses the trace's root as its target.
+            return (
+                cte,
+                f"""SELECT s.id FROM sampling_source AS s
+                WHERE s.id IN ({untraced_spans})
+                   OR (s.trace_id, s.id) IN (
+                       SELECT score_trace, score_span FROM changed_scores
+                       WHERE score_span != '')
+                   OR (s.parent_span_id = '' AND s.trace_id IN (
+                       SELECT score_trace FROM changed_scores WHERE score_span = ''))""",
+            )
+
+        traces = """SELECT score_trace FROM changed_scores
+            WHERE score_trace NOT IN ('', '00000000-0000-0000-0000-000000000000')"""
+        span_traces = f"""SELECT trace_id FROM raw
+            WHERE is_deleted = 0 AND id IN ({untraced_spans})"""
+        if self.task.row_type == "traces":
+            return cte, f"{traces} UNION ALL {span_traces}"
+
+        session = resolved_id_expr("sc.trace_session_id", "sm")
+        sessions = f"""SELECT {session} FROM changed_scores AS sc
+            LEFT JOIN session_map AS sm ON sc.trace_session_id = sm.any_id
+            WHERE sc.trace_session_id IS NOT NULL"""
+        # A child identifies its trace even when only the root carries the
+        # canonical session ID. Use the same roots as the session filter.
+        return (
+            cte,
+            f"""SELECT toString(s.trace_session_id)
+            FROM sampling_source AS s WHERE s.parent_span_id = '' AND (
+                s.trace_session_id IN ({sessions}) OR s.trace_id IN ({traces})
+                OR s.trace_id IN ({span_traces}))""",
         )
 
     def live_member_decisions(self, unit_ids: list[str]) -> tuple[str, dict]:
@@ -726,18 +836,28 @@ class SamplingQuery:
         self.params["sp_end"] = self.params["sp_snapshot"]
 
     def live_session_candidates(
-        self, arrival_floor: datetime | None
+        self,
+        arrival_floor: datetime | None,
+        *,
+        limit: int | None = None,
+        after: str | None = None,
     ) -> tuple[str, dict]:
         """Discover sessions before applying day-local eligibility or identity.
 
         A later root can lack the custom ID, or different roots can satisfy
         different filters. Only the full-window replay can decide either.
         """
-        source = self._source()
         predicate = ""
+        source = self._source()
         if arrival_floor is not None:
             self.params["sp_floor"] = arrival_floor
-            predicate = "AND d.arrival >= %(sp_floor)s"
+            predicate += "AND d.arrival >= %(sp_floor)s"
+        if after is not None:
+            self.params["sp_after_session"] = after
+            predicate += " AND toString(s.trace_session_id) > %(sp_after_session)s"
+        if limit is not None:
+            self.params["sp_candidate_limit"] = limit
+            predicate += " ORDER BY row_id LIMIT %(sp_candidate_limit)s"
         return (
             source
             + f""" SELECT DISTINCT toString(s.trace_session_id) AS row_id
@@ -825,6 +945,34 @@ def native_parameters(params: dict) -> dict:
     }
 
 
+def rendered_statement_bytes(sql: str, params: dict) -> int:
+    """Size in native-protocol SQL bytes; never expose SQL or bound values."""
+    from clickhouse_driver.context import Context
+    from clickhouse_driver.util.escape import escape_params
+
+    from tracer.services.clickhouse.skill_bounds import bind_outer_skill_bounds
+
+    # The sampling transport sends UTC DateTime64 text (not native datetime).
+    # This is the driver's own client-side quoting and %-substitution.
+    bound = bind_outer_skill_bounds(sql, native_parameters(params))
+    escaped = escape_params(bound, Context())
+    lengths = {k: len(str(v).encode("utf-8")) for k, v in escaped.items()}
+
+    class CountBinds(dict):
+        size = 0
+
+        def __getitem__(self, name: str) -> str:
+            self.size += lengths[name]
+            return ""
+
+    # Let the native formatter interpret every %(name)s and %% once, but do
+    # not allocate an oversized string just to reject it. Repeated page binds
+    # are quoted/measured once and charged on every actual substitution.
+    binds = CountBinds()
+    template = sql % binds
+    return len(template.encode("utf-8")) + binds.size
+
+
 def live_proof_max_lookback() -> timedelta:
     """Configured bound on a live first-admission proof's eligibility span."""
 
@@ -872,14 +1020,17 @@ def stream_query(
         classify_read_error,
     )
 
-    if len(sql.encode("utf-8")) > cast(int, READ_SETTINGS["max_query_size"]):
+    policy = policy if policy is not None else getattr(params, "policy", None)
+    marked = (policy or {}).get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1
+    if not marked and len(sql.encode("utf-8")) > cast(
+        int, READ_SETTINGS["max_query_size"]
+    ):
         # Deterministic for this policy: a request/policy error, never retried
         # and never reported as an outage.
         raise SamplingStatementTooLarge(
             "Sampling query exceeds its compiler budget. Reduce the number of "
             "slices, predicates or group-by attributes."
         )
-    policy = policy if policy is not None else getattr(params, "policy", None)
     proof = proof or bool(getattr(params, "proof", False))
     settings = (
         settings if settings is not None else getattr(params, "read_settings", None)
@@ -900,7 +1051,23 @@ def stream_query(
     # abort caps, so opt out rather than silently losing the selection budget.
     try:
         with application_read_context(enabled=False):
-            with get_v2_query_client().execute_read_block_stream(
+            client = get_v2_query_client()
+            if marked:
+                limit = (
+                    262144
+                    if client.server_enforced_readonly
+                    and not client.allow_query_settings_with_server_readonly
+                    else min(
+                        cast(int, READ_SETTINGS["max_query_size"]),
+                        cast(int, read_settings["max_query_size"]),
+                    )
+                )
+                if rendered_statement_bytes(sql, params) > limit:
+                    raise SamplingStatementTooLarge(
+                        "Sampling query exceeds its rendered byte budget. Reduce the "
+                        "number of slices, predicates or group-by attributes."
+                    )
+            with client.execute_read_block_stream(
                 sql,
                 native_parameters(params),
                 timeout_ms=30_000,
@@ -915,9 +1082,9 @@ def stream_query(
         raise typed from exc
 
 
-def live_scan_windows(
+def live_scan_statement(
     task: EvalTask, policy: dict, ceiling: datetime, floor: datetime | None
-) -> Iterator[dict]:
+) -> tuple[str, dict]:
     """Discover only event days touched by a bounded physical-arrival delta.
 
     _version is the CH25 ingestion/change clock, including backdated spans;
@@ -948,6 +1115,18 @@ def live_scan_windows(
         PREWHERE project_id = %(project)s AND {scope}
         WHERE start_time >= %(start)s AND start_time < %(ceiling)s
         GROUP BY day ORDER BY day LIMIT 367"""
+    if policy.get(ATTRIBUTE_SEMANTICS) == OVERFLOW_V1:
+        marked = SamplingParams(params)
+        marked.policy = policy
+        return sql, marked
+    return sql, params
+
+
+def live_scan_windows(
+    task: EvalTask, policy: dict, ceiling: datetime, floor: datetime | None
+) -> Iterator[dict]:
+    sql, params = live_scan_statement(task, policy, ceiling, floor)
+    window_start = params["start"]
     days: list[date | str] = []
     for block in stream_query(sql, params):
         days.extend(row[0] for row in block)

@@ -126,6 +126,9 @@ func inspectionAuthorization(r *http.Request, mode string) string {
 // invalid candidates exactly as KeyAuth does. Other routes authenticate again
 // in their handler, so keep their case-sensitive schemes and precedence intact.
 func inspectionCredential(r *http.Request, mode string, keys *auth.KeyStore) (*auth.APIKey, string) {
+	if key := auth.ScheduledKey(r.Context()); key != nil {
+		return key, "" // already bound to a current key in-process; never a header
+	}
 	if mode == inspectionAuthMiddleware || mode == inspectionAuthCatalog {
 		key, raw := middleware.AuthenticateRequestAPIKey(keys, r)
 		return key, "Bearer " + raw

@@ -2,14 +2,23 @@ import base64
 import json
 import math
 import re
-import traceback
 import uuid
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
-from django.db import IntegrityError, connection, models, transaction
+from django.conf import settings
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    InterfaceError,
+    OperationalError,
+    connection,
+    models,
+    transaction,
+)
 from django.utils import timezone
 
 from model_hub.models.prompt_label import PromptLabel
@@ -28,10 +37,24 @@ from tracer.services.clickhouse.v2.deterministic_id import (
 )
 from tracer.services.trace_investigation import record_trace_notifications
 from tracer.utils.adapters import normalize_span_attributes
-from tracer.utils.otel import bulk_convert_otel_spans_to_observation_spans
+from tracer.utils.create_otel_span import (
+    admitted_otel_spans,
+    contains_id_token,
+    log_span_id_collision,
+    scrub_converted_otel_spans,
+    scrub_otel_span_fields,
+)
+from tracer.utils.nonfinite_floats import (
+    sanitize_nonfinite_floats as _sanitize_nonfinite_floats,
+)
+from tracer.utils.otel import (
+    SpanAttributes,
+    bulk_convert_otel_spans_to_observation_spans,
+)
 from tracer.utils.parsers import deserialize_trace_payload
-from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_span_batch
+from tracer.utils.pii_scrubber import PIIScrubError, ScrubCache, scrub_pii_in_span_batch
 from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.semantic_conventions import AttributeAliases, get_attribute
 from tracer.utils.usage_emit import emit_span_ingestion_usage
 
 logger = structlog.get_logger(__name__)
@@ -46,15 +69,229 @@ OTLP_STATUS_MAP = {
 # --- Helper Functions for Data Transformation ---
 
 
-def _convert_attributes(attributes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Convert a list of OTLP key-value pairs to a Python dictionary."""
-    if not attributes:
-        return {}
+def _dict_items(value: Any) -> list[dict[str, Any]]:
+    """Return dict elements of *value* when it is a list, otherwise empty."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _convert_attribute_items(
+    items: list[dict[str, Any]],
+    *,
+    int_values: bool = False,
+    double_values: bool = False,
+) -> dict[str, Any]:
     return {
-        item["key"]: item["value"].get(list(item["value"].keys())[0])
-        for item in attributes
-        if "key" in item and "value" in item and item["value"]
+        item["key"]: _attribute_value(item["value"], int_values, double_values)
+        for item in items
+        if isinstance(item.get("key"), str) and "value" in item and item["value"]
     }
+
+
+def _convert_attributes(
+    attributes: Any,
+    *,
+    int_values: bool = False,
+    double_values: bool = False,
+) -> dict[str, Any]:
+    """Convert a list of OTLP key-value pairs to a Python dictionary.
+
+    With *int_values*, an ``int_value`` comes back as an int: protobuf
+    ``MessageToDict`` and OTLP/JSON give an int64 as a decimal string.
+    With *double_values*, a ``double_value`` that is not finite comes back as
+    a float: ``MessageToDict`` and OTLP/JSON give it as the text "NaN",
+    "Infinity" or "-Infinity".
+    """
+    items = _dict_items(attributes)
+    if not items:
+        return {}
+    return _convert_attribute_items(
+        items, int_values=int_values, double_values=double_values
+    )
+
+
+_INT_VALUE_FIELDS = ("int_value", "intValue")
+_DOUBLE_VALUE_FIELDS = ("double_value", "doubleValue")
+# The JSON text of a double that is not finite (the proto3 JSON mapping).
+_NONFINITE_DOUBLE_TEXT = ("NaN", "Infinity", "-Infinity")
+
+
+def _attribute_value(
+    value: Any,
+    int_values: bool,
+    double_values: bool = False,
+) -> Any:
+    """The value an OTLP ``AnyValue`` dict carries in its first field."""
+    if not value:
+        return None
+    if not isinstance(value, dict):
+        return value
+    field = next(iter(value))
+    raw = value[field]
+    if field in ("kvlist_value", "kvlistValue"):
+        if not isinstance(raw, dict):
+            return raw
+        return _convert_attributes(
+            raw.get("values", []), int_values=int_values, double_values=double_values
+        )
+    if field in ("array_value", "arrayValue"):
+        if not isinstance(raw, dict):
+            return raw
+        values = raw.get("values", [])
+        if not isinstance(values, list):
+            return values
+        return [_attribute_value(item, int_values, double_values) for item in values]
+    if (
+        int_values
+        and field in _INT_VALUE_FIELDS
+        and isinstance(raw, str)
+        and re.fullmatch(r"-?[0-9]{1,19}", raw)
+    ):
+        return int(raw)
+    if (
+        double_values
+        and field in _DOUBLE_VALUE_FIELDS
+        and raw in _NONFINITE_DOUBLE_TEXT
+    ):
+        return float(raw)
+    return raw
+
+
+# The attributes that carry a tool call's arguments, which ``_tool_arguments``
+# reads.
+_TOOL_ARGUMENT_KEYS = frozenset(
+    {"gen_ai.tool.call.arguments", "langfuse.observation.input"}
+)
+
+
+def _tool_arguments(value: Any) -> Any:
+    """Unwrap a wire KeyValueList, not a JSON object that happens to hold values."""
+    if not value:
+        return None
+    if not isinstance(value, dict):
+        return value
+    field = next(iter(value))
+    if field not in {"kvlist_value", "kvlistValue"}:
+        return _attribute_value(value, False, True)
+    raw = value[field]
+    entries = raw.get("values", []) if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return None
+    arguments: dict[str, Any] = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("key"), str):
+            return None
+        child = entry.get("value", {})
+        if not isinstance(child, dict):
+            return None
+        if not child:
+            arguments[entry["key"]] = None
+        elif next(iter(child)) in {"bytes_value", "bytesValue"}:
+            # Preserve the type: base64 in protobuf JSON is not a tool string.
+            arguments[entry["key"]] = child
+        else:
+            arguments[entry["key"]] = _attribute_value(child, True, True)
+    return arguments
+
+
+# The span attributes a session id or an end user's ids are read from: the
+# aliases of ``AttributeAliases``, the Langfuse names its adapter copies to
+# ``session.id`` and ``user.id``, and the user id hash.
+_IDENTIFIER_KEYS = frozenset(
+    (
+        *AttributeAliases.SESSION_ID,
+        *AttributeAliases.USER_ID,
+        "langfuse.session.id",
+        "langfuse.user.id",
+        SpanAttributes.USER_ID_HASH,
+    )
+)
+
+
+def _nonfinite_double_text(value: Any) -> str | None:
+    """Canonical OTLP text ("NaN", "Infinity" or "-Infinity") for a double that
+    is not finite, whether given as proto3 JSON text or decoded as a float."""
+    if isinstance(value, str) and value in _NONFINITE_DOUBLE_TEXT:
+        return value
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
+    return None
+
+
+def _identifier_nonfinite_text(key: Any, value: Any) -> str | None:
+    """Canonical non-finite text when *value*, sent under *key*, carries a
+    non-finite double or bare non-finite float in an identifier field
+    (``_IDENTIFIER_KEYS``)."""
+    if key not in _IDENTIFIER_KEYS or not value:
+        return None
+    if not isinstance(value, dict):
+        return _nonfinite_double_text(value)
+    field = next(iter(value))
+    raw = value[field]
+    if field in _DOUBLE_VALUE_FIELDS or _is_nonfinite_float(raw):
+        return _nonfinite_double_text(raw)
+    return None
+
+
+def _convert_span_attributes(attributes: Any) -> dict[str, Any]:
+    """Convert span attributes, keeping an int ``session.id`` of 0 as an int.
+
+    OTLP JSON (and ``MessageToDict``) carries int64 values as strings, so an
+    int ``session.id`` of 0 would reach the converted dict as ``"0"``, which
+    is a real session id. The shared no-session rule
+    (``tracer.utils.otel.is_no_session``) treats the number 0 as no session,
+    as the collector does for an int attribute, so the int 0 is put back.
+
+    A double that is not finite is carried as the text "NaN", "Infinity" or
+    "-Infinity", which ``parse_nested_json`` keeps as text, as it does for a
+    string attribute with that text. Such a double comes back as a float, so
+    every stored copy has null for it (``_sanitize_nonfinite_floats``), while
+    a string attribute keeps its text. An identifier field (a session id, a
+    user id or its hash, ``_IDENTIFIER_KEYS``) keeps the canonical text
+    ("NaN", "Infinity" or "-Infinity"): the session or end user is named and
+    keyed by it, and a float NaN is not equal to itself, so redaction would
+    read it as changed. Tool argument maps (``_TOOL_ARGUMENT_KEYS``) expose
+    their named entries. Every other value keeps the form
+    ``_convert_attributes`` gives it.
+    """
+    items = _dict_items(attributes)
+    converted = _convert_attribute_items(items, double_values=True)
+    # The dict comprehension keeps the last usable entry for a repeated key.
+    seen: set[str] = set()
+    for item in reversed(items):
+        key = item.get("key")
+        if (
+            not isinstance(key, str)
+            or not item.get("value")
+            or key not in _IDENTIFIER_KEYS
+            or key in seen
+        ):
+            continue
+        seen.add(key)
+        value = item["value"]
+        nonfinite_text = _identifier_nonfinite_text(key, value)
+        if nonfinite_text is not None:
+            converted[key] = nonfinite_text
+            continue
+        if not isinstance(value, dict):
+            continue
+        type_key = next(iter(value))
+        if key == SpanAttributes.SESSION_ID and type_key in _INT_VALUE_FIELDS:
+            try:
+                is_zero = int(value[type_key]) == 0
+            except (TypeError, ValueError):
+                is_zero = False
+            if is_zero:
+                converted[SpanAttributes.SESSION_ID] = 0
+    # The last usable entry of a tool argument attribute wins, as above.
+    for item in items:
+        key = item.get("key")
+        if isinstance(key, str) and key in _TOOL_ARGUMENT_KEYS and item.get("value"):
+            converted[key] = _tool_arguments(item["value"])
+    return converted
 
 
 def _format_id(id_str: str) -> str:
@@ -69,34 +306,34 @@ def _is_hex(s: str) -> bool:
     return re.fullmatch(r"^[0-9a-fA-F]+$", s or "") is not None
 
 
-def _format_if_needed(raw: str) -> str | None:
+def _format_if_needed(raw: Any) -> str | None:
     """Format an ID to hex if it's not already in that format."""
-    if not raw:
+    if not raw or not isinstance(raw, str):
         return None
     return raw if _is_hex(raw) else _format_id(raw)
+
+
+def _format_span_id(raw: Any) -> str | None:
+    # A reserved literal is not base64. Preserve it for per-span admission
+    # after project resolution instead of decoding it or failing the batch.
+    if isinstance(raw, str) and contains_id_token(raw):
+        return raw
+    return _format_if_needed(raw)
 
 
 # --- Helper Functions for Database Interaction ---
 
 
-def _sanitize_nonfinite_floats(value: Any) -> Any:
-    """Recursively replace NaN/+-Infinity floats with ``None``.
+def _is_nonfinite_float(value: Any) -> bool:
+    """Whether *value* is a float that is not finite (NaN or +-Infinity)."""
+    return isinstance(value, float) and not math.isfinite(value)
 
-    Python's ``json.dumps`` emits the bare tokens ``NaN``/``Infinity``/
-    ``-Infinity`` for non-finite floats, which PostgreSQL's json/jsonb type
-    rejects during COPY (``invalid input syntax for type json``). User-supplied
-    span attributes can carry these values, so scrub them before serialization.
-    Mirrors ``tracer.views.trace._sanitize_nonfinite_floats`` on the read path.
-    """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, dict):
-        return {k: _sanitize_nonfinite_floats(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_sanitize_nonfinite_floats(v) for v in value]
-    if isinstance(value, tuple):
-        return tuple(_sanitize_nonfinite_floats(v) for v in value)
-    return value
+
+def _json_null() -> models.Value:
+    """JSON null, for an ORM write. The ORM stores a JSON field set to None as
+    SQL NULL, while COPY (``_serialize_json_field_value``) stores a float that
+    is not finite as JSON null."""
+    return models.Value(None, output_field=models.JSONField())
 
 
 def _strip_null_chars(value: Any) -> Any:
@@ -140,12 +377,20 @@ def _contains_null_char(value: Any) -> bool:
     return False
 
 
-def _serialize_json_field_value(val: Any) -> str | None:
+def _serialize_json_field_value(
+    val: Any,
+    *,
+    parse_json_str: bool = True,
+) -> str | None:
     """
     Serialize a value for PostgreSQL JSONField in COPY operations.
 
     Args:
         val: The value to serialize
+        parse_json_str: When True, a string that parses as JSON is emitted as
+            that JSON value (with non-finite floats scrubbed to null). When
+            False (used for top-level IO ``JSONField`` columns), a Python
+            ``str`` is always encoded as a JSON string, matching Django's ORM.
 
     Returns:
         JSON string representation or None
@@ -154,6 +399,8 @@ def _serialize_json_field_value(val: Any) -> str | None:
         return None
 
     if isinstance(val, str):
+        if not parse_json_str:
+            return json.dumps(val.replace("\x00", ""), allow_nan=False)
         try:
             parsed = json.loads(val)
         except (json.JSONDecodeError, TypeError):
@@ -208,7 +455,13 @@ def _is_pk_unique_violation(exc: BaseException, table_name: str) -> bool:
     return constraint == f"{table_name}_pkey"
 
 
-def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
+# Top-level IO JSONField columns where a Python ``str`` must be encoded as a
+# JSON string (matching Django's ORM and ``Trace.bulk_update``) rather than
+# re-parsed as JSON.
+_LITERAL_JSON_STRING_FIELDS = frozenset({"input", "output"})
+
+
+def _bulk_create_with_copy(model: type[models.Model], objects: Sequence[models.Model]):
     """Bulk creates model instances using PostgreSQL's fast COPY command."""
     if not objects:
         return
@@ -225,11 +478,16 @@ def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
 
                 # Handle JSONField values
                 if isinstance(field, models.JSONField):
-                    val = _serialize_json_field_value(val)
+                    parse_str = field.attname not in _LITERAL_JSON_STRING_FIELDS
+                    val = _serialize_json_field_value(val, parse_json_str=parse_str)
                 elif isinstance(val, str):
                     # text/varchar columns cannot store NUL either; COPY writes
                     # the raw byte stream, so strip \x00 off plain strings too.
                     val = val.replace("\x00", "")
+                elif isinstance(val, float):
+                    # Any other column gets null for a float that is not
+                    # finite, as a JSON field does.
+                    val = _sanitize_nonfinite_floats(val)
 
                 row.append(val)
             values_list.append(tuple(row))
@@ -240,23 +498,71 @@ def _bulk_create_with_copy(model: models.Model, objects: list[models.Model]):
                 copy.write_row(row)
 
 
+def _clear_nonfinite_floats(
+    objects: Sequence[models.Model],
+) -> list[tuple[models.Model, str]]:
+    """Set each float that is not finite in the fields of *objects* to None.
+
+    Run before an ORM write, so it stores null there as
+    ``_bulk_create_with_copy`` does. The ORM writes a JSON field with
+    ``json.dumps``, whose bare ``NaN``/``Infinity`` tokens PostgreSQL's
+    json/jsonb type rejects.
+
+    Returns each object and attname of a JSON field whose whole value was such
+    a float. COPY stores JSON null there, so the ORM write gives those fields
+    ``_json_null()``.
+    """
+    json_nulls = []
+    for obj in objects:
+        for field in obj._meta.concrete_fields:
+            value = getattr(obj, field.attname)
+            if isinstance(field, models.JSONField) and _is_nonfinite_float(value):
+                json_nulls.append((obj, field.attname))
+            setattr(obj, field.attname, _sanitize_nonfinite_floats(value))
+    return json_nulls
+
+
+def _traces_by_id(trace_ids) -> dict[uuid.UUID, Trace]:
+    """The Trace rows with these ids, read from the primary.
+
+    Rows are keyed by id alone, whichever project owns them, and soft-deleted
+    rows are included: a deleted row still holds its id, so the batch must not
+    create it again. A caller must check ``project_id`` and ``deleted`` before
+    it attaches a span to a row or edits one.
+    """
+    return {
+        t.id: t for t in Trace.all_objects.using("default").filter(id__in=trace_ids)
+    }
+
+
 def _fetch_or_create_traces(
     parsed_data_list: list[dict[str, Any]],
 ) -> dict[uuid.UUID, Trace]:
     """
     Fetches existing traces or creates new ones for the given spans,
     returning a dictionary of all relevant traces.
+
+    A trace id is unique across projects, so a returned row may belong to a
+    project other than the one a span resolved to, or be soft-deleted. Such a
+    row is returned (so it is not created again) and must not be used for that
+    span: ``_eligible_trace_spans`` skips the span.
     """
-    trace_ids = {uuid.UUID(d["trace"]) for d in parsed_data_list if d.get("trace")}
+    trace_ids: set[uuid.UUID] = set()
+    for d in parsed_data_list:
+        trace_id_str = d.get("trace")
+        if not trace_id_str:
+            continue
+        try:
+            trace_ids.add(uuid.UUID(trace_id_str))
+        except (ValueError, TypeError):
+            continue
     if not trace_ids:
         return {}
 
     # Primary: an earlier export batch of the same trace creates it moments
     # before this one, and a replica that has not applied it would make this
     # batch COPY it again.
-    existing_traces = {
-        t.id: t for t in Trace.objects.using("default").filter(id__in=trace_ids)
-    }
+    existing_traces = _traces_by_id(trace_ids)
 
     unique_new_traces = {}
     for d in parsed_data_list:
@@ -285,27 +591,32 @@ def _fetch_or_create_traces(
             )
             for trace_id, trace_info in unique_new_traces.items()
         ]
+        from psycopg.errors import UniqueViolation as PgUniqueViolation
+
         try:
-            _bulk_create_with_copy(Trace, new_traces_to_create)
+            # Savepoint: a failed COPY would otherwise abort the whole
+            # ingestion transaction, and the read-back below could not run.
+            with transaction.atomic():
+                _bulk_create_with_copy(Trace, new_traces_to_create)
+        except (IntegrityError, PgUniqueViolation) as e:
+            if not _is_pk_unique_violation(e, "tracer_trace"):
+                raise
+            # Race: another worker created some of these ids after the lookup
+            # above. The COPY was all-or-nothing, so insert the ids nobody
+            # holds and read every id back from the primary. A row read back
+            # can belong to another project or be soft-deleted; it is returned
+            # like any existing row, and the per-span check skips spans that
+            # name it.
+            logger.warning(
+                "trace_copy_pk_violation_refetching",
+                batch_size=len(new_traces_to_create),
+            )
+            Trace.objects.bulk_create(new_traces_to_create, ignore_conflicts=True)
+            new_ids = [t.id for t in new_traces_to_create]
+            existing_traces.update(_traces_by_id(new_ids))
+        else:
             for trace in new_traces_to_create:
                 existing_traces[trace.id] = trace
-        except Exception as e:
-            from django.db import DatabaseError
-            from psycopg.errors import UniqueViolation
-
-            if isinstance(getattr(e, "__cause__", None), UniqueViolation) or isinstance(
-                e, DatabaseError
-            ):
-                # Race condition: another worker inserted the same trace(s) — re-fetch
-                refetched = {
-                    t.id: t
-                    for t in Trace.objects.filter(
-                        id__in=[t.id for t in new_traces_to_create]
-                    )
-                }
-                existing_traces.update(refetched)
-            else:
-                raise
 
     return existing_traces
 
@@ -361,6 +672,10 @@ def _resolve_end_user_ids(
     ``user_id_type`` MUST be the SAME normalized value fed to
     ``deterministic_end_user_id`` (§11.1a: None → '' sentinel) so the curated row's
     key matches its id and the read-side remap.
+
+    A float that is not finite in the user id hash or the metadata is None in
+    the curated row (``_sanitize_nonfinite_floats``), as in the stored span. A
+    hash sent as such a double keeps its text (``_IDENTIFIER_KEYS``).
     """
     end_user_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedEndUser] = []
@@ -393,8 +708,8 @@ def _resolve_end_user_ids(
                 organization_id=organization_id,
                 user_id=str(end_user["user_id"]),
                 user_id_type=user_id_type,
-                user_id_hash=end_user.get("user_id_hash"),
-                metadata=end_user.get("metadata", {}),
+                user_id_hash=_sanitize_nonfinite_floats(end_user.get("user_id_hash")),
+                metadata=_sanitize_nonfinite_floats(end_user.get("metadata", {})),
             )
         )
 
@@ -461,64 +776,90 @@ def _fetch_prompt_versions(
 # --- Core Logic for Span Ingestion Pipeline ---
 
 
+def _finite_or_zero(value: Any) -> Any:
+    """Return 0 when *value* is a non-finite float, otherwise *value*."""
+    return 0 if _is_nonfinite_float(value) else value
+
+
+def _safe_unix_nano(value: Any) -> int:
+    """Unix nanosecond timestamp as int, or 0 when missing or non-finite."""
+    if value is None or isinstance(value, bool) or _is_nonfinite_float(value):
+        return 0
+    return int(value)
+
+
+def _parse_span_event(event: dict[str, Any]) -> dict[str, Any]:
+    event_name = event.get("name")
+    event_time = _safe_unix_nano(event.get("time_unix_nano"))
+    dropped = _finite_or_zero(event.get("dropped_attributes_count", 0))
+    timestamp = (
+        datetime.fromtimestamp(event_time / 1e9).isoformat() if event_time else None
+    )
+    return {
+        "name": None if _is_nonfinite_float(event_name) else event_name,
+        "dropped_attributes_count": dropped,
+        # int_value as int: the PII scrub guards ids and epochs.
+        # A bytes_value is kept as its base64 string.
+        "attributes": _convert_attributes(event.get("attributes"), int_values=True),
+        "timestamp": timestamp,
+    }
+
+
 def _parse_otel_request(request_data: dict[str, Any]) -> list[dict[str, Any]]:
     """Parses a dict from an OTLP request and extracts a flat list of span data."""
-    resource_spans = request_data.get("resource_spans", [])
     otel_data_list = []
 
-    for resource_span in resource_spans:
-        resource_attributes = _convert_attributes(
-            resource_span.get("resource", {}).get("attributes", [])
-        )
-        scope_spans = resource_span.get("scope_spans", [])
-        for scope_span in scope_spans:
-            for span in scope_span.get("spans", []):
-                start_time_unix_nano = int(span.get("start_time_unix_nano", 0))
-                end_time_unix_nano = int(span.get("end_time_unix_nano", 0))
+    for resource_span in _dict_items(request_data.get("resource_spans", [])):
+        raw_resource = resource_span.get("resource")
+        resource_dict = raw_resource if isinstance(raw_resource, dict) else {}
+        resource_attributes = _convert_attributes(resource_dict.get("attributes", []))
+        for scope_span in _dict_items(resource_span.get("scope_spans", [])):
+            raw_scope = scope_span.get("scope")
+            scope = raw_scope if isinstance(raw_scope, dict) else {}
+            for span in _dict_items(scope_span.get("spans", [])):
+                raw_start = span.get("start_time_unix_nano", 0)
+                raw_end = span.get("end_time_unix_nano", 0)
+                start_time_unix_nano = _safe_unix_nano(raw_start)
+                end_time_unix_nano = _safe_unix_nano(raw_end)
+                raw_name = span.get("name")
+                span_name = "" if _is_nonfinite_float(raw_name) else raw_name
+                raw_status = span.get("status")
+                status_dict = raw_status if isinstance(raw_status, dict) else {}
+                raw_code = status_dict.get("code")
+                span_status = "UNSET"
+                if isinstance(raw_code, str):
+                    span_status = OTLP_STATUS_MAP.get(raw_code, "UNSET")
+                dropped_events = _finite_or_zero(span.get("dropped_events_count", 0))
+                dropped_links = _finite_or_zero(span.get("dropped_links_count", 0))
                 span_data = {
                     "resource": {"attributes": resource_attributes},
-                    "scope": scope_span.get("scope", {}),
+                    "scope": scope,
                     "trace_id": _format_if_needed(span.get("trace_id")),
-                    "span_id": _format_if_needed(span.get("span_id")),
-                    "name": span.get("name"),
+                    "span_id": _format_span_id(span.get("span_id")),
+                    "name": span_name,
                     "start_time": start_time_unix_nano,
                     "end_time": end_time_unix_nano,
-                    "attributes": _convert_attributes(span.get("attributes")),
+                    "attributes": _convert_span_attributes(span.get("attributes")),
                     "events": [
-                        {
-                            "name": event.get("name"),
-                            "dropped_attributes_count": event.get(
-                                "dropped_attributes_count", 0
-                            ),
-                            "attributes": _convert_attributes(event.get("attributes")),
-                            "timestamp": (
-                                datetime.fromtimestamp(
-                                    int(event.get("time_unix_nano")) / 1e9
-                                ).isoformat()
-                                if event.get("time_unix_nano")
-                                else None
-                            ),
-                        }
-                        for event in span.get("events", [])
+                        _parse_span_event(event)
+                        for event in _dict_items(span.get("events", []))
                     ],
                     "links": [
                         {
                             "trace_id": _format_if_needed(link.get("trace_id")),
-                            "span_id": _format_if_needed(link.get("span_id")),
+                            "span_id": _format_span_id(link.get("span_id")),
                             "attributes": _convert_attributes(link.get("attributes")),
-                            "dropped_attributes_count": link.get(
-                                "dropped_attributes_count", 0
+                            "dropped_attributes_count": _finite_or_zero(
+                                link.get("dropped_attributes_count", 0)
                             ),
                         }
-                        for link in span.get("links", [])
+                        for link in _dict_items(span.get("links", []))
                     ],
-                    "dropped_events_count": span.get("dropped_events_count", 0),
-                    "dropped_links_count": span.get("dropped_links_count", 0),
-                    "status": OTLP_STATUS_MAP.get(
-                        span.get("status", {}).get("code"), "UNSET"
-                    ),
-                    "status_message": span.get("status", {}).get("message"),
-                    "parent_id": _format_if_needed(span.get("parent_span_id")),
+                    "dropped_events_count": dropped_events,
+                    "dropped_links_count": dropped_links,
+                    "status": span_status,
+                    "status_message": status_dict.get("message"),
+                    "parent_id": _format_span_id(span.get("parent_span_id")),
                     "project_name": resource_attributes.get("project_name"),
                     "project_type": resource_attributes.get("project_type"),
                     "project_version_name": resource_attributes.get(
@@ -637,22 +978,21 @@ def _prepare_trace_update_data(
             traces_to_update[trace_id_str]["session_id"] = all_session_ids[session_key]
 
 
-def _prepare_observation_spans_and_trace_updates(
-    parsed_data_list: list[dict[str, Any]],
-    all_traces: dict[uuid.UUID, Trace],
-    all_session_ids: dict[tuple, "uuid.UUID"],
-    all_end_user_ids: dict[tuple, "uuid.UUID"],
-    all_prompt_versions: dict[tuple, PromptVersion],
-    organization_id: str,
-) -> (list[ObservationSpan], dict[str, dict[str, Any]]):
-    """Links related models to observation spans and prepares data for trace updates."""
-    spans_to_create = []
-    traces_to_update = defaultdict(dict)
+def _eligible_trace_spans(parsed_data_list, all_traces):
+    """Only live, project-owned traces participate in span id admission."""
+    eligible = []
+    missing_id_spans = 0
+    refused_spans = 0
+    refused_traces: set[uuid.UUID] = set()
+    deleted_spans = 0
+    deleted_traces: set[uuid.UUID] = set()
 
     for parsed_data in parsed_data_list:
         trace_id_str = parsed_data.get("trace")
-        if not trace_id_str:
-            raise Exception("Trace ID missing for a span.")
+        span_id = parsed_data.get("observation_span", {}).get("id")
+        if not trace_id_str or not span_id:
+            missing_id_spans += 1
+            continue
         try:
             trace_id = uuid.UUID(trace_id_str)
         except (ValueError, TypeError):
@@ -661,41 +1001,163 @@ def _prepare_observation_spans_and_trace_updates(
         if trace_id not in all_traces:
             raise Exception(f"Trace not found for trace ID: {trace_id_str}.")
 
-        observation_span_data = parsed_data["observation_span"]
-        observation_span_data["trace"] = all_traces[trace_id]
+        trace = all_traces[trace_id]
+        if trace.project_id != parsed_data["project"].id:
+            refused_spans += 1
+            refused_traces.add(trace_id)
+            continue
+        if trace.deleted:
+            deleted_spans += 1
+            deleted_traces.add(trace_id)
+            continue
 
-        if "trace_id" in observation_span_data:
-            del observation_span_data["trace_id"]
+        eligible.append(parsed_data)
 
-        _link_end_user(
-            observation_span_data, parsed_data, all_end_user_ids, organization_id
+    if missing_id_spans:
+        # Counts only: never log raw span payloads or ids.
+        logger.warning(
+            "trace_ingestion_missing_id_spans_skipped",
+            skipped_spans=missing_id_spans,
         )
-        _link_prompt_version(
-            observation_span_data, parsed_data, all_prompt_versions, organization_id
+    if refused_spans:
+        # Counts only: the ids and contents belong to another project.
+        logger.warning(
+            "trace_ingestion_foreign_project_spans_refused",
+            refused_spans=refused_spans,
+            refused_traces=len(refused_traces),
+        )
+    if deleted_spans:
+        # Counts only, like the refusal above.
+        logger.warning(
+            "trace_ingestion_deleted_trace_spans_skipped",
+            skipped_spans=deleted_spans,
+            skipped_traces=len(deleted_traces),
         )
 
-        spans_to_create.append(ObservationSpan(**observation_span_data))
+    return eligible
 
-        # Prepare data for the eventual bulk update of Trace objects
-        _prepare_trace_update_data(
-            traces_to_update, parsed_data, observation_span_data, all_session_ids
-        )
 
+def _prepare_observation_spans_and_trace_updates(
+    parsed_data_list: list[dict[str, Any]],
+    all_traces: dict[uuid.UUID, Trace],
+    all_session_ids: dict[tuple, uuid.UUID],
+    all_end_user_ids: dict[tuple, uuid.UUID],
+    all_prompt_versions: dict[tuple, PromptVersion],
+    organization_id: str,
+):
+    """Link admitted spans and stage their trace updates."""
+    spans_to_create = []
+    traces_to_update = defaultdict(dict)
+    for parsed in parsed_data_list:
+        row = parsed["observation_span"]
+        row["trace"] = all_traces[uuid.UUID(parsed["trace"])]
+        row.pop("trace_id", None)
+        _link_end_user(row, parsed, all_end_user_ids, organization_id)
+        _link_prompt_version(row, parsed, all_prompt_versions, organization_id)
+        spans_to_create.append(ObservationSpan(**row))
+        _prepare_trace_update_data(traces_to_update, parsed, row, all_session_ids)
     return spans_to_create, traces_to_update
 
 
-def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
-    """Sets timestamps and bulk inserts observation spans.
+def _database_error_codes(exc: BaseException) -> dict[str, str | None]:
+    """The error's class, SQLSTATE and the column or constraint it names.
 
-    Fast path: PostgreSQL COPY (all-or-nothing). On unique-key collision (e.g.
-    a client double-submitting an OTLP batch), the savepoint rolls back and we
-    re-insert via bulk_create(ignore_conflicts=True), which emits
-    INSERT ... ON CONFLICT DO NOTHING and skips only the duplicate rows.
+    The server's message and context quote the failing value (span input,
+    output or attributes), so neither the message nor the exception is logged.
+    """
+    source = exc if getattr(exc, "diag", None) is not None else exc.__cause__
+    diag = getattr(source, "diag", None)
+    return {
+        "error": type(exc).__name__,
+        "sqlstate": getattr(source, "sqlstate", None),
+        "column": getattr(diag, "column_name", None),
+        "constraint": getattr(diag, "constraint_name", None),
+    }
+
+
+def _insert_spans_with_row_isolation(
+    spans_to_create: list[ObservationSpan],
+    original_exc: BaseException,
+) -> int:
+    """Insert spans after a batch failure, dropping only the unwritable rows.
+
+    COPY is all-or-nothing, so one bad row would otherwise drop the whole
+    batch. The batch is bisected: a chunk that inserts cleanly is kept, a chunk
+    that fails is split and retried, down to the individual bad rows.
+
+    * Every attempt runs in its own savepoint so a failed statement does not
+      abort the caller's transaction.
+    * Only database errors are isolated. Connection-level failures and
+      non-database exceptions propagate unchanged with their traceback.
+    * Each dropped row is logged by its id and its error's codes, never its
+      values.
+    * If no row could be written, ``original_exc`` is re-raised.
+
+    Returns the number of spans persisted.
+    """
+    from psycopg import Error as PgError
+    from psycopg import InterfaceError as PgInterfaceError
+    from psycopg import OperationalError as PgOperationalError
+    from psycopg.errors import UniqueViolation as PgUniqueViolation
+
+    systemic = (
+        OperationalError,
+        InterfaceError,
+        PgOperationalError,
+        PgInterfaceError,
+    )
+    dropped: list[tuple[ObservationSpan, BaseException]] = []
+
+    def _insert_chunk(chunk: list[ObservationSpan]) -> int:
+        try:
+            with transaction.atomic():
+                _bulk_create_with_copy(ObservationSpan, chunk)
+            return len(chunk)
+        except systemic:
+            raise
+        except (DatabaseError, PgError) as e:
+            if len(chunk) > 1:
+                mid = len(chunk) // 2
+                return _insert_chunk(chunk[:mid]) + _insert_chunk(chunk[mid:])
+            if isinstance(
+                e, (IntegrityError, PgUniqueViolation)
+            ) and _is_pk_unique_violation(e, "tracer_observation_span"):
+                # Already stored: nothing to write for this row.
+                return 1
+            dropped.append((chunk[0], e))
+            return 0
+
+    inserted = _insert_chunk(spans_to_create)
+
+    if dropped and inserted == 0:
+        raise original_exc
+
+    for span, exc in dropped:
+        logger.error(
+            "observation_span_dropped_unwritable_row",
+            span_id=str(span.id),
+            **_database_error_codes(exc),
+        )
+    if dropped:
+        logger.error(
+            "observation_span_batch_partially_dropped",
+            dropped_count=len(dropped),
+            inserted_count=inserted,
+            batch_size=len(spans_to_create),
+        )
+    return inserted
+
+
+def _try_copy_observation_spans(spans_to_create: list[ObservationSpan]) -> bool:
+    """Copy the group in a savepoint. Only a span primary-key clash returns False.
+
+    Any other database failure propagates, so each caller decides how to
+    recover from it.
     """
     if not spans_to_create:
-        return
+        return True
 
-    # Manually set timestamps because we are bypassing the ORM's auto-field handling.
+    # COPY does not set the ORM's automatic timestamp fields.
     now = timezone.now()
     for span in spans_to_create:
         if not span.created_at:
@@ -711,15 +1173,98 @@ def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
     except (IntegrityError, PgUniqueViolation) as e:
         if not _is_pk_unique_violation(e, "tracer_observation_span"):
             raise
-        logger.warning(
-            "observation_span_copy_pk_violation_falling_back",
-            batch_size=len(spans_to_create),
-        )
-        ObservationSpan.objects.bulk_create(
-            spans_to_create,
-            ignore_conflicts=True,
-            batch_size=500,
-        )
+        return False
+    return True
+
+
+def _bulk_insert_observation_spans(spans_to_create: list[ObservationSpan]):
+    """Ordinary span ids keep their existing repeat-delivery behaviour.
+
+    Fast path: PostgreSQL COPY (all-or-nothing). On a span primary-key clash
+    (e.g. a client double-submitting an OTLP batch) the rows are re-inserted
+    with bulk_create(ignore_conflicts=True), which skips only the duplicates.
+
+    Any other database failure falls back to a row-isolating insert so one
+    unwritable span does not drop the rest of the batch. Non-database
+    exceptions propagate unchanged.
+    """
+    from psycopg import Error as PgError
+
+    try:
+        if _try_copy_observation_spans(spans_to_create):
+            return
+    except (DatabaseError, PgError) as e:
+        _insert_spans_with_row_isolation(spans_to_create, e)
+        return
+    logger.warning(
+        "observation_span_copy_pk_violation_falling_back",
+        batch_size=len(spans_to_create),
+    )
+    json_nulls = _clear_nonfinite_floats(spans_to_create)
+    # The insert stores JSON null where COPY does; the spans keep None after it.
+    for span, attname in json_nulls:
+        setattr(span, attname, _json_null())
+    try:
+        with transaction.atomic():
+            ObservationSpan.objects.bulk_create(
+                spans_to_create,
+                ignore_conflicts=True,
+                batch_size=500,
+            )
+    except (DatabaseError, PgError) as e2:
+        # Duplicates plus an unwritable row: ON CONFLICT cannot rescue it.
+        # Row isolation writes with COPY, which stores None as SQL NULL but a
+        # float that is not finite as JSON null, so give those fields one.
+        for span, attname in json_nulls:
+            setattr(span, attname, math.nan)
+        _insert_spans_with_row_isolation(spans_to_create, e2)
+    finally:
+        for span, attname in json_nulls:
+            setattr(span, attname, None)
+
+
+def _is_keyed_resend(span: ObservationSpan) -> bool:
+    """Whether *span* repeats an already-stored keyed span of the same trace."""
+    if not settings.ID_TOKEN_SECRET:
+        return False
+    return (
+        models.QuerySet(model=ObservationSpan, using="default")
+        .filter(pk=span.pk, project_id=span.project_id, trace_id=span.trace_id)
+        .exists()
+    )
+
+
+def _insert_admitted_spans(spans, parsed) -> set[int]:
+    """Return indices omitted from inserts, trace updates and usage counts."""
+    omitted = set()
+    ordinary = []
+    changed = {}
+    for i, (span, data) in enumerate(zip(spans, parsed, strict=True)):
+        if not data["changed_pk"]:
+            ordinary.append(span)
+        elif span.pk in changed:
+            # Admission already excluded distinct sent ids with the same stored id.
+            omitted.add(i)
+        else:
+            changed[span.pk] = (i, span)
+
+    # Normally one COPY. Split only a group that actually hit the span PK,
+    # so unrelated spans still use COPY and only conflicting rows are counted.
+    pending = [list(changed.values())] if changed else []
+    while pending:
+        group = pending.pop()
+        if _try_copy_observation_spans([span for _, span in group]):
+            continue
+        if len(group) == 1:
+            i, span = group[0]
+            if not _is_keyed_resend(span):
+                log_span_id_collision(span.project_id)
+            omitted.add(i)
+        else:
+            mid = len(group) // 2
+            pending.extend((group[mid:], group[:mid]))
+    _bulk_insert_observation_spans(ordinary)
+    return omitted
 
 
 def _bulk_update_traces(
@@ -731,11 +1276,23 @@ def _bulk_update_traces(
     UUID; see ``_prepare_trace_update_data``). ``setattr`` uses that attname, but
     ``bulk_update``'s ``update_fields`` needs the FIELD NAME — so map
     ``session_id`` → ``session`` for the update-field set.
+
+    ``traces_to_update`` holds only live traces staged by spans of the owning
+    project: ``_prepare_observation_spans_and_trace_updates`` stages nothing
+    for a span it refuses or skips.
+
+    A float that is not finite in a staged value is written as null
+    (``_sanitize_nonfinite_floats``), as COPY writes it in the span's row. A
+    staged value that is such a float as a whole is JSON null, as COPY stores
+    it: ``bulk_update`` is given None there, and those fields are then set to
+    ``_json_null()``.
     """
     # attname (used for setattr) → model field name (used by bulk_update).
     _UPDATE_FIELD_NAMES = {"session_id": "session"}
     traces_to_bulk_update = []
     update_fields = set()
+    # By field: the traces whose staged value is a float that is not finite.
+    json_null_ids: dict[str, list[uuid.UUID]] = defaultdict(list)
 
     for trace_id_str, updates in traces_to_update.items():
         try:
@@ -743,7 +1300,12 @@ def _bulk_update_traces(
             trace = all_traces.get(trace_id)
             if trace:
                 for field, value in updates.items():
-                    setattr(trace, field, value)
+                    if _is_nonfinite_float(value) and isinstance(
+                        Trace._meta.get_field(_UPDATE_FIELD_NAMES.get(field, field)),
+                        models.JSONField,
+                    ):
+                        json_null_ids[field].append(trace_id)
+                    setattr(trace, field, _sanitize_nonfinite_floats(value))
                     update_fields.add(_UPDATE_FIELD_NAMES.get(field, field))
                 traces_to_bulk_update.append(trace)
         except (ValueError, TypeError):
@@ -751,13 +1313,32 @@ def _bulk_update_traces(
 
     if traces_to_bulk_update:
         Trace.objects.bulk_update(traces_to_bulk_update, list(update_fields))
+    for field, trace_ids in json_null_ids.items():
+        Trace.objects.filter(pk__in=trace_ids).update(**{field: _json_null()})
 
 
 def _record_inline_omega_roots(spans: list[ObservationSpan], organization_id: str):
     """Admit PG-ingested ended roots into the same investigation ledger as Kafka."""
-    roots = [
-        span for span in spans if not span.parent_span_id and span.end_time is not None
-    ]
+    from tracer.services.simulation_visibility import is_marked_span_attributes
+
+    roots = []
+    skipped_simulated = 0
+    for span in spans:
+        if span.parent_span_id or span.end_time is None:
+            continue
+        if is_marked_span_attributes(
+            getattr(span, "span_attributes", None),
+            getattr(span, "resource_attributes", None),
+        ):
+            skipped_simulated += 1
+            continue
+        roots.append(span)
+    if skipped_simulated:
+        logger.debug(
+            "inline_omega_roots_skipped_simulated",
+            organization_id=organization_id,
+            count=skipped_simulated,
+        )
     if not roots:
         return
     projects = {
@@ -926,28 +1507,67 @@ def bulk_create_observation_span_task(
             # 1.5. Normalize foreign attribute formats (OpenInference, etc.) to fi.*
             normalize_span_attributes(otel_data_list)
 
-            # 1.6. PII scrubbing (per-project, after normalization)
-
-            project_names = {
-                s.get("project_name") for s in otel_data_list if s.get("project_name")
-            }
-            if project_names:
+            # 1.6. PII scrubbing (per-project, after normalization). A project is
+            # identified as the conversion below resolves it: by name, project
+            # type and the batch's workspace. A name sent as a number or bool is
+            # made a string once, so the lookup, scrub and conversion all agree.
+            pii_projects: set[tuple[str, str | None]] = set()
+            for s in otel_data_list:
+                name = s.get("project_name")
+                if name:
+                    if isinstance(name, int | float):
+                        name = s["project_name"] = str(name)
+                    pii_projects.add((name, s.get("project_type")))
+            pii_settings: dict[str, bool] = {}
+            # The batch's scrub results by project name, shared by the scrubs
+            # below, so identical text is scanned once.
+            pii_caches: dict[str, ScrubCache] = {}
+            pricing_models: dict[int, str] = {}
+            if pii_projects:
                 pii_settings = get_pii_settings_for_projects(
-                    project_names, str(organization_id)
+                    pii_projects, str(organization_id), workspace_id
                 )
-                scrub_pii_in_span_batch(otel_data_list, pii_settings)
+                # Pricing uses the original identity; storage uses the display value.
+                for index, span in enumerate(otel_data_list):
+                    if pii_settings.get(span.get("project_name") or ""):
+                        attributes = span.get("attributes") or {}
+                        model = get_attribute(attributes, "model_name")
+                        if isinstance(model, str):
+                            pricing_models[index] = model
+                scrub_pii_in_span_batch(otel_data_list, pii_settings, pii_caches)
+                # The name, status message and metadata, as bulk create and the
+                # single-span path scrub them.
+                scrub_otel_span_fields(otel_data_list, pii_settings, pii_caches)
 
             parsed_data_list = bulk_convert_otel_spans_to_observation_spans(
-                otel_data_list, organization_id, user_id, workspace_id
+                otel_data_list,
+                organization_id,
+                user_id,
+                workspace_id,
+                pricing_models=pricing_models,
             )
             if not parsed_data_list:
                 return
+            # The fields conversion fills from other attributes, the ids, the
+            # end user's ids and the span ids of the links it stores, before the
+            # end user's id is derived from them. A span that keeps no end user
+            # (``drops_end_user``) has none left to derive.
+            scrub_converted_otel_spans(
+                otel_data_list, parsed_data_list, pii_settings, pii_caches
+            )
+            if not settings.ID_TOKEN_SECRET:
+                parsed_data_list = admitted_otel_spans(parsed_data_list)
+                if not parsed_data_list:
+                    return
 
             # 2. Fetch or create all related objects in bulk. Traces still get a PG
             # row (trace_writer re-reads it). EndUser / TraceSession do NOT — the
             # P3b flip computes their DETERMINISTIC ids (no PG create) and the
             # curated rows go to CH only.
             all_traces = _fetch_or_create_traces(parsed_data_list)
+            parsed_data_list = _eligible_trace_spans(parsed_data_list, all_traces)
+            if settings.ID_TOKEN_SECRET:
+                parsed_data_list = admitted_otel_spans(parsed_data_list)
 
             # Resolve deterministic end-user / session ids (id map drives the
             # column stamp; the CuratedEndUser/CuratedSession lists are the CH
@@ -976,20 +1596,49 @@ def bulk_create_observation_span_task(
             )
 
             # 4. Perform bulk database writes
-            _bulk_insert_observation_spans(observation_spans_to_create)
+            omitted = _insert_admitted_spans(
+                observation_spans_to_create, parsed_data_list
+            )
+            if omitted:
+                # Only inserted spans contribute updates and dimensions.
+                observation_spans_to_create = [
+                    span
+                    for i, span in enumerate(observation_spans_to_create)
+                    if i not in omitted
+                ]
+                accepted = [
+                    d for i, d in enumerate(parsed_data_list) if i not in omitted
+                ]
+                _, ch_end_users = _resolve_end_user_ids(accepted, organization_id)
+                all_session_ids, ch_sessions = _resolve_session_ids(accepted)
+                traces_to_update = defaultdict(dict)
+                for data in accepted:
+                    _prepare_trace_update_data(
+                        traces_to_update,
+                        data,
+                        data["observation_span"],
+                        all_session_ids,
+                    )
             _bulk_update_traces(traces_to_update, all_traces)
+
+            # The traces this batch wrote a span to. A trace another project
+            # owns, or a deleted one, had its spans skipped above and is left
+            # out of the mirror and the usage count.
+            written_trace_ids = {
+                str(span.trace_id) for span in observation_spans_to_create
+            }
 
             # CH25: mirror this batch's traces into the CH `traces` table — the
             # app-level replacement for the removed PeerDB CDC path that fed
             # trace_dict (the source of every span's trace_name). One upsert
             # batch per ingest batch (not per span); post-commit + best-effort
             # so a CH hiccup never breaks PG ingestion.
-            if all_traces:
+            if written_trace_ids:
                 from tracer.services.clickhouse.v2.trace_writer import (
                     mirror_traces_to_clickhouse,
                 )
 
-                _ch_trace_ids = [str(tid) for tid in all_traces]
+                _ch_trace_ids = sorted(written_trace_ids)
                 transaction.on_commit(
                     lambda ids=_ch_trace_ids: mirror_traces_to_clickhouse(ids)
                 )
@@ -1014,10 +1663,9 @@ def bulk_create_observation_span_task(
             # 5. Admit PG-ingested roots without starting the retired scanner.
             _record_inline_omega_roots(observation_spans_to_create, organization_id)
 
-        num_traces = len({p.get("trace") for p in parsed_data_list if p.get("trace")})
         emit_span_ingestion_usage(
             organization_id=organization_id,
-            num_traces=num_traces,
+            num_traces=len(written_trace_ids),
             num_spans=len(observation_spans_to_create),
             payload_bytes=len(payload_bytes) if payload_bytes else 0,
             source="trace_span",
@@ -1033,7 +1681,10 @@ def bulk_create_observation_span_task(
             error=str(exc),
         )
     except Exception as exc:
-        logger.exception(
-            f"Error processing spans in bulk: {exc}\n{traceback.format_exc()}"
+        logger.error(
+            "trace_ingestion_bulk_processing_failed",
+            payload_key=payload_key,
+            payload_format=payload_format,
+            **_database_error_codes(exc),
         )
         raise

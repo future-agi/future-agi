@@ -23,6 +23,9 @@ export const IN_FLIGHT_MESSAGE_STATES = new Set([
   "streaming",
 ]);
 
+export const POST_BUILD_CHECK_LINE =
+  "Checking the environment against your agent…";
+
 const nudgeLine = (payload = {}) => {
   const label = payload.trigger_label || "an unnumbered version";
   return payload.stage === "suite"
@@ -226,12 +229,14 @@ export function projectConversation(conversation) {
         if (cmd === "interrupt" || cmd === "cancel_operation") continue;
         // A Rebuild's builder message has no text on polls: the builder's
         // turn opens with a line naming what it updates.
-        if (cmd === "nudge") {
+        if (cmd === "nudge" || cmd === "post_build_check") {
           endBuilder();
           startBuilder().steps.push({
             id: m.message_id,
             kind: "nudge-line",
-            text: nudgeLine(m.payload),
+            text:
+              cmd === "nudge" ? nudgeLine(m.payload) : POST_BUILD_CHECK_LINE,
+            check: cmd === "post_build_check",
           });
           continue;
         }
@@ -313,6 +318,10 @@ export function projectConversation(conversation) {
                   reason: answerFor[m.message_id].payload?.failure_reason || "",
                 }
               : undefined,
+          closed:
+            !answered && m.payload?.closed_reason
+              ? { reason: m.payload.closed_reason }
+              : undefined,
         });
         continue;
       }
@@ -355,10 +364,13 @@ export function projectConversation(conversation) {
         const isError = Boolean(e.payload?.is_error);
         const tool = e.payload?.tool || existing?.label;
         const sourceRead = tool === "read_source" || tool === "read source";
-        let result = e.payload?.text ||
+        let result =
+          e.payload?.text ||
           (e.payload?.artifact ? `wrote ${e.payload.artifact}` : "");
         if (sourceRead) {
-          result = isError ? "Couldn’t read the reviewed source." : "Read reviewed source material.";
+          result = isError
+            ? "Couldn’t read the reviewed source."
+            : "Read reviewed source material.";
         }
         if (existing) {
           existing.state = isError ? "failed" : "completed";
@@ -377,6 +389,7 @@ export function projectConversation(conversation) {
       }
       case "authoring_activity": {
         const p = e.payload || {};
+        if (p.event_type === "design_validation_progress") break;
         const line =
           p.event?.text ||
           readable(p.event?.tool || p.event_type || "activity");
@@ -533,4 +546,31 @@ export function draftsBlocked(conversation) {
       (m.role === "user" &&
         (m.state === "queued" || (paused && m.state === "delivered"))),
   );
+}
+
+// Counts come from actual scenario boundaries, never an elapsed-time estimate.
+export function designValidationProgress(conversation) {
+  const events = conversation?.events || [];
+  const latest = events
+    .filter(
+      (event) =>
+        event.kind === "authoring_activity" &&
+        event.payload?.event_type === "design_validation_progress",
+    )
+    .sort((a, b) => (b.sequence || 0) - (a.sequence || 0))[0];
+  const progress = latest?.payload?.event;
+  if (!progress) return null;
+  const later = events.filter((event) => event.sequence > latest.sequence);
+  if (later.some((event) => event.kind === "turn_started")) return null;
+  if (
+    later.some(
+      (event) =>
+        event.kind === "turn_interrupted" ||
+        (event.kind === "turn_completed" &&
+          event.payload?.outcome === "failed"),
+    )
+  ) {
+    return { ...progress, state: "interrupted" };
+  }
+  return progress;
 }

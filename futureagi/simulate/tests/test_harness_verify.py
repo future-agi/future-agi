@@ -12,12 +12,14 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import OrgApiKey
+from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
     CallExecution,
     HarnessSuiteMember,
     HarnessSuiteValidation,
     HarnessSuiteVersion,
     HostedHarnessJob,
+    SimulateEvalConfig,
 )
 from simulate.models import TestExecution as Execution
 from simulate.models.harness_versioning import (
@@ -38,7 +40,10 @@ from simulate.selectors.held_back import (
     version_verify,
 )
 from simulate.selectors.runs import user_environment_runs, user_executions, user_runs
-from simulate.services.harness_environment import annotate_for_list, environment_row
+from simulate.services.harness_environment import (
+    environment_row,
+    environment_run_counts,
+)
 from simulate.services.harness_verify import (
     ensure_held_back,
     pick_held_back,
@@ -52,12 +57,15 @@ from simulate.services.hosted_harness import (
     HostedHarnessError,
     create_selected_harness_run,
     project_terminal_job_onto_run,
+    requested_scenario_keys,
 )
 from simulate.services.hosted_harness_gateway import (
     FAILURE_CAUSES,
     RUNTIME_VALIDATION_FAILED,
+    FailureCause,
 )
 from simulate.services.run_compare import wilson_interval
+from simulate.services.run_results_v3_scoring import LiveEval, LiveEvals
 from simulate.tests.test_agent_fix_services import (
     KEYS,
     _executions,
@@ -787,6 +795,81 @@ class TestVerifyApi:
         for hidden in (key, names, "refunded"):
             assert hidden not in text
 
+    def test_a_trial_the_run_results_fail_on_a_required_eval_counts_as_failed(
+        self, settings, environment
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+        run = _verify(environment, _second_agent(environment), trials=1)
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(call, execution.source_scenario.scenario_key, {"refunded": True})
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {**call.call_metadata, "harness_outcome_status": "passed"}
+        call.save(update_fields=["status", "call_metadata"])
+        required = LiveEvals(
+            {"policy": LiveEval(SimpleNamespace(config={"required": True}), None)}
+        )
+
+        with (
+            patch(
+                "simulate.services.run_results_v3_scoring.live_eval_specs",
+                return_value=required,
+            ) as specs,
+            patch(
+                "simulate.services.run_results_v3.call_outcome",
+                return_value="failed",
+            ) as outcome,
+        ):
+            result = verify_result(run)
+
+        specs.assert_called_once_with(run.run_test_id)
+        assert outcome.call_count == 1
+        assert (result["passed"], result["failed"]) == (0, 1)
+
+    @pytest.mark.parametrize(
+        ("required_rule", "held_sub_goal", "expected"),
+        [
+            (True, True, (0, 0, 1)),
+            (True, False, (0, 1, 1)),
+            (False, True, (1, 0, 1)),
+        ],
+    )
+    def test_skipped_required_eval_does_not_count_held_back_trial_as_passed(
+        self, settings, environment, required_rule, held_sub_goal, expected
+    ):
+        settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = required_rule
+        run = _verify(environment, _second_agent(environment), trials=1)
+        template = EvalTemplate.objects.create(
+            name="Coherence",
+            config={"output": "Pass/Fail"},
+            organization=environment.organization,
+            output_type_normalized="pass_fail",
+        )
+        required = SimulateEvalConfig.objects.create(
+            name="Coherence",
+            eval_template=template,
+            run_test_id=run.run_test_id,
+            config={"required": True},
+        )
+        execution = _executions(run).first()
+        call = execution.call_execution
+        _receipt(
+            call, execution.source_scenario.scenario_key, {"refunded": held_sub_goal}
+        )
+        call.status = CallExecution.CallStatus.COMPLETED
+        call.call_metadata = {
+            **call.call_metadata,
+            "harness_outcome_status": "passed" if held_sub_goal else "failed",
+        }
+        call.eval_outputs = {
+            str(required.id): {"status": "skipped", "skipped": True, "output": None}
+        }
+        call.save(update_fields=["status", "call_metadata", "eval_outputs"])
+
+        result = verify_result(run)
+
+        assert (result["passed"], result["failed"], result["total"]) == expected
+
     def test_repeat_post_returns_the_same_verify(self, api_client, environment, keys):
         candidate = _second_agent(environment)
         path = f"{BASE}/{environment.id}/verify/"
@@ -901,6 +984,106 @@ class TestVerifyApi:
         )
 
 
+class TestCodingAgentExclude:
+    """An exclude is resolved from the cases a coding agent may read: a held-back one
+    reads as unknown, and is never run."""
+
+    def _both(self, api_client, environment, keys, exclude, only=None):
+        if only == "run":
+            return self._run(api_client, environment, keys, exclude)
+        plan = api_client.get(
+            f"{BASE}/{environment.id}/run-plan/",
+            {"exclude_scenario_keys": ",".join(exclude)},
+            HTTP_X_API_KEY=keys.coder.api_key,
+            HTTP_X_SECRET_KEY=keys.coder.secret_key,
+        )
+        if only == "plan":
+            return plan
+        return plan, self._run(api_client, environment, keys, exclude)
+
+    def _run(self, api_client, environment, keys, exclude):
+        return _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"exclude_scenario_ids": exclude, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY=f"coder-exclude-{exclude[0]}",
+        )
+
+    def test_a_held_back_case_reads_as_an_unknown_one(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+
+        held = self._both(api_client, environment, keys, [KEYS[1]])
+        unknown = self._both(api_client, environment, keys, ["no-such-case"])
+
+        for (plan, run), name in ((held, KEYS[1]), (unknown, "no-such-case")):
+            for response in (plan, run):
+                assert response.status_code == 400, response.content
+                assert response.json()["error"] == "scenario_selection_unknown"
+                assert (
+                    response.json()["message"]
+                    == f"{name} is not in this scenario version"
+                )
+
+    @pytest.mark.parametrize("first", ["plan", "run"])
+    def test_its_first_call_holds_back_before_the_exclude_is_read(
+        self, api_client, environment, keys, first, monkeypatch
+    ):
+        # The set the first call chooses, pinned rather than left to the hash.
+        monkeypatch.setattr(
+            "simulate.services.harness_verify._pick",
+            lambda seed, keys, count: [key for key in keys if key == KEYS[0]],
+        )
+        assert held_back(environment) is None
+
+        answer = self._both(api_client, environment, keys, [KEYS[0]], only=first)
+
+        environment.refresh_from_db()
+        assert held_back(environment).scenario_keys == (KEYS[0],)
+        assert answer.status_code == 400, answer.content
+        assert (answer.json()["error"], answer.json()["message"]) == (
+            "scenario_selection_unknown",
+            f"{KEYS[0]} is not in this scenario version",
+        )
+
+    def test_it_runs_the_suite_without_its_held_back_and_excluded_cases(
+        self, api_client, environment, keys, user
+    ):
+        names = [*NAMES, "report_lost_item"]
+        _new_default_suite(environment, user, names)
+        _proved_on(environment, environment.environment_version)
+        suite = [_key(name) for name in names]
+        _hold(environment, [suite[1]])
+
+        run = self._run(api_client, environment, keys, [suite[2]])
+
+        assert run.status_code == 202, run.content
+        metadata = HostedHarnessJob.no_workspace_objects.get(
+            id=run.json()["job_id"]
+        ).payload["metadata"]
+        expected = [suite[0], suite[3]]
+        assert requested_scenario_keys(metadata) == expected
+        assert metadata["selected_scenario_keys"] == expected
+
+    def test_excluding_every_case_it_reads_runs_no_held_back_one(
+        self, api_client, environment, keys
+    ):
+        _hold(environment, [KEYS[1]])
+
+        plan, run = self._both(api_client, environment, keys, [KEYS[0]])
+
+        for response in (plan, run):
+            assert response.status_code == 400, response.content
+            assert response.json()["error"] == "scenario_selection_empty"
+        assert KEYS[1] not in plan.content.decode() + run.content.decode()
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            environment=environment
+        ).exists()
+
+
 class TestVerifyRunsStayOutOfTheUsersRuns:
     @pytest.fixture
     def runs(self, environment):
@@ -934,11 +1117,7 @@ class TestVerifyRunsStayOutOfTheUsersRuns:
         assert user_executions().filter(id=plain.id).exists()
 
     def test_the_environments_run_count(self, environment, runs):
-        annotated = annotate_for_list(
-            HostedHarnessJob.no_workspace_objects.filter(id=environment.id)
-        ).get()
-
-        assert annotated.simulation_run_count == 1
+        assert environment_run_counts([environment.id]) == {environment.id: 1}
         assert environment_row(environment)["runs_count"] == 1
 
     def test_the_run_history(self, auth_client, environment, runs):
@@ -1197,6 +1376,50 @@ class TestWhatACodingAgentReads:
         ]
         assert hidden not in coder.content.decode()
 
+    def test_a_page_counts_and_searches_without_the_held_back_cases(
+        self, api_client, environment, keys
+    ):
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/"
+        )
+        _as(api_client, keys.coder, "get", path)
+        environment.refresh_from_db()
+        hidden = held_back(environment).scenario_keys[0]
+        every = _suite_keys(environment)
+        path += "page/"
+
+        page = _as(api_client, keys.coder, "get", path, {"limit": 1})
+        searched = _as(api_client, keys.coder, "get", path, {"search": hidden})
+        person = _as(api_client, keys.user, "get", path, {"search": hidden})
+
+        assert page.status_code == searched.status_code == 200, page.content
+        assert page.json()["total"] == len(every) - 1
+        assert hidden not in page.content.decode()
+        assert searched.json() == {"items": [], "next": None, "total": 0}
+        assert [row["scenario_key"] for row in person.json()["items"]] == [hidden]
+
+    def test_a_page_of_a_split_is_refused(self, api_client, environment, keys):
+        # A split would name the test cases, which hold the held-back ones.
+        path = (
+            f"{BASE}/{environment.id}/versions/suite/"
+            f"{environment.suite_version_id}/members/page/"
+        )
+
+        response = _as(api_client, keys.coder, "get", path, {"split": "test"})
+        # Refused before any picked version is read.
+        picked = _as(
+            api_client,
+            keys.coder,
+            "get",
+            path,
+            {"split": "test", "environment_version_id": str(uuid.uuid4())},
+        )
+
+        for one in (response, picked):
+            assert one.status_code == 422, one.content
+            assert one.json()["error"] == "split_not_for_coding_agent"
+
     def test_its_own_run_reads_without_the_held_back_cases(
         self, api_client, environment, keys
     ):
@@ -1318,6 +1541,7 @@ class TestWhatACodingAgentReads:
             ("agent_exited_before_ready", "agent_exited_before_ready"),
             ("chat_target_timeout", "chat_target_timeout"),
             ("dependency_not_ready_in_time", "dependency_not_ready_in_time"),
+            ("chat_ingress_unsupported", "chat_ingress_unsupported"),
             ("unknown", "unknown"),
             # A guest that wrote free text in the cause: the key reads none of it.
             ("RuntimeError: {hidden} said hi", "unknown"),
@@ -1486,6 +1710,49 @@ class TestWhatACodingAgentReads:
         run.refresh_from_db()
         assert run.failure["message"] == raw
 
+    def test_a_run_that_fails_to_install_its_agent_fails_every_call_with_a_reason(
+        self, api_client, environment, keys
+    ):
+        created = _as(
+            api_client,
+            keys.user,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": _suite_keys(environment)[:2], "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="person-run-install-egress",
+        )
+        assert created.status_code == 202, created.content
+        raw = (
+            "this run installs its agent's packages, which needs 21 egress domains; "
+            "the sandbox provider allows 20"
+        )
+        run = HostedHarnessJob.no_workspace_objects.get(id=created.json()["job_id"])
+        run.state = HostedHarnessJob.State.FAILED
+        run.failure = {
+            "domain": "environment",
+            "stage": "validating_environment",
+            "code": "agent_install_egress",
+            "message": raw,
+        }
+        run.save(update_fields=["state", "failure", "updated_at"])
+
+        project_terminal_job_onto_run(run, timezone.now())
+
+        execution = Execution.no_workspace_objects.get(
+            id=created.json()["test_execution_id"]
+        )
+        calls = list(CallExecution.objects.filter(test_execution_id=execution.id))
+        assert calls
+        assert {call.status for call in calls} == {CallExecution.CallStatus.FAILED}
+        reasons = {call.ended_reason for call in calls}
+        assert reasons == {raw}
+        job = _as(api_client, keys.user, "get", f"/simulate/api/harness-jobs/{run.id}/")
+        assert job.status_code == 200, job.content
+        assert reasons == {job.json()["status"]["failure"]["person_message"]}
+        # The run's own error reads the same words.
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == raw
+
     def test_its_result_rows_name_each_failure_s_domain_and_code(
         self, api_client, environment, keys
     ):
@@ -1632,10 +1899,32 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
         "Didn't start in time — a service this run needs wasn't ready within the limit. "
         "Run it again. (cause: dependency_not_ready_in_time)"
     )
+    chat_ingress_message = coding_agent_failure_message(
+        {**failure, "cause": FailureCause.CHAT_INGRESS_UNSUPPORTED}
+    )
+    assert chat_ingress_message == (
+        f"{CAUSE_WORDS[FailureCause.CHAT_INGRESS_UNSUPPORTED]} "
+        f"(cause: {FailureCause.CHAT_INGRESS_UNSUPPORTED})"
+    )
+    assert "run it again" not in chat_ingress_message.lower()
+    assert "retry" not in chat_ingress_message.lower()
+    assert (
+        person_failure_message(
+            {
+                **failure,
+                "cause": FailureCause.CHAT_INGRESS_UNSUPPORTED,
+                "message": (
+                    f"{RUNTIME_VALIDATION_FAILED}: unsupported_chat_ingress: "
+                    "interactive console REPL detected"
+                ),
+            }
+        )
+        == f"{chat_ingress_message} unsupported_chat_ingress: interactive console REPL detected"
+    )
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (
-        "We couldn't run this agent version in its environment, and the run recorded no "
-        "cause. Run it again; if it repeats, start the agent on your own machine and check "
+        "We couldn't run this agent version in its environment. "
+        "Run it again; if it repeats, start the agent on your own machine and check "
         "that it comes up."
     )
     # Without one, the fixed label for its code.
@@ -1821,3 +2110,47 @@ class TestPerCaseReadsOfAVerifyRun:
         read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
 
         assert read.status_code == 200, read.content
+
+    def test_job_metadata_read_omits_held_back_keys(self, environment):
+        from simulate.services.harness_provider import serialize_job
+
+        chosen = ensure_held_back(environment)
+        environment.refresh_from_db()
+        assert "verify_held_back" in (environment.payload.get("metadata") or {})
+
+        serialized = serialize_job(environment)
+        metadata = serialized["job"]["metadata"]
+
+        assert "verify_held_back" not in metadata
+        metadata_json = json.dumps(metadata)
+        for key in chosen.scenario_keys:
+            assert key not in metadata_json
+
+    def test_coding_agent_job_detail_omits_held_back_keys(
+        self, api_client, environment, keys
+    ):
+        chosen = ensure_held_back(environment)
+        shown = [
+            key for key in _suite_keys(environment) if key not in chosen.scenario_keys
+        ]
+        created = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": shown, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-meta-check",
+        )
+        assert created.status_code == 202, created.content
+        run_id = created.json()["job_id"]
+
+        run_read = _as(api_client, keys.coder, "get", f"{JOBS}/{run_id}/")
+        assert run_read.status_code == 200, run_read.content
+        body = run_read.json()
+        assert "verify_held_back" not in (body.get("job", {}).get("metadata") or {})
+        body_json = json.dumps(body)
+        for key in chosen.scenario_keys:
+            assert key not in body_json
+
+        env_job_read = _as(api_client, keys.coder, "get", f"{JOBS}/{environment.id}/")
+        assert env_job_read.status_code == 404, env_job_read.content

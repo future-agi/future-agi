@@ -333,6 +333,26 @@ def test_expected_outcome_loggers_are_dropped_by_before_send_alone():
     assert before_send({"logger": name}, _log_hint(name)) is None
 
 
+def test_drops_only_the_posthog_sdk_dropped_batch_record():
+    """The SDK's dropped-batch record is reported by our on_error warning; any
+    other PostHog record, and our own wrapper's errors, stay issues."""
+    error = ConnectionError("synthetic upload failure")
+    upload = "error uploading: %s"
+    for exc in (None, error):
+        event = {"logger": "posthog", "message": "x"}
+        assert before_send(event, _log_hint("posthog", exc, upload)) is None
+    for name, msg in (
+        ("posthog", "on_error handler failed: %s"),
+        ("posthog", "[FEATURE FLAGS] Error loading feature flags: synthetic"),
+        ("posthog", None),
+        ("posthog.child", upload),
+        ("posthogx", upload),
+        ("analytics.posthog_util", upload),
+    ):
+        event = {"logger": name, "message": "x"}
+        assert before_send(event, _log_hint(name, error, msg)) is not None
+
+
 # Real errors: kept
 
 
@@ -357,6 +377,23 @@ def test_sensitive_key_detection():
     # Loops over submitted values name their local for this rule.
     assert _is_sensitive_key("secret_value")
     assert not _is_sensitive_key("user_id")
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["env", "ENV", "Environment", "env_values", "Secret-Values", "variable_values"],
+)
+def test_value_map_keys_follow_the_usage_record_rule(key):
+    from mcp_server.usage_helpers import is_redacted_param
+
+    assert _is_sensitive_key(key)
+    assert is_redacted_param(key)
+
+
+def test_event_scrubber_names_the_value_map_keys():
+    denylist = _event_scrubber().denylist
+    for name in ("env", "environment", "env_values", "secret_values"):
+        assert name in denylist
 
 
 @pytest.mark.parametrize(

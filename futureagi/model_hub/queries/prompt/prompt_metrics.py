@@ -22,6 +22,7 @@ from model_hub.utils.SQL_queries import (
     prompt_metrics_cte_base_query,
 )
 from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EvalEntryStatus,
@@ -726,6 +727,9 @@ def fetch_prompt_metrics_query_sql_cte(
             elif workspace is not None:
                 scope_sql += "        AND project_scope.workspace_id = %s\n"
                 base_scope_params.append(str(workspace.id))
+            elif withholds_workspace_rows():
+                # A marked request reads no project's spans.
+                scope_sql += "        AND FALSE\n"
             base_cte = base_cte.replace(
                 "        AND pl.deleted = FALSE\n",
                 "        AND pl.deleted = FALSE\n" + scope_sql,
@@ -746,7 +750,10 @@ def fetch_prompt_metrics_query_sql_cte(
 
         # Get filter conditions for eval metrics (WHERE clause for final SELECT)
         eval_metrics_where, eval_params_filter = (
-            FilterEngine.get_sql_filter_conditions_for_cte_eval_metrics(filters)
+            FilterEngine.get_sql_filter_conditions_for_cte_eval_metrics(
+                filters,
+                allowed_column_ids=_prompt_metric_eval_filter_ids(eval_configs),
+            )
         )
 
         # Materialize the filtered population once, then derive a count and a

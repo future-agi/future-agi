@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from tracer.utils.adapters import normalize_span_attributes
 from tracer.utils.adapters.langfuse_skills import (
     external_trace_link,
     hub_runtime_metadata,
@@ -81,3 +82,186 @@ def test_metadata_bounds_and_flattened_fields():
     assert (
         result["fi.external.langfuse.skills"]["fi.context.version_id"] == "synthetic-id"
     )
+
+
+@pytest.mark.parametrize("flattened", [False, True])
+def test_langfuse_skill_metadata_never_becomes_a_skill_load(flattened):
+    # Adapter level only: usage loads and verdict cohorts are ClickHouse reads.
+    # They need a skill.load name and a top-level fi.skill.version_id, and this
+    # path produces neither.
+    metadata = {
+        "available_skills": [{"name": "refund-policy", "version": 4}],
+        "loaded_skills": [{"name": "refund-policy", "version": 4}],
+        "skills": ["refund-policy"],
+        "fi.skill.version_id": "11111111-1111-4111-8111-111111111111",
+        "fi.skill.load.via": "host.claude-code",
+    }
+    attributes = {
+        "langfuse.observation.type": "span",
+        "langfuse.project.id": "project-a",
+        "langfuse.trace.id": "trace-a",
+        "langfuse.observation.id": "observation-a",
+        "langfuse.skills.available": ["refund-policy"],
+    }
+    if flattened:
+        # Flattened metadata carries non-string values as JSON strings.
+        sent = {
+            key: value if isinstance(value, str) else json.dumps(value)
+            for key, value in metadata.items()
+        }
+        for key, value in sent.items():
+            attributes[f"langfuse.observation.metadata.{key}"] = value
+    else:
+        sent = metadata
+        attributes["langfuse.observation.metadata"] = json.dumps(metadata)
+    span = {"name": "agent-turn", "attributes": attributes}
+
+    normalize_span_attributes([span])
+
+    attrs = span["attributes"]
+    assert span["name"] == "agent-turn"
+    assert [
+        key
+        for key in attrs
+        if key.startswith(("fi.skill.", "fi.skills.", "fi.context.", "langfuse."))
+    ] == []
+    assert attrs["fi.external.langfuse.skills_status"] == "retained"
+    retained = attrs["fi.external.langfuse.skills"]
+    for key, value in sent.items():
+        assert retained[key] == value
+    assert retained["langfuse.skills.available"] == ["refund-policy"]
+    assert retained["langfuse.trace.id"] == "trace-a"
+
+
+NATIVE_AVAILABLE = json.dumps(
+    [
+        {"name": "refund-policy", "version": 4},
+        {"name": "billing", "version": 1},
+    ]
+)
+
+
+def test_native_skills_available_is_retained_as_sent():
+    result = normalize_langfuse_skills(
+        {
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE,
+            "langfuse.observation.input": json.dumps({"private": "not retained"}),
+        }
+    )
+    assert result == {
+        "fi.external.langfuse.skills": {
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE
+        },
+        "fi.external.langfuse.skills_status": "retained",
+    }
+
+
+def test_native_skills_available_survives_the_adapter_on_any_observation():
+    span = {
+        "name": "agent-turn",
+        "attributes": {
+            "langfuse.observation.type": "span",
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE,
+        },
+    }
+
+    normalize_span_attributes([span])
+
+    attrs = span["attributes"]
+    assert attrs["fi.external.langfuse.skills"] == {
+        "langfuse.observation.skills_available": NATIVE_AVAILABLE
+    }
+    assert not [key for key in attrs if key.startswith("fi.external.skill_read.")]
+    assert not [key for key in attrs if key.startswith("langfuse.")]
+
+
+def test_read_with_native_availability_is_marked_unverified_never_a_skill_load():
+    # Availability and a metadata version id on a successful Read tool
+    # observation are retained, the read is marked unverified, and no top-level
+    # fi.skill.*, fi.skills.* or fi.context.* key appears.
+    span = {
+        "name": "Read",
+        "status": "OK",
+        "attributes": {
+            "langfuse.observation.type": "tool",
+            "langfuse.observation.skills_available": NATIVE_AVAILABLE,
+            "langfuse.observation.metadata": json.dumps(
+                {
+                    "loaded_skills": [{"name": "refund-policy", "version": 4}],
+                    "fi.skill.version_id": "11111111-1111-4111-8111-111111111111",
+                }
+            ),
+            "langfuse.observation.input": json.dumps(
+                {"file_path": "/home/u/.claude/skills/refund-policy/SKILL.md"}
+            ),
+            "langfuse.observation.output": json.dumps("# Refund policy"),
+        },
+    }
+
+    normalize_span_attributes([span])
+
+    attrs = span["attributes"]
+    assert span["name"] == "Read"
+    assert [
+        key
+        for key in attrs
+        if key.startswith(("fi.skill.", "fi.skills.", "fi.context.", "langfuse."))
+    ] == []
+    retained = attrs["fi.external.langfuse.skills"]
+    assert retained["langfuse.observation.skills_available"] == NATIVE_AVAILABLE
+    assert retained["fi.skill.version_id"] == "11111111-1111-4111-8111-111111111111"
+    marker = {
+        key: value
+        for key, value in attrs.items()
+        if key.startswith("fi.external.skill_read.")
+    }
+    assert marker == {
+        "fi.external.skill_read.evidence": "agent_read_unverified",
+        "fi.external.skill_read.name": "refund-policy",
+        "fi.external.skill_read.tool": "Read",
+    }
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_double_in_skill_keys_is_stored_as_null(bad):
+    metadata = '{"available_skills": [{"score": 1e400}]}'
+    result = normalize_langfuse_skills(
+        {
+            "langfuse.trace.id": "trace-a",
+            "langfuse.project.id": bad,
+            "langfuse.skill.score": bad,
+            "langfuse.skills.scores": {"a": bad, "b": 1.5},
+            "langfuse.skill.label": "NaN",
+            "langfuse.observation.metadata": metadata,
+            "langfuse.observation.skills_available": bad,
+        }
+    )
+
+    assert result["fi.external.langfuse.skills_status"] == "retained"
+    retained = result["fi.external.langfuse.skills"]
+    assert retained == {
+        "langfuse.trace.id": "trace-a",
+        "langfuse.project.id": None,
+        "langfuse.skill.score": None,
+        "langfuse.skills.scores": {"a": None, "b": 1.5},
+        "langfuse.skill.label": "NaN",
+        "available_skills": [{"score": None}],
+        "langfuse.observation.skills_available": None,
+    }
+
+
+def test_non_string_attribute_keys_are_ignored():
+    meta = {float("nan"): "ignored", "skills": ["a"]}
+    result = normalize_langfuse_skills(
+        {
+            float("nan"): "ignored",
+            "langfuse.trace.id": "trace-a",
+            "langfuse.observation.metadata": meta,
+        }
+    )
+
+    assert result["fi.external.langfuse.skills_status"] == "retained"
+    assert result["fi.external.langfuse.skills"] == {
+        "langfuse.trace.id": "trace-a",
+        "skills": ["a"],
+    }

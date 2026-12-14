@@ -6,6 +6,7 @@ import math
 import posixpath
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterator
 from typing import cast
@@ -23,6 +24,10 @@ from model_hub.services.skills_hub.limits import (
     MAX_PATH_SEGMENTS,
     MAX_VERSION_BYTES,
     NAME_RE,
+    STORED_MAX_FILE_BYTES,
+    STORED_MAX_FILES,
+    STORED_MAX_VERSION_BYTES,
+    format_bytes,
 )
 from model_hub.services.skills_hub.types import FileInput
 
@@ -50,20 +55,26 @@ _TRIGGER = re.compile(r"use (this|it)? ?(when|for|to)|when (the )?user|whenever"
 _EXECUTABLE_EXTENSIONS = {".sh", ".py", ".js", ".ts", ".rb", ".ps1"}
 _SECRET_PATTERNS = (
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
-    (
-        "private key",
-        re.compile(
-            r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?"
-            r"-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----"
-        ),
-    ),
     ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{16,}\b")),
     ("provider API key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}\b")),
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{16,}\b")),
     ("Google API key", re.compile(r"\bAIza[A-Za-z0-9_-]{35}\b")),
     ("Stripe key", re.compile(r"\b[rs]k_live_[A-Za-z0-9]{16,}\b")),
-    ("JWT", re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
+    # A JWT starts only where a token-like run starts. With \b, every "-eyJ" inside
+    # one long run was a new start that scanned to the end of the run (quadratic).
+    (
+        "JWT",
+        re.compile(
+            r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"
+        ),
+    ),
 )
+# Private key blocks are found by _private_key_matches. A lazy BEGIN...END pattern
+# scanned to the end of the text for every BEGIN header without an END (quadratic).
+# The lookaheads list every header, including one that starts in the dashes of the
+# header before it, which a plain finditer would skip.
+_PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
+_PRIVATE_KEY_END = re.compile(r"(?=(-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----))")
 _GENERIC_SECRET = re.compile(
     r"\b(?:api[_-]?key|secret|password|token)\s*[:=]\s*['\"]?"
     r"(?P<value>[A-Za-z0-9/+_\-]{16,})",
@@ -79,12 +90,30 @@ def estimate_tokens(text: str) -> int:
     return (len(text) + 3) // 4
 
 
+def _private_key_matches(text: str) -> list[tuple[int, int, str]]:
+    """Each BEGIN header with the first END header after it, in one pass over each."""
+    ends = [(match.start(1), match.end(1)) for match in _PRIVATE_KEY_END.finditer(text)]
+    end_starts = [start for start, _ in ends]
+    matches: list[tuple[int, int, str]] = []
+    covered = 0
+    for begin in _PRIVATE_KEY_BEGIN.finditer(text):
+        if begin.start(1) < covered:
+            continue
+        index = bisect_left(end_starts, begin.end(1))
+        if index == len(ends):
+            break
+        covered = ends[index][1]
+        matches.append((begin.start(1), covered, "private key"))
+    return matches
+
+
 def _secret_matches(text: str) -> list[tuple[int, int, str]]:
     matches = [
         (match.start(), match.end(), kind)
         for kind, pattern in _SECRET_PATTERNS
         for match in pattern.finditer(text)
     ]
+    matches.extend(_private_key_matches(text))
     for match in _GENERIC_SECRET.finditer(text):
         value = match.group("value")
         counts = Counter(value)
@@ -435,16 +464,36 @@ def _redacted_frontmatter(value: object, secrets: set[str]) -> object:
     return value
 
 
-def run_checks(files: list[FileInput], *, expected_name: str | None = None) -> dict:
-    """Check portable metadata, paths, text, budgets, references and credentials."""
+def run_checks(
+    files: list[FileInput],
+    *,
+    expected_name: str | None = None,
+    stored: bool = False,
+) -> dict:
+    """Check portable metadata, paths, text, budgets, references and credentials.
+
+    ``stored`` checks content already stored (a saved draft or a published
+    version) against the STORED_MAX_* bounds, so lowering a setting does not
+    block reading, testing or compiling it; new content keeps the configured
+    bounds.
+    """
+    max_files, max_file_bytes, max_version_bytes = (
+        (STORED_MAX_FILES, STORED_MAX_FILE_BYTES, STORED_MAX_VERSION_BYTES)
+        if stored
+        else (MAX_FILES, MAX_FILE_BYTES, MAX_VERSION_BYTES)
+    )
     items: list[dict] = []
     texts: dict[str, str] = {}
     seen: set[str] = set()
     secrets: set[str] = set()
     total_bytes = total_tokens = 0
-    if len(files) > MAX_FILES:
+    if len(files) > max_files:
         items.append(
-            _item("too_many_files", "error", "Keep each skill to 200 files or fewer.")
+            _item(
+                "too_many_files",
+                "error",
+                f"Keep each skill to {max_files} files or fewer.",
+            )
         )
     collisions = path_directory_collisions([file["path"] for file in files])
     for file in files:
@@ -491,12 +540,12 @@ def run_checks(files: list[FileInput], *, expected_name: str | None = None) -> d
         size = len(content.encode("utf-8"))
         total_bytes += size
         total_tokens += estimate_tokens(content)
-        if size > MAX_FILE_BYTES:
+        if size > max_file_bytes:
             items.append(
                 _item(
                     "file_too_large",
                     "error",
-                    "Keep each file to 512 KiB or fewer of UTF-8 text.",
+                    f"Keep each file to {format_bytes(max_file_bytes)} or fewer of UTF-8 text.",
                     path=path,
                 )
             )
@@ -529,12 +578,12 @@ def run_checks(files: list[FileInput], *, expected_name: str | None = None) -> d
                     path=path,
                 )
             )
-    if total_bytes > MAX_VERSION_BYTES:
+    if total_bytes > max_version_bytes:
         items.append(
             _item(
                 "bundle_too_large",
                 "error",
-                "Keep the skill's total UTF-8 content to 2 MiB or fewer.",
+                f"Keep the skill's total UTF-8 content to {format_bytes(max_version_bytes)} or fewer.",
             )
         )
     frontmatter = None

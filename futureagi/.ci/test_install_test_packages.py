@@ -84,6 +84,7 @@ class InstallTestPackagesTest(unittest.TestCase):
             '#!/bin/sh\nprintf "timeout %s\\n" "$1" >> "$CALLS"\nshift\nexec "$@"\n',
         )
         self.tool("sleep", '#!/bin/sh\nprintf "sleep %s\\n" "$1" >> "$CALLS"\n')
+        self.tool("dpkg", '#!/bin/sh\nprintf "dpkg %s\\n" "$*" >> "$CALLS"\n')
         for name in ("ffmpeg", "ffprobe", "xmlsec1", "pgbouncer"):
             self.tool(name, f'#!/bin/sh\necho "{name} stand-in"\n')
 
@@ -92,11 +93,13 @@ class InstallTestPackagesTest(unittest.TestCase):
         path.write_text(source)
         path.chmod(0o755)
 
-    def run_script(self, *failures):
+    def run_script(self, *failures, event="pull_request"):
+        # The event is always set, so a test never depends on the event of
+        # the CI run that executes it.
         self.fail.write_text("".join(f"{line}\n" for line in failures))
         return subprocess.run(
             ["bash", str(self.script), str(self.cache)],
-            env=self.env,
+            env=dict(self.env, GITHUB_EVENT_NAME=event),
             text=True,
             capture_output=True,
             timeout=60,
@@ -203,6 +206,145 @@ class InstallTestPackagesTest(unittest.TestCase):
             self.log(), ["timeout 120s", "runner install lists=runner-index,"]
         )
         self.assertIn("APT cache hit: runner source", result.stdout)
+
+    def cache_hit_run(self, *failures, event):
+        """Fill the cache, then run once more from the cache hit only."""
+        self.assertEqual(self.run_script().returncode, 0)
+        self.calls.unlink()
+        return self.run_script(*failures, event=event)
+
+    def test_a_timed_out_install_gets_one_bounded_retry_in_the_merge_queue(self):
+        result = self.cache_hit_run("runner:install:124", event="merge_group")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.log(),
+            [
+                "timeout 120s",
+                "runner install lists=runner-index,",
+                "timeout 120s",
+                "dpkg --configure -a",
+                "timeout 240s",
+                "runner install lists=runner-index,",
+            ],
+        )
+        self.assertIn("::warning::the cached package install timed out", result.stdout)
+        self.assertIn("ffmpeg stand-in", result.stdout)
+
+    def test_the_install_retry_is_bounded_to_one_and_to_timeouts(self):
+        for name, failures, code, installs in [
+            (
+                "second timeout fails",
+                ("runner:install:124", "runner:install:124"),
+                124,
+                2,
+            ),
+            (
+                "second failure fails",
+                ("runner:install:124", "runner:install:100"),
+                100,
+                2,
+            ),
+            ("other exit is not retried", ("runner:install:100",), 100, 1),
+        ]:
+            with self.subTest(name=name):
+                self.setUp()
+                result = self.cache_hit_run(*failures, event="merge_group")
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(
+                    self.log().count("runner install lists=runner-index,"), installs
+                )
+                self.assertNotIn("ffmpeg stand-in", result.stdout)
+
+    def test_outside_the_merge_queue_a_timed_out_install_is_not_retried(self):
+        for event in ("pull_request", "push", ""):
+            with self.subTest(event=event):
+                self.setUp()
+                result = self.cache_hit_run("runner:install:124", event=event)
+                self.assertEqual(result.returncode, 124)
+                self.assertEqual(
+                    self.log(), ["timeout 120s", "runner install lists=runner-index,"]
+                )
+                self.assertNotIn("::warning::", result.stdout)
+
+    def test_merge_queue_retry_waits_for_transient_dpkg_lock(self):
+        # The wording current dpkg (1.21, 1.22) prints for each of its locks.
+        # apt-get holds the frontend lock and its dpkg child holds only the
+        # database lock, so the database lock is the one a killed install
+        # usually leaves behind.
+        for lock in ("frontend lock", "database lock"):
+            with self.subTest(lock=lock):
+                self.setUp()
+                lock_count = self.root / "dpkg-locks"
+                lock_count.write_text("2\n")
+                self.tool(
+                    "dpkg",
+                    f"""#!/bin/sh
+printf "dpkg %s\n" "$*" >> "$CALLS"
+n=$(cat "{lock_count}")
+if [ "$n" -gt 0 ]; then
+  echo $((n - 1)) > "{lock_count}"
+  echo "dpkg: error: dpkg {lock} was locked by another process with pid 4242" >&2
+  exit 2
+fi
+exit 0
+""",
+                )
+                result = self.cache_hit_run("runner:install:124", event="merge_group")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log().count("dpkg --configure -a"), 3)
+                self.assertEqual(self.log().count("sleep 2"), 2)
+                self.assertEqual(
+                    self.log().count("runner install lists=runner-index,"), 2
+                )
+                self.assertIn("ffmpeg stand-in", result.stdout)
+                self.assertIn(
+                    "DPkg::Lock::Timeout=60", (self.root / "args").read_text()
+                )
+
+    def test_merge_queue_retry_does_not_retry_non_lock_dpkg_errors(self):
+        self.tool(
+            "dpkg",
+            """#!/bin/sh
+printf "dpkg %s\n" "$*" >> "$CALLS"
+echo "dpkg: error processing package broken-pkg (--configure): subprocess error" >&2
+exit 1
+""",
+        )
+        result = self.cache_hit_run("runner:install:124", event="merge_group")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.log().count("dpkg --configure -a"), 1)
+        self.assertEqual(self.log().count("sleep 2"), 0)
+        self.assertEqual(self.log().count("runner install lists=runner-index,"), 1)
+
+    def test_merge_queue_retry_stops_when_dpkg_stays_locked_past_bound(self):
+        self.tool(
+            "dpkg",
+            """#!/bin/sh
+printf "dpkg %s\n" "$*" >> "$CALLS"
+echo "dpkg: error: dpkg database lock was locked by another process with pid 4242" >&2
+exit 2
+""",
+        )
+        env = dict(
+            self.env,
+            GITHUB_EVENT_NAME="merge_group",
+            DPKG_LOCK_WAIT_MAX_ATTEMPTS="3",
+        )
+        self.assertEqual(self.run_script().returncode, 0)
+        self.calls.unlink()
+        self.fail.write_text("runner:install:124\n")
+        result = subprocess.run(
+            ["bash", str(self.script), str(self.cache)],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.log().count("dpkg --configure -a"), 3)
+        self.assertEqual(self.log().count("sleep 2"), 2)
+        self.assertNotIn("ffmpeg stand-in", result.stdout)
 
     def test_package_signatures_stay_checked(self):
         # Both sources are Ubuntu archives checked against the same keyring.

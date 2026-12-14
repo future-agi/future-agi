@@ -7,6 +7,7 @@ import PropTypes from "prop-types";
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,16 +21,14 @@ import {
   applyQuickFilters,
   TRACE_DEFAULT_COLUMNS,
   getTraceListColumnDefs,
-  FILTER_FOR_HAS_EVAL,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
-  toBackendFilters,
 } from "./common";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { userTraceRowHeightMapping } from "../UsersView/common";
 import { statusBar } from "src/components/run-insights/traces-tab/common";
-import LLMTracingTraceDetailDrawer from "./LLMTracingTraceDetailDrawer";
+import { LazyTraceDetailDrawer } from "./lazyDetailDrawers";
 import { useLLMTracingStoreShallow, useTraceGridStore } from "./states";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useReplaySessionsStoreShallow } from "../SessionsView/ReplaySessions/store";
@@ -76,12 +75,14 @@ import useCursorGridPagination from "./useCursorGridPagination";
 import { getTraceGridRowId } from "./traceGridRowId";
 import { supportsUsageSort, USAGE_SORT_COLUMNS } from "./usageSort";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
+import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
-import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
   skillsColumnDef,
@@ -103,6 +104,10 @@ const PHONE_COLUMN_SIZES = new Map([
   ["latency", { minWidth: 72, maxWidth: 88, flex: 1 }],
 ]);
 const EMPTY_EXTRA_FILTERS = [];
+// Creation order of trace-list datasources, so a replaced one can be told
+// apart from its replacement (see liveDataSourceRef).
+const DATA_SOURCE_SEQUENCE = new WeakMap();
+let dataSourceSequence = 0;
 const IDLE_TRACE_SKILLS = Object.freeze({ status: "idle", byTrace: {} });
 const loadTraceObservePage = (params, signal) =>
   readQuery(endpoints.project.getTracesForObserveProject(), {
@@ -131,7 +136,12 @@ const TraceGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled = true,
+      // The parent's switch; the list also stays off while it is paused for a
+      // skill filter (see useObserveListScope).
+      enabled: parentEnabled = true,
+      // False while the list runs on a remembered project source that project
+      // detail has not confirmed yet: responses are held until it is.
+      sourceConfirmed = true,
       showErrors = false,
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
@@ -181,18 +191,40 @@ const TraceGrid = React.forwardRef(
     }));
     const activeTraceId = traceDetailDrawerOpen?.traceId || null;
     const activeTraceProjectId = traceDetailDrawerOpen?.projectId || null;
+    // Mount the detail drawer the first time a trace opens, then keep it
+    // mounted as before so its state survives closing it.
+    const [detailDrawerMounted, setDetailDrawerMounted] = useState(
+      Boolean(traceDetailDrawerOpen),
+    );
+    if (traceDetailDrawerOpen && !detailDrawerMounted) {
+      setDetailDrawerMounted(true);
+    }
     const [openQuickFilter, setOpenQuickFilter] = useState(null);
     const [selectedAll, setSelectedAll] = useState(false);
     const [usageSort, setUsageSort] = useState([]);
     // Skill traces (SKILL-TRACES §7.1, lane ST9): the Skills column reads the
     // loads of the traces on the shown page in one bounded request.
-    const skillTracesEnabled = useSkillTracesEnabled();
+    const listScope = useObserveListScope({
+      filters,
+      extraFilters,
+      metricFilters,
+      hasEvalFilter,
+    });
+    const { skillTracesEnabled } = listScope;
+    const enabled = parentEnabled && !listScope.blocked;
     const [pageTraceIds, setPageTraceIds] = useState([]);
     // The list's probe for skill loads in the window: true, false, or null
     // while unknown (an older server, or a contract without the field). The
     // Skills column is hidden while the probe says there are none (§10 ST9).
     const [skillLinksExist, setSkillLinksExist] = useState(null);
     const [openAgent, setOpenAgent] = useState(null);
+    // The agent panel is a skill-traces screen: it unmounts as soon as they
+    // turn off, and its agent is forgotten so it does not reopen by itself
+    // when they turn back on.
+    const shownAgent = skillTracesEnabled ? openAgent : null;
+    useEffect(() => {
+      if (openAgent && !skillTracesEnabled) setOpenAgent(null);
+    }, [openAgent, skillTracesEnabled]);
     const needsSkillHydration =
       skillTracesEnabled &&
       skillLinksExist !== false &&
@@ -236,15 +268,7 @@ const TraceGrid = React.forwardRef(
     useEffect(() => {
       if (needsSkillHydration) syncShownTraceIds(gridRef?.current?.api);
     }, [gridRef, needsSkillHydration, syncShownTraceIds]);
-    const canUsageSort = supportsUsageSort(
-      projectId,
-      toBackendFilters([
-        ...filters,
-        ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-        ...(extraFilters || EMPTY_EXTRA_FILTERS),
-        ...(metricFilters || []),
-      ]),
-    );
+    const canUsageSort = supportsUsageSort(projectId, listScope.backendFilters);
     const listSortKey = JSON.stringify(runtimeLatencySort ? [runtimeLatencySort] : canUsageSort ? usageSort : []);
     useEffect(() => {
       if (!canUsageSort && usageSort.length) {
@@ -293,6 +317,10 @@ const TraceGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Read through refs only: confirming the source must not rebuild the
+    // datasource, which would send the list request again.
+    const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
+      useSourceConfirmationHold(sourceConfirmed);
     // Gate the boundary on whether its cursor is still remembered — reset(),
     // an LRU eviction, or a filter/date/page-size change can all make a page
     // that was genuinely visited unreachable again. `frontierPage` is
@@ -405,16 +433,20 @@ const TraceGrid = React.forwardRef(
           dispatchObservePageChanged(page);
           return;
         }
-        if (inFlightPageLoads.current.size > 0) return;
+        // A held read has already left the in-flight map; it is still active.
+        if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // A manual "Reload rows" reloads on any page; the timer defers.
+      const listRefresh = (event) =>
+        event?.detail?.manual ? manualRefresh() : autoRefresh();
       window.addEventListener("observe-refresh", manualRefresh);
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       };
-    }, [enabled, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.
@@ -494,13 +526,52 @@ const TraceGrid = React.forwardRef(
       );
     }, [gridRef, needsSkillHydration, traceSkills.status, traceSkills.byTrace]);
 
+    // The datasource this view last committed. A replaced datasource can still
+    // be asked for rows (a retry queued against the old cache, or a load AG Grid
+    // scheduled before it saw the replacement). Its getRows closes over the
+    // previous filters but reads the new cursor generation and in-flight key,
+    // so it would publish the previous query's rows and the current
+    // datasource's first page would join that load instead of sending its own.
+    // Only an older datasource is refused: AG Grid may call a newer one before
+    // this view's layout effect has recorded it.
+    const liveDataSourceRef = useRef(null);
     const dataSource = useMemo(
       () => {
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
+        // Reads held for the previous datasource are stale: drop them.
+        releaseHeldRequests();
         if (listSortKey !== "[]") cursorPagination.current.disableCursor();
-        return {
+        dataSourceSequence += 1;
+        const sequence = dataSourceSequence;
+        const source = {
           getRows: async (params) => {
+            const liveSource = liveDataSourceRef.current;
+            if (
+              liveSource &&
+              (DATA_SOURCE_SEQUENCE.get(liveSource) ?? 0) > sequence
+            ) {
+              withLiveGridApi(params.api, (api) => {
+                params.fail?.();
+                // If AG Grid still holds this replaced datasource, give it the
+                // current one so the current query is actually requested.
+                window.setTimeout(() => {
+                  withLiveGridApi(api, (liveApi) => {
+                    if (
+                      liveApi.getGridOption?.("serverSideDatasource") !==
+                      source
+                    ) {
+                      return;
+                    }
+                    liveApi.setGridOption(
+                      "serverSideDatasource",
+                      liveDataSourceRef.current,
+                    );
+                  });
+                }, 0);
+              });
+              return;
+            }
             if (!enabled) {
               // Disabled/unresolved is not an exact empty response. Reporting
               // success here makes AG Grid publish "No traces" without ever
@@ -551,7 +622,6 @@ const TraceGrid = React.forwardRef(
                   // project_id as org-scoped (used by the cross-project user
                   // detail page).
                   ...(projectId ? { project_id: projectId } : {}),
-                  ...(projectId && skillTracesEnabled ? { include_skill_links: true } : {}),
                   page_size: requestPageSize,
                   ...(listSortKey !== "[]"
                     ? { sort_params: listSortKey }
@@ -561,14 +631,11 @@ const TraceGrid = React.forwardRef(
                   ...(requestedAttributeKeysKey === "[]"
                     ? {}
                     : { attribute_keys: requestedAttributeKeysKey }),
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...filters,
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
+                  // `filters`, plus `include_skill_links` on a project list
+                  // while skill traces are on. Throws a cancellation, before
+                  // any request, when the list has a skill filter and skill
+                  // traces turned off since this datasource was built.
+                  ...listScope.requestParams(Boolean(projectId)),
                   ...(dateInterval && { interval: dateInterval }),
                 });
 
@@ -593,6 +660,11 @@ const TraceGrid = React.forwardRef(
                       loadTraceObservePage(buildParams(pageNumber), signal),
                   }),
               });
+              // A read started from a remembered source changes nothing
+              // (rows, columns, stores, Skills offer) until project detail
+              // confirms that source. A released hold drops the response.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
                 // A newer filter/range owns the grid now. Do not let this stale
@@ -736,6 +808,9 @@ const TraceGrid = React.forwardRef(
               if (isExpectedRequestCancellation(error)) {
                 return;
               }
+              // An unconfirmed read shows no error state either.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (
                 requestGeneration !== null &&
@@ -810,6 +885,8 @@ const TraceGrid = React.forwardRef(
             }
           },
         };
+        DATA_SOURCE_SEQUENCE.set(source, sequence);
+        return source;
       },
       // Using columnsRef for comparison to avoid adding columns to deps
       // which would cause dataSource recreation on visibility changes
@@ -831,6 +908,9 @@ const TraceGrid = React.forwardRef(
         setLoading,
       ],
     );
+    useLayoutEffect(() => {
+      liveDataSourceRef.current = dataSource;
+    }, [dataSource]);
 
     const { columnDefs } = useMemo(() => {
       const displayColumns = (definitions) => {
@@ -1052,9 +1132,30 @@ const TraceGrid = React.forwardRef(
     }, [openReplaySessionDrawer, currentStep, validatedSteps]);
     const isGridReadPending = gridLoading || transitionLoading;
 
+    // After every hook: the paused list mounts no grid, so nothing reads it.
+    // Both returns are rooted at a Box holding gridElementRef, so React keeps
+    // one root element across a pause and useFitHeight, which reads the ref
+    // once, goes on measuring the mounted list.
+    if (listScope.blocked) {
+      return (
+        <Box
+          ref={gridElementRef}
+          sx={{
+            height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <SkillFilterPausedState />
+        </Box>
+      );
+    }
+
     return (
       <Box
         ref={gridElementRef}
+        onPointerEnter={LazyTraceDetailDrawer.preload}
+        onFocusCapture={LazyTraceDetailDrawer.preload}
         sx={{
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
@@ -1198,13 +1299,15 @@ const TraceGrid = React.forwardRef(
           onPageChange={goToPage}
           onPageSizeChange={changePageSize}
         />
-        {openAgent && (
+        {shownAgent && (
           <React.Suspense fallback={null}>
-            <AgentPanel open agent={openAgent} onClose={() => setOpenAgent(null)} />
+            <AgentPanel open agent={shownAgent} onClose={() => setOpenAgent(null)} />
           </React.Suspense>
         )}
-        {!hideDetailDrawer && (
-          <LLMTracingTraceDetailDrawer refreshGrid={refreshGrid} />
+        {!hideDetailDrawer && detailDrawerMounted && (
+          <React.Suspense fallback={null}>
+            <LazyTraceDetailDrawer refreshGrid={refreshGrid} />
+          </React.Suspense>
         )}
         <NumberQuickFilterPopover
           open={Boolean(openQuickFilter)}
@@ -1235,6 +1338,7 @@ TraceGrid.propTypes = {
   metricFilters: PropTypes.array,
   runtimeLatencySort: PropTypes.object,
   enabled: PropTypes.bool,
+  sourceConfirmed: PropTypes.bool,
   showErrors: PropTypes.bool,
 };
 

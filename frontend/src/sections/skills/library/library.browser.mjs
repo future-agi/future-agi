@@ -41,6 +41,7 @@ export const useImportPreview = () => ({mutateAsync: async () => ({
   rejected: [], skipped: ['.DS_Store']
 })});
 export const useImportSkills = () => ({mutateAsync: async () => ({created: [{}], updated: [{}], unchanged: [{}], failed: []})});
+export const useSkillsLimits = () => ({data: undefined});
 `;
 const entry = `
 import React from 'react';

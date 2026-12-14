@@ -1,5 +1,5 @@
 import React, { memo, useMemo } from "react";
-import { Box, Stack, Typography, useTheme } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import CustomAudioPlayer from "src/components/custom-audio/CustomAudioPlayer";
@@ -11,10 +11,11 @@ import Iconify from "src/components/iconify";
 import LoadingStateComponent from "src/components/CallLogsDetailDrawer/LoadingStateComponent";
 import { getLoadingStateWithRespectiveStatus } from "../common";
 import { normalizeRecordings } from "src/utils/utils";
+import { hasCallRecording } from "./callRecording";
 import useStereoChannels from "src/hooks/use-stereo-channels";
 import RecordingFailure from "src/components/multi-track-audio-player/RecordingFailure";
 import { UNAVAILABLE } from "src/components/multi-track-audio-player/failureVariants";
-import { statusColors } from "src/utils/runStatus";
+import useSpeakerColors from "src/components/VoiceDetailDrawerV2/useSpeakerColors";
 
 const isUpdatedWithinTwoMinutes = (timestamp) => {
   if (!timestamp) return false;
@@ -87,16 +88,10 @@ export const StereoMultiTrackPlayer = ({
   isInbound = false,
   provider = null,
 }) => {
-  const theme = useTheme();
-  // Speaker palette — matches the TranscriptView timeline strip / talk
-  // ratio bar so the same role reads the same color across the two UIs.
-  const primary =
-    theme.palette.mode === "dark"
-      ? theme.palette.primary.light
-      : theme.palette.primary.main;
-  const assistantColor = primary;
-  // The caller is info, as in the transcript and talk ratio.
-  const customerColor = statusColors(theme, "info").fg;
+  // Same speaker colours as the transcript and talk ratio bar.
+  const speakerColors = useSpeakerColors();
+  const assistantColor = speakerColors.assistant;
+  const customerColor = speakerColors.user;
 
   const {
     assistantUrl: stereoAssistant,
@@ -238,13 +233,7 @@ const AudioPlayerCustom = ({ data, onInstance }) => {
     const normalizedRecordings = normalizeRecordings(data?.recording);
     // The drawer only mounts this once the detail response has arrived, so a
     // call that still has no URL here has none to play.
-    const hasAnyUrl = Boolean(
-      normalizedRecordings.stereo ||
-        normalizedRecordings.combined ||
-        normalizedRecordings.assistant ||
-        normalizedRecordings.customer,
-    );
-    if (!hasAnyUrl) {
+    if (!hasCallRecording(data)) {
       return (
         <Box sx={{ position: "relative", height: 200 }}>
           <RecordingFailure variant={UNAVAILABLE} />
@@ -270,12 +259,7 @@ const AudioPlayerCustom = ({ data, onInstance }) => {
     combined:
       data?.recordings?.combined || data?.audio_url || data?.audioUrl || "",
   });
-  const hasRecordingData =
-    (data?.audio_url ?? data?.audioUrl) ||
-    recordings?.assistant ||
-    recordings?.customer ||
-    recordings?.stereo ||
-    recordings?.combined;
+  const hasRecordingData = hasCallRecording(data);
 
   if (
     data?.status === "completed" &&

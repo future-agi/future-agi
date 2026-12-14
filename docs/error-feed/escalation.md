@@ -62,13 +62,14 @@ From `e2e/`, run `yarn typecheck`, `yarn catalog:check`, and
 
 ## Managed E2E profile
 
-The eight `ESC-E2E-*` flows need the dedicated entitled local profile; they reject
+The nine `ESC-E2E-*` flows need the dedicated entitled local profile; they reject
 shared development/remote backends. Generate a short-lived development license
 outside the checkout (the script refuses official bundled licensing roots):
 
 ```sh
-python e2e/scripts/create-error-feed-license.py --output /tmp/error-feed-license.env
-export TH8613_LICENSE_ENV=/tmp/error-feed-license.env
+license_dir=$(mktemp -d /tmp/error-feed.XXXXXXXX)
+export TH8613_LICENSE_ENV="$license_dir/license.env"
+python e2e/scripts/create-error-feed-license.py --output "$TH8613_LICENSE_ENV"
 export E2E_STACK=error-feed
 ```
 
@@ -90,11 +91,9 @@ for pin in "${DIALOG_PR_HEAD:?set the reviewed dialog SHA}" "${PROFILE_PR_HEAD:?
   test "$(git rev-parse --verify "${pin}^{commit}")" = "$pin"
   git merge-base --is-ancestor "$pin" "$revision"
 done
-# A merge resolution must not drop the reviewed close-cross step or profile.
+# Keep the reviewed close-button step; exercise the merged profile and source harness below.
 git diff --exit-code --quiet "$DIALOG_PR_HEAD" HEAD -- e2e/flows/error-feed/escalation-settings.spec.ts \
   frontend/src/pages/dashboard/error-feed/components/EscalationSettingsDialog.jsx
-git diff --exit-code --quiet "$PROFILE_PR_HEAD" HEAD -- e2e/stack/docker-compose.error-feed-e2e.yml \
-  e2e/harness/error-feed-source.spec.ts docs/error-feed/escalation.md
 # Use this checkout for the Compose fixture mounts as well as the image contexts.
 # The driver's default path verifies the local checkout directly (no staged bind root).
 unset TH8613_BIND_ROOT
@@ -133,6 +132,7 @@ failure's exit status. Never save `docker inspect` environment dumps.
     bin/e2e compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' > "$proof/status.txt"
     bin/e2e down > "$proof/down.log" 2>&1
     down_rc=$?
+    rm -rf -- "$license_dir"
     rm -f -- "$raw_report"
     printf 'proof=%s\nteardown=%s\n' "$rc" "$down_rc" > "$proof/exit.txt"
     if [ "$rc" -ne 0 ]; then exit "$rc"; fi
@@ -166,7 +166,9 @@ failure's exit status. Never save `docker inspect` environment dumps.
       select($step == "" or ($found | length) == 1) | {status,duration,steps:$found}' \
       "$raw_report" > "$proof/$name.json"
   }
-  run_one preflight '' harness/error-feed-source.spec.ts --grep 'escalation profile preflight'
+  for case_id in SOURCE-PREFLIGHT SOURCE-PUBLICATION SOURCE-SESSION; do
+    run_one "$case_id" '' harness/error-feed-source.spec.ts --grep "$case_id:"
+  done
   for attempt in 1 2; do
     run_one "esc-004-$attempt" 'UI/API: the close button closes a clean dialog without a prompt' \
       flows/error-feed/escalation-settings.spec.ts --grep ESC-E2E-004
@@ -193,10 +195,13 @@ architecture, backend/frontend manifest and config digests, and the running-imag
 check. Exclude licenses, tokens and environment dumps. This is not hosted release
 qualification: that requires its own paired CE/EE source pins and image digests.
 
-The entitled profile runs the eight `ESC-E2E-*` flows; the ordinary profile
-excludes them because it does not provide Error Feed entitlement. The source
-qualification harness separately checks collector publication, real Temporal
-evaluation and session trace breadth.
+On affected pull requests and merge groups, and on pushes to dev/main, nightly
+runs and manual dispatches, CI runs the nine flows plus three source-harness
+cases with one worker and no retries. The harness checks effective entitlement,
+collector publication, Temporal evaluation and session trace breadth. The gate
+checks the entitled specs on disk against `e2e/error-feed-cases.json` and requires
+one observed pass per pinned case. Ordinary shards exclude these specs. On failure,
+only the case receipt is uploaded; raw reporter output is deleted with the stack.
 
 The profile uses production Django settings. Account setup has a separate
 six-minute fixture budget because it runs before a flow can extend its own

@@ -22,6 +22,9 @@ from model_hub.models.choices import DatasetSourceChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import (
+    AgentDefinition,
+    AgentFixRun,
+    AgentVersion,
     CallExecution,
     HostedHarnessExecution,
     HostedHarnessJob,
@@ -31,6 +34,7 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.run_test import RunTest
+from simulate.services.run_results_v3_page import ROWS_SHAPE
 
 BASE = "/simulate/api/harness-environments"
 CALLS = "/simulate/v3/test-executions/{}/calls/"
@@ -422,22 +426,19 @@ def _other_workspace(workspace: Workspace, user: User) -> Workspace:
     )
 
 
-def _trial_rows(body: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """A scenario's rows, one per trial, in trial order."""
-    return sorted(
-        (row for row in body["rows"] if row["scenario_key"] == key),
-        key=lambda row: row["trial_index"],
-    )
-
-
 def _row(body: dict[str, Any], key: str) -> dict[str, Any]:
-    """A scenario's first trial row: its verdict and edits are on each of them."""
-    rows = _trial_rows(body, key)
-    assert rows
-    assert {(row["movement"], tuple(row["edited_run_ids"])) for row in rows} == {
-        (rows[0]["movement"], tuple(rows[0]["edited_run_ids"]))
-    }
-    return rows[0]
+    """A scenario's row, which holds all of its trials."""
+    [row] = [row for row in body["rows"] if row["scenario_key"] == key]
+    return row
+
+
+def _row_calls(row: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Each run's calls of a scenario row, over its trials, in trial order."""
+    calls: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for trial in row["trials"]:
+        for run, run_calls in trial["calls"].items():
+            calls[run].extend(run_calls)
+    return dict(calls)
 
 
 @pytest.mark.integration
@@ -455,6 +456,7 @@ class TestContract:
             "facets",
             "level_labels",
             "changed_count",
+            "scenario_status_counts",
             "count",
             "page",
             "page_size",
@@ -471,7 +473,6 @@ class TestContract:
         row = body["rows"][0]
         assert set(row) == {
             "row_id",
-            "trial_index",
             "scenario_key",
             "scenario",
             "use_case",
@@ -479,12 +480,13 @@ class TestContract:
             "persona_details",
             "situation",
             "ideal_outcome",
-            "calls",
+            "trials",
             "movement",
             "edited_run_ids",
             "unverified_run_ids",
+            "results",
         }
-        assert set(row["calls"]) == {str(run.id) for run in runs}
+        assert set(row["trials"][0]["calls"]) == {str(run.id) for run in runs}
         for histograms in (run["histograms"] for run in body["runs"]):
             assert histograms and all(len(bands) == 10 for bands in histograms.values())
         _assert_declared(body)
@@ -529,18 +531,36 @@ class TestContract:
 
         row = _row(body, key)
         assert row["movement"] == "same"
-        assert row["calls"][str(runs[2].id)]
+        assert _row_calls(row)[str(runs[2].id)]
+        # Its eval scores still show how they moved, without better or worse.
+        assert {change["better"] for change in _eval_changes(row, runs[2])} == {None}
         # The same flip in a run of the baseline's split is still a regression.
         _grade(_key_calls(runs[1], key), "failed")
-        assert (
-            _row(_ok(_compare(auth_client, environment, runs, page_size=100)), key)[
-                "movement"
-            ]
-            == "regressed"
-        )
+        row = _row(_ok(_compare(auth_client, environment, runs, page_size=100)), key)
+        assert row["movement"] == "regressed"
+        assert {change["better"] for change in _eval_changes(row, runs[1])} == {False}
+
+    def test_a_run_of_the_baseline_split_on_other_versions_is_not_comparable(
+        self, auth_client, environment
+    ):
+        runs = _runs(environment)
+        _split(environment, runs, ["test", "test", "test"])
+        _pin_environment_versions(environment, runs, [1, 1, 2])
+
+        body = _ok(_compare(auth_client, environment, runs))
+
+        assert [run["comparability"] for run in body["runs"]] == [
+            {"comparable": True, "reasons": []},
+            {"comparable": True, "reasons": []},
+            {"comparable": False, "reasons": ["different_versions"]},
+        ]
 
     def test_runs_without_a_split_compare_as_before(self, auth_client, environment):
-        body = _ok(_compare(auth_client, environment, _runs(environment)))
+        runs = _runs(environment)
+        # Different environment versions don't matter when no run ran a split.
+        _pin_environment_versions(environment, runs, [1, 2, 3])
+
+        body = _ok(_compare(auth_client, environment, runs))
 
         assert all(run["comparability"]["comparable"] for run in body["runs"])
 
@@ -660,6 +680,98 @@ class TestContract:
         assert response.json()["error"] == code
         assert response.json()["execution_id"] == str(runs[1].id)
 
+    def _mark_check_run(
+        self,
+        environment: HostedHarnessJob,
+        source: TestExecution,
+        check: TestExecution,
+        *,
+        label: str = "c2-target",
+    ) -> AgentFixRun:
+        agent = AgentDefinition.no_workspace_objects.create(
+            agent_name=f"agent-{uuid.uuid4().hex[:6]}",
+            agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+            inbound=True,
+            organization=environment.organization,
+            workspace=environment.workspace,
+        )
+        version = AgentVersion.no_workspace_objects.create(
+            agent_definition=agent,
+            organization=environment.organization,
+            workspace=environment.workspace,
+            version_number=1,
+            description="base",
+            commit_message="base",
+        )
+        source_job = HostedHarnessJob.no_workspace_objects.get(test_execution=source)
+        fix_run = AgentFixRun.no_workspace_objects.create(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            source_run=source_job,
+            base_agent_version=version,
+            request={},
+        )
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=check).update(
+            fix_run=fix_run,
+            fix_label=label,
+        )
+        return fix_run
+
+    def test_compare_accepts_a_check_run_of_this_environment(
+        self, auth_client, environment
+    ):
+        runs = _runs(environment)
+        fix_run = self._mark_check_run(environment, runs[0], runs[1], label="c2-target")
+
+        body = _ok(_compare(auth_client, environment, runs))
+        _assert_declared(body)
+
+        user_first, check_run, user_third = body["runs"]
+        assert user_first["execution"]["ordinal"] == 1
+        assert user_first["execution"]["fix_run"] is None
+        assert check_run["execution"]["ordinal"] is None
+        assert check_run["execution"]["fix_run"] == {
+            "id": str(fix_run.id),
+            "label": "c2-target",
+            "source_execution_id": str(runs[0].id),
+        }
+        # User run numbering still excludes the check run.
+        assert user_third["execution"]["ordinal"] == 2
+
+        # A check run may also be the baseline.
+        as_baseline = _ok(_compare(auth_client, environment, [runs[1], runs[0]]))
+        _assert_declared(as_baseline)
+        assert as_baseline["runs"][0]["is_baseline"] is True
+        assert as_baseline["runs"][0]["execution"]["ordinal"] is None
+        assert as_baseline["runs"][0]["execution"]["fix_run"]["label"] == "c2-target"
+
+    def test_compare_rejects_a_check_run_of_another_environment(
+        self, auth_client, environment, workspace
+    ):
+        other = build_environment(
+            workspace, runs=2, scenarios=1, trials=1, prefix="t-other-chk", edited=()
+        )
+        other_runs = _runs(other)
+        self._mark_check_run(other, other_runs[0], other_runs[1], label="other-check")
+
+        response = _compare(
+            auth_client, environment, [_runs(environment)[0], other_runs[1]]
+        )
+
+        assert response.status_code == 404
+
+    def test_compare_still_rejects_a_verify_run(self, auth_client, environment):
+        runs = _runs(environment)
+        source_job = HostedHarnessJob.no_workspace_objects.get(test_execution=runs[0])
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=runs[1]).update(
+            verify_of=source_job
+        )
+
+        response = _compare(auth_client, environment, [runs[0], runs[1]])
+
+        assert response.status_code == 404
+
 
 @pytest.mark.integration
 @pytest.mark.django_db
@@ -671,19 +783,15 @@ class TestSemantics:
 
         body = _ok(_compare(auth_client, environment, runs, page_size=100))
 
-        # One row per scenario trial: an edit never splits it.
-        rows = Counter(
-            (row["scenario_key"], row["trial_index"]) for row in body["rows"]
-        )
+        # One row per scenario: an edit never splits it.
+        rows = Counter(row["scenario_key"] for row in body["rows"])
         assert set(rows.values()) == {1}
-        assert {row["row_id"] for row in body["rows"]} == {
-            f"{key}:{trial}" for key, trial in rows
-        }
+        assert {row["row_id"] for row in body["rows"]} == set(rows)
         situations: dict[str, dict[str, set[str]]] = defaultdict(
             lambda: defaultdict(set)
         )
         for one in body["rows"]:
-            for run, calls in one["calls"].items():
+            for run, calls in _row_calls(one).items():
                 situations[one["scenario_key"]][run].update(
                     call["scenario_details"] for call in calls
                 )
@@ -709,30 +817,36 @@ class TestSemantics:
 
         body = _ok(_compare(auth_client, environment, runs, page_size=100))
 
-        rows = _trial_rows(body, key)
-        assert [row["trial_index"] for row in rows] == [1, 2]
-        for row in rows:
-            assert row["calls"][str(runs[2].id)] == []
-            assert len(row["calls"][str(runs[0].id)]) == 1
+        row = _row(body, key)
+        assert [trial["trial_index"] for trial in row["trials"]] == [1, 2]
+        for trial in row["trials"]:
+            assert trial["calls"][str(runs[2].id)] == []
+            assert len(trial["calls"][str(runs[0].id)]) == 1
+        assert row["results"][str(runs[2].id)]["result"] == "not_run"
 
     def test_trials_are_lines_in_trial_order(self, auth_client, environment):
         body = _ok(_compare(auth_client, environment, _runs(environment)))
 
         for row in body["rows"]:
-            assert row["row_id"] == f"{row['scenario_key']}:{row['trial_index']}"
-            for calls in row["calls"].values():
-                assert [call["trial_index"] for call in calls] in (
-                    [],
-                    [row["trial_index"]],
-                )
+            assert row["row_id"] == row["scenario_key"]
+            indexes = [trial["trial_index"] for trial in row["trials"]]
+            assert indexes == sorted(indexes)
+            for trial in row["trials"]:
+                for calls in trial["calls"].values():
+                    assert [call["trial_index"] for call in calls] in (
+                        [],
+                        [trial["trial_index"]],
+                    )
 
     def test_a_row_is_kept_when_any_call_matches_and_shows_every_call(
         self, auth_client, environment
     ):
         runs = _runs(environment)
         everything = _ok(_compare(auth_client, environment, runs, page_size=100))
-        shared = next(row for row in everything["rows"] if all(row["calls"].values()))
-        needle = shared["calls"][str(runs[1].id)][0]["id"]
+        shared = next(
+            row for row in everything["rows"] if all(_row_calls(row).values())
+        )
+        needle = _row_calls(shared)[str(runs[1].id)][0]["id"]
         CallExecution.objects.filter(id=needle).update(ended_reason="needle-hangup")
         cache.clear()
 
@@ -742,9 +856,11 @@ class TestSemantics:
         assert body["count"] == 1 < everything["count"]
         [before] = [one for one in everything["rows"] if one["row_id"] == row["row_id"]]
         assert {
-            run: [c["id"] for c in calls] for run, calls in row["calls"].items()
-        } == {run: [c["id"] for c in calls] for run, calls in before["calls"].items()}
-        assert all(row["calls"].values())
+            run: [c["id"] for c in calls] for run, calls in _row_calls(row).items()
+        } == {
+            run: [c["id"] for c in calls] for run, calls in _row_calls(before).items()
+        }
+        assert all(_row_calls(row).values())
         matched = [run["summary"]["total"] for run in body["runs"]]
         assert matched == [0, 1, 0]
 
@@ -765,7 +881,11 @@ class TestSemantics:
         )
 
         [row] = body["rows"]
-        assert all(len(calls) == 1 for calls in row["calls"].values())
+        assert all(
+            len(calls) == 1
+            for trial in row["trials"]
+            for calls in trial["calls"].values()
+        )
         assert [(g["key"], g["row_ids"], g["row_count"]) for g in body["groups"]] == [
             ("failed", [row["row_id"]], 1)
         ]
@@ -862,11 +982,8 @@ class TestSemantics:
 
         assert _row(after, key)["movement"] == "same"
         assert [
-            len(row["calls"][str(runs[1].id)]) for row in _trial_rows(after, key)
-        ] == [
-            1,
-            0,
-        ]
+            len(trial["calls"][str(runs[1].id)]) for trial in _row(after, key)["trials"]
+        ] == [1, 0]
         assert after["changed_count"] == before["changed_count"]
 
     def test_a_flipped_outcome_is_a_regression(self, auth_client, environment):
@@ -881,8 +998,8 @@ class TestSemantics:
 
         assert _row(before, key)["movement"] == "same"
         assert _row(after, key)["movement"] == "regressed"
-        # Both of its trial rows ended differently.
-        assert after["changed_count"] == before["changed_count"] + 2
+        # Its scenario row ended differently.
+        assert after["changed_count"] == before["changed_count"] + 1
         # Regressions lead the default order.
         assert after["rows"][0]["movement"] == "regressed"
 
@@ -904,7 +1021,7 @@ class TestSemantics:
 
         # The same rate and the same set of outcomes, but each trial flipped.
         assert _row(after, key)["movement"] == "same"
-        assert after["changed_count"] == before["changed_count"] + 2
+        assert after["changed_count"] == before["changed_count"] + 1
 
     def test_a_flipped_row_leads_the_unchanged_rows_of_its_movement(
         self, auth_client, environment
@@ -968,10 +1085,10 @@ class TestSemantics:
 
         body = _ok(_compare(auth_client, environment, runs))
 
-        # 3 runs, a call each a trial row: 10 rows make the 30-call page.
+        # 3 runs, 2 trials each a scenario row: 5 rows make the 30-call page.
         assert body["page_size"] == 25
-        assert len(body["rows"]) == 10
-        assert body["total_pages"] == -(-body["count"] // 10)
+        assert len(body["rows"]) == 5
+        assert body["total_pages"] == -(-body["count"] // 5)
         second = _ok(_compare(auth_client, environment, runs, page=2))
         assert {row["row_id"] for row in second["rows"]}.isdisjoint(
             row["row_id"] for row in body["rows"]
@@ -980,15 +1097,15 @@ class TestSemantics:
     def test_only_the_rows_with_many_calls_shrink_their_page(
         self, auth_client, workspace, monkeypatch
     ):
-        # Two runs leave scenario 4 out, so its trial rows hold one call.
+        # Two runs leave scenario 4 out, so its row holds one run's calls.
         environment = build_environment(workspace, skipped={(1, 3), (2, 3)})
         runs = _runs(environment)
         whole = _ok(_compare(auth_client, environment, runs, page_size=100))
         from simulate.services import run_compare_page
 
-        # A trial row holds a call per run that played it.
-        sizes = [sum(map(len, row["calls"].values())) for row in whole["rows"]]
-        assert max(sizes) == 3 > min(sizes) == 1
+        # A scenario row holds each run's call of each trial it played.
+        sizes = [sum(map(len, _row_calls(row).values())) for row in whole["rows"]]
+        assert max(sizes) == 6 > min(sizes) == 2
         limit = max(sizes) + min(sizes)
         monkeypatch.setattr(run_compare_page, "MAX_PAGE_CALLS", limit)
 
@@ -1000,16 +1117,16 @@ class TestSemantics:
 
         # Rows of fewer calls share a page rather than every page sized by the largest.
         assert first["page_size"] == 100
-        # Sized by the largest row, a 3-call row, every page would hold one row.
+        # Sized by the largest row, a 6-call row, every page would hold one row.
         assert first["total_pages"] < whole["count"]
         for page in pages:
-            calls = [c for row in page["rows"] for c in row["calls"].values()]
+            calls = [c for row in page["rows"] for c in _row_calls(row).values()]
             assert sum(map(len, calls)) <= limit
         assert [row["row_id"] for page in pages for row in page["rows"]] == [
             row["row_id"] for row in whole["rows"]
         ]
 
-    def test_each_trial_is_a_row_holding_every_runs_call_of_it(
+    def test_each_trial_of_a_scenario_row_holds_every_runs_call_of_it(
         self, auth_client, workspace
     ):
         environment = build_environment(workspace, scenarios=2, trials=3, edited=())
@@ -1020,13 +1137,14 @@ class TestSemantics:
 
         body = _ok(_compare(auth_client, environment, runs, page_size=100))
 
-        rows = _trial_rows(body, key)
-        assert [row["row_id"] for row in rows] == [f"{key}:{n}" for n in (1, 2, 3)]
-        for row in rows:
-            for calls in row["calls"].values():
-                assert [call["trial_index"] for call in calls] == [row["trial_index"]]
-        # One verdict for the scenario, across its trials, on each trial row.
-        assert {row["movement"] for row in rows} == {"regressed"}
+        row = _row(body, key)
+        assert row["row_id"] == key
+        assert [trial["trial_index"] for trial in row["trials"]] == [1, 2, 3]
+        for trial in row["trials"]:
+            for calls in trial["calls"].values():
+                assert [call["trial_index"] for call in calls] == [trial["trial_index"]]
+        # One verdict for the scenario, across its trials.
+        assert row["movement"] == "regressed"
 
     def test_show_diff_pairs_each_call_with_the_baselines_same_trial(
         self, auth_client, environment
@@ -1042,11 +1160,11 @@ class TestSemantics:
         body = _ok(_compare(auth_client, environment, runs, page_size=100))
 
         _assert_declared(body)
-        rows = [row for row in body["rows"] if row["scenario_key"] == key]
-        assert {row["trial_index"] for row in rows} == {1, 2}
-        for row in rows:
-            [base] = row["calls"][str(runs[0].id)]
-            [call] = row["calls"][str(runs[1].id)]
+        trials = _row(body, key)["trials"]
+        assert [trial["trial_index"] for trial in trials] == [1, 2]
+        for trial in trials:
+            [base] = trial["calls"][str(runs[0].id)]
+            [call] = trial["calls"][str(runs[1].id)]
             assert base["diff"] is None
             assert call["trial_index"] == base["trial_index"]
             assert call["diff"]["was"] == "failed"
@@ -1055,10 +1173,10 @@ class TestSemantics:
             assert policy == {"up": True, "better": True, "change": 100}
         for row in body["rows"]:
             if row["scenario_key"] == left_out:
-                assert row["calls"][str(runs[0].id)] == []
+                assert _row_calls(row)[str(runs[0].id)] == []
                 assert all(
                     call["diff"] is None
-                    for calls in row["calls"].values()
+                    for calls in _row_calls(row).values()
                     for call in calls
                 )
 
@@ -1327,6 +1445,29 @@ def _diff_call(**fields: Any) -> dict[str, Any]:
     }
 
 
+def test_a_run_not_comparable_shows_its_changes_without_better_or_worse():
+    from simulate.services.run_compare_page import _with_diffs
+
+    base = _diff_call(latency_ms=400.0, csat=8.0)
+    slower = _diff_call(
+        latency_ms=900.0,
+        csat=6.0,
+        sub_goal_results=[{"name": "a", "passed": True}, {"name": "b"}],
+    )
+
+    calls = _with_diffs(
+        {"base": [base], "judged": [slower], "flagged": [slower]}, "base", {"judged"}
+    )
+
+    judged, flagged = calls["judged"][0]["diff"], calls["flagged"][0]["diff"]
+    assert judged["measures"]["latency"] == {"up": True, "better": False, "change": 500}
+    assert flagged["measures"]["latency"] == {"up": True, "better": None, "change": 500}
+    assert flagged["measures"]["csat"]["better"] is None
+    assert judged["sub_goals"] == {"up": False, "better": False, "change": 1}
+    assert flagged["sub_goals"] == {"up": False, "better": None, "change": 1}
+    assert calls["base"][0]["diff"] is None
+
+
 def test_a_call_diff_names_every_change_against_the_baseline_call():
     from simulate.services.run_compare_page import _call_diff
 
@@ -1429,6 +1570,34 @@ def _split(
         HostedHarnessJob.no_workspace_objects.filter(test_execution=run).update(
             split=split, environment_version=version
         )
+
+
+def _pin_environment_versions(
+    environment: HostedHarnessJob, runs: list[TestExecution], numbers: list[int]
+) -> None:
+    """Pin each run to environment version ``numbers[i]``, keeping any split it ran."""
+    from simulate.models.harness_versioning import HarnessEnvironmentVersion
+
+    versions = {
+        number: HarnessEnvironmentVersion.no_workspace_objects.create(
+            **_version_fields(environment, 100 + number)
+        )
+        for number in set(numbers)
+    }
+    for run, number in zip(runs, numbers, strict=True):
+        HostedHarnessJob.no_workspace_objects.filter(test_execution=run).update(
+            environment_version=versions[number]
+        )
+
+
+def _eval_changes(row: dict[str, Any], run: TestExecution) -> list[dict[str, Any]]:
+    """Every eval score change on ``run``'s calls in ``row``."""
+    return [
+        change
+        for call in _row_calls(row)[str(run.id)]
+        for change in ((call["diff"] or {}).get("evals") or {}).values()
+        if change
+    ]
 
 
 def _version_fields(environment: HostedHarnessJob, number: int) -> dict[str, Any]:
@@ -1544,10 +1713,13 @@ class TestEditedRuns:
 
         field = "edited_run_ids" if pinned else "unverified_run_ids"
         body = _ok(_compare(auth_client, environment, runs, page_size=100))
-        rows = _trial_rows(body, self.KEY)
+        row = _row(body, self.KEY)
 
-        assert [len(row["calls"][str(runs[0].id)]) for row in rows] == [1, 0]
-        assert [row[field] for row in rows] == [[str(runs[1].id)]] * 2
+        assert [len(trial["calls"][str(runs[0].id)]) for trial in row["trials"]] == [
+            1,
+            0,
+        ]
+        assert row[field] == [str(runs[1].id)]
 
     def test_a_renamed_scenario_is_not_edited(self, auth_client, played):
         environment, runs, authored = played
@@ -1699,15 +1871,15 @@ class TestDatasetRowScenarios:
 
         body = _ok(_compare(auth_client, environment, runs, page_size=100))
 
-        rows = _trial_rows(body, key)
-        assert len(rows) == 2
+        rows = [_row(body, key)]
+        assert len(rows[0]["trials"]) == 2
         for row in rows:
             assert row["situation"] == "Situation one"
-            assert {run for run, calls in row["calls"].items() if calls} == {
+            assert {run for run, calls in _row_calls(row).items() if calls} == {
                 str(run.id) for run in runs
             }
             assert {
-                call["scenario_details"] for call in row["calls"][str(runs[-1].id)]
+                call["scenario_details"] for call in _row_calls(row)[str(runs[-1].id)]
             } == {"Situation two"}
             assert row["edited_run_ids"] == [str(runs[-1].id)]
 
@@ -1816,11 +1988,11 @@ class TestDatasetRowScenarios:
 
         body = _ok(_compare(auth_client, environment, runs, page_size=100))
 
-        rows = _trial_rows(body, key)
-        assert len(rows) == 2
+        rows = [_row(body, key)]
+        assert len(rows[0]["trials"]) == 2
         for row in rows:
             assert row["situation"] == "Situation one"
-            assert all(row["calls"].values())
+            assert all(_row_calls(row).values())
 
 
 @pytest.mark.integration
@@ -1833,7 +2005,7 @@ def test_each_run_equals_its_calls_page(auth_client, environment, params):
     shown = {
         call["id"]: call
         for row in body["rows"]
-        for calls in row["calls"].values()
+        for calls in _row_calls(row).values()
         for call in calls
     }
     columns = {column["id"]: column for column in body["evaluation_columns"]}
@@ -1848,7 +2020,7 @@ def test_each_run_equals_its_calls_page(auth_client, environment, params):
         # Every call this run shows is the detail page's row for it, and every
         # call the detail page keeps is on a kept row.
         mine = {
-            call["id"] for row in body["rows"] for call in row["calls"][str(run.id)]
+            call["id"] for row in body["rows"] for call in _row_calls(row)[str(run.id)]
         }
         assert {call["id"] for call in detail["results"]} <= mine
         for call_id in mine:
@@ -1868,7 +2040,9 @@ def test_each_run_equals_its_calls_page(auth_client, environment, params):
     # Every row holds a call some run's detail page keeps, and all fit one page.
     for row in body["rows"]:
         assert any(
-            call["id"] in kept_ids for calls in row["calls"].values() for call in calls
+            call["id"] in kept_ids
+            for calls in _row_calls(row).values()
+            for call in calls
         )
     assert body["count"] == len(body["rows"])
 
@@ -1980,7 +2154,7 @@ def _off_page_call(body: dict[str, Any], run: TestExecution) -> CallExecution:
     shown = {
         call["id"]
         for row in body["rows"]
-        for calls in row["calls"].values()
+        for calls in _row_calls(row).values()
         for call in calls
     }
     return (
@@ -2071,7 +2245,7 @@ def test_settled_statuses_are_dropped_when_the_runnable_evals_change(
     assert _scoring(warm)[0] == calls_page["summary"]["scoring"]
 
 
-def _expire_rows(shape: str = "calls:v5") -> dict[str, tuple[Any, Any]]:
+def _expire_rows(shape: str = ROWS_SHAPE) -> dict[str, tuple[Any, Any]]:
     """Drop only the cached rows, as when they expire before the compare facts.
 
     Returns the dropped entries, stored as they were, so a test can put them back.
@@ -2223,7 +2397,7 @@ def test_a_row_reads_its_scenario_as_its_calls_do_after_an_edit(auth_client, wor
     )
     runs = _runs(environment)
     first = _ok(_compare(auth_client, environment, runs))["rows"][0]
-    call_id = first["calls"][str(runs[0].id)][0]["id"]
+    call_id = _row_calls(first)[str(runs[0].id)][0]["id"]
     # ``update`` moves no cache key input, so the cached facts stay.
     Scenarios.objects.filter(call_executions__id=call_id).update(name="Renamed")
 
@@ -2233,7 +2407,7 @@ def test_a_row_reads_its_scenario_as_its_calls_do_after_an_edit(auth_client, wor
         if row["row_id"] == first["row_id"]
     )
 
-    assert row["scenario"] == row["calls"][str(runs[0].id)][0]["scenario"]
+    assert row["scenario"] == _row_calls(row)[str(runs[0].id)][0]["scenario"]
     assert row["scenario"] == "Renamed"
 
 
@@ -2267,8 +2441,9 @@ def test_list_groups_hold_the_calls_the_calls_page_groups(auth_client, workspace
 
 # Queries a compare makes: a constant plus one per run warm, five per run cold.
 # +2 fixed since dev: the run payload's readiness labels and its batched connected-call count.
-COLD_QUERIES = (27, 5)
-WARM_QUERIES = (18, 1)
+# -1 each since the environment lookup dropped the list projection prefetch.
+COLD_QUERIES = (26, 5)
+WARM_QUERIES = (17, 1)
 
 
 @pytest.mark.integration

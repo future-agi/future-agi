@@ -8,6 +8,7 @@ import { useCancelHarnessJob } from "src/api/simulate-environments/cancelBuild";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import ViewerLock from "../../components/ViewerLock";
 import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
+import { refusalText } from "../../workspace/evals/refusalText";
 
 /**
  * Cancel an in-progress environment build, from the build pane.
@@ -26,7 +27,12 @@ const COPY = {
   design: { button: "Cancel design", title: "Stop this design?", body: "The builder stops and the environment won't be created. You can start a new build afterwards.", action: "Stop design", done: "Design canceled" },
 };
 
-export default function CancelBuildControl({ envId, building = false, designing = false }) {
+export default function CancelBuildControl({
+  envId,
+  building = false,
+  designing = false,
+  resumable = false,
+}) {
   const copy = designing ? COPY.design : COPY.build;
   const [confirming, setConfirming] = useState(false);
   const cancel = useCancelHarnessJob(envId);
@@ -39,8 +45,11 @@ export default function CancelBuildControl({ envId, building = false, designing 
     cancel.mutate(undefined, {
       onSuccess: () => enqueueSnackbar(copy.done, { variant: "success" }),
       // A cancel that fails quietly reads as a dead button, so surface it.
-      onError: () =>
-        enqueueSnackbar("Couldn't cancel the build. Try again", { variant: "error" }),
+      onError: (error) =>
+        enqueueSnackbar(
+          refusalText(error, "Couldn't cancel the build. Try again"),
+          { variant: "error" },
+        ),
     });
   };
 
@@ -65,7 +74,9 @@ export default function CancelBuildControl({ envId, building = false, designing 
         title={copy.title}
         content={(
           <Typography component="span" sx={{ typography: "s2" }}>
-            {copy.body}
+            {resumable && !designing
+              ? "The build stops where it is. Try again picks it up in this environment, so you don't need to start a new build."
+              : copy.body}
           </Typography>
         )}
         action={
@@ -88,4 +99,5 @@ CancelBuildControl.propTypes = {
   envId: PropTypes.string,
   building: PropTypes.bool,
   designing: PropTypes.bool,
+  resumable: PropTypes.bool,
 };

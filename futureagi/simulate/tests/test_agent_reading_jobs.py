@@ -10,7 +10,12 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from django.utils import timezone
 
-from simulate.models import AgentDefinition, AgentScan, HarnessAgentVersionRuntime
+from simulate.models import (
+    AgentDefinition,
+    AgentScan,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+)
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.services import agent_reading_sandbox
 from simulate.services.agent_reading_sandbox import (
@@ -868,13 +873,19 @@ class TestDocumentOnlyReading:
         assert (outcome.status, outcome.code) == ("skipped", "already_stored")
 
     @pytest.mark.usefixtures("storage", "no_evals")
-    def test_the_document_is_stored_and_the_version_and_agent_left_alone(
+    def test_the_document_is_stored_and_an_environments_agent_left_alone(
         self, agent, monkeypatch
     ):
         version = _connect(agent)
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_version=version
-        ).update(preflight_status=Status.PASSED)
+        ).update(
+            preflight_status=Status.PASSED,
+            agent_payload={
+                **_runtime(version).agent_payload,
+                "definition_owner": "environment",
+            },
+        )
         _reading(
             monkeypatch,
             (
@@ -897,9 +908,64 @@ class TestDocumentOnlyReading:
         assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
         assert _runtime(version).preflight_status == Status.PASSED
 
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_no_document_or_calls_takes_the_readings_type(
+        self, agent, monkeypatch
+    ):
+        version = _connect(agent)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        assert _runtime(version).agent_payload["definition_owner"] == "connected"
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        snapshot = AgentVersion._base_manager.get(id=version.id).configuration_snapshot
+        assert snapshot["agent_type"] == AgentDefinition.AgentTypeChoices.VOICE
+        assert _runtime(version).preflight_status == Status.PASSED
+
+    @pytest.mark.usefixtures("storage", "no_evals")
+    def test_a_connected_agent_with_a_chat_document_keeps_its_type(
+        self, agent, monkeypatch
+    ):
+        read = _connect(agent)
+        store_agent(agent_version_id=read.id, agent=source_agent(), sdk_version="0.2.3")
+        version = _connect(agent, parent=read, commit="b")
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=version
+        ).update(preflight_status=Status.PASSED)
+        _reading(
+            monkeypatch,
+            (
+                None,
+                _read(source_agent(type="voice")),
+                {"agent": {"name": "support"}},
+                None,
+            ),
+        )
+
+        outcome = read_version(version.id, document_only=True)
+
+        assert outcome.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.TEXT
+
     def test_a_credentials_change_on_the_same_code_takes_its_parents_document(
         self, agent, monkeypatch
     ):
+        from simulate.services import agent_version_steps
         from simulate.tasks.harness_agent_versions import (
             read_harness_agent_version_document,
         )
@@ -916,6 +982,23 @@ class TestDocumentOnlyReading:
         )
         assert child.id != parent.id
         monkeypatch.setattr(agent_reading_sandbox, "run_reading", _never)
+        monkeypatch.setattr(
+            agent_version_steps,
+            "stored_read_contract",
+            lambda version_id: (
+                {
+                    "agent": {"name": "support"},
+                    "reading_inputs": {"commit_sha": "a" * 40},
+                }
+                if str(version_id) == str(parent.id)
+                else None
+            ),
+        )
+        monkeypatch.setattr(
+            agent_version_steps,
+            "store_version_contract",
+            lambda **kwargs: True,
+        )
         monkeypatch.setattr(
             "simulate.tasks.harness_agent_versions.close_old_connections", lambda: None
         )

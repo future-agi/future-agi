@@ -10,6 +10,7 @@ from model_hub.serializers.skills_hub import (
     Person,
 )
 from model_hub.serializers.skills_hub_v11 import HubV11Serializer, Integer
+from model_hub.services.skills_hub import limits as v1_limits
 from model_hub.services.skills_hub.v12 import limits
 
 
@@ -223,7 +224,7 @@ class DraftStart(ContextSerializer):
 class DraftSave(ContextSerializer):
     revision = Integer(min_value=1)
     base_version = Integer(min_value=1, allow_null=True)
-    files = s.ListField(child=FileInput(), min_length=1, max_length=200)
+    files = s.ListField(child=FileInput(), min_length=1, max_length=v1_limits.MAX_FILES)
     description = s.CharField(min_length=1, max_length=1024, trim_whitespace=False)
     note = s.CharField(max_length=2000, allow_blank=True, trim_whitespace=False)
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   SimulateApiAgentFixRunsLaunchOptionsResponse,
+  SimulateApiHarnessEnvironmentsDesignReviewApproveBody,
   SimulateApiHarnessEnvironmentsDraftsResponse,
   SimulateApiHarnessEnvironmentsDraftsSaveDraftsBody,
   SimulateApiHarnessEnvironmentsNudgesAnswerNudgeResponse,
@@ -40,6 +41,72 @@ describe.each([
   });
 });
 
+describe("generated evaluation subject_kind contracts", () => {
+  const callEvaluation = {
+    id: "sg-worker-ro",
+    name: "read_only",
+    type: "Pass/Fail",
+    value: {},
+    score: 0,
+    passed: false,
+    reason: "",
+    status: "succeeded",
+    required: false,
+    subject: "worker:order_lookup",
+    subject_kind: "worker",
+    worker_id: "order_lookup",
+  };
+
+  it("accepts subject fields on call list, detail, scenario evaluations, and columns", () => {
+    const callListEval =
+      SimulateV3TestExecutionCallsResponse.shape.results.element.shape
+        .evaluations.element;
+    const detailEval =
+      SimulateV3CallExecutionDetailResponse.shape.evaluations.element;
+    const scenarioEval =
+      SimulateV3TestExecutionCallsResponse.shape.scenarios.unwrap().element
+        .shape.evaluations.element;
+    const evalColumn =
+      SimulateV3TestExecutionCallsResponse.shape.evaluation_columns.element;
+
+    expect(callListEval.parse(callEvaluation)).toEqual(callEvaluation);
+    expect(detailEval.parse(callEvaluation)).toEqual(callEvaluation);
+    expect(
+      callListEval.safeParse({ ...callEvaluation, subject_kind: "other" })
+        .success,
+    ).toBe(false);
+
+    const scenarioEntry = {
+      id: "sg-worker-ro",
+      name: "read_only",
+      type: "Pass/Fail",
+      required: false,
+      passed: 1,
+      failed: 1,
+      scored: 2,
+      total: 2,
+      score_mean: 0.5,
+      status: "succeeded",
+      reason: "",
+      subject: "worker:order_lookup",
+      subject_kind: "worker",
+      worker_id: "order_lookup",
+      values: {},
+    };
+    expect(scenarioEval.parse(scenarioEntry)).toEqual(scenarioEntry);
+
+    const columnEntry = {
+      id: "sg-worker-ro",
+      name: "read_only",
+      kind: "sub_goal",
+      subject: "worker:order_lookup",
+      subject_kind: "worker",
+      worker_id: "order_lookup",
+    };
+    expect(evalColumn.parse(columnEntry)).toEqual(columnEntry);
+  });
+});
+
 describe("generated launch options contract", () => {
   const { blocked } = SimulateApiAgentFixRunsLaunchOptionsResponse.shape;
 
@@ -63,6 +130,16 @@ describe("generated launch options contract", () => {
     expect(blocked.parse(null)).toBeNull();
   });
 
+  it("validates excluded_without_sub_goal_count as an optional non-negative number", () => {
+    const { excluded_without_sub_goal_count: field } =
+      SimulateApiAgentFixRunsLaunchOptionsResponse.shape;
+    expect(field.parse(undefined)).toBeUndefined();
+    expect(field.parse(0)).toBe(0);
+    expect(field.parse(2)).toBe(2);
+    expect(field.safeParse(null).success).toBe(false);
+    expect(field.safeParse(-1).success).toBe(false);
+  });
+
   // An unnumbered, unfinished run of an unversioned environment off a lock, an
   // uploaded agent with no ref, and a scenario with no verdict that no evidence
   // import added.
@@ -80,6 +157,7 @@ describe("generated launch options contract", () => {
         version: null,
       },
       agent: {
+        id: null,
         name: "Support agent",
         kind: "upload",
         version_id: "33333333-3333-4333-8333-333333333333",
@@ -100,6 +178,7 @@ describe("generated launch options contract", () => {
       surfaces: [],
       defaults: {
         surfaces: ["prompt"],
+        locked_paths: [],
         budget_credits: 100,
         max_minutes: 30,
         allowed_models: [],
@@ -297,4 +376,38 @@ describe("generated drafts contract", () => {
       SimulateApiHarnessEnvironmentsDraftsSaveDraftsBody.parse(body),
     ).toEqual(body);
   });
+});
+
+describe("generated design review approve body", () => {
+  const digest = `sha256:${"ab12".repeat(16)}`;
+  const body = (overrides = {}) => ({
+    revision: "a".repeat(64),
+    sources: {
+      expected_revision: 1,
+      expected_draft_digest: digest,
+      expected_schema_digest: digest,
+      decisions: {},
+      idempotency_key: "key",
+      review_id: "5b7f6f0e-8f5e-4d6b-9c5c-0f3f1d2a4b6c",
+      ...overrides,
+    },
+  });
+
+  it("accepts real sha256 digests", () => {
+    expect(
+      SimulateApiHarnessEnvironmentsDesignReviewApproveBody.safeParse(body())
+        .success,
+    ).toBe(true);
+  });
+
+  it.each([`${digest}\n`, digest.slice(0, -1), digest.toUpperCase()])(
+    "rejects malformed digest %j",
+    (bad) => {
+      expect(
+        SimulateApiHarnessEnvironmentsDesignReviewApproveBody.safeParse(
+          body({ expected_draft_digest: bad }),
+        ).success,
+      ).toBe(false);
+    },
+  );
 });

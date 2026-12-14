@@ -7,7 +7,7 @@ import SkillEditorSession, { CONTEXT_EDITOR_LINES, contextEditorLayout } from '.
 vi.mock('src/api/skills/context-skill-inventory', () => ({ useLinkedSkillUpstream: () => ({}) }));
 
 const legacy = vi.hoisted(() => ({ save: vi.fn(), discard: vi.fn() }));
-vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), getSkillErrorCode: (error) => error.code }));
+vi.mock('src/api/skills', () => ({ useSaveSkillDraft: () => ({ mutateAsync: legacy.save }), useDiscardSkillDraft: () => ({ mutateAsync: legacy.discard }), useSkillsLimits: () => ({ data: undefined }), getSkillErrorCode: (error) => error.code }));
 vi.mock('src/api/skills/testing', () => ({ useSkillV11Scope: () => ({ identity: 'org:workspace:user:context', enabled: true }), useSkillTestingOptions: () => ({ data: { assistEnabled: false } }) }));
 vi.mock('./SkillFileEditor', () => ({ default: ({ file, readOnly, onChange, minHeight }) => <textarea aria-label="Context file source" data-min-height={minHeight} value={file.content} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} /> }));
 vi.mock('./PublishDialog', () => ({ default: () => <p>Legacy publication must not mount</p> }));
@@ -89,6 +89,51 @@ it('opens the review after saving without asking to leave unsaved changes', asyn
   expect(await screen.findByText('Review page')).toBeInTheDocument();
   expect(screen.queryByText('Leave with unsaved changes?')).not.toBeInTheDocument();
   expect(resourceApi.saveDraft).toHaveBeenCalledOnce();
+});
+
+it('keeps a saved draft that did not compile in the editor instead of opening the review', async () => {
+  const revisions = vi.fn();
+  const checks = { items: [{ severity: 'error', code: 'root_missing', message: 'Add a nonempty AGENTS.md at the root.', path: 'AGENTS.md' }] };
+  const resourceApi = { saveDraft: vi.fn(async (input) => ({ ...initial, ...input, checks, digest: null, revision: input.revision + 1 })),
+    saveInput: (draft, revision) => ({ revision, baseVersion: draft.baseVersion, files: draft.files, note: draft.note, description: draft.description }), discardDraft: vi.fn() };
+  render(<MemoryRouter initialEntries={['/edit']}><Routes>
+    <Route path="/edit" element={<ReviewRoute resourceApi={resourceApi} refetchDraft={vi.fn()} onDraftRevisionChange={revisions} />} />
+    <Route path="/review" element={<p>Review page</p>} />
+  </Routes></MemoryRouter>);
+  expect(revisions).toHaveBeenLastCalledWith({ revision: 4, digest: initial.digest });
+  fireEvent.change(screen.getByLabelText('Context file source'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Continue to publish' }));
+  expect(await screen.findByText('Fix the errors in Checks before continuing to publish.')).toBeInTheDocument();
+  expect(screen.queryByText('Review page')).not.toBeInTheDocument();
+  expect(resourceApi.saveDraft).toHaveBeenCalledOnce();
+  expect(screen.getByText(checks.items[0].message)).toBeInTheDocument();
+  expect(revisions).toHaveBeenLastCalledWith({ revision: 5, digest: null });
+  expect(screen.getByRole('button', { name: 'Continue to publish' })).toBeDisabled();
+});
+
+it('repairs a saved draft with no AGENTS.md before enabling compiled views', async () => {
+  const revisions = vi.fn();
+  const notes = { path: 'notes.md', content: 'Keep these notes.' };
+  const api = mount({}, { initialDraft: { ...initial, files: [notes], digest: null }, onDraftRevisionChange: revisions, onReview: vi.fn() });
+  const publish = screen.getByRole('button', { name: 'Continue to publish' });
+  expect(revisions).toHaveBeenLastCalledWith({ revision: 4, digest: null });
+  expect(publish).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Add AGENTS.md' }));
+  expect(screen.queryByRole('button', { name: 'Add AGENTS.md' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Context file source'), { target: { value: 'Standing instructions' } });
+  await waitFor(() => expect(revisions).toHaveBeenLastCalledWith({ revision: 5, digest: initial.digest }), { timeout: 3000 });
+  expect(api.saveDraft).toHaveBeenCalledWith(expect.objectContaining({ files: [notes, { path: 'AGENTS.md', content: 'Standing instructions' }] }));
+  expect(publish).toBeEnabled();
+});
+
+it('does not compare a saved draft that did not compile with the latest version', async () => {
+  const previewHead = vi.fn();
+  mount({ saveDraft: vi.fn(async (input) => ({ ...initial, ...input, digest: null, revision: input.revision + 1 })) }, { contextControls: { previewHead } });
+  fireEvent.change(screen.getByLabelText('Context file source'), { target: { value: '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with latest version' }));
+  expect(await screen.findByText('Fix the errors in Checks before comparing with the latest version.')).toBeInTheDocument();
+  expect(previewHead).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Compare with latest version' })).toBeDisabled();
 });
 
 it('keeps the unsaved-changes guard when no review route is available', async () => {

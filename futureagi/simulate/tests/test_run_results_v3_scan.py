@@ -22,8 +22,10 @@ from simulate.models.run_test import RunTest
 from simulate.services import run_results_v3_page as page_module
 from simulate.services import run_results_v3_scan as scan_module
 from simulate.services.harness_scenarios import AuthoredPick
+from simulate.services.run_results_v3 import build_call_rows
 from simulate.services.run_results_v3_page import (
     CALL_VALUE_FIELDS,
+    SCENARIO_ORDERINGS,
     SQL_ORDERED_FIELDS,
     _call_values,
     _score_expressions,
@@ -35,7 +37,17 @@ from simulate.services.run_results_v3_queries import (
     run_calls_queryset,
 )
 from simulate.services.run_results_v3_scan import scan_call_values
+from simulate.services.run_results_v3_scoring import (
+    judge_stored_eval,
+    resolve_eval_scoring_spec,
+)
 from simulate.services.scoring_status import SCORING_ROW_FIELDS
+from simulate.tests.eval_corpus import (
+    _ABSENT,
+    CORPUS_OUTPUT_TYPES,
+    CORPUS_SPECS,
+    _corpus_entries,
+)
 from simulate.views.run_results_v3 import RunCallsV3QuerySerializer
 
 
@@ -872,6 +884,93 @@ def test_scores_on_the_threshold_match(
     _assert_parity(execution, [{"id": eval_id}])
 
 
+# Numbers float8 cannot hold, which failed the whole SQL read, and one whose
+# exponent is too long to range check.
+OUT_OF_RANGE_OUTPUTS = [
+    "1e400",
+    "-1e400",
+    "1e-400",
+    "9" * 400,
+    "0e1000",
+    {"score": "1e400"},
+    10**400,
+]
+IN_RANGE_OUTPUTS = ["1e-300", "1e300", "-1e300", 1e-300, 0]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("output_type", ["percentage", "pass_fail"])
+def test_numbers_beyond_float_range_read_unmeasured_on_every_path(
+    run, organization, output_type
+):
+    execution, scenario = run
+    eval_id = _config(
+        execution,
+        organization,
+        "range",
+        output_type_normalized=output_type,
+        pass_threshold=0.5,
+    )
+    outputs = [*OUT_OF_RANGE_OUTPUTS, *IN_RANGE_OUTPUTS]
+    call_ids = [
+        str(
+            CallExecution.objects.create(
+                test_execution=execution,
+                scenario=scenario,
+                status="completed",
+                eval_outputs={eval_id: {"status": "completed", "output": output}},
+            ).id
+        )
+        for output in outputs
+    ]
+    _assert_parity(execution, [{"id": eval_id}])
+    spec = resolve_eval_scoring_spec(SimulateEvalConfig.objects.get(id=eval_id))
+    scores = {
+        row["id"]: row["scores"][eval_id]
+        for row in scan_call_values(execution, [{"id": eval_id}])
+    }
+    for index, (call_id, output) in enumerate(zip(call_ids, outputs, strict=True)):
+        stored = CallExecution.objects.get(id=call_id).eval_outputs[eval_id]
+        judged = judge_stored_eval(stored, spec).score
+        assert scores[call_id] == judged, output
+        assert (judged is None) == (index < len(OUT_OF_RANGE_OUTPUTS)), output
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "output,score",
+    [
+        (10**400, None),
+        (-(10**400), None),
+        ({"score": 10**400}, None),
+        ("1e400", None),
+        (0.8, 0.8),
+    ],
+)
+def test_a_harness_check_beyond_float_range_reads_unmeasured_on_the_page(
+    run, output, score
+):
+    execution, scenario = run
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        eval_outputs={
+            "harness-range": {
+                "source": "harness",
+                "status": "completed",
+                "output": output,
+            }
+        },
+    )
+
+    # A harness check has no eval config, so the page reads its score itself.
+    [row], _ = build_call_rows(execution)
+
+    [check] = row["evaluations"]
+    assert (check["id"], check["score"]) == ("harness-range", score)
+
+
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "choices,threshold,score,outcome",
@@ -908,118 +1007,8 @@ def test_choice_means_use_numeric_arithmetic(
     _assert_parity(execution, [{"id": eval_id}])
 
 
-# The ORM path scores in SQL and the scan ports those rules to Python. This
-# corpus is the guard that keeps the two in sync: it crosses every stored entry
-# shape with every scoring spec, so a rule changed on one side only fails here.
-_ABSENT: Any = object()
-CORPUS_STATUSES = [
-    _ABSENT,
-    None,
-    "",
-    "completed",
-    "Completed",
-    " pending ",
-    "\tpending",
-    "skipped",
-    "error",
-    "\terror",
-    "Failed",
-    "failed",
-]
-CORPUS_OUTPUTS = [
-    _ABSENT,
-    None,
-    *("pass", " PASS", "Passed", "fail", "FAILED ", "failed", "true", "False"),
-    *("yes", "No", "success", "unsuccessful", "safe", " Unsafe ", "maybe", ""),
-    *("SAFE\u3000", "\u2028unsafe\u2000", "safe\u00a0"),
-    "abc",
-    True,
-    False,
-    *(0, 1, 0.5, 0.3, 0.69, 80, 50, -2),
-    *("0.5", " 65", "+1e-1", "-3"),
-    {"score": 0.9},
-    {"score": "0.3"},
-    {"result": "pass"},
-    {"output": "fail"},
-    {"choice": "safe"},
-    {"value": 70},
-    {"score": None, "value": 3},
-    {"label": "x"},
-    ["safe", "maybe"],
-    [["unsafe"]],
-    [[[["maybe"]]]],
-    ["PASS"],
-    [],
-    {"choices": ["safe ", "\tunsafe"]},
-    {"choices": [["maybe"], "unsafe"]},
-    {"choice": "maybe", "choices": []},
-    {"failure": True},
-    {"failure": False},
-]
-CORPUS_OUTPUT_TYPES = [
-    _ABSENT,
-    "pass/fail",
-    "pass_fail",
-    "Pass_Fail",
-    "percentage",
-    "x",
-]
-CORPUS_SOURCES = [_ABSENT, "harness", "other"]
-# (name, template fields) per scoring spec; thresholds sit on corpus outputs.
-CORPUS_SPECS = [
-    ("pass fail", {"output_type_normalized": "pass_fail", "pass_threshold": 0.5}),
-    (
-        "pass fail without threshold",
-        {"output_type_normalized": "pass_fail", "binding": {"pass_threshold": True}},
-    ),
-    ("percentage", {"output_type_normalized": "percentage", "pass_threshold": 0.5}),
-    (
-        "percentage without threshold",
-        {"output_type_normalized": "percentage", "binding": {"pass_threshold": "x"}},
-    ),
-    (
-        "reversed percentage",
-        {
-            "output_type_normalized": "percentage",
-            "pass_threshold": 0.3,
-            "binding": {"reverse_output": True},
-        },
-    ),
-    (
-        "choices",
-        {
-            "output_type_normalized": "deterministic",
-            "pass_threshold": 0.5,
-            "choice_scores": {"safe": 1.0, "unsafe": 0.0, "maybe": 0.5},
-        },
-    ),
-    (
-        "reversed choices",
-        {
-            "output_type_normalized": "deterministic",
-            "pass_threshold": 0.5,
-            "choice_scores": {"safe": 2, "unsafe": -1},
-            "binding": {"reverse_output": True},
-        },
-    ),
-]
-
-
-def _corpus_entries(output_type: Any) -> list[dict[str, Any]]:
-    entries = []
-    for status, output, source in itertools.product(
-        CORPUS_STATUSES, CORPUS_OUTPUTS, CORPUS_SOURCES
-    ):
-        fields = {
-            "status": status,
-            "output": output,
-            "output_type": output_type,
-            "source": source,
-        }
-        entries.append({k: v for k, v in fields.items() if v is not _ABSENT})
-    return entries
-
-
+# The stored entry corpus (CORPUS_SPECS, _corpus_entries) lives in
+# eval_corpus, shared with the analytics parity tests.
 @pytest.mark.django_db
 @pytest.mark.parametrize(
     "output_type",
@@ -1037,8 +1026,8 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
     # Unconfigured keys, scored natively and judged as harness checks.
     columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
     entries = _corpus_entries(output_type)
-    calls: list[tuple[str, Any, Any]] = [
-        ("completed", None, outputs)
+    calls: list[tuple[str, Any, Any, str | None]] = [
+        ("completed", None, outputs, None)
         for outputs in (None, {}, [], "text", [eval_ids[0]], eval_ids[0], 3)
     ]
     for index, entry in enumerate(entries):
@@ -1046,8 +1035,9 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
         # Shifted entries mix verdicts across keys within a call.
         outputs["native"] = entries[(index * 7 + 3) % len(entries)]
         outputs["loose"] = entries[(index * 11 + 5) % len(entries)]
-        calls.append(("completed", None, outputs))
-    # The lifecycle and harness outcome around a sample of the entries.
+        calls.append(("completed", None, outputs, None))
+    # The lifecycle and harness outcome around a sample of the entries, with and without the receipt's failure
+    # domain: an errored trial the agent failed counts as failed, any other errored trial as an error.
     lifecycle = itertools.product(
         [
             "completed",
@@ -1071,11 +1061,12 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
             "no_score",
             "skipped",
         ],
+        [None, "agent", "environment"],
     )
-    for index, (status, harness_status) in enumerate(lifecycle):
+    for index, (status, harness_status, domain) in enumerate(lifecycle):
         outputs = {key: entries[index * 13 % len(entries)] for key in eval_ids[:3]}
         outputs["native"] = entries[index * 17 % len(entries)]
-        calls.append((status, harness_status, outputs))
+        calls.append((status, harness_status, outputs, domain))
     started = timezone.now()
     CallExecution.objects.bulk_create(
         CallExecution(
@@ -1083,15 +1074,50 @@ def test_every_stored_entry_shape_scores_like_the_sql_read_model(
             scenario=scenario,
             status=status,
             started_at=started - timedelta(seconds=index // 2),
-            call_metadata={"harness_outcome_status": harness_status},
+            call_metadata={
+                "harness_outcome_status": harness_status,
+                **(
+                    {"hosted_harness_receipt": {"failure": {"domain": domain}}}
+                    if domain
+                    else {}
+                ),
+            },
             eval_outputs=outputs,
         )
-        for index, (status, harness_status, outputs) in enumerate(calls)
+        for index, (status, harness_status, outputs, domain) in enumerate(calls)
     )
     _assert_identical(
         scan_call_values(execution, columns, "-started_at"),
         _orm_rows(execution, columns, "-started_at"),
     )
+
+
+@pytest.mark.django_db
+def test_a_no_score_receipt_with_an_undecided_eval_reads_no_score(run, organization):
+    # The receipt says no eval decided, and the configured evals' verdicts are
+    # undecided (NULL in SQL): no eval passed, so the call reads no_score on
+    # both paths, not inconclusive. These are the corpus entries the sampled
+    # lifecycle call above puts on such a call.
+    execution, scenario = run
+    eval_ids = [
+        _config(execution, organization, name, **dict(template))
+        for name, template in CORPUS_SPECS
+    ]
+    columns = [{"id": eval_id} for eval_id in [*eval_ids, "native", "loose"]]
+    entries = _corpus_entries("pass/fail")
+    outputs = dict.fromkeys(eval_ids[:3], entries[312])
+    outputs["native"] = entries[408]
+    CallExecution.objects.create(
+        test_execution=execution,
+        scenario=scenario,
+        status="completed",
+        call_metadata={"harness_outcome_status": "no_score"},
+        eval_outputs=outputs,
+    )
+
+    scanned = scan_call_values(execution, columns, "-started_at")
+    _assert_identical(scanned, _orm_rows(execution, columns, "-started_at"))
+    assert [row["result_outcome"] for row in scanned] == ["no_score"]
 
 
 ORDERING_CHOICES = list(RunCallsV3QuerySerializer().fields["ordering"].choices)
@@ -1106,7 +1132,7 @@ def test_scan_rejects_an_unknown_ordering(run):
 
 def test_every_accepted_ordering_is_scanned_or_left_to_sql():
     assert {choice.lstrip("-") for choice in ORDERING_CHOICES} == (
-        SQL_ORDERED_FIELDS | {"started_at"}
+        SQL_ORDERED_FIELDS | {"started_at"} | SCENARIO_ORDERINGS
     )
 
 
@@ -1311,3 +1337,149 @@ def test_a_worker_s_own_failed_check_never_fails_the_call_on_either_read(run):
         row["result_outcome"] for row in _orm_rows(execution, columns, None)
     ) == ["passed", "passed"]
     _assert_parity(execution, columns)
+
+
+@pytest.mark.django_db
+def test_required_skipped_evals_preserve_parity_across_scan_sql_and_rollups(
+    run, organization, settings
+):
+    from simulate.services.run_results_v3 import call_outcome
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    settings.HARNESS_EVAL_SUGGESTIONS_ENABLED = True
+    execution, scenario = run
+    req_one = _config(
+        execution,
+        organization,
+        "req-one",
+        output_type_normalized="pass_fail",
+        binding={"required": True},
+    )
+    req_two = _config(
+        execution,
+        organization,
+        "req-two",
+        output_type_normalized="pass_fail",
+        binding={"required": True},
+    )
+    opt_eval = _config(
+        execution,
+        organization,
+        "opt-eval",
+        output_type_normalized="pass_fail",
+        binding={"required": False},
+    )
+    configs = {
+        str(cfg.id): cfg
+        for cfg in SimulateEvalConfig.objects.filter(
+            id__in=[req_one, req_two, opt_eval]
+        ).select_related("eval_template")
+    }
+    cases = [
+        # Missing transcript skipped required eval -> inconclusive
+        (
+            "passed",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                req_two: {"status": "completed", "output": "Passed"},
+                opt_eval: {"status": "completed", "output": "Passed"},
+            },
+            "inconclusive",
+        ),
+        # Optional eval skipped alongside passing required evals -> passed
+        (
+            "passed",
+            {
+                req_one: {"status": "completed", "output": "Passed"},
+                req_two: {"status": "completed", "output": "Passed"},
+                opt_eval: {"status": "skipped", "skipped": True, "output": None},
+            },
+            "passed",
+        ),
+        # Pending required eval still running -> passed
+        (
+            "passed",
+            {
+                req_one: {"status": "pending", "output": None},
+                req_two: {"status": "completed", "output": "Passed"},
+            },
+            "passed",
+        ),
+        # Failed harness with skipped required eval -> failed
+        (
+            "failed",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+            },
+            "failed",
+        ),
+        # Failed second required eval with first skipped -> failed
+        (
+            "passed",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                req_two: {"status": "completed", "output": "Failed"},
+            },
+            "failed",
+        ),
+        # No harness outcome status with skipped required + passed optional -> inconclusive
+        (
+            None,
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                opt_eval: {"status": "completed", "output": "Passed"},
+            },
+            "inconclusive",
+        ),
+        # No harness outcome status with skipped required + failed optional -> failed
+        (
+            None,
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+                opt_eval: {"status": "completed", "output": "Failed"},
+            },
+            "failed",
+        ),
+        # no_score receipt with skipped required eval -> no_score
+        (
+            "no_score",
+            {
+                req_one: {"status": "skipped", "skipped": True, "output": None},
+            },
+            "no_score",
+        ),
+    ]
+    started = timezone.now()
+    created = []
+    for index, (harness_status, eval_outputs, expected_outcome) in enumerate(cases):
+        call = CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            started_at=started - timedelta(seconds=index),
+            call_metadata=(
+                {"harness_outcome_status": harness_status}
+                if harness_status is not None
+                else {}
+            ),
+            eval_outputs=eval_outputs,
+        )
+        assert call_outcome(call, configs) == expected_outcome
+        created.append((str(call.id), expected_outcome))
+
+    columns = [{"id": req_one}, {"id": req_two}, {"id": opt_eval}]
+    _assert_parity(execution, columns)
+
+    by_id = {
+        row["id"]: row["result_outcome"]
+        for row in scan_call_values(execution, columns, "-started_at")
+    }
+    for call_id, expected_outcome in created:
+        assert by_id[call_id] == expected_outcome
+
+    rollup = scan_run_verdicts([execution])[execution.id]
+    assert rollup["graded_passed"] == 2
+    assert rollup["graded_measured"] == 5
+    assert rollup["trial_pass"]["trials_passed"] == 2
+    assert rollup["trial_pass"]["trials_evaluated"] == 5
+    assert rollup["trial_pass"]["trials_inconclusive"] == 2

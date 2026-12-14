@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -67,13 +68,14 @@ type Config struct {
 // heartbeats use Redis as the primary store with automatic in-memory fallback
 // via a circuit breaker when Redis is unavailable.
 type RedisStateConfig struct {
-	Enabled  bool          `yaml:"enabled" json:"enabled"`
-	Address  string        `yaml:"address" json:"address"`
-	Password string        `yaml:"password" json:"-"`
-	DB       int           `yaml:"db" json:"db"`
-	PoolSize int           `yaml:"pool_size" json:"pool_size"`
-	Timeout  time.Duration `yaml:"timeout" json:"timeout"`
-	Prefix   string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	Enabled        bool          `yaml:"enabled" json:"enabled"`
+	Address        string        `yaml:"address" json:"address"`
+	Password       string        `yaml:"password" json:"-"`
+	DB             int           `yaml:"db" json:"db"`
+	PoolSize       int           `yaml:"pool_size" json:"pool_size"`
+	Timeout        time.Duration `yaml:"timeout" json:"timeout"`
+	Prefix         string        `yaml:"prefix" json:"prefix"` // global key prefix, default "agentcc:"
+	RequireDurable bool          `yaml:"require_durable" json:"require_durable"`
 }
 
 // A2AConfig controls the Agent-to-Agent (A2A) protocol support.
@@ -283,6 +285,39 @@ type CapOverrideConfig struct {
 type AuthConfig struct {
 	Enabled bool            `yaml:"enabled" json:"enabled"`
 	Keys    []AuthKeyConfig `yaml:"keys" json:"keys"`
+
+	// KeySyncNewKeyGraceSeconds keeps a key this gateway added shortly
+	// before a key sync started through a response that says the control
+	// plane holds no keys, so a key the control plane has not stored yet is
+	// not dropped at once. nil means DefaultKeySyncNewKeyGraceSeconds; the
+	// value must be from 0 to MaxKeySyncNewKeyGraceSeconds. Set only from the
+	// environment, by EnvKeySyncNewKeyGraceSeconds.
+	KeySyncNewKeyGraceSeconds *int `yaml:"-" json:"-"`
+
+	// envErrors are auth settings in the environment that do not parse;
+	// Validate refuses them.
+	envErrors []string
+}
+
+// Bounds of AuthConfig.KeySyncNewKeyGraceSeconds and the environment
+// variable that sets it.
+const (
+	EnvKeySyncNewKeyGraceSeconds     = "KEY_SYNC_NEW_KEY_GRACE_SECONDS"
+	DefaultKeySyncNewKeyGraceSeconds = 5
+	MaxKeySyncNewKeyGraceSeconds     = 300
+)
+
+// validateKeySyncGrace refuses a new-key grace that does not parse or is out
+// of bounds, rather than running with a grace nobody chose.
+func (a AuthConfig) validateKeySyncGrace() error {
+	if len(a.envErrors) > 0 {
+		return fmt.Errorf("%s", strings.Join(a.envErrors, "; "))
+	}
+	if g := a.KeySyncNewKeyGraceSeconds; g != nil && (*g < 0 || *g > MaxKeySyncNewKeyGraceSeconds) {
+		return fmt.Errorf("%s must be from 0 to %d, got %d",
+			EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, *g)
+	}
+	return nil
 }
 
 type LicenseAuthConfig struct {
@@ -509,6 +544,150 @@ type ProviderConfig struct {
 	DecisionProxy       func(*http.Request) (*url.URL, error)                             `yaml:"-" json:"-"`
 }
 
+// ProviderCredentials lists the credential values of every configured
+// provider: API keys, AWS secret keys and session tokens, the private key of
+// a Google service account, and the values of headers whose name marks a
+// credential (with the token alone as well, for a value that follows a known
+// scheme such as "Bearer <token>").
+// The gateway removes them from the error text it records, since an upstream
+// can quote its key back.
+func (c *Config) ProviderCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, p := range c.Providers {
+		for _, s := range []string{p.APIKey, p.AWSSecretAccessKey, p.AWSSessionToken, ServiceAccountPrivateKey(p.ServiceAccountJSON)} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+		for name, value := range p.Headers {
+			value = strings.TrimSpace(value)
+			if value == "" || !credentialHeaderName(name) {
+				continue
+			}
+			out = append(out, value)
+			if token := schemeToken(value); token != "" {
+				out = append(out, token)
+			}
+		}
+	}
+	return out
+}
+
+// ServiceAccountPrivateKey is the private_key of a Google service account
+// key file's JSON, or "" when there is none to read.
+func ServiceAccountPrivateKey(serviceAccountJSON string) string {
+	if strings.TrimSpace(serviceAccountJSON) == "" {
+		return ""
+	}
+	var account struct {
+		PrivateKey string `json:"private_key"`
+	}
+	if err := json.Unmarshal([]byte(serviceAccountJSON), &account); err != nil {
+		return ""
+	}
+	return account.PrivateKey
+}
+
+// VideoCredentials lists the credentials the video service calls out with:
+// each video provider's API key and the S3 artifact store's secret key. The
+// gateway removes them from the error text it records, as it does
+// ProviderCredentials. Call it once secret references are resolved.
+func (c *Config) VideoCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, p := range c.Video.Providers {
+		if p.APIKey != "" {
+			out = append(out, p.APIKey)
+		}
+	}
+	if s := c.Video.Artifacts.S3.SecretKey; s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+// AgentCredentials lists the credentials the gateway sends to the external
+// A2A agents and upstream MCP servers it is configured with: bearer tokens and
+// API key values. The gateway removes them from the error text it records, as
+// it does ProviderCredentials, since an upstream can quote them back.
+func (c *Config) AgentCredentials() []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, a := range c.A2A.Agents {
+		for _, s := range []string{a.Auth.Token, a.Auth.Key} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	for _, m := range c.MCP.Servers {
+		for _, s := range []string{m.Auth.Token, m.Auth.Key} {
+			if s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// credentialSchemes are the authorization schemes after which a header value
+// carries the token as its second word.
+var credentialSchemes = []string{"bearer", "basic", "token", "apikey", "digest", "key"}
+
+// nonCredentialHeaderSuffixes end the names of headers that carry an
+// identifier, a type, a version or a limit rather than a credential.
+var nonCredentialHeaderSuffixes = []string{
+	"-id", "-type", "-scheme", "-version", "-scope", "-scopes", "-limit", "-budget",
+}
+
+// nonCredentialHeaderNames are exact header names known to carry no
+// credential. Only whole names are listed, never a prefix.
+var nonCredentialHeaderNames = []string{"idempotency-key", "x-portkey-provider"}
+
+// schemeToken returns the token of a "<scheme> <token>" header value when the
+// scheme is a known one, or "" otherwise.
+func schemeToken(value string) string {
+	scheme, token, ok := strings.Cut(value, " ")
+	if !ok {
+		return ""
+	}
+	for _, known := range credentialSchemes {
+		if strings.EqualFold(scheme, known) {
+			return strings.TrimSpace(token)
+		}
+	}
+	return ""
+}
+
+// credentialHeaderName reports whether a configured header carries a
+// credential, such as Authorization, x-api-key or api-key.
+func credentialHeaderName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, known := range nonCredentialHeaderNames {
+		if lower == known {
+			return false
+		}
+	}
+	for _, suffix := range nonCredentialHeaderSuffixes {
+		if strings.HasSuffix(lower, suffix) {
+			return false
+		}
+	}
+	for _, needle := range []string{"auth", "key", "token", "secret", "password", "credential", "signature", "cookie"} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
 type LoggingConfig struct {
 	Level          string               `yaml:"level" json:"level"`
 	Format         string               `yaml:"format" json:"format"` // json, text
@@ -517,11 +696,12 @@ type LoggingConfig struct {
 
 // RequestLoggingConfig controls per-request trace logging.
 type RequestLoggingConfig struct {
-	Enabled       bool     `yaml:"enabled" json:"enabled"`
-	IncludeBodies bool     `yaml:"include_bodies" json:"include_bodies"`
-	BufferSize    int      `yaml:"buffer_size" json:"buffer_size"`
-	Workers       int      `yaml:"workers" json:"workers"`
-	ExcludePaths  []string `yaml:"exclude_paths" json:"exclude_paths"`
+	Enabled       bool          `yaml:"enabled" json:"enabled"`
+	IncludeBodies bool          `yaml:"include_bodies" json:"include_bodies"`
+	BufferSize    int           `yaml:"buffer_size" json:"buffer_size"`
+	Workers       int           `yaml:"workers" json:"workers"`
+	ExcludePaths  []string      `yaml:"exclude_paths" json:"exclude_paths"`
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
 }
 
 // CostTrackingConfig controls per-request cost calculation.
@@ -935,6 +1115,10 @@ type OTelConfig struct {
 	// empty means "http/protobuf".
 	Protocol string `yaml:"protocol" json:"protocol"`
 
+	// FlushInterval overrides how often buffered spans flush to the collector.
+	// Zero keeps the exporter's default (5s).
+	FlushInterval time.Duration `yaml:"flush_interval" json:"flush_interval"`
+
 	// Headers are sent on every OTLP request. Hosted collectors authenticate
 	// this way, so write credentials as ${VAR} and keep them in the
 	// environment rather than in this file.
@@ -1022,7 +1206,12 @@ type AlertChannelConfig struct {
 }
 
 type AdminConfig struct {
-	Token string `yaml:"token" json:"-"`
+	Token         string `yaml:"token" json:"-"`
+	PreviousToken string `yaml:"previous_token" json:"-"`
+	// ListenAddr binds admin routes (/-/*) to a dedicated internal listener
+	// when non-empty (for example "127.0.0.1:8081" or ":8081"). When empty,
+	// admin routes are mounted on the main gateway listener.
+	ListenAddr string `yaml:"listen_addr" json:"listen_addr,omitempty"`
 }
 
 // RotationConfig controls key rotation for a provider.
@@ -1075,12 +1264,31 @@ const EnvAllowPrivateProviderURLs = "AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS"
 // plane (not the ones in this file's providers section, which are trusted).
 type OrgProvidersConfig struct {
 	// AllowPrivateURLs lets an org provider's base_url point at private and
-	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, and host names such
+	// LAN addresses (RFC 1918, 100.64.0.0/10, fc00::/7, fec0::/10, and host names such
 	// as Docker service names that resolve to them): a local Ollama or vLLM.
 	// Off by default, since on a shared gateway it lets any org reach
 	// internal hosts. Loopback, link-local, cloud metadata, multicast and
 	// unspecified addresses stay refused regardless.
+	//
+	// The same setting governs every other outbound address an org or API
+	// caller chooses: org guardrail endpoints (futureagi base_url, webhook
+	// url, external provider endpoints), org alert channel URLs, and the
+	// webhook_url of a scheduled completion. With it off, an org config
+	// pointing at an in-cluster service is refused; an org presidio config
+	// without an endpoint (default http://localhost:5001) is refused either
+	// way.
 	AllowPrivateURLs bool `yaml:"allow_private_urls" json:"allow_private_urls"`
+
+	// PlatformEvalOrigins are the origins (scheme://host[:port]) of this
+	// platform's own evaluation API. The control plane fills an organization's
+	// Future AGI check with its own base URL (often http://localhost:8000 on a
+	// self-hosted install), so a check whose base_url is exactly one of these
+	// origins connects like the operator's checks do, with the organization's
+	// own keys only. The control plane URL and https://api.futureagi.com are
+	// always included, and so is BASE_URL when set: the API's own address,
+	// which a Docker install's gateway reads from the same .env. Set with
+	// AGENTCC_PLATFORM_EVAL_ORIGINS (comma-separated).
+	PlatformEvalOrigins []string `yaml:"platform_eval_origins" json:"platform_eval_origins"`
 }
 
 // EdgeRegionConfig defines a backend region for edge routing.
@@ -1458,8 +1666,16 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_LOG_LEVEL"); v != "" {
 		cfg.Logging.Level = v
 	}
-	if v := os.Getenv("AGENTCC_ADMIN_TOKEN"); v != "" {
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN"); ok {
 		cfg.Admin.Token = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_TOKEN_PREVIOUS"); ok {
+		cfg.Admin.PreviousToken = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_LISTEN_ADDR"); ok {
+		cfg.Admin.ListenAddr = strings.TrimSpace(v)
+	} else {
+		cfg.Admin.ListenAddr = strings.TrimSpace(cfg.Admin.ListenAddr)
 	}
 	envDuration("AGENTCC_DEFAULT_REQUEST_TIMEOUT", &cfg.Server.DefaultRequestTimeout)
 	envDuration("AGENTCC_MAX_REQUEST_TIMEOUT", &cfg.Server.MaxRequestTimeout)
@@ -1507,8 +1723,22 @@ func loadFromEnv(cfg *Config) {
 		cfg.ControlPlane.SyncOnStartup = v == "true" || v == "1"
 	}
 	envDuration("AGENTCC_SYNC_INTERVAL", &cfg.ControlPlane.SyncInterval)
+	envDuration("AGENTCC_LOG_FLUSH_INTERVAL", &cfg.Logging.RequestLogging.FlushInterval)
+	envDuration("AGENTCC_OTLP_FLUSH_INTERVAL", &cfg.OTel.FlushInterval)
 	if v := os.Getenv("AGENTCC_WEBHOOK_SECRET"); v != "" {
 		cfg.ControlPlane.WebhookSecret = v
+	}
+	if v := os.Getenv("AGENTCC_PLATFORM_EVAL_ORIGINS"); v != "" {
+		for _, origin := range strings.Split(v, ",") {
+			if origin = strings.TrimSpace(origin); origin != "" {
+				cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, origin)
+			}
+		}
+	}
+	// The API's BASE_URL, which it names in each organization's Future AGI
+	// check. Docker installs set it in .env, which their gateway reads too.
+	if v := strings.TrimSpace(os.Getenv("BASE_URL")); v != "" {
+		cfg.OrgProviders.PlatformEvalOrigins = append(cfg.OrgProviders.PlatformEvalOrigins, v)
 	}
 	if v := os.Getenv(EnvAllowPrivateProviderURLs); v != "" {
 		// Read as the backend reads it, so " true" or "TRUE" opts in both.
@@ -1551,6 +1781,17 @@ func loadFromEnv(cfg *Config) {
 			})
 		}
 	}
+	// A grace that does not parse fails startup rather than being ignored:
+	// ignoring it would run with a grace the operator did not choose.
+	if v := os.Getenv(EnvKeySyncNewKeyGraceSeconds); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			cfg.Auth.KeySyncNewKeyGraceSeconds = &n
+		} else {
+			cfg.Auth.envErrors = append(cfg.Auth.envErrors, fmt.Sprintf(
+				"%s must be a whole number of seconds from 0 to %d, got %q",
+				EnvKeySyncNewKeyGraceSeconds, MaxKeySyncNewKeyGraceSeconds, v))
+		}
+	}
 
 	// Redis state env overrides.
 	if v := os.Getenv("AGENTCC_REDIS_ADDRESS"); v != "" {
@@ -1561,6 +1802,14 @@ func loadFromEnv(cfg *Config) {
 		cfg.Redis.Password = v
 	}
 	envInt("AGENTCC_REDIS_DB", &cfg.Redis.DB)
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_REDIS_REQUIRE_DURABLE")); v != "" {
+		switch strings.ToLower(v) {
+		case "1", "true", "yes":
+			cfg.Redis.RequireDurable = true
+		case "0", "false", "no":
+			cfg.Redis.RequireDurable = false
+		}
+	}
 }
 
 // Validate checks that the config is valid.
@@ -1569,6 +1818,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.validateAdmin(); err != nil {
 		return err
 	}
 	if err := c.Server.SecurityHeaders.validate(); err != nil {
@@ -1607,6 +1859,10 @@ func (c *Config) Validate() error {
 	}
 
 	if err := c.validateLicenseAuth(); err != nil {
+		return err
+	}
+
+	if err := c.Auth.validateKeySyncGrace(); err != nil {
 		return err
 	}
 
@@ -1757,6 +2013,30 @@ func (s ServerConfig) validateListeners() error {
 	}
 	if t.ReloadInterval <= 0 || t.ReloadInterval > MaxTLSReloadInterval {
 		return fmt.Errorf("server.tls.reload_interval must be above 0 and at most %s, got %s", MaxTLSReloadInterval, t.ReloadInterval)
+	}
+	return nil
+}
+
+func (c *Config) validateAdmin() error {
+	addr := strings.TrimSpace(c.Admin.ListenAddr)
+	if addr == "" {
+		return nil
+	}
+	_, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("admin.listen_addr %q must be a valid host:port address: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("admin.listen_addr %q port must be between 0 and 65535", addr)
+	}
+	if port > 0 {
+		if c.Server.HTTPOn() && port == c.Server.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.port %d: the admin and public HTTP listeners need distinct ports", addr, c.Server.Port)
+		}
+		if c.Server.TLS.Enabled && port == c.Server.TLS.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.tls.port %d: the admin and HTTPS listeners need distinct ports", addr, c.Server.TLS.Port)
+		}
 	}
 	return nil
 }

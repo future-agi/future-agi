@@ -1,6 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render as baseRender, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import {
+  act,
+  render as baseRender,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 const navigate = vi.fn();
 let keySeq = 0;
@@ -54,6 +61,25 @@ const fillCreds = () => {
 
 const runPreflight = () => fireEvent.click(screen.getByRole("button", { name: "Run preflight" }));
 const buildBtn = () => screen.getByRole("button", { name: /Build environment/ });
+const preflightRow = () => screen.getByTestId("preflight-row");
+const rowOf = (name) =>
+  within(preflightRow()).getByText(name).parentElement.parentElement;
+
+const type = (placeholder, value) =>
+  fireEvent.change(screen.getByPlaceholderText(placeholder), {
+    target: { value },
+  });
+
+const fillLiveKitPhone = () => {
+  fireEvent.click(screen.getByText("LiveKit"));
+  fireEvent.click(screen.getByText("Phone"));
+  type("You are a friendly returns agent for Acme…", "You handle returns.");
+  type("Number to call for the simulation", "4155551234");
+  type("returns-line-agent", "returns-agent");
+  type("wss://your-project.livekit.cloud", "wss://demo.livekit.cloud");
+  type("APIxxxxxxxxxxxx", "lk-key");
+  type("secret…", "lk-secret");
+};
 
 beforeEach(() => {
   resetEnvironmentsStore();
@@ -66,16 +92,17 @@ beforeEach(() => {
 const createdBody = () => createHarnessJob.mock.calls[0][0];
 
 describe("PanelHostedPlatform", () => {
-  it("renders five agent-type chips, three coming soon", () => {
+  it("renders six agent-type chips with Browser and Computer use live and two coming soon", () => {
     render(<PanelHostedPlatform />);
     expect(screen.getByText("Voice")).toBeInTheDocument();
     expect(screen.getByText("Chat")).toBeInTheDocument();
+    expect(screen.getByText("Browser")).toBeInTheDocument();
     expect(screen.getByText("Computer use")).toBeInTheDocument();
     expect(screen.getByText("Robotics")).toBeInTheDocument();
-    // 3 coming-soon agent types (Code / Computer use / Robotics) + the 2
-    // coming-soon voice platforms (Bland, ElevenLabs — neither a live hosted
-    // connector yet, so a submit would 400).
-    expect(screen.getAllByLabelText("Coming soon")).toHaveLength(5);
+    // 2 coming-soon agent types (Code / Robotics) + the 2 coming-soon voice
+    // platforms (Bland, ElevenLabs — neither a live hosted connector yet, so a
+    // submit would 400).
+    expect(screen.getAllByLabelText("Coming soon")).toHaveLength(4);
   });
 
   it("keeps Voice selected when a coming-soon type is clicked", () => {
@@ -198,11 +225,14 @@ describe("PanelHostedPlatform", () => {
     expect(screen.getByText("Web simulation (WebRTC)")).toBeInTheDocument();
     expect(screen.getByText("Phone")).toBeInTheDocument();
     expect(screen.getByText("Agent speaks first")).toBeInTheDocument();
+    expect(
+      screen.getByText("Enter it exactly as it appears in your LiveKit dashboard, including case."),
+    ).toBeInTheDocument();
 
     const fields = [
       ["returns-line-agent", "returns-agent"],
       ["wss://your-project.livekit.cloud", "wss://demo.livekit.cloud"],
-      ["sk-…", "lk-key"],
+      ["APIxxxxxxxxxxxx", "lk-key"],
       ["secret…", "lk-secret"],
       ["You are a friendly returns agent for Acme…", "You handle returns."],
     ];
@@ -224,7 +254,7 @@ describe("PanelHostedPlatform", () => {
     fireEvent.change(screen.getByPlaceholderText("wss://your-project.livekit.cloud"), {
       target: { value: "wss://demo.livekit.cloud" },
     });
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "lk-key" } });
+    fireEvent.change(screen.getByPlaceholderText("APIxxxxxxxxxxxx"), { target: { value: "lk-key" } });
     fireEvent.change(screen.getByPlaceholderText("secret…"), { target: { value: "lk-secret" } });
     fireEvent.change(screen.getByPlaceholderText("You are a friendly returns agent for Acme…"), {
       target: { value: "You handle returns." },
@@ -355,7 +385,7 @@ describe("PanelHostedPlatform", () => {
     fireEvent.change(screen.getByPlaceholderText("wss://your-project.livekit.cloud"), {
       target: { value: "wss://demo.livekit.cloud" },
     });
-    fireEvent.change(screen.getByPlaceholderText("sk-…"), { target: { value: "lk-key" } });
+    fireEvent.change(screen.getByPlaceholderText("APIxxxxxxxxxxxx"), { target: { value: "lk-key" } });
     fireEvent.change(screen.getByPlaceholderText("secret…"), { target: { value: "lk-secret" } });
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
     runPreflight();
@@ -396,9 +426,24 @@ describe("PanelHostedPlatform", () => {
 
   it("gates both actions until both credential fields are filled", () => {
     render(<PanelHostedPlatform />);
-    expect(screen.getByRole("button", { name: "Run preflight" })).toBeDisabled();
-    expect(buildBtn()).toBeDisabled();
-    expect(screen.getByText("Run preflight to check your setup before building")).toBeInTheDocument();
+    expect(
+      within(preflightRow()).getByRole("button", { name: "Run preflight" }),
+    ).toBeDisabled();
+    expect(
+      within(preflightRow()).getByText(
+        "Preflight checks the source and credentials before building.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("form-footer")).getByRole("button", {
+        name: /Build environment/,
+      }),
+    ).toBeDisabled();
+    expect(
+      within(screen.getByTestId("form-footer")).getByText(
+        "Run preflight to check your setup before building",
+      ),
+    ).toBeInTheDocument();
 
     fillCreds();
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
@@ -412,6 +457,17 @@ describe("PanelHostedPlatform", () => {
     runPreflight();
 
     expect(await screen.findByText("Ready to build")).toBeInTheDocument();
+    expect(
+      within(preflightRow()).getByText(
+        "0 source files scanned · Detected: Vapi",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("Vapi agent")).getByText("Verified"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("Vapi agent")).getByText("Agent found"),
+    ).toBeInTheDocument();
     // The raw value rides write-only as credential_values; no ref is stored.
     expect(preflightHarnessJob).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -458,6 +514,25 @@ describe("PanelHostedPlatform", () => {
     expect(createdBody().credential_values).toEqual({ VAPI_API_KEY: "sk-new" });
   });
 
+  it("builds once for two clicks in the same tick", async () => {
+    preflightHarnessJob.mockResolvedValue(PASS);
+    createHarnessJob.mockReturnValue(new Promise(() => {}));
+    render(<PanelHostedPlatform />);
+    fillCreds();
+    runPreflight();
+    await waitFor(() => expect(buildBtn()).toBeEnabled());
+    const button = buildBtn();
+
+    act(() => {
+      button.click();
+      button.click();
+    });
+
+    await waitFor(() => expect(createHarnessJob).toHaveBeenCalled());
+    await act(async () => {});
+    expect(createHarnessJob).toHaveBeenCalledTimes(1);
+  });
+
   it("shows a failed create's message and retries it under the same key", async () => {
     preflightHarnessJob.mockResolvedValue(PASS);
     createHarnessJob.mockRejectedValueOnce({
@@ -496,6 +571,127 @@ describe("PanelHostedPlatform", () => {
     fireEvent.click(buildBtn());
     await waitFor(() => expect(createHarnessJob).toHaveBeenCalledTimes(3));
     expect(createHarnessJob.mock.calls[2][1]).not.toBe(first);
+  });
+
+  it("names the missing key in the preflight row and keeps Build environment off", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: false,
+      credentials: {
+        scanned_files: 0,
+        detected_connectors: ["vapi"],
+        requirements: [
+          {
+            environment_name: "VAPI_API_KEY",
+            purpose: "target_provider",
+            required: true,
+            status: "missing",
+            message:
+              "Vapi key for the agent's provider is missing. Add it to connect and build.",
+          },
+        ],
+        credential_choices: [],
+        probe: [],
+      },
+    });
+    render(<PanelHostedPlatform />);
+    fillCreds();
+    runPreflight();
+
+    expect(
+      await within(preflightRow()).findByText("Add 1 required key to continue"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("VAPI_API_KEY")).getByText("Missing"),
+    ).toBeInTheDocument();
+    expect(
+      within(preflightRow()).getByRole("button", { name: "Re-run" }),
+    ).toBeEnabled();
+    expect(buildBtn()).toBeDisabled();
+    expect(
+      within(screen.getByTestId("form-footer")).getByText(
+        "Add the required keys to connect and build: VAPI_API_KEY",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("LiveKit on Phone lists the routing check and says it could not finish when LiveKit is unreachable", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: false,
+      credentials: {
+        scanned_files: 0,
+        detected_connectors: ["livekit"],
+        requirements: [],
+        credential_choices: [],
+        probe: [
+          {
+            provider: "livekit_routing",
+            label: "LiveKit routing",
+            aliases: ["LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
+            ok: false,
+            retryable: true,
+            message: "Couldn't reach LiveKit (ConnectTimeout); try again",
+          },
+        ],
+      },
+    });
+    render(<PanelHostedPlatform />);
+    fillLiveKitPhone();
+    runPreflight();
+
+    expect(
+      await within(preflightRow()).findByText(
+        "Couldn't finish the credential check, try again",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(preflightRow()).getByText(
+        "0 source files scanned · Detected: LiveKit",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("LiveKit routing")).getByText("Not checked"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("LiveKit routing")).getByText(
+        "Couldn't reach LiveKit (ConnectTimeout); try again",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("keys-not-checked")).toBeNull();
+    expect(buildBtn()).toBeDisabled();
+  });
+
+  it("marks a target the provider refused as rejected, not unreachable", async () => {
+    preflightHarnessJob.mockResolvedValue({
+      ready_to_submit: false,
+      credentials: {
+        scanned_files: 0,
+        detected_connectors: ["vapi"],
+        requirements: [],
+        credential_choices: [],
+        probe: [
+          {
+            provider: "vapi_target",
+            label: "Vapi agent",
+            aliases: ["VAPI_API_KEY"],
+            ok: false,
+            rejected: true,
+            message: "Vapi rejected VAPI_API_KEY (HTTP 401)",
+          },
+        ],
+      },
+    });
+    render(<PanelHostedPlatform />);
+    fillCreds();
+    runPreflight();
+
+    expect(
+      await within(preflightRow()).findByText(
+        "Needs attention: 1 of 1 check failed",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(rowOf("Vapi agent")).getByText("Rejected"),
+    ).toBeInTheDocument();
   });
 
   it("resets a passing preflight when a credential is edited", async () => {

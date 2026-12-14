@@ -333,6 +333,80 @@ def test_langfuse_exchange_15_packages_and_no_source_cutover(
     )
 
 
+def test_langfuse_export_packages_are_not_held_to_the_uploaded_zip_bound(
+    principal, make_skill_files, monkeypatch
+):
+    from model_hub.services.skills_hub import limits
+
+    files = make_skill_files(extra=[{"path": "policy.md", "content": "x" * 4096}])
+    identity = {
+        "origin": "langfuse.example.test",
+        "project": "source-project",
+        "resource": "source",
+        "revision": "1",
+        "digest": manifest_digest(files),
+    }
+    # The package plus its ZIP framing exceeds this bound, as a full-size version
+    # would exceed SKILLS_MAX_ZIP_BYTES once packed.
+    monkeypatch.setattr(limits, "MAX_ZIP_BYTES", 4096)
+    plan = preview_langfuse_export(
+        principal=principal,
+        export={
+            "format": "langfuse-skills-v1",
+            "origin": "langfuse.example.test",
+            "project": "source-project",
+            "skills": [
+                {
+                    "resource": "source",
+                    "revision": "1",
+                    "digest": manifest_digest(files),
+                    "files": files,
+                }
+            ],
+        },
+    )
+    assert plan.inventory["rejected"] == []
+    assert len(plan.inventory["items"]) == 1
+    # Only the server-built parse keeps the package keyed to its source identity.
+    assert plan.inventory["items"][0]["source"] == identity
+    # An uploaded ZIP of the same bytes is still held to the bound.
+    assert parse_upload(archive(uploads(files)))["rejected"] == [
+        {"path": "library.zip", "reason": "compressed_too_large"}
+    ]
+
+
+def test_langfuse_export_package_count_follows_the_configured_bound(
+    principal, make_skill_files, monkeypatch
+):
+    from model_hub.services.skills_hub import limits
+
+    monkeypatch.setattr(limits, "MAX_IMPORT_SKILLS", 1)
+    skills = []
+    for index in range(2):
+        files = make_skill_files(name=f"policy-{index}")
+        skills.append(
+            {
+                "resource": f"source-{index}",
+                "revision": "1",
+                "digest": manifest_digest(files),
+                "files": files,
+            }
+        )
+    with pytest.raises(
+        SkillsHubError, match=r"^Supply 1–1 skill packages\.$"
+    ) as raised:
+        preview_langfuse_export(
+            principal=principal,
+            export={
+                "format": "langfuse-skills-v1",
+                "origin": "langfuse.example.test",
+                "project": "source-project",
+                "skills": skills,
+            },
+        )
+    assert raised.value.status == 413
+
+
 @pytest.mark.parametrize(
     "path,code",
     [

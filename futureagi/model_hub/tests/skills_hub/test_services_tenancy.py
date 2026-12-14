@@ -3,6 +3,8 @@
 from datetime import timedelta
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from model_hub.models.skills_hub import HubSkill
@@ -196,3 +198,119 @@ def test_library_filters_and_workspace_stats_are_independent(
         "fetches_7d": 0,
         "my_drafts": 1,
     }
+
+
+def frontmatter_files(name, extra=""):
+    # make_skill_files fixes the frontmatter; these fixtures need their own keys.
+    return [
+        {
+            "path": "SKILL.md",
+            "content": (
+                f"---\nname: {name}\n"
+                "description: Use when a support request needs a clear and verifiable next step.\n"
+                f"{extra}---\n\n# Instructions\n\nRead the request.\n"
+            ),
+        }
+    ]
+
+
+def test_library_filters_by_latest_frontmatter(
+    hub_skill, organization, workspace, hub_actor, publish_skill, hub_other_workspace
+):
+    latest = (
+        "metadata:\n  owner: bob\nreview:\nuser-invocable: true\n"
+        "allowed-tools: [Read, Grep]\ncode: a%b_c\nx__y: literal\n"
+    )
+    publish_skill(
+        hub_skill,
+        files=frontmatter_files(hub_skill.name, "metadata:\n  owner: alice\n"),
+    )
+    publish_skill(hub_skill, files=frontmatter_files(hub_skill.name, latest))
+    other = create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="release-review",
+        description="Use when reviewing a release before publication.",
+        tags=[],
+    )
+    publish_skill(other, files=frontmatter_files(other.name, "code: axxbyc\n"))
+    # Never published: no frontmatter filter, positive or negated, matches it.
+    create_skill(
+        organization=organization,
+        workspace=workspace,
+        actor=hub_actor,
+        name="draft-only",
+        description="Use when an identity has no published version yet.",
+        tags=[],
+    )
+    foreign = create_skill(
+        organization=organization,
+        workspace=hub_other_workspace,
+        actor=hub_actor,
+        name="foreign-skill",
+        description=hub_skill.description,
+        tags=[],
+    )
+    publish_skill(foreign, files=frontmatter_files(foreign.name, latest))
+
+    def found(**filters):
+        return list(
+            list_skills(organization, workspace, sort="name", order="asc", **filters)
+        )
+
+    def match(key, value="", op="equals"):
+        return found(frontmatter_key=key, frontmatter_op=op, frontmatter_value=value)
+
+    owner_bob = {"frontmatter_key": "metadata.owner", "frontmatter_value": "bob"}
+    # Only the latest version counts; the foreign copy stays hidden.
+    assert match("metadata.owner", "alice") == []
+    assert match("metadata.owner", "bob") == [hub_skill]
+    assert found(**owner_bob) == [hub_skill]
+    assert match("metadata.owner", "Bob") == []
+    assert match("metadata.owner", "BO", "contains") == [hub_skill]
+    assert match("review", op="is_set") == [hub_skill]
+    assert match("review", op="is_not_set") == [other]
+    assert match("metadata.owner", "bob", "not_equals") == [other]
+    assert match("metadata.owner", "alice", "not_equals") == [hub_skill, other]
+    assert match("code", "XXB", "not_contains") == [hub_skill]
+    # Non-text values compare by their JSON text.
+    assert match("user-invocable", "true") == [hub_skill]
+    assert match("allowed-tools", "grep", "contains") == [hub_skill]
+    # A present key with a null value compares as the JSON text "null".
+    assert match("review", "null") == [hub_skill]
+    assert match("review", "UL", "contains") == [hub_skill]
+    assert match("review", "null", "not_equals") == [other]
+    assert match("review", "null", "not_contains") == [other]
+    assert match("review", "bob", "not_equals") == [hub_skill, other]
+    # An absent key still never matches a value, even "null".
+    assert match("metadata.team", "null") == []
+    assert match("metadata.team", "null", "not_equals") == [hub_skill, other]
+    # LIKE wildcards in a value are literal characters.
+    assert match("code", "a%b_c", "contains") == [hub_skill]
+    assert match("code", "a%c", "contains") == []
+    # A key containing "__" is one key, not a lookup path.
+    assert match("x__y", "literal") == [hub_skill]
+
+    assert found(search="frontmatter.metadata.owner:BO") == [hub_skill]
+    assert found(search="help frontmatter.metadata.owner:bob") == [hub_skill]
+    assert found(search="release frontmatter.metadata.owner:bob") == []
+    assert found(search="frontmatter.code:axx frontmatter.code:YC") == [other]
+    assert found(search="frontmatter.review:null") == [hub_skill]
+    assert found(**owner_bob, search="frontmatter.code:axx") == []
+    # Malformed tokens stay plain search text and do not count toward the limit.
+    assert found(search="frontmatter.1:bob") == []
+    assert found(search=" ".join(["frontmatter.a..b:x"] * 6)) == []
+    assert found(search=" ".join(["frontmatter.code:a"] * 5)) == [hub_skill, other]
+    with pytest.raises(SkillsHubError) as exc:
+        list_skills(
+            organization, workspace, search=" ".join(["frontmatter.code:a"] * 6)
+        )
+    assert exc.value.code == "invalid_selector" and exc.value.status == 400
+
+    # The filter is one correlated EXISTS, not a query per skill.
+    with CaptureQueriesContext(connection) as plain:
+        assert found(search="help") == [hub_skill]
+    with CaptureQueriesContext(connection) as filtered:
+        assert match("metadata.owner", "bob") == [hub_skill]
+    assert len(filtered) == len(plain)

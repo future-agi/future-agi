@@ -20,7 +20,8 @@ export const UI_ONLY_FEATURES = Object.freeze({
   },
   connectAgent: {
     label: "Connect an agent",
-    ask: "an endpoint to attach or change the agent an environment tests",
+    ask: "saving an agent connected this way, as Retell, Vapi, GitHub and upload already do",
+    note: "UI only: this way adds a sample agent kept in this browser. Nothing is saved, so it can't be connected.",
   },
   syncAgent: {
     label: "Sync agent",
@@ -64,11 +65,6 @@ export const UI_ONLY_FEATURES = Object.freeze({
     label: "Actors",
     ask: "actors per environment with create, edit and remove",
   },
-  scenarioSources: {
-    label: "Scenario sources",
-    ask: "turning Error Feed issues, failing cases, production calls, datasets and scripts into scenarios",
-  },
-  mustPass: { label: "Must-pass", ask: "a must-pass flag per scenario" },
   scenarioStates: {
     label: "Scenario states",
     ask: "scenario states (valid, re-check, outdated, stale, archived) with re-prove and archive",

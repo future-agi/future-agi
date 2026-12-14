@@ -18,6 +18,8 @@ import CapabilityGate from "src/components/capability-gate";
 import HarnessToEnvironment from "../../components/harness-to-environment";
 import LegacyMetricsRedirect from "../../components/legacy_metrics_redirect";
 import { dashboardRoutes } from "../dashboard";
+import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 
 function findChildRoute(route, path) {
   return route?.children?.find((child) => child.path === path);
@@ -88,6 +90,70 @@ describe("dashboard route registry", () => {
     const element = findChildRoute(observeRoute, path)?.element;
     expect(element?.type).toBe(CapabilityGate);
     expect(element.props.feature).toBe(feature);
+  });
+
+  // The Insights hub mounts the same pages in the same gates as Observe.
+  it("puts every Insights hub route behind the hub flag gate", () => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const hubRoute = findChildRoute(dashboardRoute, "insights");
+    expect(hubRoute?.element?.type).toBe(InsightsHubGate);
+    expect(hubRoute.children.find((child) => child.index)?.element?.type).toBe(
+      InsightsHubLanding,
+    );
+  });
+
+  it.each([
+    ["ask", "instant_eval"],
+    ["reports", "insights"],
+  ])("gates the hub's %s tab on %s, as Observe does", (path, feature) => {
+    const [dashboardRoute] = dashboardRoutes(null, null, { isCloud: false });
+    const projectRoute = findChildRoute(
+      findChildRoute(dashboardRoute, "insights"),
+      ":observeId",
+    );
+    const element = findChildRoute(projectRoute, path)?.element;
+    expect(element?.type).toBe(CapabilityGate);
+    expect(element.props.feature).toBe(feature);
+  });
+});
+
+describe("Insights hub routes", () => {
+  const hubMatch = (url) => {
+    const routes = [
+      ...dashboardRoutes(null, null, { isCloud: true }),
+      { path: "*" },
+    ];
+    return matchRoutes(routes, url)?.map((match) => match.route.path);
+  };
+
+  it.each(["ask", "reports"])(
+    "matches /dashboard/insights/%s as the pick-a-project page, not a project",
+    (tab) => {
+      expect(hubMatch(`/dashboard/insights/${tab}`)).toEqual([
+        "dashboard",
+        "insights",
+        tab,
+      ]);
+    },
+  );
+
+  it.each([
+    ["/dashboard/insights/p1/ask", ["dashboard", "insights", ":observeId", "ask"]],
+    [
+      "/dashboard/insights/p1/reports",
+      ["dashboard", "insights", ":observeId", "reports"],
+    ],
+    ["/dashboard/insights/p1", ["dashboard", "insights", ":observeId"]],
+  ])("matches %s as a project's hub", (url, expected) => {
+    expect(hubMatch(url)).toEqual(expected);
+  });
+
+  it("leaves the Observe project's Insights tab where it is", () => {
+    expect(hubMatch("/dashboard/observe/p1/insights")).toEqual([
+      "dashboard",
+      "observe/:observeId",
+      "insights",
+    ]);
   });
 });
 
@@ -240,6 +306,49 @@ describe("existing Evals and Tasks routes", () => {
     expect(
       evals.children.some((route) => route.path?.startsWith("metrics")),
     ).toBe(false);
+  });
+});
+
+// Every dashboard link Falcon's system prompt
+// (futureagi/ee/falcon_ai/prompt_builder.py) asks the model to write, <id>
+// standing for a dataset id; its dataset completion card links to
+// /dashboard/develop/{id} too. test_prompt_builder.py checks that the prompt
+// writes exactly these links and that each one is listed here.
+const FALCON_PROMPT_LINKS = ["/dashboard/develop/<id>", "/dashboard/observe"];
+
+describe("Falcon-recommended dashboard links", () => {
+  const DATASET_ID = "55555555-5555-4555-8555-555555555555";
+
+  it.each(FALCON_PROMPT_LINKS)("serves %s", (link) => {
+    const route = leafRoute(WITHOUT_FLAG, link.replace("<id>", DATASET_ID));
+    expect(route).toBeTruthy();
+    expect(route).not.toBe(CATCH_ALL);
+  });
+
+  it("opens a dataset at /dashboard/develop/<id>", () => {
+    const routes = [
+      ...dashboardRoutes(WITHOUT_FLAG, null, { isCloud: true }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, `/dashboard/develop/${DATASET_ID}`);
+    expect(matches.map((match) => match.route.path)).toEqual([
+      "dashboard",
+      "develop",
+      ":dataset",
+    ]);
+    expect(matches.at(-1).params.dataset).toBe(DATASET_ID);
+  });
+
+  it("opens the trace list at /dashboard/observe", () => {
+    const route = leafRoute(WITHOUT_FLAG, "/dashboard/observe");
+    expect(route).not.toBe(CATCH_ALL);
+    expect(route.index).toBe(true);
+  });
+
+  it("serves nothing at the old /dashboard/data/<id>, so it hits the 404", () => {
+    expect(leafRoute(WITHOUT_FLAG, `/dashboard/data/${DATASET_ID}`)).toBe(
+      CATCH_ALL,
+    );
   });
 });
 

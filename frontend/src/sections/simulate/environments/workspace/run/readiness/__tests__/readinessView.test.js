@@ -48,6 +48,104 @@ describe("readinessView", () => {
     expect(held("ready")).toBe(false);
   });
 
+  describe("a failed check that names no row", () => {
+    const fix = {
+      type: "pair_failed",
+      action: "Re-check these versions",
+      recheck: { scope: "pair", method: "POST", path: "/x/" },
+    };
+    const failed = (error, rows = [], extra = {}) =>
+      readinessView({
+        ...report(rows, {
+          state: "failed",
+          finished_at: "2026-12-01T10:00:00Z",
+          error,
+        }),
+        selection: { requested: 7 },
+        ...extra,
+      });
+    const row = {
+      id: "tool_routing",
+      status: "blocked",
+      measured: true,
+      affected: { count: 2 },
+    };
+
+    it("is one blocked line with the server's fix, ahead of the rows", () => {
+      const view = failed({ reason: "the agent did not pass", fix }, [row]);
+      expect(view.open.map((line) => line.area)).toEqual([
+        "pair_check",
+        "tool_binding",
+      ]);
+      expect(view.open[0]).toMatchObject({
+        status: "blocked",
+        reason: "The agent did not pass",
+        checkedAt: "2026-12-01T10:00:00Z",
+        affected: 7,
+        fix,
+      });
+      expect(view.stateReason).toBeNull();
+      expect(view.holdsRun).toBe(true);
+    });
+
+    it("needs the person while the server groups fixes", () => {
+      const { groups } = failed({ reason: "r", fix }, [], { fix_groups: {} });
+      expect(groups.needs_you.map((line) => line.area)).toEqual(["pair_check"]);
+      expect(groups.recheck).toEqual([]);
+    });
+
+    it("adds no line without a fix from the server, or once the check runs again", () => {
+      const named = failed({ reason: "it failed" }, [row]);
+      expect(named.open.map((line) => line.area)).toEqual(["tool_binding"]);
+      expect(named.stateReason).toBe("it failed");
+      const again = report([], { state: "validating", error: { fix } });
+      expect(readinessView(again).open).toEqual([]);
+    });
+  });
+
+  it("keeps the row that names what failed the check, though it blocks none of the picked scenarios", () => {
+    const row = {
+      id: "tool_routing",
+      status: "blocked",
+      measured: true,
+      affected: { count: 0 },
+      fix: { type: "tool_routing", action: "Point issue_refund" },
+      targets: [{ kind: "action", name: "issue_refund", result: "failed" }],
+    };
+    const failed = (failed_actions) => ({
+      state: "failed",
+      error: { reason: "r", failed_actions },
+    });
+    const named = failed([{ action: "issue_refund" }]);
+    const open = (rows, validation = named) =>
+      readinessView(report(rows, validation)).open;
+    const line = expect.objectContaining({
+      rowId: "tool_routing",
+      fix: row.fix,
+    });
+    expect(open([row])).toEqual([line]);
+    expect(open([row], { ...named, state: "ready" })).toEqual([]);
+    const tool = { kind: "tool", name: "issue_refund" };
+    expect(open([{ ...row, targets: [tool] }])).toEqual([]);
+
+    // A blocked action the check did not name stops nothing here.
+    [undefined, [], ["issue_refund"], [{ action: "other" }]].forEach(
+      (actions) => expect(open([row], failed(actions))).toEqual([]),
+    );
+
+    // The area reads as the named row, though another blocked row of it comes first.
+    const discovery = {
+      id: "tool_discovery",
+      status: "blocked",
+      measured: true,
+      affected: { count: 2 },
+    };
+    expect(open([discovery, row])).toEqual([line]);
+    expect(open([discovery, row], failed([]))).toEqual([
+      expect.objectContaining({ rowId: "tool_discovery" }),
+    ]);
+  });
+
   it("sends fixes made on the agent to its versions", () => {
     expect(isAgentFix({ category: "agent_version" })).toBe(true);
     expect(isAgentFix({ type: "preflight" })).toBe(true);

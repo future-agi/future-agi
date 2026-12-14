@@ -233,8 +233,14 @@ def promote_composition_checkpoint(
     stale.
     """
     from simulate.services.harness_scenarios import index_scenarios
+    from simulate.services.harness_versioning.release_versions import (
+        land_release_pair,
+    )
     from simulate.services.hosted_harness_conversation import _bind_added_scenarios
     from simulate.services.hosted_harness_gateway import authoring_basis
+    from simulate.services.public_benchmarks import assert_benchmark_mutable
+
+    assert_benchmark_mutable(environment)
 
     basis = authoring_basis(checkpoint) or expected_revision
     stale = None
@@ -297,6 +303,9 @@ def promote_composition_checkpoint(
                         prune=True,
                         strict_keys=True,
                     )
+                    # The new suite release as a version, a child of the one it was
+                    # sealed from; this save moves the pair a lock reads.
+                    land_release_pair(environment, parent_suite_digest=current)
                     _bind_added_scenarios(
                         environment,
                         personas={

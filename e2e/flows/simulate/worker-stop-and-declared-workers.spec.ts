@@ -14,14 +14,14 @@ interface EnvironmentDetail {
   contract?: { workers?: { id: string; tools_shown: string[]; binding: string }[] };
 }
 
-test('SIM-E2E-011: the World & tools tab lists the declared workers, and a worker the harness stopped at its deadline says so', {
+test('SIM-E2E-011: the Contract tab lists the declared workers, and a worker the harness stopped at its deadline says so', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'SIM-E2E-011', area: 'simulate',
     userGoal: 'A developer reviews which workers the app declares before a run, and after a run sees that a worker past its deadline was stopped, not only refused',
     steps: [
       'seed an Environment whose contract declares two workers, with a call whose refund worker the harness stopped at its deadline',
-      'open its World & tools tab',
+      'open its Contract tab',
       'open that call and its Participants tab',
     ],
     backendChecks: [
@@ -47,7 +47,7 @@ test('SIM-E2E-011: the World & tools tab lists the declared workers, and a worke
   });
 
   await test.step('ui: the Participants card lists each declared participant with its connection and the tools it may use', async () => {
-    await page.goto(`/dashboard/simulate/environments/${seed.environmentId}?tab=world`);
+    await page.goto(`/dashboard/simulate/environments/${seed.environmentId}?tab=contract`);
     const rows = page.getByTestId('declared-worker');
     await expect(rows).toHaveCount(2, { timeout: UI_READY });
     await expect(rows.nth(0)).toContainText('Order-lookup worker');

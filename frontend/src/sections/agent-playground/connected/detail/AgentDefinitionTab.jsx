@@ -1,9 +1,11 @@
 import PropTypes from "prop-types";
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { format } from "date-fns";
 import { Link as RouterLink } from "react-router-dom";
 import { Box, Button, Link, Stack, Typography } from "@mui/material";
+import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
+  toVersion,
   useAgentEnvironments,
   useAgentVersion,
   useStoredAgent,
@@ -13,7 +15,7 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
-import { sourceLabel } from "../connectedAgentLabels";
+import { isPlatformSource, sourceLabel } from "../connectedAgentLabels";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import {
@@ -25,14 +27,34 @@ import {
   storedAgentRows,
 } from "./definitionRows";
 import CodeCard from "./code/CodeCard";
+import AgentFlowSection from "./AgentFlowSection";
 import { ConnectTracesDrawer } from "./AgentNextSteps";
 import { observeProjectPath } from "./observeProject";
 import ParticipantsCard from "./ParticipantsCard";
 import ObservabilityToggle, {
   ObservabilityToggleSkeleton,
 } from "./ObservabilityToggle";
+import AgentEnvValues from "./AgentEnvValues";
 import useAgentRoute from "./useAgentRoute";
 import useClampOverflow from "./useClampOverflow";
+import { STEP_LABEL, failureText, isReadingFailure } from "./versionLabels";
+
+const TRACED = new Set(["traceai", "opentelemetry"]);
+
+const PLATFORM_SDK = "platform";
+
+const storedNote = ({ origin, storedAt, sdkVersion }, source) => {
+  const on = format(new Date(storedAt), "dd-MM-yyyy");
+  if (
+    isPlatformSource(source) &&
+    (origin === "reading" || sdkVersion === PLATFORM_SDK)
+  )
+    return source === "phone"
+      ? `Entered by you on ${on}`
+      : `Read from ${sourceLabel(source)} on ${on}`;
+  if (origin !== "reading") return `Stored by SDK ${sdkVersion} on ${on}`;
+  return `Read from the code on ${on} · SDK ${sdkVersion}`;
+};
 
 function DefinitionRow({ row }) {
   const [expanded, setExpanded] = useState(false);
@@ -260,6 +282,13 @@ export default function AgentDefinitionTab() {
     isLoading,
     isError,
   } = useAgentVersion(agentId, versionId);
+  const versionsList = useAgentDefinitionVersions({
+    selectedAgentId: agent && !versionId ? agentId : undefined,
+  });
+  const newest = useMemo(() => {
+    const first = (versionsList.data?.pages?.[0]?.results ?? []).map(toVersion);
+    return first.find((v) => v.check !== "discarded") ?? null;
+  }, [versionsList.data]);
   const environments = useAgentEnvironments(agentId);
 
   const kind = version?.agentKind ?? agent?.agentKind ?? null;
@@ -267,12 +296,26 @@ export default function AgentDefinitionTab() {
   // would always 404.
   const stored = useStoredAgent(agentId, versionId, { enabled: !!kind });
 
-  const loading = !agent || isLoading || stored.isLoading;
+  const loading =
+    !agent ||
+    isLoading ||
+    stored.isLoading ||
+    (!versionId && versionsList.isLoading);
+  const versionLabel = version?.label ?? newest?.label ?? null;
   const isCode = kind === "source";
   const details = stored.data;
+  const traced = TRACED.has(details?.agent?.instrumentation);
+  const tracingUnknown = isCode && stored.isError;
+  const traceMode = traced ? "link" : tracingUnknown ? "both" : "setup";
   const facts = factsOf(agent ?? {}, version ?? {}, details?.agent);
   const source = agent?.source ?? version?.config?.provider;
+  const isPhone = source === "phone";
   const readFrom = source ? sourceLabel(source) : null;
+  const provenance = isPhone
+    ? "Read-only · entered by you"
+    : readFrom
+      ? `Read-only · read from ${readFrom}`
+      : "Read-only";
   // Facts wait for the selected version, so another version's never show
   // under its label.
   const factsNote =
@@ -285,7 +328,25 @@ export default function AgentDefinitionTab() {
   let configNote = null;
   let configuration = null;
   if (!versionId) {
-    configuration = <Note>No definition stored for this version</Note>;
+    if (newest?.check === "pending") {
+      configuration = (
+        <Note>{`${STEP_LABEL[newest.checkStep] || "Checking"} ${newest.label} — its definition will appear here once reading finishes.`}</Note>
+      );
+    } else if (newest?.check === "failed") {
+      configuration = (
+        <Note tone="warning">
+          {newest.checkFailure
+            ? `${
+                isReadingFailure(newest.checkFailure)
+                  ? `Couldn't read ${newest.label}`
+                  : `Check failed for ${newest.label}`
+              }: ${failureText(newest.checkFailure)}`
+            : `Reading ${newest.label} failed before a definition could be stored.`}
+        </Note>
+      );
+    } else {
+      configuration = <Note>No definition stored for this version</Note>;
+    }
   } else if (isError && !version) {
     configuration = <Note>Couldn&apos;t load this version</Note>;
   } else if (stored.isError) {
@@ -296,11 +357,7 @@ export default function AgentDefinitionTab() {
     configRows = storedAgentRows(details);
     configNote = (
       <>
-        <Note>
-          {details.origin === "reading"
-            ? `Read from the code on ${format(new Date(details.storedAt), "dd-MM-yyyy")} · SDK ${details.sdkVersion}`
-            : `Stored by SDK ${details.sdkVersion} on ${format(new Date(details.storedAt), "dd-MM-yyyy")}`}
-        </Note>
+        <Note>{storedNote(details, source)}</Note>
         {details.setupStale && (
           <Note tone="warning">
             This setup may be out of date. The agent changed after it was
@@ -354,14 +411,20 @@ export default function AgentDefinitionTab() {
             color: "text.secondary",
           }}
         >
-          {isCode
-            ? "Not linked"
-            : "Not linked · turn observability on to pull its calls in"}
+          {!isCode
+            ? "Not linked · turn observability on to pull its calls in"
+            : traced || tracingUnknown
+              ? "Not linked"
+              : "Not traced · its code has no traceAI or OpenTelemetry"}
         </Typography>
         {isCode && (
           <CustomTooltip
-            show={!canEdit}
-            title="You don't have permission to link a project."
+            show={!canEdit || Boolean(agent?.managedByEnvironment)}
+            title={
+              agent?.managedByEnvironment
+                ? "An environment manages this agent; change it from there."
+                : "You don't have permission to link a project."
+            }
             size="small"
             arrow
           >
@@ -370,10 +433,14 @@ export default function AgentDefinitionTab() {
                 size="small"
                 variant="outlined"
                 color="inherit"
-                disabled={!canEdit}
+                disabled={!canEdit || Boolean(agent?.managedByEnvironment)}
                 onClick={() => setConnecting(true)}
               >
-                Link a project
+                {traced
+                  ? "Link a project"
+                  : tracingUnknown
+                    ? "Connect traces"
+                    : "Set up tracing"}
               </Button>
             </span>
           </CustomTooltip>
@@ -382,7 +449,7 @@ export default function AgentDefinitionTab() {
     ),
   };
   const links = [
-    observeRow,
+    ...(isPhone ? [] : [observeRow]),
     {
       label: "Environments",
       node: environments.isLoading ? (
@@ -427,11 +494,15 @@ export default function AgentDefinitionTab() {
   // Prompt first, tools under it, everything else in one two-column table.
   const isPrompt = (row) => !!row.multiline;
   const isTools = (row) => String(row.label).startsWith("Tools");
+  const isFlow = (row) => !!row.flow;
   const promptRow = configRows.find(isPrompt);
+  const flowRow = configRows.find(isFlow);
   const toolsRow = configRows.find(isTools);
   const seen = new Set();
   const detailRows = [
-    ...configRows.filter((row) => !isPrompt(row) && !isTools(row)),
+    ...configRows.filter(
+      (row) => !isPrompt(row) && !isTools(row) && !isFlow(row),
+    ),
     ...factRows(sourceRows(facts, { isCode })),
     // The name is the page title, so it isn't repeated here.
     ...factRows(identityRows(facts)).filter((row) => row.label !== "Name"),
@@ -451,21 +522,21 @@ export default function AgentDefinitionTab() {
     <Stack spacing={2}>
       <Stack direction="row" alignItems="center" spacing={1}>
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          Definition of
+          {loading || versionLabel ? "Definition of" : "Definition"}
         </Typography>
         {loading ? (
           <LineSkeleton width={28} />
         ) : (
-          version && (
+          versionLabel && (
             <Typography
               sx={{ typography: "s2_1", fontFamily: MONO, fontWeight: 500 }}
             >
-              {version.label}
+              {versionLabel}
             </Typography>
           )
         )}
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-          {readFrom ? `Read-only · read from ${readFrom}` : "Read-only"}
+          {provenance}
         </Typography>
       </Stack>
       {loading ? (
@@ -477,6 +548,13 @@ export default function AgentDefinitionTab() {
           {configuration}
           {factsNote && <Note>{factsNote}</Note>}
           {promptRow && <PromptPanel row={promptRow} />}
+          {flowRow && (
+            <AgentFlowSection
+              key={versionId}
+              behaviour={flowRow.flow.behaviour}
+              gaps={flowRow.flow.gaps}
+            />
+          )}
           {toolsRow && !isEmptyRow(toolsRow) && (
             <Box sx={{ mx: -1.5 }}>
               <DefinitionRow row={toolsRow} />
@@ -511,13 +589,25 @@ export default function AgentDefinitionTab() {
           )}
         </>
       )}
+      {agent && !isPhone && (
+        <AgentEnvValues
+          key={agentId}
+          agentId={agentId}
+          agent={agent}
+          versionId={versionId}
+          canEdit={canEdit}
+        />
+      )}
       {version?.participants ? (
         <ParticipantsCard participants={version.participants} />
       ) : null}
-      {agent ? (
-        <ObservabilityToggle agent={agent} />
-      ) : (
+      {!agent || (isCode && stored.isLoading) ? (
         <ObservabilityToggleSkeleton />
+      ) : (
+        !isPhone &&
+        (!isCode || traced || agent.observabilityEnabled) && (
+          <ObservabilityToggle agent={agent} isCode={isCode} />
+        )
       )}
       {isCode && versionId && (
         <CodeCard
@@ -529,9 +619,10 @@ export default function AgentDefinitionTab() {
       {agent && isCode && (
         <ConnectTracesDrawer
           agent={agent}
+          mode={traceMode}
           open={connecting}
           onClose={() => setConnecting(false)}
-          canEdit={canEdit}
+          canEdit={canEdit && !agent?.managedByEnvironment}
         />
       )}
     </Stack>

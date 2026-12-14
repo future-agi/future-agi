@@ -24,6 +24,16 @@ from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
 from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
+from model_hub.utils.custom_model_credentials import (
+    BEDROCK_API_KEYS_CONFLICT,
+    api_key_kwargs,
+    bedrock_api_keys,
+    check_litellm_payload_credentials,
+    custom_model_credential_error,
+    service_account_info,
+    vertex_location,
+    vertex_token_exchange_error,
+)
 from sockets.targets import relay_delivery
 from tfc.settings.settings import (
     HUGGINGFACE_API_TOKEN,
@@ -356,7 +366,22 @@ def get_evaluation_type(evaluation_type):
     return Metric.EvalMetricTypes.get_eval_metric_type(4)
 
 
+def _validated_completion(provider, **kwargs):
+    # Last check on what LiteLLM receives before the validation call, which
+    # always carries the credentials being saved.
+    check_litellm_payload_credentials(kwargs, provider, org_credential=True)
+    return litellm.completion(**kwargs)
+
+
 def validate_model_working(model_name, api_key, provider):
+    # One spelling for every branch below, so "Vertex_AI" cannot skip the
+    # Vertex AI branch and fall through to the custom-endpoint check.
+    provider = str(provider or "").strip().lower()
+    # Refuse blank or missing credentials before LiteLLM can fill them in
+    # from the environment.
+    credential_error = custom_model_credential_error(provider, api_key)
+    if credential_error:
+        return Exception(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},
@@ -368,11 +393,40 @@ def validate_model_working(model_name, api_key, provider):
             # "temperature": 0.7,
             # "max_tokens": 1,
         }
+        if provider == "bedrock":
+            # A filled API key is the bearer token and wins over AWS keys, as
+            # at run time; a blank one is no key, and the AWS keys are used.
+            bedrock_keys = bedrock_api_keys(api_key)
+            if len(bedrock_keys) > 1:
+                return Exception(BEDROCK_API_KEYS_CONFLICT)
+            if bedrock_keys:
+                api_key = {
+                    "key": bedrock_keys[0],
+                    "aws_region_name": api_key.get("aws_region_name"),
+                }
+            else:
+                api_key = {
+                    name: value
+                    for name, value in api_key.items()
+                    if name not in ("key", "api_key")
+                }
         if "key" in api_key.keys():
-            response = litellm.completion(**payload, api_key=api_key["key"])
+            # The saved provider is pinned so the model name cannot pick a
+            # provider that ignores this key (such as SageMaker) and signs
+            # with the environment's credentials instead.
+            key_kwargs = {**payload, "api_key": api_key["key"]}
+            if provider == "openai":
+                key_kwargs["model"] = "openai/" + key_kwargs["model"]
+            else:
+                key_kwargs["custom_llm_provider"] = provider
+            if provider == "bedrock":
+                # A Bedrock API key is used with its own saved region.
+                key_kwargs["aws_region_name"] = api_key.get("aws_region_name")
+            response = _validated_completion(provider, **key_kwargs)
         else:
             if provider == "bedrock" or provider == "sagemaker":
-                response = litellm.completion(
+                response = _validated_completion(
+                    provider,
                     **payload,
                     custom_llm_provider=provider,
                     aws_access_key_id=api_key["aws_access_key_id"],
@@ -386,36 +440,38 @@ def validate_model_working(model_name, api_key, provider):
                         "model"
                     ].startswith("azure_ai/"):
                         payload["model"] = f"azure_ai/{payload['model']}"
-                    response = litellm.completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider="azure_ai",
                         api_base=normalized["api_base"],
                         api_key=normalized["api_key"],
                     )
                 else:
-                    response = litellm.completion(
+                    response = _validated_completion(
+                        provider,
                         **payload,
                         custom_llm_provider=provider,
                         api_base=normalized["api_base"],
                         api_version=normalized["api_version"],
                         api_key=normalized["api_key"],
                     )
-            elif provider == "vertex_ai":
-                vertex_config = api_key["config_json"]
-                vertex_location = vertex_config.get("location")
-                creds = {k: v for k, v in vertex_config.items() if k != "location"}
+            elif provider.startswith("vertex_ai"):
+                # Only the service account fields are sent, never the rest of
+                # the submitted config.
                 completion_kwargs = {
                     **payload,
                     "custom_llm_provider": provider,
-                    "vertex_credentials": json.dumps(creds),
+                    "vertex_credentials": json.dumps(service_account_info(api_key)),
                 }
-                if vertex_location:
-                    completion_kwargs["vertex_location"] = vertex_location
-                response = litellm.completion(**completion_kwargs)
+                location = vertex_location(api_key)
+                if location:
+                    completion_kwargs["vertex_location"] = location
+                response = _validated_completion(provider, **completion_kwargs)
             elif provider == "openai":
                 payload["model"] = "openai/" + payload["model"]
-                payload.update(api_key)
-                response = litellm.completion(**payload)
+                payload.update(api_key_kwargs(api_key))
+                response = _validated_completion(provider, **payload)
             else:
                 try:
                     config = api_key["config_json"]
@@ -449,6 +505,9 @@ def validate_model_working(model_name, api_key, provider):
             return response.choices[0].message.content
 
     except Exception as e:
+        token_exchange_error = vertex_token_exchange_error(e)
+        if token_exchange_error:
+            return Exception(token_exchange_error)
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the
@@ -468,11 +527,22 @@ def validate_model_working(model_name, api_key, provider):
                 return Exception(str(e))
 
 
-async def send_message_to_channel_async(organization_id, message):
+async def send_message_to_channel_async(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name, event = relay_delivery(organization_id, message)
+    channel_name, event = relay_delivery(
+        organization_id,
+        message,
+        workspace_id=workspace_id,
+        workspace_scoped=workspace_scoped,
+    )
     channel_layer = get_channel_layer()
     try:
         await channel_layer.group_send(channel_name, event)
@@ -513,13 +583,24 @@ async def broadcast_to_uuid_async(uuid, data, organization_id=None):
     )
 
 
-def send_message_to_channel(organization_id, message):
+def send_message_to_channel(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     """
     Synchronous wrapper for send_message_to_channel_async
     """
     try:
         # Try using async_to_sync first
-        async_to_sync(send_message_to_channel_async)(organization_id, message)
+        async_to_sync(send_message_to_channel_async)(
+            organization_id,
+            message,
+            workspace_id=workspace_id,
+            workspace_scoped=workspace_scoped,
+        )
     except RuntimeError:
         # If that fails (which can happen in Celery), use a more
         # careful approach to event loop management
@@ -530,7 +611,12 @@ def send_message_to_channel(organization_id, message):
 
         try:
             new_loop.run_until_complete(
-                send_message_to_channel_async(organization_id, message)
+                send_message_to_channel_async(
+                    organization_id,
+                    message,
+                    workspace_id=workspace_id,
+                    workspace_scoped=workspace_scoped,
+                )
             )
         finally:
             # Clean up

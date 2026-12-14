@@ -57,13 +57,13 @@ describe('retired names', () => {
 describe('releaseRuleSentences (UXF-09)', () => {
   it('builds the protected-label sentence from the label it is given', () => {
     expect(releaseRuleSentences({ label: 'gold', protectedLabels: ['gold'] }))
-      .toEqual(["Gold is a protected label: only workspace admins can move it, and automation can't."]);
+      .toEqual(["Gold is a protected label: only workspace or organization admins can move it, and automation can't."]);
     expect(releaseRuleSentences({ label: 'canary', protectedLabels: ['gold'] }))
       .toEqual(["Canary isn't a protected label: anyone who can edit can move it."]);
   });
   it('lists the workspace protected labels when no label is in play', () => {
     expect(releaseRuleSentences({ protectedLabels: ['gold', 'silver'] }))
-      .toEqual(["Protected labels (only workspace admins can move them, and automation can't): gold, silver."]);
+      .toEqual(["Protected labels (only workspace or organization admins can move them, and automation can't): gold, silver."]);
     expect(releaseRuleSentences({ protectedLabels: [] })).toEqual(['No labels are protected.']);
   });
   it('explains the review rule only when the caller says review is required', () => {

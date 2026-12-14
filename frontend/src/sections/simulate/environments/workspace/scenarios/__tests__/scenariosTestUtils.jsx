@@ -59,7 +59,6 @@ export function pickView(name) {
   closeDisplay();
 }
 export function pickGroupBy(name) {
-  fireEvent.mouseDown(within(openDisplay()).getByRole("combobox", { name: "Group by" }));
-  fireEvent.click(screen.getByRole("option", { name }));
-  closeDisplay();
+  fireEvent.click(screen.getByRole("button", { name: /^Group by/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name }));
 }

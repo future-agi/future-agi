@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 # Set on a command by the server; a client never sends them.
 _SERVER_PAYLOAD_KEYS = frozenset(
-    {"command_kind", "nudge_id", "origin", "source_review_id"}
+    {"command_kind", "design_edits", "nudge_id", "origin", "source_review_id"}
 )
 
 
@@ -48,7 +48,7 @@ class HarnessConversationMessageCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"payload": "These keys are set by the server only."}
             )
-        if attrs["client_request_id"].startswith("nudge-"):
+        if attrs["client_request_id"].startswith(("nudge-", "build-")):
             raise serializers.ValidationError(
                 {"client_request_id": "This prefix is reserved."}
             )

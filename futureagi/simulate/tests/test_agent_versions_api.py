@@ -24,7 +24,12 @@ from simulate.services.agent_versions import (
     version_at_head,
 )
 from simulate.services.harness_agent_changes import HeadResult
-from simulate.services.harness_agent_versions import POLICY_KEY, create_agent_version
+from simulate.services.harness_agent_versions import (
+    POLICY_KEY,
+    create_agent_version,
+    rejected_value_names,
+)
+from simulate.services.harness_credential_probes import ProbeResult
 from simulate.services.hosted_harness_gateway import _source_object_key
 from simulate.tests.test_agent_overview_api import _environment
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
@@ -982,6 +987,28 @@ class TestUploadVersion:
         assert version.id == uploaded.id
         assert _versions(agent) == 1
 
+    def test_the_same_folder_after_a_provider_key_changed_makes_one_version(
+        self, agent, uploads, uploaded
+    ):
+        fingerprints = {"VAPI_API_KEY": "changed"}
+        newer = upload_version(
+            agent,
+            archive_artifact_id=uuid.UUID(
+                _uploaded(uploads, agent.organization_id, _packed(OTHER_FILES))
+            ),
+        )
+        # Only the fingerprints show a provider key, not the set's hash.
+        HarnessAgentVersionRuntime.objects.filter(agent_version_id=newer.id).update(
+            credential_fingerprints=fingerprints
+        )
+        AgentVersion.objects.filter(id=newer.id).update(status="active")
+        artifact = _uploaded(uploads, agent.organization_id, _packed(AGENT_FILES))
+
+        version = upload_version(agent, archive_artifact_id=uuid.UUID(artifact))
+
+        assert version.id not in (uploaded.id, newer.id)
+        assert _versions(agent) == 3
+
     def test_the_new_upload_is_read_once_however_many_versions_it_is_compared_with(
         self, agent, uploads, uploaded
     ):
@@ -1082,6 +1109,106 @@ class TestUploadVersion:
         assert _versions(agent) == 2
 
 
+@pytest.mark.parametrize("snapshot_label", ["vapi", ""])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"kind": "manual", "prompt": "Use short sentences."},
+        {"kind": "credentials", "secret_values": {"VAPI_API_KEY": "new-example"}},
+    ],
+)
+def test_change_without_runtime_refuses_an_unproven_parent(
+    auth_client, agent, snapshot_label, change, settings
+):
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
+    agent.agent_type = AgentDefinition.AgentTypeChoices.VOICE
+    agent.provider = "vapi"
+    agent.assistant_id = "dispatch"
+    agent.save()
+    parent = agent.create_version("Initial prompt", "Initial version", status="active")
+    parent.configuration_snapshot["provider"] = snapshot_label
+    parent.save(update_fields=["configuration_snapshot"])
+    ProviderCredentials.objects.create(
+        agent_version=parent,
+        provider_type="vapi",
+        assistant_id="dispatch",
+        api_key="old-example",
+    )
+
+    response = _change(auth_client, agent, **change)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert response.json()["code"] == "credentials_need_reentry"
+    assert _versions(agent) == 1
+    assert parent.credentials.get_api_key() == "old-example"
+
+
+def test_non_voice_provider_row_keeps_agents_page_change_compatibility(
+    auth_client, agent, settings
+):
+    """A legacy row must not route a non-voice provider through voice binding."""
+    settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = False
+    agent.agent_type = AgentDefinition.AgentTypeChoices.VOICE
+    agent.provider = "others"
+    agent.assistant_id = "legacy-target"
+    agent.save(update_fields=["agent_type", "provider", "assistant_id"])
+    parent = agent.create_version("Initial prompt", "Initial version", status="active")
+    ProviderCredentials.objects.create(agent_version=parent, provider_type="vapi")
+
+    response = _change(auth_client, agent, kind="manual", prompt="New prompt.")
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    child = AgentVersion.objects.get(pk=response.json()["version"]["id"])
+    assert child.id != parent.id
+    assert child.description == "New prompt."
+    assert child.credentials.provider_type == "vapi"
+
+
+@pytest.mark.parametrize(
+    "provider, alias",
+    [
+        ("vapi", "VAPI_API_KEY"),
+        ("bland", "VAPI_API_KEY"),
+        ("retell", "RETELL_API_KEY"),
+        ("livekit_bridge", "LIVEKIT_API_KEY"),
+    ],
+)
+def test_change_without_runtime_stamps_the_childs_own_binding(
+    auth_client, agent, provider, alias
+):
+    agent.agent_type = AgentDefinition.AgentTypeChoices.VOICE
+    agent.provider = provider
+    agent.save()
+    parent = agent.create_version("Initial prompt", "Initial version", status="active")
+    credentials = (
+        {"livekit_api_key": "old-example", "livekit_api_secret": "secret-example"}
+        if provider == "livekit_bridge"
+        else {"api_key": "old-example"}
+    )
+    response = auth_client.put(
+        f"{AGENTS}{agent.pk}/edit/",
+        {"provider": provider, "assistant_id": "dispatch", **credentials},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_200_OK
+
+    response = _change(
+        auth_client, agent, kind="credentials", secret_values={alias: "new-example"}
+    )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED
+    child = AgentVersion.objects.get(pk=response.json()["version"]["id"])
+    assert child.configuration_snapshot["provider"] == provider
+    binding = child.configuration_snapshot["_voice_binding"]
+    assert binding["version"] == str(child.pk)
+    assert binding["row"] == str(child.credentials.pk)
+    assert binding["target"] == "dispatch"
+    assert child.credentials.get_api_key() == "new-example"
+    parent.refresh_from_db()
+    assert child.credentials.pk != parent.credentials.pk
+    assert parent.credentials.get_api_key() == "old-example"
+
+
 @pytest.fixture
 def livekit_agent(organization, workspace):
     definition = AgentDefinition.objects.create(
@@ -1103,22 +1230,23 @@ def livekit_agent(organization, workspace):
         server_url="wss://lk.example.com",
         agent_name="old",
     )
+    version.configuration_snapshot = version.create_snapshot(version.commit_message)
+    version.save(update_fields=["configuration_snapshot"])
     return definition
 
 
 class TestConfiguredAgentWithoutSideRow:
-    def test_a_settings_edit_makes_a_livekit_version(self, livekit_agent):
-        version = manual_version(livekit_agent, settings={"agent_name": "new"})
-
-        runtime = _side_row(version)
-        assert version.version_number == 2
-        assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
-        assert runtime.source["agent_name"] == "new"
-        assert runtime.agent_payload["connector"] == "livekit"
-        assert runtime.agent_payload["config"]["agent_name"] == "new"
-        assert {"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"} <= set(
-            runtime.credential_fingerprints
+    def test_a_new_livekit_destination_needs_fresh_credentials(
+        self, auth_client, livekit_agent, settings
+    ):
+        settings.VOICE_CREDENTIAL_REENTRY_ENFORCED = True
+        response = _change(
+            auth_client, livekit_agent, kind="manual", settings={"agent_name": "new"}
         )
+
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+        assert response.json()["code"] == "credentials_need_reentry"
+        assert _versions(livekit_agent) == 1
 
     def test_a_prompt_edit_makes_a_livekit_version(self, livekit_agent):
         version = manual_version(livekit_agent, prompt="Greet callers by name.")
@@ -1128,6 +1256,9 @@ class TestConfiguredAgentWithoutSideRow:
         assert runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.LIVEKIT
         assert runtime.agent_payload["connector"] == "livekit"
         assert runtime.agent_payload["config"]["agent_name"] == "old"
+        assert {"LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"} <= set(
+            runtime.credential_fingerprints
+        )
         assert (
             runtime.agent_payload["config"]["target_system_prompt"]
             == "Greet callers by name."
@@ -1140,3 +1271,83 @@ class TestConfiguredAgentWithoutSideRow:
 
         assert version.id == parent.id
         assert _versions(livekit_agent) == 1
+
+
+PROBES = "simulate.services.harness_agent_versions._probe_values"
+
+
+def _probes(*, retryable=False):
+    def probe(values):
+        if "ANTHROPIC_API_KEY" not in values:
+            return []
+        return [
+            ProbeResult(
+                provider="anthropic",
+                label="Anthropic",
+                aliases=("ANTHROPIC_API_KEY",),
+                ok=values["ANTHROPIC_API_KEY"] != "sk-dead",
+                message="invalid x-api-key",
+                retryable=retryable,
+                rejected=values["ANTHROPIC_API_KEY"] == "sk-dead" and not retryable,
+            )
+        ]
+
+    return probe
+
+
+def test_a_rejected_key_makes_no_version(auth_client, agent, production):
+    with patch(PROBES, side_effect=_probes()):
+        response = _change(
+            auth_client,
+            agent,
+            kind="credentials",
+            secret_values={"ANTHROPIC_API_KEY": "sk-dead"},
+        )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["code"] == "credentials_rejected"
+    assert body["details"]["invalid"] == ["ANTHROPIC_API_KEY"]
+    assert "sk-dead" not in response.content.decode()
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
+
+
+def test_a_key_the_provider_accepts_makes_a_version(auth_client, agent, production):
+    with patch(PROBES, side_effect=_probes()):
+        response = _change(
+            auth_client,
+            agent,
+            kind="credentials",
+            secret_values={"ANTHROPIC_API_KEY": "sk-live"},
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 2
+
+
+def test_a_provider_that_cannot_be_reached_does_not_stop_the_save(
+    auth_client, agent, production
+):
+    with patch(PROBES, side_effect=_probes(retryable=True)):
+        response = _change(
+            auth_client,
+            agent,
+            kind="credentials",
+            secret_values={"ANTHROPIC_API_KEY": "sk-dead"},
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+
+
+def test_only_the_changed_names_are_held_against_a_save():
+    with patch(PROBES, side_effect=_probes()):
+        assert rejected_value_names({"anthropic_api_key": "sk-dead"}) == [
+            "ANTHROPIC_API_KEY"
+        ]
+        assert (
+            rejected_value_names(
+                {"ANTHROPIC_API_KEY": "sk-dead", "DB_URL": "pg://x"},
+                among=["DB_URL"],
+            )
+            == []
+        )

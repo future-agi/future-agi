@@ -4,9 +4,11 @@ how the adaptation that makes one is settled."""
 import gzip
 import io
 import json
+import sqlite3
 import tarfile
 import time
 import uuid
+from contextlib import closing
 from types import SimpleNamespace
 
 import httpx
@@ -45,8 +47,9 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import receipt_outcome_status
 from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.services.run_results_v3 import call_outcome
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_conversation import _payload
-from simulate.tests.test_hosted_harness_gateway import _Daytona
+from simulate.tests.test_hosted_harness_gateway import _Daytona, _exited_gateway
 
 JOBS = "/simulate/api/harness-jobs/"
 ENVIRONMENTS = "/simulate/api/harness-environments/"
@@ -220,6 +223,39 @@ def _compose(organization, workspace, suite, version, connection, binding):
 
 @pytest.mark.django_db
 class TestCompose:
+    def test_jobs_remain_readable_without_an_oversized_world_preview(
+        self, auth_client, composition, archives, tmp_path, monkeypatch
+    ) -> None:
+        limit = 1024
+        monkeypatch.setattr(releases, "_WORLD_SAMPLE_MAX_BYTES", limit)
+        path = tmp_path / "world.sqlite"
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("CREATE TABLE samples (label TEXT)")
+            db.execute("INSERT INTO samples VALUES (?)", ("x" * (limit + 1),))
+            db.commit()
+        held = composition.payload["metadata"]["release_composition"]
+        key = held["environment"][-1]["object_key"]
+        archives[key] = _targz({"world/world.sqlite": path.read_bytes()})
+        other, _ = create_hosted_job(
+            composition.organization,
+            _payload(),
+            workspace=composition.workspace,
+            idempotency_key="other-job",
+        )
+
+        assert not composition.stage_outputs
+        response = auth_client.get(JOBS)
+        assert response.status_code == 200, response.content
+        listed = {row["job"]["job_id"]: row for row in response.json()}
+        assert str(other.id) in listed
+        row = listed[str(composition.id)]
+        assert row["status"]["state"] == HostedHarnessJob.State.COMPLETED
+        assert [output["kind"] for output in row["stage_outputs"]] == ["contract"]
+
+        detail = auth_client.get(f"{JOBS}{composition.id}/")
+        assert detail.status_code == 200, detail.content
+        assert detail.json()["stage_outputs"] == row["stage_outputs"]
+
     def test_hosted_agent_replay_keeps_original_suite(
         self, organization, workspace, archives
     ):
@@ -604,6 +640,55 @@ class TestRuns:
         assert attempt.state == HostedHarnessAttempt.State.RUNNING
         dispatched = json.loads(gateway.client.sandbox.fs.uploads["/work/job.json"])
         assert dispatched["scenario_count"] == 1
+
+    @pytest.mark.parametrize("code_agent", [True, False])
+    def test_a_code_agents_run_reaches_the_package_indexes_it_installs_from(
+        self, organization, monkeypatch, settings, code_agent
+    ):
+        """A code agent's run installs and starts its own code beside the world, so its sandbox
+        reaches PyPI and GitHub as a build does; a provider agent's run reaches neither."""
+        settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+        payload = _payload()
+        if code_agent:
+            payload["metadata"] = {"code_agent": {"runtime": {"language": "python"}}}
+        job, _ = create_hosted_job(
+            organization, payload, idempotency_key=f"release-egress-{code_agent}"
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_capacity.configured_capacity",
+            lambda payload: SandboxCapacity(
+                "frozen", 6, 12_288, 20, 1, "frozen-image", _sha("f")
+            ),
+        )
+        monkeypatch.setattr(
+            releases,
+            "release_launch_for",
+            lambda job: releases.ReleaseLaunch(
+                uploads=(),
+                prepare_command="true",
+                bundle_command="true",
+                simulator={"llm": {"provider": "vertex", "model": "m"}},
+                runtime={"image_name": "frozen-image", "image_digest": _sha("f")},
+            ),
+        )
+        monkeypatch.setattr(
+            hosted_harness_gateway, "_platform_simulator_material", dict
+        )
+        gateway = object.__new__(HostedHarnessGateway)
+        gateway.client = _Daytona()
+        gateway.snapshot = "alk-hosted-v1"
+        gateway.snapshot_digest = _sha("b")
+
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+        reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
+            gateway.client.params.allowed_domains
+        )
+        assert reached == (
+            {"pypi.org", "files.pythonhosted.org", "github.com"}
+            if code_agent
+            else set()
+        )
 
 
 # --- the catalogue ------------------------------------------------------------------------------
@@ -1010,16 +1095,10 @@ class TestOutputArchive:
         attempt = _attempted(job)
         too_large = hosted_harness_gateway._ADAPTATION_TOO_LARGE_EXIT
 
-        class Files:
-            def download_file(self, path, timeout):
-                assert "adaptation.tar.gz" not in path
-                raise SandboxNotFoundError(path)
-
         sandbox = SimpleNamespace(
-            fs=Files(),
             process=SimpleNamespace(
-                exec=lambda *args, **kwargs: SimpleNamespace(
-                    exit_code=too_large, result=""
+                exec=reading_exec(
+                    {}, lambda *a, **kw: SimpleNamespace(exit_code=too_large, result="")
                 )
             ),
         )
@@ -1031,6 +1110,33 @@ class TestOutputArchive:
 
         assert settled.state == HostedHarnessJob.State.FAILED
         assert settled.failure["code"] == "adaptation_result_missing"
+
+    @pytest.mark.django_db
+    def test_one_streaming_past_the_limit_fails_and_its_sandbox_is_deleted(
+        self, organization, monkeypatch
+    ):
+        monkeypatch.setattr(hosted_harness_gateway, "_ADAPTATION_MAX_BYTES", 1024)
+        job = _adaptation(organization, mode="review")
+        attempt = _attempted(job)
+        client = _Daytona()
+        streamed = []
+
+        def download_file_stream(path, timeout=None):
+            # Larger than the size checked when it was packed.
+            streamed.append(path)
+            yield b"\0" * 1025
+
+        client.sandbox.fs.download_file_stream = download_file_stream
+
+        settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+
+        assert streamed == ["/tmp/adaptation.tar.gz"]
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == "adaptation_result_missing"
+        attempt.refresh_from_db()
+        assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+        assert attempt.cleanup_verified_at is not None
+        assert client.lifecycle == ["delete"]
 
 
 # --- a suite edited in the chat -----------------------------------------------------------------
@@ -1211,3 +1317,186 @@ class TestModelCall:
             harness_fit._ask_model("task", {})
 
         assert time.monotonic() - began < 1.4
+
+
+def _compose_alerts(capture, organization, workspace, archives, keys, key, letter="a"):
+    from structlog.testing import capture_logs
+
+    suite = _suite(archives, _environment(organization), keys, letter=letter)
+    with capture_logs() as logs, capture(execute=True):
+        job = _hosted(organization, workspace, suite, key=key)
+    return job, [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+
+@pytest.mark.django_db
+class TestCompositionWidthAlert:
+    """Runs inherit the width a composition stores and ask for no more, so a composition
+    held to one world is where the team is told (TH-14737)."""
+
+    @pytest.fixture(autouse=True)
+    def _lane(self, settings):
+        settings.HARNESS_RESOURCE_PROFILES = []
+        settings.ALK_DAYTONA_DOCKERFILE = "/hosted/Dockerfile"
+
+    def test_flag_off_alerts_once_with_the_suite_width(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = False
+        job, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two", "three"],
+            "compose-alert-off",
+        )
+        assert len(alerts) == 1
+        assert alerts[0]["log_level"] == "error"
+        assert alerts[0]["reason"] == "flag_off"
+        assert alerts[0]["composition_id"] == str(job.id)
+        # What the suite could use, not the probe width.
+        assert alerts[0]["requested"] == 3
+        assert alerts[0]["admitted"] == 1
+
+    def test_flag_on_does_not_alert(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-on",
+        )
+        assert alerts == []
+
+    def test_uncertified_image_alerts_as_image_not_certified(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.ALK_DAYTONA_DOCKERFILE = ""
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+        settings.HARNESS_RESOURCE_PROFILES = [
+            {
+                "name": "p4",
+                "connectors": ["hosted_agent", "vapi", "retell_chat"],
+                "cpu_units": 4,
+                "memory_mb": 8192,
+                "disk_gb": 10,
+                "max_parallelism": 4,
+                "snapshot_name": "snap",
+                "snapshot_digest": "sha256:uncertified",
+            }
+        ]
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-image",
+        )
+        assert [a["reason"] for a in alerts] == ["image_not_certified"]
+
+    def test_a_slot_limit_of_one_alerts_as_slot_limit(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_MAX_WORLD_SLOTS = 1
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-slots",
+        )
+        assert [a["reason"] for a in alerts] == ["slot_limit"]
+
+    def test_a_one_world_sandbox_alerts_as_sandbox_capacity(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.ALK_DAYTONA_DOCKERFILE = ""
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+        settings.HARNESS_RESOURCE_PROFILES = [
+            {
+                "name": "p2",
+                "connectors": ["hosted_agent", "vapi", "retell_chat"],
+                "cpu_units": 2,
+                "memory_mb": 2048,
+                "disk_gb": 10,
+                "max_parallelism": 1,
+                "snapshot_name": "snap",
+                "snapshot_digest": "sha256:good",
+            }
+        ]
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-small",
+        )
+        assert [a["reason"] for a in alerts] == ["sandbox_capacity"]
+
+    def test_a_replayed_or_refused_compose_does_not_alert(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+        monkeypatch,
+    ):
+        from structlog.testing import capture_logs
+
+        settings.HARNESS_PARALLELISM_ENABLED = False
+        suite = _suite(archives, _environment(organization), ["one", "two"])
+        with capture_logs(), django_capture_on_commit_callbacks(execute=True):
+            _hosted(organization, workspace, suite, key="compose-alert-replay")
+        # The same request again is a replay: no second alert.
+        with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+            _hosted(organization, workspace, suite, key="compose-alert-replay")
+        assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+        # A request refused after its width is worked out leaves no composition and no alert.
+        def refuse(*_args, **_kwargs):
+            raise releases._error("compose_unsupported", "refused for the test")
+
+        monkeypatch.setattr(releases, "_check_modality", refuse)
+        with (
+            capture_logs() as logs,
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError, match="refused for the test"),
+        ):
+            _hosted(organization, workspace, suite, key="compose-alert-refused")
+        assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]

@@ -51,7 +51,9 @@ describe("GroupedScenarioList — scenario states", () => {
 
   it("can't remove an archived scenario, which must be restored first", () => {
     renderRows([row("a", { state: "archived" }), row("b", { state: "active" })]);
-    const [archived, active] = screen.getAllByRole("button", { name: "Remove from this environment" });
+    const [archived, active] = screen.getAllByRole("button", {
+      name: /^Remove .* from this environment$/,
+    });
     expect(archived).toBeDisabled();
     expect(active).toBeEnabled();
   });

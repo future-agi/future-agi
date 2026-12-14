@@ -30,7 +30,11 @@ import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
 const axiosInstance = axios.create({ baseURL: HOST_API });
 const MAX_PICKER_GET_URL_LENGTH = 8192;
 
-// Only source-declared read aliases use POST; unrelated reads remain GET.
+/**
+ * Only source-declared read aliases use POST; unrelated reads remain GET.
+ * @param {string} url
+ * @param {import("axios").AxiosRequestConfig} [config]
+ */
 export const readQuery = (url, { params = {}, ...config } = {}) => {
   const template = findReadQueryPostTemplate(url);
   if (!template) {
@@ -99,14 +103,22 @@ const avoidRedirect = [
   "/shared/",
 ];
 
+// The backend's code for an organization or workspace, named by a request,
+// that this user cannot use (futureagi/accounts/services/scope_selection.py).
+const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
+
 const usesContextCredential = (config) =>
-  /^Context(?:\s|$)/i.test(String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""));
+  /^Context(?:\s|$)/i.test(
+    String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
+  );
 
 axiosInstance.interceptors.request.use((config) => {
   if (usesContextCredential(config)) {
     const headers = AxiosHeaders.from(config.headers);
     if (headers.has("X-Api-Key") || headers.has("X-Secret-Key")) {
-      throw new Error("Context credentials cannot be combined with API/secret headers.");
+      throw new Error(
+        "Context credentials cannot be combined with API/secret headers.",
+      );
     }
   }
   return checkRequestContract(config);
@@ -239,11 +251,10 @@ axiosInstance.interceptors.response.use(
         }
 
         // 🪪 Save new token in storage + axios headers
-        // Workspace header is managed by WorkspaceProvider (reads from sessionStorage).
-        // Organization ID is read from the original request headers object.
-        const organizationId =
-          originalRequest?.headers?.["X-Organization-Id"] || null;
-        setSession(newAccessToken, organizationId);
+        // The tab's selection comes from sessionStorage only. A request's own
+        // organization header, such as an organization switch's destination,
+        // never becomes the default: the switch may still be turned away.
+        setSession(newAccessToken);
 
         // 🔄 Re-apply per-tab headers from sessionStorage (survives refresh)
         const wsId = sessionStorage.getItem(SS_KEY_WORKSPACE_ID);
@@ -253,6 +264,8 @@ axiosInstance.interceptors.response.use(
         const orgId = sessionStorage.getItem(SS_KEY_ORG_ID);
         if (orgId) {
           axiosInstance.defaults.headers.common["X-Organization-Id"] = orgId;
+        } else {
+          delete axiosInstance.defaults.headers.common["X-Organization-Id"];
         }
 
         // 🧠 Process queued requests
@@ -295,9 +308,18 @@ axiosInstance.interceptors.response.use(
     // No need to check for 401 here as the above refresh block handles it
     // a 403 (forbidden) error specifically from authentication endpoints
 
+    // On user-info this code refuses the tab's saved organization or
+    // workspace, not the session: the user stays signed in, and the start-up
+    // read (src/auth/bootstrap-current-user.js) forgets that selection and
+    // asks again without it.
+    const refusesOnlyTabSelection =
+      url?.includes("/accounts/user-info/") &&
+      error?.response?.data?.code === SELECTION_UNAVAILABLE_CODE;
+
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
-      authEndpoints.some((endpoint) => url?.includes(endpoint));
+      authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
+      !refusesOnlyTabSelection;
 
     // Log the error for debugging (but don't log out for non-auth errors)
     if (
@@ -399,6 +421,18 @@ export const endpoints = {
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
   },
+  accounts: {
+    clients: apiPath("/accounts/clients/"),
+  },
+  workspaceConfig: {
+    state: apiPath("/workspace-config/state/"),
+    plans: apiPath("/workspace-config/plans/"),
+    planDetail: (ref) => apiPath("/workspace-config/plans/{ref}/", { ref }),
+    planApply: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/apply/", { ref }),
+    planRollback: (ref) =>
+      apiPath("/workspace-config/plans/{ref}/rollback/", { ref }),
+  },
   auth: {
     me: apiPath("/accounts/user-info/"),
     login: apiPath("/accounts/token/"),
@@ -410,10 +444,11 @@ export const endpoints = {
         uidb64,
         token,
       }),
-    service: (provider, onboardingToken) =>
+    service: (provider, onboardingToken, { selectAccount = false } = {}) =>
       withQuery(apiPath("/saml2_auth/login/"), {
         provider,
         onboarding_token: onboardingToken || undefined,
+        select_account: selectAccount ? "true" : undefined,
       }),
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
@@ -421,6 +456,7 @@ export const endpoints = {
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     awsSignUp: apiPath("/accounts/aws-marketplace/signup/"),
+    awsLaunchClaim: apiPath("/accounts/aws-marketplace/launch-claim/"),
     gcpSignUp: apiPath("/accounts/gcp-marketplace/signup/"),
     config: apiPath("/accounts/config/"),
     createOrganization: apiPath("/accounts/organizations/create/"),
@@ -564,7 +600,10 @@ export const endpoints = {
   knowledge: {
     knowledgeBase: apiPath("/model-hub/knowledge-base/"),
     list: apiPath("/model-hub/knowledge-base/get/"),
+    dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
+    readiness: apiPath("/model-hub/knowledge-base/readiness/"),
+    retryFiles: apiPath("/model-hub/knowledge-base/files/retry/"),
     downloadFile: (kbId) =>
       apiPath("/model-hub/kb/{id}/download-file/", { id: kbId }),
   },
@@ -1660,6 +1699,11 @@ export const endpoints = {
       apiPath("/simulate/agent-definitions/{agent_id}/versions/change/", {
         agent_id: id,
       }),
+    versionValues: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/values/",
+        { agent_id: id, version_id: version },
+      ),
     productionVersion: (id, version) =>
       apiPath(
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/production/",
@@ -1675,6 +1719,11 @@ export const endpoints = {
         "/simulate/agent-definitions/{agent_id}/versions/{version_id}/discard/",
         { agent_id: id, version_id: version },
       ),
+    restoreVersion: (id, version) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/restore/",
+        { agent_id: id, version_id: version },
+      ),
     buildPreflight: (id) =>
       apiPath("/simulate/agent-definitions/{agent_id}/build-preflight/", {
         agent_id: id,
@@ -1687,6 +1736,7 @@ export const endpoints = {
     scanDetail: (id) =>
       apiPath("/simulate/agents/scan/{scan_id}/", { scan_id: id }),
     connect: apiPath("/simulate/agents/connect/"),
+    connected: apiPath("/simulate/agents/connected/"),
     connectAvailability: apiPath("/simulate/agents/connect/availability/"),
     codeTree: (id, version) =>
       apiPath(
@@ -1918,6 +1968,14 @@ export const endpoints = {
     detail: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/", { id }),
     stop: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/stop/", { id }),
     retry: (id) => apiPath("/simulate/api/agent-fix-runs/{id}/retry/", { id }),
+    notify: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/notify/", { id }),
+    continueRun: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/continue/", { id }),
+    recheck: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/recheck/", { id }),
+    disposition: (id) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/disposition/", { id }),
     makeDefault: (id, candidateId) =>
       apiPath(
         "/simulate/api/agent-fix-runs/{id}/candidates/{candidate_id}/make-default/",
@@ -1939,6 +1997,9 @@ export const endpoints = {
       apiPath("/simulate/api/agent-fix-runs/coding-agent-brief/"),
     verdict: (id) =>
       apiPath("/simulate/api/agent-fix-runs/{id}/verdict/", { id }),
+    verifyOptions: () =>
+      apiPath("/simulate/api/agent-fix-runs/verify-options/"),
+    verifyChange: () => apiPath("/simulate/api/agent-fix-runs/verify-change/"),
   },
   // An epoch run from an Error Feed issue, before and after it launches.
   agentFixIssues: {
@@ -1973,6 +2034,54 @@ export const endpoints = {
       apiPath("/simulate/v3/test-executions/{test_execution_id}/export/", {
         test_execution_id: id,
       }),
+    // Questions asked about a run's calls: list and launch, check, one ask,
+    // and stop.
+    asks: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/", {
+        test_execution_id: id,
+      }),
+    askCheck: (id) =>
+      apiPath("/simulate/v3/test-executions/{test_execution_id}/asks/check/", {
+        test_execution_id: id,
+      }),
+    askDetail: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+    askStop: (id, askId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/asks/{ask_id}/stop/",
+        { test_execution_id: id, ask_id: askId },
+      ),
+  },
+  // Sandbox logs across build, run, trial, scan, preflight, and epoch surfaces.
+  sandboxLogs: {
+    job: (jobId) =>
+      apiPath("/simulate/api/harness-jobs/{id}/logs/", { id: jobId }),
+    environment: (envId) =>
+      apiPath("/simulate/api/harness-environments/{id}/logs/", { id: envId }),
+    run: (executionId) =>
+      apiPath(
+        "/simulate/v3/test-executions/{test_execution_id}/sandbox-logs/",
+        {
+          test_execution_id: executionId,
+        },
+      ),
+    trial: (callExecutionId) =>
+      apiPath(
+        "/simulate/v3/call-executions/{call_execution_id}/sandbox-logs/",
+        { call_execution_id: callExecutionId },
+      ),
+    scan: (scanId) =>
+      apiPath("/simulate/agents/scan/{scan_id}/logs/", { scan_id: scanId }),
+    agentVersion: (agentId, versionId) =>
+      apiPath(
+        "/simulate/agent-definitions/{agent_id}/versions/{version_id}/logs/",
+        { agent_id: agentId, version_id: versionId },
+      ),
+    fixRun: (fixId) =>
+      apiPath("/simulate/api/agent-fix-runs/{id}/logs/", { id: fixId }),
   },
   optimizeSimulate: {
     createOptimization: apiPath("/simulate/api/agent-prompt-optimiser/"),

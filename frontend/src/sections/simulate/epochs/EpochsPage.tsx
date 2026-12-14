@@ -23,6 +23,8 @@ import {
   STATUS_OPTIONS,
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 
+import VerifyChangeDrawer from "src/sections/simulate/environments/workspace/improvements/VerifyChangeDrawer";
+
 import EpochsTable from "./EpochsTable";
 import NewEpochDrawer from "./NewEpochDrawer";
 import { type EpochGroup, groupByEnvironment } from "./epochGroups";
@@ -32,6 +34,7 @@ const EPOCHS_COPY = {
   subtitle: "Every epoch across your environments.",
   search: "Search by environment or agent",
   allEnvironments: "All environments",
+  verifyChange: "Verify a change",
   newEpoch: "New epoch",
   empty: "No epochs yet. Start one with New epoch.",
   emptyFiltered: "Nothing matches.",
@@ -106,6 +109,7 @@ export default function EpochsPage() {
     setTyped(urlSearch);
   }, [urlSearch]);
   const [creating, setCreating] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const search = useDebounce(typed, SEARCH_DEBOUNCE_MS).trim();
   const option =
     STATUS_OPTIONS.find((o) => o.value === status) ?? STATUS_OPTIONS[0];
@@ -267,6 +271,15 @@ export default function EpochsPage() {
           <Box sx={{ flex: 1 }} />
           <Button
             size="small"
+            variant="outlined"
+            startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+            onClick={() => setVerifying(true)}
+            data-testid="epochs-page-verify-change"
+          >
+            {EPOCHS_COPY.verifyChange}
+          </Button>
+          <Button
+            size="small"
             variant="contained"
             color="primary"
             startIcon={<Iconify icon="solar:add-linear" width={16} />}
@@ -309,6 +322,14 @@ export default function EpochsPage() {
         <NewEpochDrawer
           open
           onClose={() => setCreating(false)}
+          backTo={backTo}
+        />
+      )}
+      {verifying && (
+        <VerifyChangeDrawer
+          open
+          onClose={() => setVerifying(false)}
+          initialEnvId={envId || undefined}
           backTo={backTo}
         />
       )}

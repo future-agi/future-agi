@@ -70,7 +70,9 @@ import { buildTraceAnnotationSources } from "src/components/voiceAnnotationSourc
 import AddTagsPopover from "./AddTagsPopover";
 import SaveViewPopover from "./SaveViewDialog";
 import { buildPromptConfigFromSpan } from "./promptFromSpan";
+import { getSummaryRootSpanId } from "./traceUsageTotals";
 import { useNavigate } from "react-router";
+import { paths } from "src/routes/paths";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import ImagineTab from "src/components/imagine/ImagineTab";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
@@ -86,6 +88,7 @@ import {
   askedForVersion,
   failedLoadChip,
   versionName,
+  ownName,
 } from "src/sections/skills/runtime/runtimeCopy";
 import {
   OBSERVE_SKILL_COPY,
@@ -147,11 +150,11 @@ const ACTION_ITEMS = [
     icon: "solar:pen-new-square-linear",
     spanTypes: ["llm"],
   },
-  // {
-  //   id: "playground",
-  //   label: "Iterate in agent playground",
-  //   icon: "solar:gamepad-linear",
-  // },
+  {
+    id: "playground",
+    label: "Iterate in agent playground",
+    icon: "solar:gamepad-linear",
+  },
   { id: "tags", label: "Add Tags", icon: "solar:tag-linear" },
   { id: "annotate", label: "Annotate", icon: "solar:chat-round-line-linear" },
   {
@@ -345,7 +348,7 @@ export function TraceSkillsStrip({ query, onSelectSpan }) {
                   <Chip
                     size="small"
                     variant="outlined"
-                    label={EVIDENCE[row.evidence] || row.evidence}
+                    label={ownName(EVIDENCE, row.evidence, row.evidence)}
 
                   />
                 )}
@@ -514,6 +517,8 @@ const TraceDetailDrawerV2 = ({
   open,
   onClose,
   projectId,
+  clusterId = null,
+  defaultCompressed = false,
   testExecutionId,
   onPrev,
   onNext,
@@ -731,7 +736,11 @@ const TraceDetailDrawerV2 = ({
         showAgentGraph,
         filters: spanFilters,
       };
-      localStorage.setItem(storageKey, JSON.stringify(config));
+      try {
+        localStorage?.setItem(storageKey, JSON.stringify(config));
+      } catch {
+        // Storage can be unavailable in restricted/private environments.
+      }
       return;
     }
     // Skip auto-save for imagine tabs (they save via their own Save View button)
@@ -906,15 +915,27 @@ const TraceDetailDrawerV2 = ({
     setActiveDrawerTab("__new_imagine__");
   }, []);
 
+  const issueScopeKey = `${traceId || ""}::${clusterId || ""}`;
+  const [selectedIssue, setSelectedIssue] = useState({
+    scopeKey: issueScopeKey,
+    clusterId: clusterId || null,
+  });
+  const activeClusterId =
+    selectedIssue.scopeKey === issueScopeKey
+      ? selectedIssue.clusterId
+      : clusterId || null;
+
   const queryClient = useQueryClient();
   // A shared issue's viewer may be signed out: read through the share token.
   const ownTrace = useGetTraceDetail(open && !sharedToken ? traceId : null, {
     projectId,
     testExecutionId,
+    ...(activeClusterId ? { clusterId: activeClusterId } : {}),
   });
   const sharedTrace = useSharedIssueTrace(
     sharedToken,
     open && sharedToken ? traceId : null,
+    ...(activeClusterId ? [{ clusterId: activeClusterId }] : []),
   );
   const {
     data: traceData,
@@ -1051,9 +1072,7 @@ const TraceDetailDrawerV2 = ({
   // Auto-select root span when trace data loads (or when trace changes).
   // If caller passed ``initialSpanId`` (e.g. opened from span-grid), prefer
   // that so the drawer lands on the clicked span.
-  const rootSpanId =
-    rawSpans?.find((entry) => !getSpan(entry).parent_span_id)?.observation_span
-      ?.id ?? null;
+  const rootSpanId = getSummaryRootSpanId(rawSpans);
   useEffect(() => {
     setSelectedSpanId(initialSpanId || rootSpanId || null);
   }, [traceId, rootSpanId, initialSpanId]);
@@ -1207,7 +1226,12 @@ const TraceDetailDrawerV2 = ({
         }
         case "playground":
           if (traceId) {
-            createGraphFromTrace({ trace_id: traceId });
+            // A trace id can be held by several projects: build from this
+            // drawer's copy, as its detail read is pinned.
+            createGraphFromTrace({
+              trace_id: traceId,
+              ...(projectId && { project_id: projectId }),
+            });
           }
           break;
         case "tags":
@@ -1659,11 +1683,13 @@ const TraceDetailDrawerV2 = ({
                 drawerTabs.find((t) => t.id === activeDrawerTab)?.config
                   ?.conversationId
               }
-              onSaved={() =>
+              onSaved={(viewId) => {
                 queryClient.invalidateQueries({
                   queryKey: ["saved-views", projectId],
-                })
-              }
+                });
+                // Open the view just saved, so its analysis can run
+                if (viewId) setActiveDrawerTab(viewId);
+              }}
             />
           ) : isLoading ? (
             <Box
@@ -1692,6 +1718,8 @@ const TraceDetailDrawerV2 = ({
                   spans={spans}
                   selectedSpanId={selectedSpanId}
                   onSelectSpan={handleSelectSpan}
+                  traceSummary={summary}
+                  summaryRootSpanId={rootSpanId}
                 />
               </Box>
 
@@ -1713,6 +1741,7 @@ const TraceDetailDrawerV2 = ({
                       spans?.length ? getSpan(spans[0])?.start_time : null
                     }
                     isRootSpan={selectedSpanId === rootSpanId}
+                    traceSummary={summary}
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
@@ -1741,6 +1770,33 @@ const TraceDetailDrawerV2 = ({
                 setVisibleMetrics={setVisibleMetrics}
                 showAgentGraph={showAgentGraph}
                 onRefresh={handleRefresh}
+                traceIssues={data?.issues || []}
+                activeClusterId={
+                  activeClusterId || data?.active_cluster_id || null
+                }
+                defaultCompressed={defaultCompressed}
+                onSelectIssue={(nextCid) => {
+                  setSelectedIssue({
+                    scopeKey: issueScopeKey,
+                    clusterId: nextCid,
+                  });
+                  const target = (data?.issues || []).find(
+                    (iss) => iss.cluster_id === nextCid,
+                  );
+                  if (target?.origin_span_id) {
+                    setSelectedSpanId(target.origin_span_id);
+                  }
+                }}
+                onOpenIssue={
+                  readOnly || sharedToken
+                    ? undefined
+                    : (cid) => {
+                        onClose?.();
+                        navigate(paths.dashboard.errorFeed.detail(cid));
+                      }
+                }
+                traceSummary={summary}
+                summaryRootSpanId={rootSpanId}
               />
 
               {/* Resizable divider with visual handle */}
@@ -1787,6 +1843,7 @@ const TraceDetailDrawerV2 = ({
               <Box
                 sx={{
                   flex: 1,
+                  minWidth: 0,
                   minHeight: 0,
                   overflow: "auto",
                   display: "flex",
@@ -1801,6 +1858,7 @@ const TraceDetailDrawerV2 = ({
                       spans?.length ? getSpan(spans[0])?.start_time : null
                     }
                     isRootSpan={selectedSpanId === rootSpanId}
+                    traceSummary={summary}
                     traceTags={data?.trace?.tags || []}
                     projectId={projectId}
                     onClose={() => setSelectedSpanId(null)}
@@ -2011,6 +2069,7 @@ const TraceDetailDrawerV2 = ({
             onClose={() => setTagsAnchorEl(null)}
             traceId={traceId}
             spanId={selectedSpanId}
+            projectId={projectId}
             currentTags={
               selectedSpanData
                 ? getSpan(selectedSpanData)?.tags || []
@@ -2070,6 +2129,8 @@ TraceDetailDrawerV2.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   projectId: PropTypes.string,
+  clusterId: PropTypes.string,
+  defaultCompressed: PropTypes.bool,
   testExecutionId: PropTypes.string,
   onPrev: PropTypes.func,
   onNext: PropTypes.func,

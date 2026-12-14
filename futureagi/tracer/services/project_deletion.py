@@ -9,6 +9,7 @@ fi-collector invalidation. See `fi-collector/pkg/auth/auth.go`
 from __future__ import annotations
 
 import contextlib
+import json
 
 import redis
 import structlog
@@ -17,10 +18,11 @@ from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
+from simulate.models.agent_definition import AgentDefinition
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
-from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
-from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
+from tracer.models.insights import InsightConfig, InsightRun
+from tracer.models.instant_eval import InstantEvalRun
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
@@ -31,6 +33,7 @@ from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
+from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 
 logger = structlog.get_logger(__name__)
 
@@ -39,12 +42,31 @@ logger = structlog.get_logger(__name__)
 FI_PROJECT_INVALIDATE_CHANNEL = "fi:project:invalidate"
 
 
-def publish_project_invalidation(project_ids: list[str]) -> None:
-    """Publish deleted project ids so fi-collector drops them from its auth
-    cache. Best-effort with short timeouts; never blocks or fails the delete
+def publish_project_invalidation(
+    project_ids: list[str],
+    *,
+    organization_id: str | None = None,
+    workspace_id: str | None = None,
+) -> None:
+    """Publish one batched invalidation payload so fi-collector advances the
+    organization's project generation and evicts all listed project ids.
+    Best-effort with short timeouts; never blocks or fails the delete
     (the on_commit callback runs inline in autocommit mode)."""
-    if not project_ids:
+    ids: list[str] = []
+    seen: set[str] = set()
+    for pid in project_ids:
+        text = str(pid or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            ids.append(text)
+    if not ids:
         return
+    payload_obj: dict[str, object] = {"project_ids": ids}
+    if organization_id:
+        payload_obj["organization_id"] = str(organization_id)
+    if workspace_id:
+        payload_obj["workspace_id"] = str(workspace_id)
+    payload = json.dumps(payload_obj, separators=(",", ":"))
     r = None
     try:
         r = redis.Redis.from_url(
@@ -53,10 +75,9 @@ def publish_project_invalidation(project_ids: list[str]) -> None:
             socket_connect_timeout=1,
             socket_timeout=1,
         )
-        # One pipeline so a mid-loop failure doesn't silently drop the tail.
+        # One pipeline with one batched message so bulk deletes publish once.
         pipe = r.pipeline()
-        for pid in project_ids:
-            pipe.publish(FI_PROJECT_INVALIDATE_CHANNEL, pid)
+        pipe.publish(FI_PROJECT_INVALIDATE_CHANNEL, payload)
         pipe.execute()
     except Exception:
         logger.warning("fi_project_invalidate_publish_failed", exc_info=True)
@@ -79,7 +100,7 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
     # PG response evidence only; source tombstones/privacy remain owner-owned.
     with cooperative_pg_response_writer(), transaction.atomic():
         # Match analysis materialization's project -> config/run lock order.
-        list(
+        deleted_ids = list(
             projects.order_by("pk")
             .select_for_update(no_key=True, of=("self",))
             .values_list("pk", flat=True)
@@ -90,6 +111,21 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
             .select_for_update(of=("self",))
             .values_list("pk", flat=True)
         )
+        # Read now: once marked deleted, the rows can drop out of *projects*.
+        project_rows = list(
+            projects.values_list("id", "organization_id", "name", "workspace_id")
+        )
+        pii_identities = [
+            (str(org_id), name, workspace_id)
+            for _pid, org_id, name, workspace_id in project_rows
+        ]
+        invalidation_groups: dict[str | None, tuple[list[str], set[str | None]]] = {}
+        for pid, org_id, _name, workspace_id in project_rows:
+            org_key = str(org_id) if org_id else None
+            ws_val = str(workspace_id) if workspace_id else None
+            ids_list, ws_set = invalidation_groups.setdefault(org_key, ([], set()))
+            ids_list.append(str(pid))
+            ws_set.add(ws_val)
         now = timezone.now()
         if project_type == "experiment":
             ProjectVersion.objects.filter(project__in=projects).update(
@@ -116,27 +152,67 @@ def soft_delete_projects(projects: QuerySet[Project], project_type: str) -> list
         )
         eval_configs.update(deleted=True, deleted_at=now)
         projects.update(deleted=True, deleted_at=now)
+        if deleted_ids:
+            AgentDefinition.no_workspace_objects.filter(
+                production_project_id__in=deleted_ids
+            ).update(production_project=None, updated_at=now)
 
-    transaction.on_commit(lambda: publish_project_invalidation(project_ids))
+    if invalidation_groups:
+        batches = [
+            (
+                ids_list,
+                org_key,
+                next(iter(ws_set)) if len(ws_set) == 1 else None,
+            )
+            for org_key, (ids_list, ws_set) in invalidation_groups.items()
+        ]
+
+        def _publish_invalidation_batches() -> None:
+            for batch_ids, batch_org_id, batch_ws_id in batches:
+                publish_project_invalidation(
+                    batch_ids,
+                    organization_id=batch_org_id,
+                    workspace_id=batch_ws_id,
+                )
+
+        transaction.on_commit(_publish_invalidation_batches)
+    else:
+        transaction.on_commit(lambda: publish_project_invalidation(project_ids))
+    # A setting cached for a deleted project's name must not apply to the next
+    # project given that name.
+    invalidate_pii_cache_on_commit(pii_identities)
     if pause_task_ids:
         transaction.on_commit(lambda: _pause_eval_task_workflows(pause_task_ids))
     return project_ids
 
 
 def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[str]:
-    """Stop the projects' Instant eval and Insights work and drop the text it
-    copied out of their traces.
+    """Stop the projects' Instant eval and Insights work and retire what it
+    kept, like the traces themselves.
 
-    Instant eval rows keep an excerpt of each row they read, and Insights
-    units keep the excerpt, content and reading of each unit; neither table
-    has a soft-delete flag, and the traces they copied are going, so the
-    copies are deleted outright. A report's result quotes those units, so it
-    is cleared; the report and its config are soft-deleted like the traces.
-    A run still going is cancelled (Instant eval) or failed (Insights) first,
-    so no stage reads or bills for a deleted project.
+    Instant eval rows and answers, and Insights units, have no soft-delete
+    flag of their own. They are kept, and are reachable only through their
+    parent, which is soft-deleted: the eval task (in delete_projects) and the
+    Insights run here. Every read path resolves a live parent, so a deleted
+    project's rows are never served.
+
+    Two explicit erasures stay permanent: a report's result, settings and
+    progress, which quote the units' copied trace text, are cleared, and so
+    is its config's taxonomy; and each run's stored evidence is forgotten
+    (_forget_evidence) once the deletion commits. A run still going is
+    cancelled (Instant eval) or failed (Insights) first, so no stage reads or
+    bills for a deleted project. Every Instant run is row-locked first, even
+    one already cancelled.
 
     Returns the ids of eval tasks whose workflows should be paused."""
     instant = InstantEvalRun.objects.filter(project__in=projects)
+    # Lock every run, cancelled or not, before the task is marked deleted: an
+    # answer copy holds this lock, so it finishes first or sees the deletion.
+    list(
+        instant.order_by("pk")
+        .select_for_update(of=("self",))
+        .values_list("pk", flat=True)
+    )
     active = list(
         instant.filter(
             cancelled_at__isnull=True,
@@ -144,10 +220,6 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         ).values_list("eval_task_id", flat=True)
     )
     instant.filter(cancelled_at__isnull=True).update(cancelled_at=now)
-    task_ids = list(instant.values_list("eval_task_id", flat=True))
-    if task_ids:
-        InstantEvalAnswer.objects.filter(task_id__in=task_ids).delete()
-        InstantEvalRow.objects.filter(task_id__in=task_ids).delete()
 
     # The base manager has no workspace or soft-delete filter: a report
     # deleted earlier still holds copied text.
@@ -158,7 +230,6 @@ def _retire_instant_eval_and_insights(projects: QuerySet[Project], now) -> list[
         finished_at=now,
         updated_at=now,
     )
-    InsightUnit.objects.filter(run__in=runs).delete()
     runs.update(
         result={},
         settings={},

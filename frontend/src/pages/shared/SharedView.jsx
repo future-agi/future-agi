@@ -21,6 +21,8 @@ import {
   formatCost,
 } from "src/sections/projects/LLMTracing/formatters";
 import Iconify from "src/components/iconify";
+import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
+import { Head, Ic, Tile } from "src/sections/auth/signal/parts";
 import SharedVoiceView from "./SharedVoiceView";
 import SharedSimulationCallView from "./SharedSimulationCallView";
 import SharedErrorIssueView from "./SharedErrorIssueView";
@@ -135,54 +137,34 @@ export default function SharedView() {
         <Helmet>
           <title>Shared Link</title>
         </Helmet>
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            height: "100vh",
-            bgcolor: "background.default",
-          }}
-        >
-          <Box sx={{ textAlign: "center", maxWidth: 420, p: 4 }}>
-            <Iconify
-              icon={
-                status === 401
-                  ? "solar:lock-linear"
-                  : status === 403
-                    ? "solar:shield-keyhole-linear"
-                    : "solar:link-broken-linear"
-              }
-              width={48}
-              sx={{ color: "text.disabled", mb: 2 }}
-            />
-            <Typography variant="h6" sx={{ mb: 1, color: "text.primary" }}>
-              {status === 401 && "Sign in required"}
-              {status === 403 && "Access denied"}
-              {status === 410 && "Link expired"}
-              {status === 404 && "Link not found"}
-              {![401, 403, 404, 410].includes(status) && "Something went wrong"}
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              {SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
-            </Typography>
-            {status === 401 && (
-              <Typography
-                component="a"
-                href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
-                sx={{
-                  display: "inline-block",
-                  mt: 2,
-                  color: "primary.main",
-                  fontSize: 12,
-                  fontWeight: 500,
-                }}
-              >
-                Sign in to continue
-              </Typography>
-            )}
-          </Box>
-        </Box>
+        <AuthSignalLayout mode="login" stepKey={`shared-${status}`}>
+          <Tile>
+            {status === 401
+              ? Ic.lock(20)
+              : status === 403
+                ? Ic.shield(20)
+                : Ic.link(20)}
+          </Tile>
+          <Head
+            title={
+              {
+                401: "Sign in required",
+                403: "Access denied",
+                410: "Link expired",
+                404: "Link not found",
+              }[status] || "Something went wrong"
+            }
+            sub={SHARED_LINK_ERROR_COPY[status] ?? "Try again in a moment."}
+          />
+          {status === 401 && (
+            <a
+              className="sg-btn primary"
+              href={`/auth/jwt/login?returnTo=${encodeURIComponent(window.location.pathname)}`}
+            >
+              Sign in to continue
+            </a>
+          )}
+        </AuthSignalLayout>
       </>
     );
   }

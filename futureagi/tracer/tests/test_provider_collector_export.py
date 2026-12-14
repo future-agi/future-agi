@@ -99,6 +99,7 @@ def test_provider_poll_emits_one_stable_billing_key_per_rehosted_artifact(
     }
     emitted = []
 
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr(op, "normalize_vapi_data", lambda *_args, **_kwargs: normalized)
     monkeypatch.setattr(op, "_create_observation_span", lambda *_args: Mock())
     monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
@@ -106,8 +107,8 @@ def test_provider_poll_emits_one_stable_billing_key_per_rehosted_artifact(
         op, "emit_span_ingestion_usage", lambda **kwargs: emitted.append(kwargs)
     )
 
-    op.process_and_store_logs([{}], provider)
-    op.process_and_store_logs([{}], provider)
+    op.process_and_store_logs([{}], provider, api_key="test-listing-key")
+    op.process_and_store_logs([{}], provider, api_key="test-listing-key")
 
     assert [event["payload_bytes"] for event in emitted] == [100, 200, 100, 200]
     assert emitted[0]["event_id"] == emitted[2]["event_id"]
@@ -130,6 +131,7 @@ def test_vapi_poll_stores_a_call_whose_customer_is_not_an_object(monkeypatch, cu
         normalized.append(normalized_data)
         return Mock()
 
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr("tracer.utils.vapi._extract_call_logs", lambda *_a, **_k: None)
     monkeypatch.setattr(op, "_create_observation_span", _span)
     monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
@@ -161,6 +163,7 @@ def test_retell_rehost_uploads_are_billed_with_project_aware_normalization(
         normalize_calls.append(project_id)
         return normalized
 
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
     monkeypatch.setattr(op, "normalize_retell_data", _normalize_retell)
     monkeypatch.setattr(op, "_create_observation_span", lambda *_args: Mock())
     monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
@@ -206,11 +209,14 @@ def test_export_builds_conversation_span_and_drops_raw_log(monkeypatch):
         organization_id,
         workspace_id,
         service_name="fi-simulation",
+        workspace_key=False,
     ):
         captured["spans"] = spans
         captured["project_name"] = project_name
         captured["organization_id"] = organization_id
+        captured["workspace_id"] = workspace_id
         captured["service_name"] = service_name
+        captured["workspace_key"] = workspace_key
         return len(spans)
 
     import tracer.services.collector_ingest as ci
@@ -244,6 +250,9 @@ def test_export_builds_conversation_span_and_drops_raw_log(monkeypatch):
 
     assert captured["project_name"] == "pull-vapi"
     assert captured["organization_id"] == "org-1"
+    # Sent with the project's own workspace key.
+    assert captured["workspace_id"] == "ws-1"
+    assert captured["workspace_key"] is True
     # provider pulls labeled fi-provider, not the default fi-simulation
     assert captured["service_name"] == "fi-provider"
     s = captured["spans"][0]
@@ -389,3 +398,151 @@ def test_export_stamps_error_status_for_failed_call(monkeypatch):
     op._export_provider_call_to_collector(span, "twilio", "c2")
     # Failed call must carry ERROR status (collector copies status_code -> spans.status).
     assert captured["spans"][0].get("status_code") == "ERROR"
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_export_sends_with_the_key_of_the_projects_own_workspace(
+    monkeypatch, user, organization, workspace
+):
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    import simulate.services.sim_collector_emit as sim_emit
+    from accounts.models.user import OrgApiKey
+    from accounts.models.workspace import Workspace
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.project import Project
+
+    exporters = []
+
+    class _KeepingExporter:
+        # Stands in for the gRPC exporter only; the headers it is built with
+        # are what the collector authenticates.
+        def __init__(self, **kwargs):
+            self.kwargs, self.exported = kwargs, []
+            exporters.append(self)
+
+        def export(self, spans):
+            self.exported.extend(spans)
+            return SpanExportResult.SUCCESS
+
+        def shutdown(self):
+            pass
+
+    monkeypatch.setattr(sim_emit, "OTLPSpanExporter", _KeepingExporter)
+
+    # The default workspace is ``workspace``; the org's system key names none,
+    # so the collector would read it as the default workspace.
+    system = OrgApiKey.no_workspace_objects.create(
+        organization=organization, type="system"
+    )
+    # Keys made outside a request name no workspace; clear it here whatever
+    # workspace the test context would otherwise give the new row.
+    OrgApiKey.no_workspace_objects.filter(pk=system.pk).update(workspace=None)
+    system.refresh_from_db()
+    assert system.workspace_id is None
+    second = Workspace.objects.create(
+        name="Second Workspace",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    project = Project.no_workspace_objects.create(
+        name="pull-vapi",
+        organization=organization,
+        workspace=second,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    span = SimpleNamespace(
+        project=project,
+        trace=SimpleNamespace(id=SimpleNamespace(hex="f" * 32)),
+        name="Vapi Call Log",
+        input=None,
+        output=None,
+        start_time=None,
+        end_time=None,
+        span_attributes={"raw_log": {"id": "c1"}, "call.status": "completed"},
+    )
+
+    assert op._export_provider_call_to_collector(span, "vapi", "c1") == 1
+    assert op._export_provider_call_to_collector(span, "vapi", "c1") == 1
+
+    first, again = exporters
+    headers = dict(first.kwargs["headers"])
+    assert dict(again.kwargs["headers"]) == headers
+    key = OrgApiKey.no_workspace_objects.get(api_key=headers["x-api-key"])
+    assert key.secret_key == headers["x-secret-key"]
+    assert key.type == "platform_emit"
+    assert key.organization_id == organization.id
+    assert key.workspace_id == second.id
+    assert key.user_id is None
+    assert key.id != system.id
+    [readable] = first.exported
+    assert readable.resource.attributes["project_name"] == "pull-vapi"
+
+    # One key for the second workspace, however many calls it sends.
+    emit_keys = OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="platform_emit"
+    )
+    assert [k.id for k in emit_keys] == [key.id]
+    # The org's system key is left as it was, and is still the only one.
+    system.refresh_from_db()
+    assert system.workspace_id is None
+    system_keys = OrgApiKey.no_workspace_objects.filter(
+        organization=organization, type="system"
+    )
+    assert [k.id for k in system_keys] == [system.id]
+    # The collector looks the project name up only in the key's workspace, so a
+    # key that names the second workspace cannot file the call in the default
+    # one.
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_emit_without_a_workspace_uses_the_default_workspace_key(
+    monkeypatch, user, organization, workspace
+):
+    from accounts.models.user import OrgApiKey
+    from accounts.models.workspace import Workspace
+    from tracer.services.collector_ingest import emit_spans_to_collector
+
+    sent = {}
+
+    def _export(spans, **kwargs):
+        sent.update(kwargs)
+        return len(spans)
+
+    monkeypatch.setattr(
+        "simulate.services.sim_collector_emit.export_sim_spans", _export
+    )
+    # The org's system key may name a workspace other than the default one.
+    OrgApiKey.no_workspace_objects.create(
+        organization=organization,
+        workspace=Workspace.objects.create(
+            name="Second Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        ),
+        type="system",
+    )
+
+    count = emit_spans_to_collector(
+        [{"name": "Call"}],
+        project_name="pull-vapi",
+        project_type="observe",
+        organization_id=str(organization.id),
+        workspace_id=None,
+        service_name="fi-provider",
+        workspace_key=True,
+    )
+
+    assert count == 1
+    key = OrgApiKey.no_workspace_objects.get(
+        organization=organization, type="platform_emit"
+    )
+    assert key.workspace_id == workspace.id
+    assert (sent["api_key"], sent["secret_key"]) == (key.api_key, key.secret_key)

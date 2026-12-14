@@ -41,6 +41,33 @@ def test_bounded_handle_roundtrip_and_project_scope():
         )
 
 
+def test_load_via_denylist_change_retires_the_handle(settings):
+    project = str(uuid4())
+    ids = [str(uuid4())]
+
+    def translate(item):
+        return ClickHouseFilterBuilderV2(
+            project_id=project, query_mode="trace"
+        ).translate([item])
+
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    before = cohort_filter(project, ids)
+    translate(before)
+    # The set was chosen from loads the new entry denies: never reuse it.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {"*": ["host.claude-code"]}
+    with pytest.raises(UnsupportedFilterShapeError, match="Reopen the Runtime card"):
+        translate(before)
+    during = cohort_filter(project, ids)
+    assert during != before
+    translate(during)
+    # Lifting the entry retires the sets minted while it was in force.
+    settings.SKILLS_LOAD_VIA_DENYLIST = {}
+    with pytest.raises(UnsupportedFilterShapeError, match="Reopen the Runtime card"):
+        translate(during)
+    assert cohort_filter(project, ids) == before
+    translate(before)
+
+
 def test_empty_cohort_is_always_false():
     project = str(uuid4())
     sql, params = ClickHouseFilterBuilderV2(

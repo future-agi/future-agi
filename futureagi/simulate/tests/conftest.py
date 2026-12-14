@@ -37,9 +37,23 @@ def set_integration_encryption_key(settings):
 
 
 @pytest.fixture(autouse=True)
+def stored_values_not_probed(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.harness_agent_versions._probe_values", lambda values: []
+    )
+
+
+@pytest.fixture(autouse=True)
 def enable_harness_actors(settings):
     """Actors on, as the tests of the actors feature expect; a test of the off switch turns it off itself."""
     settings.HARNESS_ACTORS_ENABLED = True
+
+
+@pytest.fixture(autouse=True)
+def harness_public_base_url(settings):
+    """A configured public URL, as hosted runs require; a test of the unset or plain
+    HTTP case sets its own value."""
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
 
 
 @pytest.fixture(autouse=True)
@@ -89,6 +103,23 @@ def moves_without_validation(monkeypatch):
 
 
 @pytest.fixture
+def lock(user, workspace, storage, monkeypatch):
+    """An RL trainer's environment: locked and published as sealed releases."""
+    from simulate.tests.test_rl_front_door import published_lock
+
+    return published_lock(user, workspace, storage, monkeypatch)
+
+
+# Every RL route takes a person's key and an RL trainer key alike.
+@pytest.fixture(params=["user", "rl_trainer"])
+def trainer(request, user, workspace):
+    """An RL trainer's stock client, holding an API key of ``workspace``."""
+    from simulate.tests.test_rl_front_door import trainer_client
+
+    return trainer_client(user, workspace, request.param)
+
+
+@pytest.fixture
 def source_tasks_async():
     """Opt out of source_review_tasks_inline: preparation and acceptance stay queued."""
 
@@ -125,3 +156,15 @@ def source_review_tasks_inline(request, monkeypatch):
         tasks.accept_environment_source_review,
     ):
         monkeypatch.setattr(task, "apply_async", run_inline(task))
+
+
+@pytest.fixture
+def signed_in_client(user, workspace):
+    """API client carrying the user's own sign-in, as the web app sends it.
+
+    ``auth_client`` forces the user in with no token, the way a connected app's
+    call reaches the API, so endpoints that need the user's own sign-in refuse it.
+    """
+    from tfc.tests.sign_in import password_sign_in
+
+    return password_sign_in(user, workspace)

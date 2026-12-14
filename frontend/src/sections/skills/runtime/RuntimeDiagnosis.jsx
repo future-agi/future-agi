@@ -4,8 +4,8 @@ import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Link, Popover, Stack, Typography } from '@mui/material';
 import { paths } from 'src/routes/paths';
 import {
-  CHANNEL_NAMES, DIAGNOSIS, DIAGNOSIS_ACTIONS, NAME_IT, NAME_IT_LEAD, NAME_IT_SNIPPETS,
-  NO_LOADS_RECORDED, TRACE_SKILLS_DOCS, TRACING_FIX, consumerLine,
+  CHANNEL_NAMES, DEFAULT_WINDOW, DIAGNOSIS, DIAGNOSIS_ACTIONS, NAME_IT, NAME_IT_LEAD, NAME_IT_SNIPPETS,
+  NO_LOADS_RECORDED, TRACE_SKILLS_DOCS, TRACING_FIX, consumerLine, ownName,
 } from './runtimeCopy';
 
 // First-day and empty states (SKILL-TRACES §7.6, UX-07). "No loads recorded"
@@ -32,7 +32,7 @@ function ConsumerList({ consumers, fix = false }) {
 ConsumerList.propTypes = { consumers: PropTypes.array.isRequired, fix: PropTypes.bool };
 
 /** What the diagnosis says, and its one action, for a state. */
-export function diagnosisFor({ diagnosis, kind = 'skill', days = 7, loadsAgents = 0, minSdkVersion }) {
+export function diagnosisFor({ diagnosis, kind = 'skill', windowValue = DEFAULT_WINDOW, loadsAgents = 0, minSdkVersion }) {
   const word = KIND_WORD[kind] || 'skill';
   const consumers = diagnosis?.consumers ?? [];
   const cannot = consumers.filter((row) => !row.canRecord);
@@ -44,15 +44,18 @@ export function diagnosisFor({ diagnosis, kind = 'skill', days = 7, loadsAgents 
       return { text: DIAGNOSIS.noReadableProjects(word), action: null };
     case 'never_fetched':
       return { text: DIAGNOSIS.neverFetched(word), action: 'install' };
+    case 'not_fetched_in_window':
+      // Fetched before this window, so "Install" would be the wrong step.
+      return { text: DIAGNOSIS.notFetchedInWindow({ kind: word, windowValue }), action: null };
     case 'sdk_cannot_record':
-      return { text: DIAGNOSIS.olderSdk({ count: consumers.length, kind: word, days, minVersion: diagnosis.minSdkVersion || minSdkVersion }), action: 'upgrade', list: consumers };
+      return { text: DIAGNOSIS.olderSdk({ count: consumers.length, kind: word, windowValue, minVersion: diagnosis.minSdkVersion || minSdkVersion }), action: 'upgrade', list: consumers };
     case 'tracing_unavailable': {
       const off = sdk.filter((row) => row.tracingMode === 'off').length;
       const noOtel = sdk.filter((row) => row.tracingMode === 'no_otel').length;
-      return { text: DIAGNOSIS.tracingUnavailable({ count: consumers.length, kind: word, days, off, noOtel }), action: 'fixTracing', list: sdk.filter((row) => ['off', 'no_otel'].includes(row.tracingMode)), fix: true };
+      return { text: DIAGNOSIS.tracingUnavailable({ count: consumers.length, kind: word, windowValue, off, noOtel }), action: 'fixTracing', list: sdk.filter((row) => ['off', 'no_otel'].includes(row.tracingMode)), fix: true };
     }
     case 'non_sdk_fetches': {
-      const channels = [...new Set(consumers.map((row) => CHANNEL_NAMES[row.channel] || row.channel))];
+      const channels = [...new Set(consumers.map((row) => ownName(CHANNEL_NAMES, row.channel, row.channel)))];
       return { text: DIAGNOSIS.nonSdk({ fetches: diagnosis.fetches, channels: joinWords(channels) || 'the API' }), action: 'docs' };
     }
     case 'awaiting_loads':
@@ -71,9 +74,9 @@ export function diagnosisFor({ diagnosis, kind = 'skill', days = 7, loadsAgents 
  * leads with "No loads recorded" (the tab has no link rows); otherwise it is
  * the one line above the table (some consumers can't record).
  */
-export default function RuntimeDiagnosis({ diagnosis, kind = 'skill', subjectId, days = 7, loadsAgents = 0, empty = false, minSdkVersion, onCheckTracing }) {
+export default function RuntimeDiagnosis({ diagnosis, kind = 'skill', subjectId, windowValue = DEFAULT_WINDOW, loadsAgents = 0, empty = false, minSdkVersion, onCheckTracing }) {
   const [open, setOpen] = useState(false);
-  const result = diagnosisFor({ diagnosis, kind, days, loadsAgents, minSdkVersion });
+  const result = diagnosisFor({ diagnosis, kind, windowValue, loadsAgents, minSdkVersion });
   if (!result) return null;
   const detail = subjectId ? (kind === 'agent_context' ? paths.dashboard.skills.contextDetail(subjectId) : paths.dashboard.skills.detail(subjectId)) : null;
   const action = (() => {
@@ -114,7 +117,7 @@ RuntimeDiagnosis.propTypes = {
   diagnosis: PropTypes.shape({ state: PropTypes.string, consumers: PropTypes.array, fetches: PropTypes.number, minSdkVersion: PropTypes.string }),
   kind: PropTypes.oneOf(['skill', 'agent_context']),
   subjectId: PropTypes.string,
-  days: PropTypes.number,
+  windowValue: PropTypes.string,
   loadsAgents: PropTypes.number,
   empty: PropTypes.bool,
   minSdkVersion: PropTypes.string,

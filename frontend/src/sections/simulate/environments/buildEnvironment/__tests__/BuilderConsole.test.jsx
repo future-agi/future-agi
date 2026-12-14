@@ -49,6 +49,29 @@ describe("BuilderConsole", () => {
     expect(screen.getByText(CONSOLE_COPY.empty)).toBeInTheDocument();
   });
 
+  it("shows the given empty message instead of the default one", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        frozen
+        emptyMessage="The builder takes changes once you approve the design."
+      />,
+    );
+    expect(
+      screen.getByText(
+        "The builder takes changes once you approve the design.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(CONSOLE_COPY.empty)).toBeNull();
+  });
+
+  it("doesn't ask for answers while the composer is locked", () => {
+    render(<BuilderConsole turns={[]} running={false} frozen />);
+    expect(screen.getByText(CONSOLE_COPY.emptyFrozen)).toBeInTheDocument();
+    expect(screen.queryByText(CONSOLE_COPY.empty)).toBeNull();
+  });
+
   it("shows the working header and a disabled Stop with the orbit during a send", () => {
     render(<BuilderConsole turns={[]} running onStop={vi.fn()} />);
     expect(screen.getByText(CONSOLE_COPY.working)).toBeInTheDocument();
@@ -56,6 +79,27 @@ describe("BuilderConsole", () => {
     expect(
       screen.getByTestId("builder-console-stop-orbit"),
     ).toBeInTheDocument();
+  });
+
+  it("says it is checking the environment while the platform's post-build check runs", () => {
+    const line = "Checking the environment against your agent…";
+    render(
+      <BuilderConsole
+        turns={[
+          {
+            id: "b1",
+            role: "builder",
+            steps: [{ id: "c1", kind: "nudge-line", text: line, check: true }],
+          },
+        ]}
+        running
+        onStop={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getAllByRole("status").map((status) => status.textContent),
+    ).toContain(line);
+    expect(screen.queryByText(CONSOLE_COPY.working)).toBeNull();
   });
 
   it("shows the working cue while a turn is in flight (canStop) but keeps the composer usable", () => {
@@ -211,16 +255,33 @@ describe("BuilderConsole", () => {
 
     it("scrolls to a message a card asks for and keeps following the latest", () => {
       const scrollRef = { current: null };
-      const turns = [{ id: "u1", role: "user", text: "Add files" }, toolTurn(1)];
-      const { rerender } = render(<BuilderConsole turns={turns} running={false} canStop scrollRef={scrollRef} />);
+      const turns = [
+        { id: "u1", role: "user", text: "Add files" },
+        toolTurn(1),
+      ];
+      const { rerender } = render(
+        <BuilderConsole
+          turns={turns}
+          running={false}
+          canStop
+          scrollRef={scrollRef}
+        />,
+      );
       scrollList(1500);
       scrollTo.mockClear();
       act(() => scrollRef.current.show("u1"));
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+      expect(scrollTo).toHaveBeenCalledWith(
+        expect.objectContaining({ top: 0 }),
+      );
       // The list on its way up to the message isn't the person scrolling away.
       scrollList(800);
       rerender(
-        <BuilderConsole turns={[turns[0], toolTurn(2)]} running={false} canStop scrollRef={scrollRef} />,
+        <BuilderConsole
+          turns={[turns[0], toolTurn(2)]}
+          running={false}
+          canStop
+          scrollRef={scrollRef}
+        />,
       );
       expect(jump(CONSOLE_COPY.jumpWorking)).not.toBeInTheDocument();
     });
@@ -600,9 +661,9 @@ describe("BuilderConsole", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 
-  it("freezes the composer while building: reason shown, input and send disabled", () => {
+  it("keeps typing enabled while building, blocks send with an inline reason, and preserves the draft", () => {
     const onSend = vi.fn();
-    render(
+    const { rerender } = render(
       <BuilderConsole
         turns={[]}
         running={false}
@@ -612,17 +673,57 @@ describe("BuilderConsole", () => {
       />,
     );
 
-    // The reason replaces the idle header and the placeholder.
+    // The reason replaces the idle header and the placeholder while input stays enabled.
     expect(screen.getAllByText("Still building").length).toBeGreaterThanOrEqual(
       1,
     );
     const field = screen.getByPlaceholderText("Still building");
-    expect(field).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(field).not.toBeDisabled();
 
-    // A blocked send never reaches the caller.
+    fireEvent.change(field, { target: { value: "keep this draft" } });
+    expect(field).toHaveValue("keep this draft");
+
+    // Pressing Enter blocks sending without clearing the draft and shows an inline note.
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onSend).not.toHaveBeenCalled();
+    expect(field).toHaveValue("keep this draft");
+    expect(screen.getByTestId("builder-send-blocked-note")).toHaveTextContent(
+      "Still building",
+    );
+
+    // Clicking Send also blocks without clearing the draft.
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field).toHaveValue("keep this draft");
+
+    // Once the build finishes, the inline note clears and the draft sends as is.
+    rerender(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={onSend}
+        frozen={false}
+      />,
+    );
+    expect(screen.queryByTestId("builder-send-blocked-note")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend).toHaveBeenCalledWith("keep this draft", []);
+  });
+
+  it("shows the default building message when sending during a running build", () => {
+    const onSend = vi.fn();
+    render(<BuilderConsole turns={[]} running onSend={onSend} />);
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).not.toBeDisabled();
+
+    fireEvent.change(field, { target: { value: "check scenarios" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(field).toHaveValue("check scenarios");
+    expect(screen.getByTestId("builder-send-blocked-note")).toHaveTextContent(
+      "You can't send messages while the environment is building.",
+    );
   });
 
   it("hides suggestion chips while frozen", () => {

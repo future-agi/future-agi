@@ -15,7 +15,12 @@ const MONO = "ui-monospace, Menlo, monospace";
 
 // The default version's credential names (values are never shown) and a form
 // that saves new values as the agent's next version, then follows its check.
-export default function AgentCredentials({ envId, defaultVersion, versions }) {
+export default function AgentCredentials({
+  envId,
+  agentId = null,
+  defaultVersion,
+  versions,
+}) {
   const { canEdit } = useSimulationAccess();
   const [open, setOpen] = useState(false);
   const [savedId, setSavedId] = useState(null);
@@ -119,7 +124,14 @@ export default function AgentCredentials({ envId, defaultVersion, versions }) {
             <PreflightBadge status={saved.preflightStatus} />
           </Stack>
           {saved.preflightStatus === "failed" && (
-            <PreflightReport report={saved.preflightReport} />
+            <PreflightReport
+              report={saved.preflightReport}
+              agentId={agentId}
+              versionId={saved.id}
+              status={saved.preflightStatus}
+              versionLabel={named(saved)}
+              fetchExcerpt
+            />
           )}
           {activationText(saved) && (
             <Typography
@@ -150,6 +162,7 @@ export default function AgentCredentials({ envId, defaultVersion, versions }) {
 
 AgentCredentials.propTypes = {
   envId: PropTypes.string.isRequired,
+  agentId: PropTypes.string,
   // The agent's default version (versionFromApi); none before the first.
   defaultVersion: PropTypes.object,
   // Every agent version, to follow the one a save made.

@@ -13,8 +13,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
-from django.db import OperationalError
+from django.db import OperationalError, connection
 from django.db.models import QuerySet
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -205,13 +206,17 @@ class TestStart:
 
         assert command.payload["_starting_scenarios"] == 1
 
-    def test_a_second_draft_while_one_runs_is_refused(self, cases, user, scheduled):
-        _start(cases[:1], user)
+    def test_a_second_draft_while_one_runs_waits_for_its_batch(
+        self, cases, user, scheduled
+    ):
+        first = _start(cases[:1], user)
 
-        with pytest.raises(HostedHarnessError) as refused:
-            _start(cases[1:], user)
+        assert _start(cases[1:], user) is None
 
-        assert refused.value.code == "evidence_drafting_busy"
+        evidence_import = EvidenceImport.objects.get(id=cases[0].evidence_import_id)
+        assert evidence_import.drafting_job_id == first.job_id
+        assert _command(first).payload["_case_ids"] == [str(cases[0].id)]
+        assert EvidenceImportCase.objects.get(id=cases[1].id).status == "queued"
 
     @pytest.mark.parametrize("state", ["blocked", "discarded"])
     def test_only_waiting_cases_can_be_drafted(self, cases, user, scheduled, state):
@@ -672,7 +677,8 @@ class TestSettleAndForget:
         assert not any(_gone(conversation).values())
         for case in cases:
             case.refresh_from_db()
-            assert case.status == EvidenceImportCase.Status.PENDING
+            # Not timed out: the case still waits in the queue for a batch.
+            assert case.status == EvidenceImportCase.Status.QUEUED
 
     @patch("simulate.services.hosted_harness_gateway.get_sandbox_provider")
     def test_send_message_cannot_reopen_a_retained_chat(
@@ -1212,6 +1218,57 @@ def test_a_dataset_import_is_drafted_from_its_expected_outcome(
         document = evidence_drafts.sandbox_evidence(conversation).decode()
     assert f"[expected outcome]: {EXPECTED}" in document
     assert "rows a person picked from dataset" in document
+
+
+def test_a_dataset_row_imported_again_is_read_before_the_environment_row_lock(
+    environment, user, dataset, columns, rows
+):
+    """The row a new import repeats is read again to tell a repeat from a row that
+    changed, and that read is made before the environment's row is locked."""
+    from simulate.pydantic_schemas.evidence_import import DatasetColumns
+    from simulate.services import evidence_import as service
+
+    def import_row():
+        made, _ = service.create_dataset_import(
+            environment=environment,
+            dataset=dataset,
+            columns=DatasetColumns(
+                conversation=columns["chat"].id,
+                labels=[columns["intent"].id],
+                expected=columns["expected"].id,
+            ),
+            row_ids=[str(rows[0].id)],
+            production=True,
+            user=user,
+        )
+        return made
+
+    first = import_row()
+    read = service.current_evidence
+    locked_at_read = []
+
+    with CaptureQueriesContext(connection) as seen:
+
+        def traced(*args, **kwargs):
+            locked_at_read.append(
+                any(
+                    "FOR UPDATE" in query["sql"]
+                    and HostedHarnessJob._meta.db_table in query["sql"]
+                    for query in seen.captured_queries
+                )
+            )
+            return read(*args, **kwargs)
+
+        with patch.object(service, "current_evidence", traced):
+            second = import_row()
+
+    # One read, of the first import's row: made before the lock (False). Without
+    # the read made ahead it is made under the lock and noted True.
+    assert locked_at_read == [False]
+    [original] = first.cases.all()
+    [repeat] = second.cases.all()
+    assert (original.status, repeat.status) == ("pending", "duplicate")
+    assert repeat.duplicate_of_id == original.id
 
 
 def test_only_a_dataset_turn_carries_the_expected_outcome_rule(cases, user, scheduled):

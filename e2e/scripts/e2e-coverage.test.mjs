@@ -455,6 +455,23 @@ test("Skills has its own catalog prefix and uncovered-feature signal", () => {
   ]);
 });
 
+test("the Insights hub has its own area and a catalog prefix the flow id pattern accepts", () => {
+  assert.equal(FE_AREA["insights-hub"], "insights-hub");
+  assert.equal(AREA_OF_E2E_DIR["insights-hub"], "INSIGHTSHUB");
+  assert.match(`${AREA_OF_E2E_DIR["insights-hub"]}-E2E-001`, /^[A-Z]+-E2E-\d{3}$/);
+  assert.deepEqual(
+    classifyPath("frontend/src/sections/insights-hub/InsightsHubPage.jsx"),
+    { cls: "B2", area: "insights-hub" },
+  );
+  assert.deepEqual(detectNewSurface({
+    "frontend/src/sections/insights-hub/InsightsHubPage.jsx": {
+      status: "M", added: ["new behavior"], removed: [],
+    },
+  }, "feat", ["insights-hub"]), [
+    "feat: PR in area insights-hub, which has no flows",
+  ]);
+});
+
 test("detectNewSurface fires on feat title in an area with no flows", () => {
   const signals = detectNewSurface(
     {
@@ -522,6 +539,29 @@ test("detectNewSurface: a bug fix plus its regression test is not NEW-FLOW", () 
   });
   assert.deepEqual(r.newSurfaceSignals, []);
   assert.equal(r.classification, "UNDETERMINED");
+});
+
+test("detectNewSurface: migration in one app is not flagged by serializer in another app", () => {
+  assert.deepEqual(
+    detectNewSurface(
+      {
+        "futureagi/mcp_server/migrations/0006_mcpconnection_oauth_generation.py":
+          {
+            status: "A",
+            added: ["migrations.AddField(model_name='mcpconnection', name='oauth_generation')"],
+            removed: [],
+          },
+        "futureagi/simulate/serializers/agent_fix.py": {
+          status: "M",
+          added: ["proposer_model = serializers.CharField()"],
+          removed: [],
+        },
+      },
+      "fix",
+      [],
+    ),
+    [],
+  );
 });
 
 test("detectNewSurface: editing a paths.js value does not fire the key signal", () => {

@@ -61,6 +61,12 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
   };
 }
 
+const DENIED_STATUSES = new Set([401, 403]);
+
+// An axios error carries `response.status`; the app's axios instance rejects
+// with the response body plus `statusCode` instead.
+const httpStatus = (error) => error?.response?.status ?? error?.statusCode;
+
 /**
  * The kind of failure, for the §7.6 and §7.7 states:
  *   'denied'       no readable project (403 project_not_readable)
@@ -71,8 +77,8 @@ function runtimeRead({ route, path = {}, params = () => ({}), mapper = camelizeR
  */
 export function runtimeErrorKind(error) {
   const code = error?.response?.data?.code || error?.code;
-  const status = error?.response?.status;
-  if (code === 'project_not_readable' || status === 403) return 'denied';
+  const status = httpStatus(error);
+  if (code === 'project_not_readable' || DENIED_STATUSES.has(status)) return 'denied';
   if (code === 'runtime_read_budget_exceeded') return 'slow';
   if (code === 'runtime_read_unavailable' || code === 'runtime_read_too_large' || code === RUNTIME_ROUTE_PENDING) return 'unavailable';
   if (code === 'invalid_runtime_query' || status === 400) return 'invalid';
@@ -87,7 +93,12 @@ export function runtimeErrorKind(error) {
  */
 export function useSkillRuntime(skillId, { window: windowValue = '7d', projectIds = [], groupBy = 'version', cursor, enabled = true } = {}) {
   const projects = projectParam(projectIds);
-  const bounds = useMemo(() => runtimeWindow(windowValue), [windowValue]);
+  // A paused read holds no window. Enabling it starts one, which then stays
+  // fixed for the first read, the panel that shows it and every cursor page.
+  const bounds = useMemo(() => {
+    if (!enabled) return null;
+    return runtimeWindow(windowValue);
+  }, [enabled, windowValue]);
   return useSkillV11Query({
     parts: [skillId, 'runtime', { window: windowValue, projects: projects || 'all', groupBy, ...bounds, cursor: cursor || null }],
     load: runtimeRead({
@@ -128,13 +139,22 @@ export function useSkillRuntimeSeries(skillId, { window: windowValue = '7d', pro
 export function useSkillComparison(skillId, { label = 'production', eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
   const projects = projectParam(projectIds);
-  const asOf = useMemo(() => new Date().toISOString(), [skillId, eventId, windowValue, projects]);
+  // No `as_of` is sent: the server reads "now" from its own clock, so a refetch
+  // after a label move answers for the latest move whatever the browser clock
+  // says. A browser `as_of` misses a just-made move when the browser clock is
+  // behind, and is rejected as a future time when it is ahead. The server binds
+  // a cursor to every query field except the cursor, so cursor pages repeat the
+  // first page's query exactly: no `as_of`, and not the `event_id` the first
+  // page returned. The server instead pins each cursor to the move and the
+  // clock it resolved for the first page, so every page describes the same
+  // comparison. Only spans ingested late, with times before that clock, can
+  // still change rows between pages.
   return useSkillV11Query({
-    parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor, asOf }],
+    parts: [skillId, 'runtimeComparison', { label, eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
       route: 'skillComparison',
       path: { skill_id: skillId },
-      params: () => ({ as_of: asOf, resource_id: skillId, label, event_id: eventId, window: windowValue, project_ids: projects, cursor }),
+      params: () => ({ resource_id: skillId, label, event_id: eventId, window: windowValue, project_ids: projects, cursor }),
     }),
     enabled: Boolean(skillId) && enabled,
   });
@@ -193,17 +213,54 @@ export function useRuntimeAgent({ projectId, service = '', agent = '', window: w
   });
 }
 
+/**
+ * Project-scoped runtime skill loads for an agent's linked tracing project.
+ * Omits `service` and `agent` so any OTel service.name or gen_ai.agent.name in
+ * the 1:1 linked project matches.
+ */
+export function useProjectRuntimeSkills({
+  projectId,
+  skillIds = [],
+  window: windowValue = '7d',
+  from = undefined,
+  to = undefined,
+  cursor = undefined,
+  enabled = true,
+} = {}) {
+  const bounds = useMemo(
+    () => (from && to ? { from, to } : runtimeWindow(windowValue)),
+    [from, to, windowValue],
+  );
+  const idsParam = projectParam(skillIds);
+  return useSkillV11Query({
+    parts: ['projectRuntimeSkills', { projectId, skillIds: idsParam, window: windowValue, ...bounds, cursor }],
+    load: runtimeRead({
+      route: 'agentUsage',
+      params: () => ({
+        ...bounds,
+        cursor,
+        project_id: projectId,
+        group_by: 'version',
+        ...(idsParam ? { skill_ids: idsParam } : {}),
+      }),
+    }),
+    enabled: Boolean(projectId) && enabled,
+  });
+}
+
 /** Endpoint 9: the context release card, with `changed_skills`. */
 export function useContextComparison(contextId, { eventId, projectIds = [], cursor, window: moveWindow = '24h', enabled = true } = {}) {
   const windowValue = normalizeMoveWindow(moveWindow);
   const projects = projectParam(projectIds);
-  const asOf = useMemo(() => new Date().toISOString(), [contextId, eventId, windowValue, projects]);
+  // No `as_of`, on the first page or a cursor page: the server reads "now" from
+  // its own clock, so a refetch after a context release answers for the latest
+  // move whatever the browser clock says (useExecuteReleaseRequest invalidates it).
   return useSkillV11Query({
-    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor, asOf }],
+    parts: ['contexts', contextId, 'runtimeComparison', { eventId: eventId || 'latest', window: windowValue, projects, cursor }],
     load: runtimeRead({
       route: 'contextComparison',
       path: { context_id: contextId },
-      params: () => ({ as_of: asOf, resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
+      params: () => ({ resource_id: contextId, kind: 'agent_context', event_id: eventId, window: windowValue, project_ids: projects, cursor }),
     }),
     enabled: Boolean(contextId) && enabled,
   });

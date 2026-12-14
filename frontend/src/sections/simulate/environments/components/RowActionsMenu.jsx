@@ -16,12 +16,19 @@ import ViewerLock from "./ViewerLock";
 // not MUI's default 56px list-icon gutter.
 const ICON_SX = { minWidth: 0, mr: 1 };
 
-export default function RowActionsMenu({ menuFor, onClose, onOpen, onRun, onDeleteRequest }) {
+export default function RowActionsMenu({
+  menuFor,
+  onClose,
+  onOpen,
+  onRun,
+  onDeleteRequest,
+}) {
   const active = menuFor?.row;
   const { canEdit, canRun } = useSimulationAccess();
   // Nothing to run yet: it's being built, or its design waits to be approved.
   const unbuilt = [
     ENV_STATUS.AWAITING_APPROVAL,
+    ENV_STATUS.READING,
     ENV_STATUS.BUILDING,
     ENV_STATUS.FINALIZING,
     ENV_STATUS.CANCELLING,
@@ -93,26 +100,28 @@ export default function RowActionsMenu({ menuFor, onClose, onOpen, onRun, onDele
       ) : (
         runItem
       )}
-      <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.delete}>
-        <MenuItem
-          disabled={!canEdit}
-          onClick={() => {
-            onDeleteRequest?.(active);
-            onClose?.();
-          }}
-          sx={{ typography: "s2" }}
-        >
-          <ListItemIcon sx={ICON_SX}>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
-          </ListItemIcon>
-          <ListItemText
-            primary={ROW_ACTION_LABEL.delete}
-            primaryTypographyProps={{
-              sx: { typography: "s2" },
+      {!active?.benchmarkRelease?.isLocked && (
+        <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.delete}>
+          <MenuItem
+            disabled={!canEdit}
+            onClick={() => {
+              onDeleteRequest?.(active);
+              onClose?.();
             }}
-          />
-        </MenuItem>
-      </ViewerLock>
+            sx={{ typography: "s2" }}
+          >
+            <ListItemIcon sx={ICON_SX}>
+              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText
+              primary={ROW_ACTION_LABEL.delete}
+              primaryTypographyProps={{
+                sx: { typography: "s2" },
+              }}
+            />
+          </MenuItem>
+        </ViewerLock>
+      )}
     </Menu>
   );
 }
@@ -124,6 +133,7 @@ RowActionsMenu.propTypes = {
       name: PropTypes.string,
       status: PropTypes.string,
       runsTotal: PropTypes.number,
+      benchmarkRelease: PropTypes.shape({ isLocked: PropTypes.bool }),
     }),
     anchorEl: PropTypes.object,
   }),

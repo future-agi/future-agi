@@ -27,22 +27,31 @@ class ListApiKeysTool(BaseTool):
     name = "list_api_keys"
     description = (
         "Lists API keys for the current organization. Shows key prefix (masked), "
-        "type, associated workspace, creation date, and enabled status."
+        "type, associated workspace, creation date, and enabled status. "
+        "Requires Owner or Admin permissions."
     )
     category = "users"
     input_model = ListApiKeysInput
 
     def execute(self, params: ListApiKeysInput, context: ToolContext) -> ToolResult:
-
         from accounts.models.user import OrgApiKey
+        from accounts.services.organization_access import is_organization_admin
 
         org = context.organization
+        actor = context.user
 
-        # Sandbox ingest keys belong to the platform, so they are never listed,
-        # whatever ``key_type`` asks for.
+        if not is_organization_admin(actor, org):
+            return ToolResult.error(
+                "You do not have permission to list API keys. "
+                "Only Owner or Admin roles can list API keys.",
+                error_code="PERMISSION_DENIED",
+            )
+
+        # Sandbox ingest keys and the platform's own emit keys belong to the
+        # platform, so they are never listed, whatever ``key_type`` asks for.
         qs = (
             OrgApiKey.no_workspace_objects.filter(organization=org)
-            .exclude(type="ingest")
+            .exclude(type__in=("ingest", "platform_emit"))
             .order_by("-created_at")
         )
 

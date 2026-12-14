@@ -1,7 +1,9 @@
-// A `GET …/harness-environments/{id}/compare-runs/` response in the frozen
-// contract: three runs (the first is the baseline), two scenario rows, grouped
-// by use case. Each `calls` item is a `/calls/` `results` item (RunCall).
-// `compareRunsContract.test.js` holds it to the generated response schema.
+// `GET …/harness-environments/{id}/compare-runs/` responses: three runs (the
+// first is the baseline), two scenarios, grouped by use case. Each `calls` item
+// is a `/calls/` `results` item (RunCall). `compareRunsResponse` is the older
+// row-per-trial page the mappers still read; `compareScenarioRunsResponse` is
+// the server's row-per-scenario page, which `compareRunsContract.test.js`
+// holds to the generated response schema.
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
@@ -141,6 +143,7 @@ export const compareCall = (id, base, fields = {}) =>
   withSubGoals({
     id,
     outcome: "passed",
+    required_evals_failed: [],
     execution_status: "completed",
     harness_outcome_status: "passed",
     started_at: "2026-11-01T10:00:00Z",
@@ -185,6 +188,7 @@ export const compareCall = (id, base, fields = {}) =>
         value: "Passed",
         score: 1,
         passed: true,
+        required: false,
         reason: "",
         status: "succeeded",
       },
@@ -195,6 +199,7 @@ export const compareCall = (id, base, fields = {}) =>
         value: 0.9,
         score: 0.9,
         passed: null,
+        required: false,
         reason: "",
         status: "succeeded",
       },
@@ -243,6 +248,7 @@ const failedRefund = {
       value: "Failed",
       score: 0,
       passed: false,
+      required: false,
       reason: "",
       status: "succeeded",
     },
@@ -253,6 +259,7 @@ const failedRefund = {
       value: 0.6,
       score: 0.6,
       passed: null,
+      required: false,
       reason: "",
       status: "succeeded",
     },
@@ -491,3 +498,88 @@ export const compareRunsResponse = () => ({
     },
   ],
 });
+
+const scenarioResult = (result, passed, scored, run, cause = null) => ({
+  result,
+  trials_passed: passed,
+  trials_scored: scored,
+  trials_run: run,
+  cause,
+});
+
+const scenarioCounts = (passed, flaky, failed) => ({
+  passed,
+  flaky,
+  failed,
+  running: 0,
+  not_scored: 0,
+  scored: passed + flaky + failed,
+});
+
+// The same runs and calls as the server sends them: one row per scenario, its
+// trials in order, and each run's result over all of them.
+export const compareScenarioRunsResponse = () => {
+  const response = compareRunsResponse();
+  const [refund1, refund2, escalate] = response.rows;
+  const scenarioRow = (row, rowId, trials, results) => {
+    const shown = { ...row, row_id: rowId, trials, results };
+    delete shown.trial_index;
+    delete shown.calls;
+    return shown;
+  };
+  const scenario = {
+    [RUN.a]: [0, 1, 1, 0],
+    [RUN.b]: [2, 0, 0, 100],
+    [RUN.c]: [1, 0, 0, 100],
+  };
+  return {
+    ...response,
+    runs: response.runs.map((run) => {
+      const [passed, flaky, failed, rate] = scenario[run.execution.id];
+      return {
+        ...run,
+        scenario_pass_rate: rate,
+        scenario_result_counts: scenarioCounts(passed, flaky, failed),
+      };
+    }),
+    scenario_status_counts: {
+      all: 2,
+      passed: 2,
+      flaky: 1,
+      failed: 1,
+      running: 0,
+      not_scored: 0,
+    },
+    count: 2,
+    groups: response.groups.map((group, index) => ({
+      ...group,
+      row_ids: [index ? "escalate-angry:bbb" : "refund-double-charge:aaa"],
+      row_count: 1,
+    })),
+    rows: [
+      scenarioRow(
+        refund1,
+        "refund-double-charge:aaa",
+        [
+          { trial_index: 1, calls: refund1.calls },
+          { trial_index: 2, calls: refund2.calls },
+        ],
+        {
+          [RUN.a]: scenarioResult("flaky", 1, 2, 2, "refund_created"),
+          [RUN.b]: scenarioResult("passed", 2, 2, 2),
+          [RUN.c]: scenarioResult("not_run", 0, 0, 0),
+        },
+      ),
+      scenarioRow(
+        escalate,
+        "escalate-angry:bbb",
+        [{ trial_index: 1, calls: escalate.calls }],
+        {
+          [RUN.a]: scenarioResult("failed", 0, 1, 1, "refund_created"),
+          [RUN.b]: scenarioResult("passed", 1, 1, 1),
+          [RUN.c]: scenarioResult("passed", 1, 1, 1),
+        },
+      ),
+    ],
+  };
+};

@@ -49,6 +49,21 @@ def test_the_minimum_score_is_configurable():
     assert _verify(answer, RECAPTCHA_MIN_SCORE=0.5, RECAPTCHA_HOSTNAMES=()) is False
 
 
+def test_sign_up_can_require_a_higher_score_than_login_and_refresh():
+    answer = {**GOOD, "score": 0.3}
+    limits = {
+        "RECAPTCHA_MIN_SCORE": 0.1,
+        "RECAPTCHA_SIGNUP_MIN_SCORE": 0.5,
+        "RECAPTCHA_HOSTNAMES": (),
+    }
+    refresh = {**answer, "action": "refresh"}
+    signup = {**answer, "action": "signup"}
+    assert _verify(answer, **limits) is True
+    assert _verify(refresh, action="refresh", **limits) is True
+    assert _verify(signup, action="signup", **limits) is False
+    assert _verify({**signup, "score": 0.7}, action="signup", **limits) is True
+
+
 @pytest.mark.parametrize(
     ("issued", "expected"), [("signup", "login"), ("login", "refresh")]
 )

@@ -74,9 +74,10 @@ def _pin_in_run_scope(version: AgentVersion, run: RunTest) -> bool:
     return run.workspace_id == version.workspace_id == agent.workspace_id
 
 
-def _vapi_log_key(execution: TestExecution) -> str | None:
-    """Read a key for this execution's pin, never the agent's latest version."""
-    version = execution.agent_version
+def _vapi_log_key(execution: TestExecution, version: AgentVersion) -> str | None:
+    """Read a key saved before bindings for this pin, never the definition's key."""
+    from simulate.services.voice_binding import MARKER
+
     if version is None or version.deleted:
         return None
     agent = version.agent_definition
@@ -88,6 +89,9 @@ def _vapi_log_key(execution: TestExecution) -> str | None:
     snapshot = version.configuration_snapshot
     vapi = ProviderCredentials.ProviderType.VAPI
     if not isinstance(snapshot, dict):
+        return None
+    # A pin with a binding is read only through the resolver.
+    if MARKER in snapshot:
         return None
     if (snapshot.get("provider") or agent.provider) != vapi:
         return None
@@ -119,6 +123,8 @@ def _vapi_log_key(execution: TestExecution) -> str | None:
                 or owner.agent_definition_id != agent.pk
                 or not isinstance(owner_snapshot, dict)
                 or owner_snapshot.get("provider") != vapi
+                # A key bound to a sibling version is never read for this pin.
+                or (owner.pk != version.pk and MARKER in owner_snapshot)
                 or (owner.pk != version.pk and not _pin_in_run_scope(owner, run))
             ):
                 return None
@@ -128,11 +134,48 @@ def _vapi_log_key(execution: TestExecution) -> str | None:
             except (ValueError, AttributeError):
                 logger.warning("call_log_credential_unreadable")
                 return None
-
-    # Only a missing or empty, compatible row permits the definition fallback.
-    if agent.provider == vapi:
-        return (agent.api_key or "").strip() or None
     return None
+
+
+def _call_log_key(call_execution: CallExecution) -> str | None:
+    """Key for the authenticated call-log fetch, resolved once for the run's
+    tenant and the execution's exact version."""
+    from simulate.services.voice_binding import (
+        Bound,
+        Reason,
+        Refused,
+        resolve_voice_binding,
+        scope_workspace,
+    )
+    from simulate.services.voice_binding_writer import reentry_enforced
+
+    execution = call_execution.test_execution
+    version = execution.agent_version or call_execution.agent_version
+    if version is None or call_execution.agent_version_id not in (None, version.pk):
+        return None
+    run = execution.run_test
+    definition_id = execution.agent_definition_id or run.agent_definition_id
+    if definition_id is None:
+        return None
+    binding = resolve_voice_binding(
+        organization_id=run.organization_id,
+        workspace=scope_workspace(run.workspace, run.organization_id),
+        definition_id=definition_id,
+        expected_provider="vapi",
+        purpose="call_logs",
+        selection=version.pk,
+    )
+    if isinstance(binding, Bound):
+        return binding.api_key
+    # Until re-entry is enforced, a key saved before bindings is read as it was
+    # before; a key bound to another provider, version or scope never is.
+    if (
+        reentry_enforced()
+        or not isinstance(binding, Refused)
+        or binding.reason not in {Reason.AMBIGUOUS, Reason.KEY}
+    ):
+        return None
+    return _vapi_log_key(execution, version)
 
 
 def _ingest_call_logs(
@@ -142,7 +185,6 @@ def _ingest_call_logs(
     source: str = CallLogEntry.LogSource.AGENT,
     verify_ssl: bool = False,
     call_id: str | None = None,
-    api_key: str | None = None,
 ) -> bool:
     """Download call logs, persist entries, and derive latency metrics."""
     try:
@@ -150,13 +192,14 @@ def _ingest_call_logs(
         logger.info("Ingesting call logs")
         try:
             calls = CallExecution.objects.all()
-            if call_id and api_key is None:
+            if call_id:
                 calls = calls.select_related(
                     "test_execution__run_test__workspace",
                     "test_execution__agent_version__workspace",
                     "test_execution__agent_version__agent_definition__workspace",
                     "test_execution__agent_version__credentials",
                     "test_execution__agent_version__agent_definition__credentials_legacy__agent_version",
+                    "agent_version__agent_definition",
                 )
             call_execution = calls.get(id=call_execution_id)
         except CallExecution.DoesNotExist:
@@ -166,9 +209,8 @@ def _ingest_call_logs(
         if source not in CallLogEntry.LogSource.values:
             source = CallLogEntry.LogSource.AGENT
 
-        # Already-queued jobs can still carry an explicit key.
-        if call_id and api_key is None:
-            api_key = _vapi_log_key(call_execution.test_execution)
+        # Without a usable key the fetch uses only the bearer-free legacy URL.
+        api_key = _call_log_key(call_execution) if call_id else None
 
         voice_service_manager = VoiceServiceManager()
         entries_iter = voice_service_manager.iter_call_logs(
@@ -292,11 +334,13 @@ def ingest_call_logs_task(
     api_key: str | None = None,
 ):
     """Temporal-activity wrapper around _ingest_call_logs."""
+    if api_key:
+        # Jobs queued before this change may still carry a key; it is not used.
+        logger.warning("call_log_payload_key_ignored")
     return _ingest_call_logs(
         call_execution_id=call_execution_id,
         log_url=log_url,
         source=source,
         verify_ssl=verify_ssl,
         call_id=call_id,
-        api_key=api_key,
     )

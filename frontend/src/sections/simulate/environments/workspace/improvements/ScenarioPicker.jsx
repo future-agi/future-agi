@@ -247,10 +247,10 @@ export default function ScenarioPicker({
       />
       <ScenarioList
         testId="cases-protect"
-        title="Cases to protect"
+        title="Cases to keep passing (must-pass)"
         note={
           onLockedVersion
-            ? "Cases this epoch must not break. Suggested: every train-split case that passed in this run. Test-split cases can't be protected."
+            ? "Cases this epoch must not break. Suggested: every train-split case that passed in this run. Test-split cases can't be must-pass."
             : "Cases this epoch must not break. Suggested: every case that passed in this run."
         }
         items={protectable}
@@ -259,7 +259,7 @@ export default function ScenarioPicker({
           (k) => !targets.includes(k),
         )}
         onChange={onProtected}
-        emptyText="No case passed in this run, so there's nothing to protect."
+        emptyText="No case passed in this run, so there are no must-pass cases to pick."
       />
     </Stack>
   );

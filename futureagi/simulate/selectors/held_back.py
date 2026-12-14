@@ -11,6 +11,7 @@ candidate can read them and speak them into a transcript the key reads. The OS-u
 split follow-up closes that.
 """
 
+import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -29,12 +30,17 @@ from simulate.services.harness_versioning.read import locked_version_ref
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
+    BUNDLE_SOURCE_STALE,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
+    FailureCause,
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
-from simulate.services.run_compare import trial_passed, wilson_interval
+from simulate.services.run_compare import (
+    trial_verdict,
+    wilson_interval,
+)
 
 # The environment payload metadata key; never copied to a run's payload.
 HELD_BACK_METADATA_KEY = "verify_held_back"
@@ -206,35 +212,45 @@ START_TIMEOUT_LINE = (
 _FAILURE_LABELS = {
     "authoring_runtime_validation_failed": RUNTIME_VALIDATION_FAILED,
     "authoring_failed": AUTHORING_FAILED,
+    "bundle_source_mismatch": BUNDLE_SOURCE_STALE,
     START_TIMEOUT_CODE: START_TIMEOUT_LINE,
 }
 # What each cause means and what to do next, in plain words; the stable code stays beside it.
 CAUSE_WORDS = {
-    "agent_exited_before_ready": (
+    FailureCause.AGENT_EXITED_BEFORE_READY: (
         "Didn't start — the agent exited before it was ready. "
         "Fix the crash on startup, then push a new agent version."
     ),
-    "agent_not_ready_in_time": (
+    FailureCause.AGENT_NOT_READY_IN_TIME: (
         "Didn't start in time — the agent wasn't ready within the limit. "
         "Run it again; if it repeats, make it start or listen sooner."
     ),
-    "dependency_not_ready_in_time": (
+    FailureCause.DEPENDENCY_NOT_READY_IN_TIME: (
         "Didn't start in time — a service this run needs wasn't ready within the limit. "
         "Run it again."
     ),
-    "chat_target_timeout": (
+    FailureCause.CHAT_TARGET_TIMEOUT: (
         "Stopped — the agent didn't reply to a message in time. "
         "Run it again. If it repeats, make the agent reply faster."
     ),
-    "chat_target_refused": (
+    FailureCause.CHAT_TARGET_REFUSED: (
         "Stopped — the agent refused the connection. "
         "Check that it listens on the port it was given, then push a new agent version."
     ),
+    FailureCause.CHAT_TARGET_FAILED: (
+        "Stopped: your agent started but returned no reply to the test message. "
+        "Verify your entrypoint reads input and outputs a response locally, then retry."
+    ),
+    FailureCause.CHAT_INGRESS_UNSUPPORTED: (
+        "Unsupported chat interface — the agent runs as an interactive console or has no "
+        "noninteractive chat entrypoint. Expose an HTTP endpoint, callable, or noninteractive "
+        "CLI command, then push a new agent version."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
-    "unknown": (
-        "We couldn't run this agent version in its environment, and the run recorded no cause. "
-        "Run it again; if it repeats, start the agent on your own machine and check that it "
-        "comes up."
+    UNKNOWN_FAILURE_CAUSE: (
+        "We couldn't run this agent version in its environment. "
+        "Run it again; if it repeats, start the agent on your own machine and check "
+        "that it comes up."
     ),
 }
 
@@ -271,10 +287,26 @@ def coding_agent_failure_message(failure: Mapping[str, Any]) -> str:
     return _FAILURE_LABELS.get(code, f"The run failed ({code})")
 
 
-def person_failure_message(failure: Mapping[str, Any]) -> str:
+_VALIDATION_LOCATION = re.compile(r"ValidationError: ([\w.*-]+): ([a-z_]+)\b")
+
+
+def person_failure_message(
+    failure: Mapping[str, Any], *, connectors: Collection[str] = ()
+) -> str:
     """A failure's message on a person's own run: the same words, and, when the failure has a
     cause, what the stored message adds to its label after them. A person may read what their
     agent printed, and it names which crash it was; a coding agent never reads a person's run."""
+    if failure.get("code") in ("reading_job_invalid", "job_validation_failed"):
+        match = _VALIDATION_LOCATION.search(str(failure.get("message") or ""))
+        if match:
+            location, reason = match.groups()
+            if location == "agent" and "livekit" in connectors:
+                remedy = "This LiveKit agent needs an agent name and a prompt"
+            elif location == "agent" and "phone" in connectors:
+                remedy = "This phone agent needs an E.164 phone number and a prompt"
+            else:
+                remedy = f"Check the {location} field in the job"
+            return f"{remedy} before building the environment ({location}: {reason})."
     if failure_cause(failure) is None:
         if failure.get("code") == START_TIMEOUT_CODE:
             return START_TIMEOUT_LINE
@@ -363,11 +395,18 @@ def version_verify(
 
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
-    when every sub-goal held; one nothing decided counts as neither. The range is the
-    95% Wilson interval of the trial pass rate, once the run has finished. It says how
-    the cases were chosen: a verify that ran before its pair was locked held back a
-    sample, and stays one. On a lock it counts the test cases it left out because a
-    coding agent had read them, never naming one."""
+    when every sub-goal held and fails on a failed required eval; one nothing decided
+    counts as neither. The range is the 95% Wilson interval of the trial pass rate,
+    once the run has finished. It says how the cases were chosen: a verify that ran
+    before its pair was locked held back a sample, and stays one. On a lock it counts
+    the test cases it left out because a coding agent had read them, never naming one."""
+    from simulate.services.run_results_v3 import call_outcome
+    from simulate.services.run_results_v3_scoring import (
+        LiveEvals,
+        judged_by_required_evals,
+        live_eval_specs,
+    )
+
     metadata = (run.payload or {}).get("metadata") or {}
     locked_version_id = metadata.get(VERIFY_LOCKED_VERSION_KEY)
     lock = (
@@ -378,16 +417,36 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         else None
     )
     cases = len(metadata.get("selected_scenario_keys") or [])
+    live = live_eval_specs(run.run_test_id) if run.run_test_id else LiveEvals()
+    configs = {eval_id: one.config for eval_id, one in live.items()}
+    specs = {eval_id: one.spec for eval_id, one in live.items()}
+    judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
-    for call_metadata in HostedHarnessExecution.no_workspace_objects.filter(
-        job=run
-    ).values_list("call_execution__call_metadata", flat=True):
+    for execution in (
+        HostedHarnessExecution.no_workspace_objects.filter(job=run)
+        .select_related("call_execution")
+        .only(
+            "call_execution",
+            "call_execution__status",
+            "call_execution__eval_outputs",
+            "call_execution__call_metadata",
+        )
+    ):
         total += 1
+        call = execution.call_execution
+        call_metadata = call.call_metadata or {}
         receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
-        verdict = trial_passed(
-            receipt.get("sub_goals"), receipt.get("status"), receipt.get("failure")
+        verdict = trial_verdict(
+            receipt.get("sub_goals"),
+            receipt.get("status"),
+            receipt.get("failure"),
+            harness_status=call_metadata.get("harness_outcome_status"),
+            call_outcome=call_outcome(call, configs, specs)
+            if judged_by_required
+            else None,
+            judged=judged_by_required,
         )
         passed += verdict is True
         failed += verdict is False

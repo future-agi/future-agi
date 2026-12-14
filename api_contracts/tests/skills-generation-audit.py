@@ -56,7 +56,7 @@ SKILLS_TOOLS = {
     "list_agent_context_versions": "0e44a0db0f11fb610a213ef2f51a97729e1d0d330f07b783803ac273084b2baf",
     "list_agent_contexts": "f37e3d189a2e39e17fac2a5092d7850522f2c994051f537d5bf7c7170da3e36b",
     "list_skill_versions": "d488562eb8d5efa13d27de4102d4000f2ad1d93e56ff5096295b25740e4432f7",
-    "list_skills": "cb0ad7004ca2f79ebfc5e3fd68e9c7c25c192582c5d2acdf14cedd4bdfef78fd",
+    "list_skills": "5f12c489719501ac63d99ee5b171eefed8c3e50a92bc4b5b166c48d281361b73",
     "publish_skill": "570f9ec6ad140ff05c5a2e80215c056510b73f123c73c8638bd61a584d52e25c",
     "read_skill_file": "5565d6efa2df7f096bdd3361d3cbc8434121319e5c388dc3fa94938830d67ee4",
     "set_skill_label": "50111d0cddd88a6b1b992ce2ad5608eba793b21213f75f613786b2b017146e88",

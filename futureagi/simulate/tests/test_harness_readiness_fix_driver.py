@@ -1316,7 +1316,7 @@ class TestAnswers:
         assert run.commands[0]["outcome"]["turn"] == "success"
         assert _lines(run) == [("state", "fixing")]
         reply.refresh_from_db()
-        assert reply.state == "delivered"
+        assert reply.state == "completed"
 
     def test_a_failed_turn_that_took_an_answer_fails_the_command(
         self, user, workspace, storage, tasks, django_capture_on_commit_callbacks
@@ -2193,7 +2193,7 @@ class TestProducerEvents:
         )
         fix_check.check(environment.id)
         reply.refresh_from_db()
-        assert reply.state == "completed"
+        assert reply.state == "failed"
         return _run(environment)
 
     def test_an_answer_the_chat_ignores_does_not_hold_the_command(
@@ -2401,7 +2401,7 @@ class TestProducerEvents:
         _publish(conversation, sequence)
 
         reply.refresh_from_db()
-        assert reply.state == "completed"
+        assert reply.state == "failed"
         run.refresh_from_db()
         assert run.commands[0]["state"] == "settled"
         assert run.commands[0]["outcome"]["turn"] == "success"
@@ -2578,7 +2578,7 @@ class TestAbandonedQuestion:
         assert _lines(run) == [("state", "fixing")]
         with pytest.raises(HostedHarnessError) as late:
             _answer(environment, question)
-        assert late.value.code == "conversation_reply_target_invalid"
+        assert late.value.code == "conversation_question_closed"
 
         with django_capture_on_commit_callbacks(execute=True):
             _publish(conversation, sequence)

@@ -41,7 +41,12 @@ vi.mock("../KnowledgeBasePicker", () => ({
   ),
 }));
 
-function mount(state, withDraft = false, inline = false) {
+function mount(
+  state,
+  withDraft = false,
+  inline = false,
+  env = { id: "env-1" },
+) {
   return render(
     <MemoryRouter
       initialEntries={[{ pathname: "/env", search: "?tab=world", state }]}
@@ -60,7 +65,7 @@ function mount(state, withDraft = false, inline = false) {
             env={{ id: "env-1", versioning: { enabled: true } }}
           />
         )}
-        <SourcesSection env={{ id: "env-1" }} />
+        <SourcesSection env={env} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -217,6 +222,14 @@ describe("SourcesSection", () => {
       state: "queued",
       generated_scenarios: [],
       suite_draft: null,
+    });
+    expectValid({
+      ...generation,
+      state: "failed",
+      error: "source_generation_unsealed",
+      generated_scenarios: [],
+      suite_draft: null,
+      failed_before_generation: true,
     });
     expectValid({
       ...generation,
@@ -447,6 +460,15 @@ describe("SourcesSection", () => {
     mount();
     expect(await screen.findByText("R")).toBeVisible();
     expect(screen.getByRole("button", { name: "Add source" })).toBeDisabled();
+  });
+
+  it("upload off after a failed build: says the build didn't finish, not the backend reason", async () => {
+    currentBasis = { ...basis, upload: { enabled: false, reason: "R" } };
+    mount(undefined, false, false, { id: "env-1", buildStatus: "failed" });
+    expect(
+      await screen.findByText(/The build didn't finish/),
+    ).toBeVisible();
+    expect(screen.queryByText("R")).toBeNull();
   });
 
   it("upload off: a Knowledge base selection from the KB page sends no review", async () => {
@@ -846,6 +868,75 @@ describe("SourcesSection", () => {
       ),
     );
   });
+
+  // Only a generation refused before any paid call leaves the scenario edits savable.
+  it.each([
+    ["source_generation_unsealed", true, false],
+    ["source_generation_unsealed", false, true],
+    ["source_writer_failed", false, true],
+  ])(
+    "a failed generation (%s, failed before generation: %s) holds Save: %s",
+    async (error, before, held) => {
+      const failure = { error, failed_before_generation: before };
+      sources = [
+        {
+          source_id: "policy",
+          filename: "policy.pdf",
+          purpose: "policy",
+          review_id: "review-1",
+          unsaved: true,
+        },
+      ];
+      const generation = { id: "generation-1", state: "failed", ...failure };
+      serverReview = {
+        ...ready,
+        state: "accepted",
+        receipt: { draft: { id: "draft-1", revision: 1 } },
+        scenario_generation: generation,
+      };
+      const fallback = api.get.getMockImplementation();
+      api.get.mockImplementation(async (path) => {
+        if (path.endsWith("/scenario-generation/")) return { data: generation };
+        if (path.endsWith("/drafts/"))
+          return {
+            data: {
+              environment: { id: "draft-1", parent_id: "env-v1", revision: 1 },
+              suite: { id: "suite-1", parent_id: "suite-v1", revision: 1 },
+            },
+          };
+        if (path.endsWith("/sources/"))
+          return {
+            data: {
+              sources,
+              draft: true,
+              scenario_generation: generation,
+              generation_review_id: "review-1",
+            },
+          };
+        return fallback(path);
+      });
+      mount(undefined, false, true);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Review and save" }),
+      );
+      const notReady =
+        "Prepare the sources again or discard the draft before saving.";
+      if (held) {
+        expect(
+          await screen.findByRole("button", { name: /^Save version\./ }),
+        ).toHaveAttribute("aria-disabled", "true");
+        expect(screen.getAllByText(notReady).length).toBeGreaterThan(0);
+      } else {
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Save version", exact: true }),
+          ).not.toHaveAttribute("aria-disabled"),
+        );
+        expect(screen.queryByText(notReady)).toBeNull();
+      }
+      expect(api.post).not.toHaveBeenCalled();
+    },
+  );
 
   it("explains why records without a matching field cannot be added", async () => {
     sessionStorage.setItem(storageKey, ready.id);

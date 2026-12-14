@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 from simulate.models import (
     HarnessNudge,
     HostedHarnessBuilderTurnUsage,
+    HostedHarnessConversation,
     HostedHarnessConversationMessage,
     HostedHarnessJob,
 )
@@ -27,6 +28,9 @@ from simulate.services.hosted_harness import (
     register_attempt,
 )
 from simulate.services.hosted_harness_conversation import (
+    ANSWER_NOT_TAKEN,
+    QUESTION_CLOSED,
+    _fail_outstanding,
     enqueue_message,
     ingest_conversation_events,
     issue_conversation_capability,
@@ -511,7 +515,7 @@ def test_a_question_its_turn_ended_without_closes(organization):
             kind="user_response",
             reply_to=uuid.UUID(question),
         )
-    assert late.value.code == "conversation_reply_target_invalid"
+    assert late.value.code == "conversation_question_closed"
 
 
 @pytest.mark.django_db
@@ -1112,7 +1116,7 @@ def test_conversation_runtime_lease_starts_once_and_reuses_warm_sandbox(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
 
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
@@ -1760,6 +1764,77 @@ def test_recovery_abandons_old_commands_without_redelivering_on_resend(
     assert [row["message_id"] for row in response.json()["commands"]] == [str(retry.id)]
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("quiet", "lease_left", "lost"),
+    [
+        # The sandbox's callback tunnel died: its lease still holds, nothing arrives.
+        (timedelta(minutes=16), timedelta(hours=1), "platform_unreachable"),
+        # Its lease ran out and every callback gets "conversation lease has expired".
+        (timedelta(minutes=16), -timedelta(minutes=1), "conversation_lease_lost"),
+        # A short silence is still restarted, as before.
+        (timedelta(minutes=5), timedelta(hours=1), None),
+    ],
+)
+def test_recovery_fails_a_build_that_stopped_reaching_the_platform(
+    organization, settings, quiet, lease_left, lost
+):
+    from django.utils import timezone
+
+    from simulate.models import HostedHarnessConversationLease
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=f"lost-{lost}")
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example", provider_ref="sb-1"
+    ).attempt
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        current_stage="generating_scenarios"
+    )
+    conversation = ensure_conversation(job)
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sb-1",
+        attempt=attempt,
+        ttl_seconds=3600,
+    )
+    now = timezone.now()
+    # Restarts keep giving it fresh STARTING leases; the guest's own contact is what counts.
+    HostedHarnessConversationLease.no_workspace_objects.filter(
+        id=capability.lease.id
+    ).update(
+        state="starting",
+        heartbeat_at=now - timedelta(minutes=20),
+        expires_at=now + lease_left,
+    )
+    HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
+        last_activity_at=now - quiet, updated_at=now - timedelta(minutes=5)
+    )
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    attempt.refresh_from_db()
+    if lost is None:
+        assert scheduled == [str(conversation.id)]
+        assert attempt.terminal_failure is None
+        return
+    assert scheduled == []
+    assert counts["lost"] == 1
+    assert attempt.terminal_stage == "failed"
+    assert attempt.terminal_failure["code"] == lost
+    assert attempt.terminal_failure["stage"] == "generating_scenarios"
+    assert attempt.terminal_failure["details"] == {"set_by": "platform"}
+    # The next sweep neither fails it again nor restarts it while its poll deletes the sandbox.
+    assert recover_stalled_conversations(scheduled.append)["restarted"] == 0
+    assert scheduled == []
+
+
 def _started_turn(organization, key, *, queued_ago, polled_ago):
     """A chat turn running on its command, whose sandbox last polled ``polled_ago``."""
     from django.utils import timezone
@@ -2031,7 +2106,7 @@ def test_chat_on_run_whose_saved_files_are_gone_fails_at_once(
     job, _ = create_hosted_job(organization, _payload(), idempotency_key="gone")
     job.state = HostedHarnessJob.State.COMPLETED
     job.payload["metadata"]["authoring_object_key"] = (
-        "harness-authoring/org/gone.tar.gz"
+        f"harness-authoring/{job.organization_id}/{job.id}/gone.tar.gz"
     )
     job.save()
     conversation, message, _ = enqueue_message(
@@ -2137,7 +2212,7 @@ def test_send_message_rejected_after_conversation_retired(organization):
     job, _ = create_hosted_job(organization, _payload(), idempotency_key="retired-409")
     job.state = HostedHarnessJob.State.COMPLETED
     job.payload["metadata"]["authoring_object_key"] = (
-        "harness-authoring/org/gone.tar.gz"
+        f"harness-authoring/{job.organization_id}/{job.id}/gone.tar.gz"
     )
     job.save()
     conversation, _, _ = enqueue_message(
@@ -2527,6 +2602,7 @@ def test_a_finished_builder_session_build_asks_its_builder_to_check_it(
     check = built.conversation.messages.get(client_request_id=f"check-{attempt_id}")
     assert "validated and sealed" in check.content
     assert check.payload["from_platform"] is True
+    assert check.payload["command_kind"] == "post_build_check"
     assert scheduled == [(str(built.conversation.id), "https://platform.example.com")]
     assert not HostedHarnessConversationMessage.no_workspace_objects.filter(
         conversation__job=staged
@@ -2565,7 +2641,7 @@ def test_a_message_after_the_build_is_refused_over_the_authoring_cap(
     )
     job.state = state
     job.payload["metadata"]["authoring_object_key"] = (
-        "harness-authoring/org/saved.tar.gz"
+        f"harness-authoring/{job.organization_id}/{job.id}/saved.tar.gz"
     )
     job.save()
     checked = []
@@ -2656,6 +2732,24 @@ def test_a_person_cannot_mark_their_message_as_sent_by_the_platform(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("run_id", ["latest", "z" * 64])
+def test_chat_run_lookup_returns_not_found_for_malformed_ids(organization, run_id):
+    _, conversation, _, capability = _post_build_turn(organization, "chat-lookup")
+
+    response = APIClient().post(
+        f"{BASE}/{conversation.id}/runs/",
+        {"run_id": run_id},
+        format="json",
+        **_headers(capability),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "error": "no Run with that id belongs to this environment",
+    }
+
+
+@pytest.mark.django_db
 def test_chat_runs_carry_the_graded_pass_rate_next_to_the_harness_counters(
     organization, workspace
 ):
@@ -2697,6 +2791,175 @@ def test_chat_runs_carry_the_graded_pass_rate_next_to_the_harness_counters(
     assert "pass_rate" not in detail
     statuses = [call["status"] for call in detail["calls"]]
     assert statuses == ["passed", "passed", "failed"]
+
+
+def _chat_run(organization, workspace):
+    """A completed hosted run in a chat's environment, built as the attribution tests
+    build one: the run and its scenario, the job and its attempt, the conversation."""
+    from simulate.models import RunTest, Scenarios, TestExecution
+    from simulate.tests.test_run_failure_attribution import _conversation, _hosted_job
+
+    run_test = RunTest.objects.create(
+        name="Refund run", organization=organization, workspace=workspace
+    )
+    scenario = Scenarios.objects.create(
+        name="Refund", source="test", organization=organization, workspace=workspace
+    )
+    execution = TestExecution.objects.create(run_test=run_test, status="completed")
+    hosted = _hosted_job(execution, organization, workspace)
+    return (execution, scenario), hosted, _conversation(hosted[0])
+
+
+def _graded_as(call, outcome):
+    """Grade the call after its receipt was sealed, as call grading does."""
+    call.call_metadata = {**call.call_metadata, "harness_outcome_status": outcome}
+    call.save(update_fields=["call_metadata"])
+
+
+def _detail_matching_the_list(conversation, job):
+    """The run detail's calls, after checking their graded outcomes add up to the
+    counts the Runs list and tallies take from the same run."""
+    from collections import Counter
+
+    from simulate.services.hosted_harness_conversation import conversation_runs
+    from simulate.services.run_outcome import receipt_counts, receipt_outcome_counts
+
+    calls = conversation_runs(conversation, run_id=str(job.pk))["calls"]
+    tally = receipt_outcome_counts([job.pk]).get(
+        job.pk, {"by_status": {}, "no_score_by_status": {}}
+    )
+    listed = {
+        outcome: count for outcome, count in receipt_counts(tally).items() if count
+    }
+    assert dict(Counter(call["outcome"] for call in calls)) == listed
+    return calls
+
+
+def _shown(calls):
+    """Each detail row's attempt, raw status and graded outcome, in a stable order."""
+    return sorted((c["attempt_number"], c["status"], c["outcome"]) for c in calls)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("sealed", "domain", "graded", "outcome"),
+    [
+        ("passed", "environment", "errored", "errored"),
+        ("failed", "world", "errored", "errored"),
+        ("passed", None, "no_score", "no_score"),
+        ("failed", None, "no_score", "no_score"),
+    ],
+    ids=[
+        "passed-receipt-environment-error",
+        "failed-receipt-environment-error",
+        "passed-receipt-no-score",
+        "failed-receipt-no-score",
+    ],
+)
+def test_chat_run_detail_shows_the_graded_outcome_beside_the_raw_status(
+    organization, workspace, sealed, domain, graded, outcome
+):
+    from simulate.services.run_outcome import (
+        receipt_counts,
+        receipt_outcome_counts,
+        run_outcome,
+    )
+    from simulate.tests.test_run_failure_attribution import _seal
+
+    run, hosted, conversation = _chat_run(organization, workspace)
+    job, _ = hosted
+    call, _ = _seal(run, hosted, "refund", domain, sealed=sealed)
+    _graded_as(call, graded)
+
+    [row] = _detail_matching_the_list(conversation, job)
+
+    # The raw status stays as sealed; the graded outcome is what the list counts.
+    assert (row["status"], row["outcome"]) == (sealed, outcome)
+    # A completed run with only such calls has no score, never a pass or a failure.
+    verdict = run_outcome(
+        status="completed",
+        counts=receipt_counts(receipt_outcome_counts([job.pk])[job.pk]),
+    )
+    assert verdict["outcome_status"] == "no_score"
+
+
+@pytest.mark.django_db
+def test_chat_run_detail_grades_a_legacy_run_at_attempt_zero(organization, workspace):
+    from simulate.tests.test_run_failure_attribution import _seal
+
+    run, hosted, conversation = _chat_run(organization, workspace)
+    job, _ = hosted
+    _seal(run, hosted, "kept", None, sealed="passed")
+    call, _ = _seal(run, hosted, "broken", "environment", sealed="passed")
+    _graded_as(call, "errored")
+    # Jobs from before attempt numbering stayed at zero with attempt-one receipts.
+    job.current_attempt_number = 0
+    job.save(update_fields=["current_attempt_number"])
+
+    calls = _detail_matching_the_list(conversation, job)
+
+    assert _shown(calls) == [(1, "passed", "errored"), (1, "passed", "passed")]
+
+
+@pytest.mark.django_db
+def test_chat_run_detail_shows_only_the_replacement_after_a_partial_rerun(
+    organization, workspace
+):
+    from simulate.models import HostedHarnessAttempt
+    from simulate.tests.test_run_failure_attribution import _seal
+
+    run, hosted, conversation = _chat_run(organization, workspace)
+    job, _ = hosted
+    _seal(run, hosted, "keep", "agent", allocated=True)
+    _, replace = _seal(run, hosted, "replace", "agent", allocated=True)
+    job.payload["metadata"] = {
+        "rerun_execution_keys": ["replace"],
+        "attempt_cycle_start": 2,
+    }
+    job.save(update_fields=["payload"])
+
+    # While the rerun is queued, the receipt it replaces is history, not a result.
+    calls = _detail_matching_the_list(conversation, job)
+    assert _shown(calls) == [(1, "errored", "failed")]
+
+    # The replacement lands sealed passed, but its call was graded an
+    # environment error.
+    second = HostedHarnessAttempt.objects.create(
+        job=job,
+        attempt_number=2,
+        token_hash="u" * 64,
+        fence_hash="g" * 64,
+        expires_at=job.deadline_at,
+    )
+    replace.attempt = second
+    replace.attempt_number = 2
+    replace.status = "passed"
+    replace.body = {"status": "passed", "failure": {"domain": "environment"}}
+    replace.save(update_fields=["attempt", "attempt_number", "status", "body"])
+    job.current_attempt_number = 2
+    job.save(update_fields=["current_attempt_number"])
+
+    calls = _detail_matching_the_list(conversation, job)
+    assert _shown(calls) == [(1, "errored", "failed"), (2, "passed", "errored")]
+
+
+@pytest.mark.django_db
+def test_chat_run_detail_leaves_out_a_soft_deleted_call(organization, workspace):
+    from simulate.tests.test_run_failure_attribution import _seal
+
+    run, hosted, conversation = _chat_run(organization, workspace)
+    job, _ = hosted
+    _seal(run, hosted, "kept", None, sealed="passed", allocated=True)
+    # A registration's own call, so the deleted-call filter reads its registration.
+    deleted, _ = _seal(run, hosted, "deleted", "environment", sealed="passed")
+    _graded_as(deleted, "errored")
+    assert len(_detail_matching_the_list(conversation, job)) == 2
+
+    deleted.deleted = True
+    deleted.save(update_fields=["deleted"])
+
+    calls = _detail_matching_the_list(conversation, job)
+    assert _shown(calls) == [(1, "passed", "passed")]
 
 
 @pytest.mark.django_db
@@ -2760,6 +3023,7 @@ def test_a_question_asked_again_under_a_new_id_takes_the_answer_and_never_holds_
         reply_to=uuid.UUID(first),
     )
     # The turn was stopped before the answer reached it, and the builder asks the same question again.
+    _deliver(conversation, capability, next(sent), "turn_started", {"resumed": True})
     ask(again)
 
     conversation.refresh_from_db()
@@ -3152,6 +3416,144 @@ def test_a_history_read_around_a_message_returns_the_page_that_holds_it(
     )
 
 
+def _open_question(organization, key):
+    """A job whose builder asked a question and waits for the answer, with a way to send
+    more events as the chat process does."""
+    job, _ = create_hosted_job(organization, _payload(), idempotency_key=key)
+    conversation, command, _ = enqueue_message(
+        job, content="Add a rule", client_request_id=f"{key}-ask"
+    )
+    capability = issue_conversation_capability(
+        conversation,
+        endpoint_base_url="https://platform.example",
+        provider_ref="sandbox-1",
+        attempt=None,
+        ttl_seconds=600,
+    )
+    sent = iter(range(1, 20))
+
+    def emit(kind, *, acknowledged_through, message_id=None, payload=None):
+        event = {
+            "schema_version": "futureagi.harness-conversation-event.v1",
+            "event_id": f"ce-{key}-{uuid.uuid4()}",
+            "conversation_id": str(conversation.id),
+            "sequence": next(sent),
+            "kind": kind,
+            "message_id": message_id,
+            "stage": "authoring",
+            "invocation_id": "turn-1",
+            "function_call_id": None,
+            "emitted_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "payload": payload or {},
+        }
+        event["digest"] = canonical_digest(event)
+        response = APIClient().post(
+            f"{BASE}/{conversation.id}/events/",
+            {
+                "schema_version": "futureagi.harness-conversation-event.v1",
+                "acknowledged_through": acknowledged_through,
+                "events": [event],
+            },
+            format="json",
+            **_headers(capability),
+        )
+        assert response.status_code == 200, response.content
+
+    question = str(uuid.uuid4())
+    emit(
+        "turn_started",
+        acknowledged_through=0,
+        payload={"command_message_id": str(command.id)},
+    )
+    emit(
+        "confirmation_requested",
+        acknowledged_through=0,
+        message_id=question,
+        payload={"prompt": "Confirm this change", "options": ["Yes", "No"]},
+    )
+    conversation.refresh_from_db()
+    assert conversation.blocking_input["message_id"] == question
+    return job, conversation, question, emit
+
+
+def _answer(job, question, key="answer"):
+    return enqueue_message(
+        job,
+        content="Yes, make this change",
+        client_request_id=key,
+        kind="approval",
+        reply_to=uuid.UUID(question),
+    )[1]
+
+
+@pytest.mark.django_db
+def test_a_turn_the_platform_gives_up_on_closes_its_card_and_takes_a_new_message(
+    organization,
+):
+    job, conversation, question, _ = _open_question(organization, "gave-up")
+
+    _fail_outstanding(
+        conversation,
+        state=HostedHarnessConversation.State.DEGRADED,
+        reply="The environment chat stopped responding. Send it again to retry.",
+    )
+
+    conversation.refresh_from_db()
+    assert conversation.blocking_input is None
+    asked = conversation.messages.get(id=question)
+    assert asked.payload["closed_reason"] == QUESTION_CLOSED
+    with pytest.raises(HostedHarnessError) as late:
+        _answer(job, question)
+    assert (late.value.code, late.value.status_code) == (
+        "conversation_question_closed",
+        409,
+    )
+    assert "Send your answer as a new message" in late.value.message
+    _, again, created = enqueue_message(
+        job, content="Add the rule again", client_request_id="resend"
+    )
+    assert created and again.reply_to is None
+
+
+@pytest.mark.django_db
+def test_a_stopped_turn_closes_its_card(organization):
+    job, conversation, question, emit = _open_question(organization, "stopped")
+
+    emit("turn_interrupted", acknowledged_through=1, payload={})
+
+    conversation.refresh_from_db()
+    assert conversation.blocking_input is None
+    assert conversation.state == HostedHarnessConversation.State.WARM_IDLE
+    assert conversation.messages.get(id=question).payload["closed_reason"] == (
+        QUESTION_CLOSED
+    )
+
+
+@pytest.mark.django_db
+def test_an_answer_the_builder_had_no_turn_for_is_shown_not_taken(organization):
+    job, conversation, question, emit = _open_question(organization, "ignored")
+    answer = _answer(job, question)
+
+    emit(
+        "turn_completed",
+        acknowledged_through=answer.sequence,
+        payload={
+            "command_message_id": str(answer.id),
+            "ignored": "no matching suspended question",
+        },
+    )
+
+    answer.refresh_from_db()
+    conversation.refresh_from_db()
+    assert answer.state == HostedHarnessConversationMessage.State.FAILED
+    assert answer.payload["failure_reason"] == ANSWER_NOT_TAKEN
+    assert conversation.messages.get(id=question).payload["closed_reason"] == (
+        QUESTION_CLOSED
+    )
+    assert conversation.blocking_input is None
+    assert conversation.state == HostedHarnessConversation.State.WARM_IDLE
+
+
 @pytest.mark.django_db
 def test_chat_on_build_whose_sandbox_is_gone_ends_the_build_not_retries(
     organization, monkeypatch
@@ -3270,7 +3672,7 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     monkeypatch.setattr(
         gateway_module,
         "_resolved_egress_domains",
-        lambda *_args: {f"host-{index}.example" for index in range(25)},
+        lambda *_args, **_kwargs: {f"host-{index}.example" for index in range(25)},
     )
     gateway = object.__new__(gateway_module.HostedHarnessGateway)
     gateway.client = Client()
@@ -3296,3 +3698,36 @@ def test_a_chat_sandbox_on_e2b_starts_chat_with_handler_isolation(
     sent = sandbox.all_envs()
     assert len(sent) == len(handed_all)
     assert all(env["ALK_HANDLER_ISOLATION"] == "namespace" for env in sent)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provided_bundle", [False, True])
+def test_recovery_brings_back_a_build_but_never_a_provided_bundle(
+    organization, settings, provided_bundle
+):
+    """Recovery restarts an environment's harness while it builds; an uploaded bundle builds
+    nothing, so its idle conversation is settled and no builder turn ever starts."""
+    from simulate.services.hosted_harness_conversation import (
+        ensure_conversation,
+        recover_stalled_conversations,
+    )
+
+    settings.ALK_HOSTED_BUILDER_SESSION = True
+    payload = _payload()
+    if provided_bundle:
+        payload["metadata"] = {
+            **(payload.get("metadata") or {}),
+            "provided_bundle": True,
+            "bundle_digest": "sha256:" + "a" * 64,
+        }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"recover-build-{provided_bundle}"
+    )
+    assert job.environment_id is None
+    conversation = ensure_conversation(job)
+    scheduled = []
+
+    counts = recover_stalled_conversations(scheduled.append)
+
+    assert scheduled == ([] if provided_bundle else [str(conversation.id)])
+    assert counts["restarted"] == (0 if provided_bundle else 1)

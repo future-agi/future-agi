@@ -405,7 +405,7 @@ describe("AgentVersionsTab", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "v1 is now in production. Pinned environments keep the version each is pinned to.",
+        "v1 is now in production. Environments that didn't move keep their version and are offered it.",
         { variant: "success" },
       ),
     );
@@ -556,6 +556,31 @@ describe("AgentVersionsTab", () => {
         }),
       );
       expect(screen.getByRole("dialog")).toBeInTheDocument();
+    });
+
+    it("offers Retry read for a failed reading that hit agent_reading_call_limit", async () => {
+      const callLimitFailed = {
+        ...V1,
+        preflight_status: "failed",
+        check_failure: {
+          code: "agent_reading_call_limit",
+          message: "Stopped.",
+          retryable: false,
+          calls: 61,
+          limit: 60,
+        },
+      };
+      servePages([[callLimitFailed]]);
+      axios.post.mockResolvedValue({ data: {} });
+      renderTab();
+      const [entry] = await screen.findAllByTestId("version-entry");
+      expect(entry).toHaveTextContent("(61/60 model calls)");
+      fireEvent.click(
+        within(entry).getByRole("button", { name: "Retry read" }),
+      );
+      await waitFor(() =>
+        expect(axios.post).toHaveBeenCalledWith(`${base}/retry/`, {}),
+      );
     });
   });
 });

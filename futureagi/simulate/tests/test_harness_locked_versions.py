@@ -21,7 +21,6 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessScenario,
 )
-from simulate.services import harness_releases
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.locked_versions import (
@@ -35,7 +34,6 @@ from simulate.services.hosted_harness import (
     grades_nothing,
     sub_goal_catalogue,
 )
-from simulate.tests import test_harness_compositions as compositions
 from simulate.tests.test_harness_versioning_backfill import _legacy, _RealisticStorage
 from tfc.constants.levels import Level
 
@@ -414,50 +412,7 @@ class TestPlanSplits:
         assert (second.train, second.test) == (0, len(tested))
 
 
-@pytest.fixture
-def copy(organization, workspace, monkeypatch):
-    """An environment started from a prebuilt one, with a suite large enough to lock."""
-    archives = {}
-    monkeypatch.setattr(harness_releases, "_download", archives.__getitem__)
-    monkeypatch.setattr(harness_releases, "_upload", archives.__setitem__)
-    suite = compositions._suite(
-        archives,
-        compositions._environment(organization),
-        [f"s{index}" for index in range(20)],
-    )
-    return compositions._hosted(organization, workspace, suite)
-
-
 class TestLock:
-    def test_a_copy_of_a_prebuilt_environment_cannot_lock_yet(self, auth_client, copy):
-        message = (
-            "Locking isn't available yet for an environment started from a prebuilt"
-            " one."
-        )
-
-        lock = _preview(auth_client, copy)
-        # Any pair: a copy has none of its own to match.
-        response = auth_client.post(
-            f"{BASE}/{copy.id}/versions/lock/",
-            {
-                "environment_version_id": str(uuid.uuid4()),
-                "suite_version_id": str(uuid.uuid4()),
-            },
-            format="json",
-        )
-
-        assert (copy.environment_version_id, copy.suite_version_id) == (None, None)
-        assert (lock["can_lock"], lock["refusal"]) == (
-            False,
-            {"code": "lock_not_ready", "message": message},
-        )
-        assert response.status_code == 409
-        assert (response.json()["error"], response.json()["message"]) == (
-            "lock_not_ready",
-            message,
-        )
-        assert not HarnessLockedVersion.no_workspace_objects.exists()
-
     def test_locks_the_default_pair_with_its_splits(
         self, auth_client, user, workspace, storage
     ):
@@ -508,6 +463,8 @@ class TestLock:
             "train": 14,
             "test": 6,
             "test_target": 6,
+            "ready_release": None,
+            "comparable_with_ready": None,
         }
 
     def test_unscorable_scenarios_get_no_split(
@@ -1575,11 +1532,22 @@ class TestSubGoalShapes:
             ("refunded", frozenset()),
             ({"name": "refunded"}, frozenset()),
             (5, frozenset()),
-            # Only named goal objects count.
+            # Only named task goal objects count; worker:<id> goals are excluded.
             (
-                [{"name": "refunded"}, {"name": ""}, "resolved", {"title": "x"}, 7],
-                frozenset({"refunded"}),
+                [
+                    {"name": "refunded"},
+                    {"name": "w_refund", "subject": "worker:refund"},
+                    {"name": "t_none", "subject": None},
+                    {"name": "t_empty", "subject": ""},
+                    {"name": "t_task", "subject": "task"},
+                    {"name": ""},
+                    "resolved",
+                    {"title": "x"},
+                    7,
+                ],
+                frozenset({"refunded", "t_none", "t_empty", "t_task"}),
             ),
+            ([{"name": "w_only", "subject": "worker:refund"}], frozenset()),
             ([{"name": 3}], frozenset({"3"})),
         ],
     )
@@ -1597,6 +1565,11 @@ class TestSubGoalShapes:
             (["refunded"], False),
             (["resolved"], True),
             ([{"name": "refunded"}], False),
+            (
+                [{"name": "refunded"}, {"name": "w_only", "subject": "worker:refund"}],
+                False,
+            ),
+            ([{"name": "w_only", "subject": "worker:refund"}], True),
             ([{"name": "resolved"}, "other"], True),
             # A goal object without a name names nothing graded.
             ([{"title": "refunded"}], True),
@@ -1610,6 +1583,130 @@ class TestSubGoalShapes:
 
     def test_an_empty_catalogue_grades_anything(self):
         assert grades_nothing(["resolved"], frozenset()) is False
+        assert grades_nothing(["resolved"], frozenset(), has_catalogue=False) is False
+
+    def test_a_worker_only_environment_catalogue_grades_nothing(self):
+        assert (
+            grades_nothing(
+                [{"name": "w_only", "subject": "worker:refund"}],
+                frozenset(),
+                has_catalogue=True,
+            )
+            is True
+        )
+
+    def test_scorable_tasks_excludes_worker_only_scenarios(
+        self, user, workspace, storage
+    ):
+        from simulate.services.harness_versioning.locked_versions import scorable_tasks
+
+        environment = _environment(user, workspace, storage, "lock-worker-only")
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(
+            documents={
+                "sub_goals": [
+                    {"name": GOAL, "subject": "task"},
+                    {"name": "w_check", "subject": "worker:refund"},
+                ]
+            }
+        )
+        members = list(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).order_by("number")
+        )
+        worker_only, mixed = members[0], members[1]
+        HarnessSuiteMember.no_workspace_objects.filter(id=worker_only.id).update(
+            content={
+                "name": worker_only.scenario_key,
+                "sub_goals": [{"name": "w_check", "subject": "worker:refund"}],
+            }
+        )
+        HarnessSuiteMember.no_workspace_objects.filter(id=mixed.id).update(
+            content={
+                "name": mixed.scenario_key,
+                "sub_goals": [
+                    {"name": GOAL, "subject": "task"},
+                    {"name": "w_check", "subject": "worker:refund"},
+                ],
+            }
+        )
+
+        keys = {
+            one.key
+            for one in scorable_tasks(
+                environment.suite_version_id,
+                environment_version_id=environment.environment_version_id,
+            )
+        }
+        assert worker_only.scenario_key not in keys
+        assert mixed.scenario_key in keys
+
+        # When the environment itself has only worker:<id> goals, every scenario is excluded.
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(
+            documents={"sub_goals": [{"name": "w_check", "subject": "worker:refund"}]}
+        )
+        assert (
+            scorable_tasks(
+                environment.suite_version_id,
+                environment_version_id=environment.environment_version_id,
+            )
+            == []
+        )
+
+    def test_restored_as_it_was_worker_only_scenarios_are_excluded_at_lock(
+        self, user, workspace, storage
+    ):
+        from simulate.services.harness_versioning.locked_versions import scorable_tasks
+
+        environment = _environment(
+            user, workspace, storage, "lock-restored-worker-only"
+        )
+        HarnessEnvironmentVersion._base_manager.filter(
+            id=environment.environment_version_id
+        ).update(
+            documents={
+                "sub_goals": [
+                    {"name": GOAL, "subject": "task"},
+                    {"name": "w_check", "subject": "worker:refund"},
+                ]
+            }
+        )
+        members = list(
+            HarnessSuiteMember.no_workspace_objects.filter(
+                suite_version=environment.suite_version
+            ).order_by("number")
+        )
+        for member in members:
+            HarnessSuiteMember.no_workspace_objects.filter(id=member.id).update(
+                content={
+                    "name": member.scenario_key,
+                    "restored_from": {
+                        "key": member.scenario_key,
+                        "suite_version": str(environment.suite_version_id),
+                    },
+                    "sub_goals": [{"name": "w_check", "subject": "worker:refund"}],
+                }
+            )
+
+        assert (
+            scorable_tasks(
+                environment.suite_version_id,
+                environment_version_id=environment.environment_version_id,
+            )
+            == []
+        )
+        with pytest.raises(HostedHarnessError) as refused:
+            lock_version(
+                environment,
+                environment_version_id=environment.environment_version_id,
+                suite_version_id=environment.suite_version_id,
+                user=user,
+            )
+        assert refused.value.code == "lock_too_few_test"
 
 
 def test_unlock_of_an_unknown_locked_version_is_not_found(user, workspace, storage):
@@ -1622,3 +1719,15 @@ def test_unlock_of_an_unknown_locked_version_is_not_found(user, workspace, stora
 
     assert refused.value.code == "locked_version_not_found"
     assert refused.value.message == "This lock doesn't exist."
+
+
+def test_a_blocked_non_latin_key_excludes_only_its_own_member():
+    from simulate.selectors.environment_documents import registration_key
+    from simulate.services.harness_versioning.locked_versions import _blocked_members
+
+    refund, cancel, order = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    members = [(refund, "退款", None), (cancel, "取消", None), (order, "Order", None)]
+
+    assert _blocked_members(members, {registration_key("退款")}) == {refund}
+    # The empty key blocks nothing.
+    assert _blocked_members([*members, (order, "", None)], {""}) == set()

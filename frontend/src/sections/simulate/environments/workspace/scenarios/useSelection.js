@@ -30,6 +30,8 @@ import { useCallback, useMemo, useRef, useState } from "react";
 export default function useSelection(total = 0) {
   const [mode, setMode] = useState("include");
   const [ids, setIds] = useState(() => new Set());
+  // True after `reset` until the next change: the pick changed without the user picking.
+  const quietRef = useRef(false);
 
   const isSelected = useCallback(
     (id) => (mode === "all" ? !ids.has(id) : ids.has(id)),
@@ -37,6 +39,7 @@ export default function useSelection(total = 0) {
   );
 
   const toggle = useCallback((id) => {
+    quietRef.current = false;
     setIds((prev) => {
       const next = new Set(prev);
       // In both modes the Set holds "the rows that differ from the mode's
@@ -52,6 +55,7 @@ export default function useSelection(total = 0) {
   // meaningful in include-mode; in all-mode the page is already all-selected, so
   // the header just clears the whole predicate instead (handled by the caller).
   const setPage = useCallback((pageIds, checked) => {
+    quietRef.current = false;
     setIds((prev) => {
       const next = new Set(prev);
       pageIds.forEach((id) => (checked ? next.add(id) : next.delete(id)));
@@ -60,19 +64,47 @@ export default function useSelection(total = 0) {
   }, []);
 
   const selectAllMatching = useCallback(() => {
+    quietRef.current = false;
     setMode("all");
     setIds(new Set());
   }, []);
 
   const clear = useCallback(() => {
+    quietRef.current = false;
     setMode("include");
     setIds(new Set());
   }, []);
 
-  // A stable ref so callers can reset selection when the query changes without
-  // adding `clear` to their effect deps and re-running on every render.
+  // Exactly these rows, picked from outside the table (the run plan's list).
+  const replace = useCallback((next) => {
+    quietRef.current = false;
+    setMode("include");
+    setIds(new Set(next));
+  }, []);
+
+  // Every row but these, from outside the table (the run plan's list with some left out).
+  const replaceAll = useCallback((except) => {
+    quietRef.current = false;
+    setMode("all");
+    setIds(new Set(except));
+  }, []);
+
+  // Not the user's pick: a new search or filter (keepPicked: ticked rows are ids and stay; "all matching" meant the
+  // old query, so it goes), or a finished bulk action (everything goes).
+  const reset = useCallback(
+    ({ keepPicked = false } = {}) => {
+      if (keepPicked && mode !== "all") return;
+      quietRef.current = true;
+      setMode("include");
+      setIds(new Set());
+    },
+    [mode],
+  );
+  // Stable refs so change handlers and effects call the latest clear or reset without adding them to their deps.
   const clearRef = useRef(clear);
   clearRef.current = clear;
+  const resetRef = useRef(reset);
+  resetRef.current = reset;
 
   const count = useMemo(
     () => (mode === "all" ? Math.max(0, total - ids.size) : ids.size),
@@ -110,7 +142,12 @@ export default function useSelection(total = 0) {
     setPage,
     selectAllMatching,
     clear,
+    replace,
+    replaceAll,
     clearRef,
+    reset,
+    resetRef,
+    quietRef,
     pageState,
     payload,
     // The raw members of the working Set: explicitly-picked ids in include-mode,

@@ -4,6 +4,7 @@ import { Alert, Button, Stack, Typography } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 
 import { useRestoreSkillVersion } from "src/api/skills";
+import { getSkillErrorCode } from "src/api/skills/operation-errors";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import ReleaseRuleNote from "../components/ReleaseRuleNote";
 import LabelProtectionDialog from "../governance/LabelProtectionDialog";
@@ -28,9 +29,13 @@ export default function RestoreVersionDialog({ skill, number, onClose }) {
         { variant: "success" },
       );
       onClose();
-    } catch {
+    } catch (failure) {
+      // permission_denied is the server's refusal of a viewer's write (SkillsPermission);
+      // it will not pass on retry, so it never says "Try again". Other 403s keep their message.
       setError(
-        "Could not restore this version. Try again. No labels have been moved.",
+        getSkillErrorCode(failure) === "permission_denied"
+          ? "You don't have permission to restore versions of this skill. Ask a workspace admin for edit access. No labels have been moved."
+          : "Could not restore this version. Try again. No labels have been moved.",
       );
     }
   };

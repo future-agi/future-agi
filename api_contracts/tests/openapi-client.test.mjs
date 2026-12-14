@@ -29,6 +29,19 @@ const validator = (suffix) => {
   return generated[name];
 };
 
+for (const name of [
+  "SimulateAgentDefinitionsEditUpdateBody",
+  "SimulateAgentDefinitionsVersionsCreateCreateBody",
+]) {
+  test(`${name} preserves an optional source version UUID`, () => {
+    const schema = generated[name];
+    const source_version_id = "5840ba9c-c6cf-4771-8e66-7518db50f36a";
+    assert.equal(schema.parse({ source_version_id }).source_version_id, source_version_id);
+    assert.ok(schema.safeParse({}).success);
+    assert.equal(schema.safeParse({ source_version_id: "invalid" }).success, false);
+  });
+}
+
 // These are deliberately not Skills schemas: nullability must work everywhere.
 for (const type of ["string", "integer", "boolean", "array", "object"]) {
   test(`generic normalization preserves nullable ${type}, including nested fields`, () => {

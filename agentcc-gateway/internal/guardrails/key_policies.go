@@ -100,15 +100,19 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				rc.Metadata["guardrail_warnings"] = joinNonEmpty("; ", rc.Metadata["guardrail_warnings"], strings.Join(result.Warnings, "; "))
 			}
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			rc.Metadata["guardrail_name"] = checks[blockIdx].name
 			rc.Metadata["guardrail_action"] = "blocked"
 			if stage == StagePost && rc.Response != nil {
 				rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
 			}
-			if outcomes[blockIdx].Err != nil {
-				return pipeline.ResultError(models.ErrGuardrailUnavailable(p.buildBlockMessage(result)))
+			if err := outcomes[blockIdx].Err; err != nil {
+				return pipeline.ResultError(failureReply(err, p.buildBlockMessage(result)))
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result)))
+		}
+		if i := unwrittenRemediation(rc, stage, input, checks, outcomes); i >= 0 {
+			return p.refuseUnwrittenRemediation(rc, pol, checks[i])
 		}
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
@@ -276,6 +280,28 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 
 const passThroughNote = " (client's body was forwarded unchanged on this pass-through route)"
 
+// unwrittenRemediation finds an Enforce remediator that rewrote content on
+// /v1/responses, which forwards the client's own body, so it cannot apply.
+func unwrittenRemediation(rc *models.RequestContext, stage Stage, input *CheckInput, checks []orgCheck, outcomes []*CheckResult) int {
+	if stage != StagePre || !input.InspectionOnly || rc.EndpointType != "responses" {
+		return -1
+	}
+	for i, c := range checks {
+		if cr := outcomes[i]; mutatesInput(c.g) && cr != nil && cr.Err == nil && cr.InputRewritten {
+			return i
+		}
+	}
+	return -1
+}
+
+func (p *GuardrailPlugin) refuseUnwrittenRemediation(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck) pipeline.PluginResult {
+	check := *c.check
+	check.Action = "block" // recorded as blocked: nothing reached the provider
+	c.check = &check
+	return p.refuseKeyPolicyRoute(rc, pol, c, unsupportedRouteCheck{name: c.name, code: "input_guardrail_unsupported", stage: StagePre,
+		reason: "this route forwards the request body unchanged, so the key policy's remediation cannot apply; refused instead of sending unredacted content"})
+}
+
 // getKeyPolicyGuardrail resolves a key-policy check from that policy's own
 // config, even an empty one, so it never runs the gateway's static instance,
 // which config.yaml may have configured for every request. It falls back to
@@ -300,7 +326,7 @@ func (p *GuardrailPlugin) getKeyPolicyGuardrail(orgID, name, cacheKey string, ch
 		}
 	}
 	// The factory was already attempted with the policy's own config. Do not
-	// retry it through getGuardrailScoped: a failed resolution is one unavailable
+	// retry it through the org-check resolution: a failed resolution is one unavailable
 	// check, while a legitimately configured static/custom implementation remains
 	// a valid fallback.
 	return validateSelectedKeyPolicyCheck(name, p.registry[name], check)
@@ -325,12 +351,14 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 
 func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, cr *CheckResult, monitor bool) {
 	threshold := c.check.ConfidenceThreshold
-	if !shouldTrigger(cr, threshold) {
+	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
 		return
 	}
 	action := parseAction(c.check.Action)
 	if cr.FailureAdmitted {
 		action = ActionLog
+	} else if !monitor && remediatorFailureBlocks(c.g, cr) {
+		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
 	wouldAction := ""

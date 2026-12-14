@@ -7,6 +7,7 @@ import { fetchRoute } from '../../lib/backend-request';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { authInitScript } from '../../lib/auth';
 import { E2E } from '../../lib/env';
+import { OBSERVATION_TYPE, stepObservationLine } from '../../lib/skill-cohort-request';
 type File = { path: string; content: string };
 type Plan = { id: string; inventory: { items: { key: string; name: string; blockers: unknown[] }[]; rejected: { path: string; reason: string }[] } };
 type Receipt = { item_key: string; result: { resource_id: string; published: boolean } };
@@ -50,9 +51,48 @@ test('SKILLS-E2E-010: retain all supported members and recover one lost import r
   }
   entries[`${unsupported}/assets/example.bin`] = new Uint8Array([0, 255, 0, 1]);
   const read = async <T>(path: string): Promise<T> => (await actor.api.get<Envelope<T>>(path)).result;
-  const choose = async (name: string, option: string) => {
-    await page.getByRole('combobox', { name, exact: true }).click();
-    await page.getByRole('option', { name: option, exact: true }).click();
+  // Classify the combobox (missing/hidden/disabled/multiple/ready, or error if the probe threw)
+  // within the same 60s budget before clicking, and record one allowlisted step line per call when it was
+  // not ready at once or failed. A `.ready` failure line means the click was blocked; `.option` means the
+  // option click failed. Recovered waits of 1s or more are capped at 4 lines per run; failures always record.
+  let recovered = 0;
+  const observe = (step: string, elapsedMs: number) => { testInfo.annotations.push({ type: OBSERVATION_TYPE, description: stepObservationLine(step, elapsedMs) }); };
+  const choose = async (name: string, option: string, index: number | 's') => {
+    const box = page.getByRole('combobox', { name, exact: true });
+    const step = `e010.${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}.i${index}`;
+    const probe = async (): Promise<'missing' | 'hidden' | 'disabled' | 'multiple' | 'ready' | 'error'> => {
+      try {
+        const count = await box.count();
+        if (count === 0) return 'missing';
+        if (count > 1) return 'multiple';
+        if (!await box.isVisible()) return 'hidden';
+        return await box.isEnabled({ timeout: 1_000 }) ? 'ready' : 'disabled';
+      } catch { return 'error'; }
+    };
+    const started = Date.now();
+    const deadline = started + 60_000;
+    const remaining = () => Math.max(1_000, deadline - Date.now());
+    const initial = await probe();
+    let waited: number | undefined;
+    if (initial !== 'ready') {
+      await expect.poll(probe, { timeout: remaining() }).toBe('ready').catch(() => undefined);
+      waited = Date.now() - started;
+    }
+    try {
+      await expect(box).toBeVisible({ timeout: remaining() });
+      await expect(box).toBeEnabled({ timeout: remaining() });
+      await box.click({ timeout: remaining() });
+    } catch (error) {
+      observe(`${step}.${await probe()}`, Date.now() - started);
+      throw error;
+    }
+    try {
+      await page.getByRole('option', { name: option, exact: true }).click();
+    } catch (error) {
+      observe(`${step}.option`, Date.now() - started);
+      throw error;
+    }
+    if (waited !== undefined && waited >= 1_000 && recovered++ < 4) observe(`${step}.${initial}`, waited);
   };
   const attempts: { body: string | null; key: string | undefined }[] = [];
   let dropped = false;
@@ -60,7 +100,7 @@ test('SKILLS-E2E-010: retain all supported members and recover one lost import r
     await page.goto('/dashboard/skills');
     await page.getByRole('button', { name: /^(Import a folder or ZIP|Import)$/ }).click();
     await page.getByRole('tab', { name: 'From another tool', exact: true }).click();
-    await choose('Source', 'Folder');
+    await choose('Source', 'Folder', 's');
     await page.getByLabel('Retained source files', { exact: true }).setInputFiles({ name: 'private-library.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync(entries, { level: 0 })) });
     const previewResponse = page.waitForResponse(response => response.url().endsWith('/skills/intake/preview/') && response.status() === 200);
     await page.getByRole('button', { name: 'Preview import', exact: true }).click();
@@ -90,8 +130,8 @@ test('SKILLS-E2E-010: retain all supported members and recover one lost import r
       } else await route.continue();
     });
     for (const [index, name] of supported.entries()) {
-      await choose('Review item', name);
-      await choose('Source update decision', 'Replace with reviewed source');
+      await choose('Review item', name, index);
+      await choose('Source update decision', 'Replace with reviewed source', index);
       await page.getByRole('checkbox', { name: /I have reviewed source rights/ }).check();
       await page.getByRole('checkbox', { name: /Apply this exact decision/ }).check();
       await page.getByRole('button', { name: 'Import reviewed item as draft', exact: true }).click();

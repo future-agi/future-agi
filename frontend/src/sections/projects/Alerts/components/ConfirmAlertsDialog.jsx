@@ -15,6 +15,8 @@ import { getActionButtonConfig, getActionTitle } from "../common";
 import { LoadingButton } from "@mui/lab";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAlertStore } from "../store/useAlertStore";
+import { useAlertFilterShallow } from "../store/useAlertFilterStore";
+import { buildBulkSelectionFilters } from "../store/alertFilterState";
 
 const RowItem = ({ name, onRemove, disabled }) => {
   return (
@@ -69,7 +71,11 @@ export default function ConfirmAlertsDialog() {
     selectedAll,
     excludingIds,
     totalRows,
+    searchQuery,
+    mainPage,
+    selectedProject,
   } = useAlertStore();
+  const { activeFilters } = useAlertFilterShallow();
 
   const { cancel, action } = getActionButtonConfig(
     actionModal.type,
@@ -86,21 +92,23 @@ export default function ConfirmAlertsDialog() {
 
   const handleAction = () => {
     if (selectedAll) {
+      // Carry the list's filters so the action covers only the listed rows.
+      const selection = {
+        select_all: true,
+        exclude_ids: Array.from(excludingIds ?? []),
+        ...buildBulkSelectionFilters({
+          searchText: searchQuery,
+          activeFilters,
+          scopedProjectId: mainPage ? null : selectedProject,
+        }),
+      };
       if (actionModal.type === "delete") {
-        deleteAlerts({ select_all: true, exclude_ids: excludingIds });
+        deleteAlerts(selection);
       } else if (actionModal.type === "mute") {
-        muteAlerts({
-          select_all: true,
-          exclude_ids: excludingIds,
-          is_mute: true,
-        });
+        muteAlerts({ ...selection, is_mute: true });
         trackMuteEvent([], "Mute");
       } else if (actionModal.type === "unmute") {
-        muteAlerts({
-          select_all: true,
-          exclude_ids: excludingIds,
-          is_mute: false,
-        });
+        muteAlerts({ ...selection, is_mute: false });
         trackMuteEvent([], "Unmute");
       }
     } else if (selectedRows?.length > 0) {
