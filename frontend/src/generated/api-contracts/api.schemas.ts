@@ -10429,6 +10429,8 @@ export type ImportRequestApiDedupe =
 
 export const ImportRequestApiDedupe = {
   none: "none",
+  source_session_id: "source_session_id",
+  source_trace_id: "source_trace_id",
 } as const;
 
 export type SourceApiKind = (typeof SourceApiKind)[keyof typeof SourceApiKind];
@@ -10537,6 +10539,11 @@ export interface NewTargetApi {
    * @maxLength 200
    */
   name: string;
+  /**
+   * @minLength 1
+   * @maxLength 40
+   */
+  kind?: string;
 }
 
 export interface TargetApi {

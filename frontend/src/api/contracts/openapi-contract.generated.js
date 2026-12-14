@@ -110011,7 +110011,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         dedupe: {
           title: "Dedupe",
           type: "string",
-          enum: ["none"],
+          enum: ["none", "source_session_id", "source_trace_id"],
         },
       },
     },
@@ -215146,6 +215146,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           maxLength: 200,
+          minLength: 1,
+        },
+        kind: {
+          title: "Kind",
+          type: "string",
+          maxLength: 40,
           minLength: 1,
         },
       },
