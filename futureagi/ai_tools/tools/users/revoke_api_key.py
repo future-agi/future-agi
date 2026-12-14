@@ -19,8 +19,10 @@ class RevokeApiKeyInput(PydanticBaseModel):
 class RevokeApiKeyTool(BaseTool):
     name = "revoke_api_key"
     description = (
-        "Revokes (disables) an API key so it can no longer be used for authentication. "
-        "Requires Owner or Admin permissions."
+        "Permanently revokes (deletes) an API key so it can no longer be used for "
+        "authentication. A revoked key cannot be re-enabled and no longer appears "
+        "in list_api_keys; do not use this to disable a key temporarily. "
+        "Requires Owner or Admin permissions, or being the key's creator."
     )
     category = "users"
     input_model = RevokeApiKeyInput
@@ -96,7 +98,7 @@ class RevokeApiKeyTool(BaseTool):
                 ("Name", api_key.name),
                 ("Type", api_key.type),
                 ("Key Prefix", masked_key),
-                ("Status", "Revoked / Disabled"),
+                ("Status", "Revoked (permanent, cannot be re-enabled)"),
                 ("Revoked By", f"{actor.name} ({actor.email})"),
             ]
         )
