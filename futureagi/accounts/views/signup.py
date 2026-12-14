@@ -31,13 +31,11 @@ from accounts.authentication import (
     _cache_transport_category,
     _cache_unavailable_metadata,
     decrypt_message,
-    generate_encrypted_message,
     login_service_unavailable_result,
 )
 from accounts.invite_tokens import invite_token_generator
 from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import (
-    AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_PURPOSE,
     PASSWORD_RESET_TOKEN_EXPIRATION_MINUTES,
     AuthToken,
@@ -92,12 +90,6 @@ from accounts.views.workspace_management import (
     clear_user_redis_cache,
     is_last_active_owner,
 )
-from analytics.utils import (
-    MixpanelEvents,
-    get_mixpanel_properties,
-    track_mixpanel_event,
-)
-from saml2_auth.models import SAMLMetadataModel
 from tfc.constants.email import (
     EmailDomainKind,
     classify_email_domain,

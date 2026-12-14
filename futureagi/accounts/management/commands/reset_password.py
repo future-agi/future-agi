@@ -36,7 +36,7 @@ class Command(BaseCommand):
         try:
             validate_password(password, user)
         except ValidationError as exc:
-            raise CommandError("\n".join(exc.messages))
+            raise CommandError("\n".join(exc.messages)) from exc
 
         with transaction.atomic():
             user.password = make_password(password)
