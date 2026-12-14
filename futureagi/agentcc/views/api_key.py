@@ -1,4 +1,5 @@
 import structlog
+from django.db.models import QuerySet
 from django.http import Http404
 from rest_framework import status
 from rest_framework.decorators import action
@@ -79,7 +80,9 @@ class AgentccAPIKeyViewSet(
         every key of the organization, and anyone else reads none.
         """
         request = getattr(self, "request", None)
-        qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
+        qs: QuerySet[AgentccAPIKey] = AgentccAPIKey.no_workspace_objects.filter(
+            deleted=False
+        )
         qs = for_request_organization(qs, request)
         qs = scope_api_keys_for_request(
             qs,

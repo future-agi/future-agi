@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Mapping
 
 import structlog
+from django.db.models import QuerySet
 from rest_framework import serializers
 
 from agentcc.guardrail_config_validation import (
@@ -258,7 +259,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         preserved = self._preserved_out_of_scope_key_ids(org, request)
         known = set(preserved)
         if org is not None and normalized:
-            keys = AgentccAPIKey.no_workspace_objects.filter(
+            keys: QuerySet[AgentccAPIKey] = AgentccAPIKey.no_workspace_objects.filter(
                 organization=org, deleted=False, id__in=normalized
             )
             if request is not None:

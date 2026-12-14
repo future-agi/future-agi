@@ -72,6 +72,41 @@ func TestPricesPreferTheProviderQualifiedEntry(t *testing.T) {
 	}
 }
 
+func TestPricesDoNotFallBackToUnsourcedEntries(t *testing.T) {
+	db := bundledDB()
+	unpriced := []struct {
+		provider, model string
+	}{
+		{"openrouter", "grok-4"},
+		{"azure", "grok-4"},
+		{"openrouter", "xai/grok-4"},
+		{"", "openrouter/grok-4"},
+		{"", "azure/grok-4"},
+		{"bedrock", "claude-sonnet-4-5"},
+		{"vertex_ai", "grok-4"},
+	}
+	for _, tc := range unpriced {
+		if p, ok := db.Prices(tc.provider, tc.model); ok {
+			t.Errorf("Prices(%q, %q) = %+v, want unpriced (ok=false)", tc.provider, tc.model, p)
+		}
+	}
+	for _, tc := range []struct {
+		provider, model string
+		wantQualified   bool
+	}{
+		{"xai", "grok-4", true},
+		{"x-ai", "grok-4", false},
+		{"", "grok-4", false},
+		{"openai", "whisper-1", false},
+	} {
+		p, ok := db.Prices(tc.provider, tc.model)
+		if !ok || p.Qualified != tc.wantQualified {
+			t.Errorf("Prices(%q, %q) = (ok=%v, qualified=%v), want (ok=true, qualified=%v)",
+				tc.provider, tc.model, ok, p.Qualified, tc.wantQualified)
+		}
+	}
+}
+
 func TestImagePriceBySizeAndQuality(t *testing.T) {
 	db := bundledDB()
 	cases := []struct {

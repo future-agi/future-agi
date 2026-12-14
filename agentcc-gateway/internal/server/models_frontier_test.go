@@ -7,8 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 func TestListModelsFrontierCatalogEndpoint(t *testing.T) {
@@ -100,5 +104,77 @@ func TestListModelsFrontierGrok4DeprecatedAndOrgScopedBypass(t *testing.T) {
 		if !m.Deprecated {
 			t.Errorf("?catalog=frontier model %q has deprecated=false, want true", depID)
 		}
+	}
+
+	// Verify an org-scoped key cannot bypass org isolation via ?catalog=frontier
+	// or ?catalog=canonical, while an internal key receives the full frontier catalog.
+	registry, err := providers.NewRegistry(config.DefaultConfig())
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+
+	tenantStore := tenant.NewStore()
+	tenantStore.Set("org-frontier-scope", &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"openai": {
+				Enabled:   true,
+				APIKey:    "sk-openai-test-placeholder",
+				BaseURL:   "https://api.openai.com/v1",
+				APIFormat: "openai",
+				Models:    []string{"gpt-4o"},
+			},
+		},
+	})
+	keyStore := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
+	orgKey, orgRaw := keyStore.Create("org-frontier-key", "owner", nil, nil, map[string]string{"org_id": "org-frontier-scope"}, "off")
+	orgKey.KeyType = "byok"
+	internalKey, internalRaw := keyStore.Create("internal-frontier-key", "owner", nil, nil, nil, "off")
+	internalKey.KeyType = "internal"
+
+	scopedHandlers := NewHandlers(registry, nil, 1<<20, 0, 0, nil, nil, nil, nil, nil, nil, nil, nil, config.StreamingGuardrailConfig{}, nil, tenantStore, nil, keyStore)
+	scopedHandlers.modelDB = &dbPtr
+
+	for _, q := range []string{"/v1/models?catalog=frontier", "/v1/models?catalog=canonical"} {
+		orgReq := httptest.NewRequest(http.MethodGet, q, nil)
+		orgReq.Header.Set("Authorization", "Bearer "+orgRaw)
+		orgRec := httptest.NewRecorder()
+		scopedHandlers.ListModels(orgRec, orgReq)
+		if orgRec.Code != http.StatusOK {
+			t.Fatalf("org-scoped GET %s status = %d, want 200; body=%s", q, orgRec.Code, orgRec.Body.String())
+		}
+		var orgResp models.EnrichedModelListResponse
+		if err := json.Unmarshal(orgRec.Body.Bytes(), &orgResp); err != nil {
+			t.Fatalf("decode org-scoped %s: %v", q, err)
+		}
+		orgByID := make(map[string]models.EnrichedModelObject, len(orgResp.Data))
+		for _, m := range orgResp.Data {
+			orgByID[m.ID] = m
+		}
+		if _, ok := orgByID["gpt-4o"]; !ok {
+			t.Errorf("org-scoped GET %s missing authorized org model gpt-4o: %+v", q, orgResp.Data)
+		} else if orgByID["gpt-4o"].Pricing == nil || orgByID["gpt-4o"].Pricing.InputPerMTokens <= 0 {
+			t.Errorf("org-scoped GET %s gpt-4o missing pricing: %+v", q, orgByID["gpt-4o"].Pricing)
+		}
+		for _, disallowed := range []string{"grok-4", "claude-opus-4-5"} {
+			if _, leaked := orgByID[disallowed]; leaked {
+				t.Errorf("org-scoped GET %s leaked unauthorized frontier model %q", q, disallowed)
+			}
+		}
+	}
+
+	intReq := httptest.NewRequest(http.MethodGet, "/v1/models?catalog=frontier", nil)
+	intReq.Header.Set("Authorization", "Bearer "+internalRaw)
+	intRec := httptest.NewRecorder()
+	scopedHandlers.ListModels(intRec, intReq)
+	if intRec.Code != http.StatusOK {
+		t.Fatalf("internal GET /v1/models?catalog=frontier status = %d, want 200", intRec.Code)
+	}
+	var intResp models.EnrichedModelListResponse
+	if err := json.Unmarshal(intRec.Body.Bytes(), &intResp); err != nil {
+		t.Fatalf("decode internal response: %v", err)
+	}
+	if len(intResp.Data) != len(modeldb.FrontierCatalog()) {
+		t.Fatalf("internal GET /v1/models?catalog=frontier len = %d, want %d", len(intResp.Data), len(modeldb.FrontierCatalog()))
 	}
 }

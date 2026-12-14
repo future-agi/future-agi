@@ -3,6 +3,7 @@ package modeldb
 import (
 	"encoding/json"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 
@@ -49,19 +50,71 @@ func (db *ModelDB) Prices(providerID, model string) (Prices, bool) {
 			if p, ok := pricesOf(info, providerID); ok {
 				return p, true
 			}
+			return Prices{}, false
 		}
 		if prefix := DBPrefix(providerID); prefix != providerID {
 			if info, ok := db.models[prefix+"/"+model]; ok {
 				if p, ok := pricesOf(info, providerID); ok {
 					return p, true
 				}
+				return Prices{}, false
 			}
 		}
 	}
-	if info, ok := db.Get(model); ok {
+	// Allow a provider's own vendor prefix when the entry is filed bare
+	// (for example provider "gemini" serving "google/gemini-3.6-flash").
+	if providerID != "" {
+		if pPrefix, bare, ok := strings.Cut(model, "/"); ok && DBPrefix(pPrefix) == DBPrefix(providerID) {
+			if info, ok := db.models[bare]; ok && !isUnsourcedFallbackProvider(info, providerID) {
+				return pricesOf(info, providerID)
+			}
+		}
+	}
+	if info, ok := db.models[model]; ok {
+		if providerID != "" && isUnsourcedFallbackProvider(info, providerID) {
+			return Prices{}, false
+		}
 		return pricesOf(info, providerID)
 	}
 	return Prices{}, false
+}
+
+var knownCatalogVendors = map[string]bool{
+	"anthropic":    true,
+	"azure":        true,
+	"bedrock":      true,
+	"cohere":       true,
+	"deepseek":     true,
+	"fireworks":    true,
+	"fireworks_ai": true,
+	"gemini":       true,
+	"google":       true,
+	"groq":         true,
+	"mistral":      true,
+	"openai":       true,
+	"openrouter":   true,
+	"perplexity":   true,
+	"together":     true,
+	"together_ai":  true,
+	"vercel":       true,
+	"vertex":       true,
+	"vertex_ai":    true,
+	"x-ai":         true,
+	"xai":          true,
+}
+
+func isUnsourcedFallbackProvider(info *ModelInfo, providerID string) bool {
+	if providerID == "" || info == nil {
+		return false
+	}
+	prefix := DBPrefix(providerID)
+	if slices.Contains(info.FallbackProviders, providerID) || slices.Contains(info.FallbackProviders, prefix) {
+		return true
+	}
+	if info.Provider != "" && DBPrefix(info.Provider) != prefix && knownCatalogVendors[strings.ToLower(providerID)] {
+		return true
+	}
+	return false
 }
 
 func pricesOf(info *ModelInfo, providerID string) (Prices, bool) {
