@@ -25,6 +25,7 @@ import unittest
 from unittest import mock
 
 from scripts import rehearse_update_compatibility as p
+from scripts import update_rehearsal_shipping as shipping
 from deploy.tests.test_update_usage_reference import ROOT, REVISIONS, source
 
 # Eight SQL additions shared with the SQL-only candidate. These identities
@@ -127,6 +128,10 @@ PINNED_SCOPES = {
         'tracer_trace_investigation_finding','tracer_trace_investigation_job','tracer_trace_investigation_report'},
 }
 DECLARED_TABLE = re.compile(r'(postgres|clickhouse):[a-z_][a-z0-9_]*')
+# The v1.66.0 release commit, which the update rehearsal uses as the latest
+# stable source. It is on the main branch; CI checks out with fetch-depth 0,
+# so the commit is present for git diff and git show.
+V1_66_0 = '2255d3e791cb26c3a61412f297a5ecc39aa24b38'
 
 
 def git_lines(*args):
@@ -592,6 +597,29 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 usage=next(row for row in scopes if (row['app_label'],row['name'])==('usage','0030_add_jev_evaluator_call_type'))
                 self.assertEqual({row['table'] for row in usage['tables']},
                     {'public.usage_apicalltype','public.usage_apicalllog','public.usage_pricing','public.usage_ratelimit'})
+
+    def test_latest_stable_plan_reaches_only_seeded_references(self):
+        # Every registered table the v1.66.0 pending plan selects dispatches to
+        # a reference seeder in the shipping driver, in registry order.
+        registry=p.load_high_volume_registry()
+        scopes=plan_scopes(V1_66_0,added_migrations(V1_66_0))
+        plan=[{k:row[k] for k in ('app_label','name')} for row in scopes]
+        selected=p.select_reference_registry(registry,scopes,plan=plan)
+        # simulate/0171 adds a column to the registered call table.
+        self.assertIn(('postgres','simulate_call_execution'),{(row['database'],row['table']) for row in selected})
+        driver=object.__new__(shipping.ShippingRehearsal)
+        driver.reference_registry=copy.deepcopy(selected)
+        driver.app_python=mock.Mock()
+        for name in dir(shipping.ShippingRehearsal):
+            if name.startswith('seed_') and name!='seed_reference_table':
+                setattr(driver,name,mock.Mock())
+        for entry in selected:
+            with self.subTest(table=entry['table']):
+                try:
+                    driver.seed_reference_table(copy.deepcopy(entry),p.REFERENCE_ROWS)
+                except p.ManualRelease as error:
+                    self.fail(f"{entry['database']}:{entry['table']} has no reference seeder ({error})")
+        driver.seed_call_execution_reference.assert_called_with(p.REFERENCE_ROWS)
 
     def test_new_migration_must_declare_its_high_volume_scope(self):
         # Negative controls on a synthetic new migration. A nullable FK to the

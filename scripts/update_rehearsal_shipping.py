@@ -39,7 +39,8 @@ from scripts.update_rehearsal_investigation_reference import (
     INVESTIGATION_REFERENCE_MODELS, INVESTIGATION_REFERENCE_SHARED_TABLES, seed_investigation_reference_family,
 )
 from scripts.update_rehearsal_call_snapshot_reference import (
-    CALL_SNAPSHOT_REFERENCE_MODELS, seed_call_snapshot_reference,
+    CALL_EXECUTION_REFERENCE_MODELS, CALL_SNAPSHOT_REFERENCE_MODELS, seed_call_execution_reference,
+    seed_call_snapshot_reference,
 )
 from scripts.update_rehearsal_test_execution_reference import (
     TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
@@ -1280,12 +1281,27 @@ class ShippingRehearsal:
                     and entry.get('table')==CALL_SNAPSHOT_REFERENCE_MODELS[key]):
                 return self.seed_call_snapshot_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in CALL_EXECUTION_REFERENCE_MODELS or entry.get('table') in CALL_EXECUTION_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in CALL_EXECUTION_REFERENCE_MODELS
+                    and entry.get('table')==CALL_EXECUTION_REFERENCE_MODELS[key]):
+                # The snapshot fixture writes these calls too. It completes first,
+                # so the call reference then verifies its rows without writing.
+                if any(row.get('database')=='postgres' and row.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values()
+                       for row in getattr(self, 'reference_registry', None) or ()):
+                    self.seed_call_snapshot_reference(rows)
+                return self.seed_call_execution_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if key in TEST_EXECUTION_REFERENCE_MODELS or entry.get('table') in TEST_EXECUTION_REFERENCE_MODELS.values():
             if (entry.get('database')=='postgres' and key in TEST_EXECUTION_REFERENCE_MODELS
                     and entry.get('table')==TEST_EXECUTION_REFERENCE_MODELS[key]):
                 if any(row.get('database')=='postgres' and row.get('table') in CALL_SNAPSHOT_REFERENCE_MODELS.values()
                        for row in getattr(self, 'reference_registry', None) or ()):
                     self.seed_call_snapshot_reference(rows)
+                # The call reference writes test executions too, and registry
+                # order measures this table before the call table.
+                if any(row.get('database')=='postgres' and row.get('table') in CALL_EXECUTION_REFERENCE_MODELS.values()
+                       for row in getattr(self, 'reference_registry', None) or ()):
+                    self.seed_call_execution_reference(rows)
                 return self.seed_test_execution_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
@@ -1308,6 +1324,9 @@ class ShippingRehearsal:
 
     def seed_call_snapshot_reference(self, rows):
         return seed_call_snapshot_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_call_execution_reference(self, rows):
+        return seed_call_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_test_execution_reference(self, rows):
         return seed_test_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
