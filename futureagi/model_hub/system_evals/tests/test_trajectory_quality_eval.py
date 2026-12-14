@@ -125,8 +125,8 @@ def test_context_accepts_text_modality(eval_def):
 
 
 def test_eval_id_value(eval_def):
-    """eval_id 204 follows citation_quality (203) and answer_relevance (202)."""
-    assert eval_def["eval_id"] == 204
+    """eval_id 231: 204 is taken on dev by lead_qualification_completeness."""
+    assert eval_def["eval_id"] == 231
 
 
 def test_no_collision_with_agent_evals(eval_def):
