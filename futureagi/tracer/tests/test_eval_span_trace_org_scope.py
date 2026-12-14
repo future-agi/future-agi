@@ -107,7 +107,7 @@ def test_execute_composite_on_span_rejects_cross_org_span_trace(
     eval_template,
 ):
     parent = EvalTemplate.no_workspace_objects.create(
-        name="Composite span trace check",
+        name="composite_span_trace_check",
         description="Composite parent",
         organization=organization,
         workspace=workspace,
