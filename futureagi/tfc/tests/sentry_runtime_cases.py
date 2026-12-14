@@ -499,7 +499,12 @@ def test_feed_wsgi(monkeypatch):
             assert (
                 txn["transaction"] == feed.ROUTE and txn["request"]["method"] == "GET"
             )
-            assert root.get("data", {}) == (expected if enabled else {})
+            # The response status the WSGI integration records stays on the
+            # root; the feed's stage fields join it only when enabled.
+            status = {"http.response.status_code": 200}
+            assert root.get("data", {}) == (
+                {**expected, **status} if enabled else status
+            )
             early, final = passes
             assert early[:2] == ("early", "absent") and final[:2] == ("final", "GET")
             assert early[3] == final[3] == root.get("data", {})
