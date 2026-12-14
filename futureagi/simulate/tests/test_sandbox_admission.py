@@ -2674,7 +2674,7 @@ def test_hosted_harness_launch_returns_attempt_when_mark_running_after_submissio
     assert slot.provider_ref == "sbx-replaced-1"
 
 
-@pytest.mark.django_db
+@pytest.mark.django_db(transaction=True)
 def test_record_launch_failure_recovery_preserves_active_slot_and_releases_pending_slots(
     settings,
 ):
@@ -2742,6 +2742,7 @@ def test_record_launch_failure_recovery_preserves_active_slot_and_releases_pendi
         attempt_number=1,
         state=HostedHarnessAttempt.State.FAILED,
         provider_ref="sbx-live-attempt-1",
+        expires_at=now + timedelta(minutes=30),
     )
     active_attempt_slot = SandboxSlot.no_workspace_objects.create(
         organization=org,

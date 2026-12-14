@@ -14939,9 +14939,9 @@ def test_launch_activate_slot_db_error_keeps_slot_unreleased_when_live_sandbox_d
             supports_capacity_deferral=True,
         )
 
-    assert delete_attempts == ["sbx-live-db-err-keep"]
     kept_slot = SandboxSlot.no_workspace_objects.get(id=dec_unconfirmed.slot_id)
     assert kept_slot.state == SandboxSlot.State.ACQUIRING
+    assert delete_attempts == ["sbx-live-db-err-keep"]
 
     # 2. activate_slot raises DatabaseError AND live sandbox delete confirms gone -> slot IS released.
     job_confirmed, _ = create_hosted_job(
