@@ -116,20 +116,21 @@ func ExtractTextFromResponse(respBody []byte) string {
 // completionTokens folds in thinking tokens (reported separately as
 // thoughtsTokenCount but billed as output), so thinking-on runs aren't
 // under-billed.
-func ExtractUsageMetadata(respBody []byte) (promptTokens int, completionTokens int, totalTokens int) {
+func ExtractUsageMetadata(respBody []byte) (promptTokens, completionTokens, totalTokens, cachedTokens int) {
 	var m struct {
 		UsageMetadata struct {
 			PromptTokenCount     int `json:"promptTokenCount"`
 			CandidatesTokenCount int `json:"candidatesTokenCount"`
 			ThoughtsTokenCount   int `json:"thoughtsTokenCount"`
 			TotalTokenCount      int `json:"totalTokenCount"`
+			CachedTokenCount     int `json:"cachedContentTokenCount"`
 		} `json:"usageMetadata"`
 	}
 	if err := json.Unmarshal(respBody, &m); err != nil {
-		return 0, 0, 0
+		return 0, 0, 0, 0
 	}
 	completion := m.UsageMetadata.CandidatesTokenCount + m.UsageMetadata.ThoughtsTokenCount
-	return m.UsageMetadata.PromptTokenCount, completion, m.UsageMetadata.TotalTokenCount
+	return m.UsageMetadata.PromptTokenCount, completion, m.UsageMetadata.TotalTokenCount, m.UsageMetadata.CachedTokenCount
 }
 
 func extractTextFromPart(raw json.RawMessage) string {

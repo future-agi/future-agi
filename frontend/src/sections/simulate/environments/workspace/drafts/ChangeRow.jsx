@@ -147,13 +147,20 @@ export default function ChangeRow({
         spacing={1}
         sx={{ px: 1.5, minHeight: 44, py: 0.5 }}
       >
+        {/* Only a change with lines to show gets a chevron; the rest keep its space so summaries line up. */}
         <IconButton
           size="small"
           aria-label={expanded ? COPY.hideChange : COPY.showChange}
           aria-expanded={expanded}
+          aria-hidden={!lines.length || undefined}
           disabled={!lines.length}
+          tabIndex={lines.length ? undefined : -1}
           onClick={() => setExpanded((open) => !open)}
-          sx={{ flexShrink: 0, ml: -0.5 }}
+          sx={{
+            flexShrink: 0,
+            ml: -0.5,
+            visibility: lines.length ? "visible" : "hidden",
+          }}
         >
           <Iconify
             icon="solar:alt-arrow-right-linear"

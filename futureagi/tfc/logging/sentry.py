@@ -30,6 +30,8 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote
 
+from .ws_privacy import install_websocket_redaction, sanitize_websocket_text
+
 if TYPE_CHECKING:
     from sentry_sdk.types import Event, Hint
     from structlog.typing import EventDict, Processor
@@ -290,12 +292,14 @@ def _scrub_text(value: Any) -> str:
     decoded = probe
     for _ in range(_MAX_DECODE_ROUNDS):
         if "%" not in decoded or (step := unquote(decoded).lower()) == decoded:
-            return value
+            return sanitize_websocket_text(value)
         decoded = step
         if _has_bearer_value(decoded):
             return _REDACTED
     # Still escaped after the bounded rounds, so it was never fully inspected.
-    return value if "%" not in decoded or unquote(decoded) == decoded else _REDACTED
+    if "%" in decoded and unquote(decoded) != decoded:
+        return _REDACTED
+    return sanitize_websocket_text(value)
 
 
 def _scrub(value: Any) -> Any:
@@ -377,6 +381,13 @@ def _is_timestamp(value: Any) -> bool:
 def _http_status_code(data: dict) -> int | None:
     status = data.get("status_code")
     return status if type(status) is int and 100 <= status <= 599 else None
+
+
+def _http_status_tag(value: object) -> str | None:
+    # Span.set_http_status writes the code as a tag string ("200").
+    if type(value) is str and re.fullmatch(r"[1-5][0-9]{2}", value):
+        return value
+    return None
 
 
 def _is_grpc_framework_logger(name: Any) -> bool:
@@ -484,7 +495,7 @@ def _bounded_frame(frame: dict) -> dict:
     for key in ("filename", "abs_path", "module", "function"):
         value = frame.get(key)
         if type(value) is str and len(value) <= text_limit:
-            clean[key] = value
+            clean[key] = sanitize_websocket_text(value)
     for key in ("lineno", "colno"):
         value = frame.get(key)
         if type(value) is int and 0 <= value < 2**31:
@@ -572,7 +583,16 @@ def _scrub_frames(event: dict) -> str | None:
         kept = [item for item in items if type(item) is dict]
         container["values"] = kept
         complete &= whole and len(kept) == len(items)
+        labels = ("type", "module", "thread_id") if is_exception else ("name", "id")
         for item in reversed(kept) if is_exception else kept:
+            for key in labels:
+                label = item.get(key)
+                if type(label) is str:
+                    item[key] = (
+                        sanitize_websocket_text(label)
+                        if len(label) <= _MAX_TEXT
+                        else _REDACTED
+                    )
             inspect_stack(item)
 
     inspect_values("exception")
@@ -608,6 +628,11 @@ def _span_structure(span: dict) -> dict:
                     result["status"] = status
                 else:
                     result["tags"] = {"status": status}
+    tags = span.get("tags")
+    if type(tags) is dict:
+        code = _http_status_tag(tags.get("http.status_code"))
+        if code is not None:
+            result.setdefault("tags", {})["http.status_code"] = code
     for key in ("start_timestamp", "timestamp"):
         value = span.get(key)
         if (
@@ -658,6 +683,13 @@ def _span_structure(span: dict) -> dict:
             and re.fullmatch(r"[\w.]+", error_type)
         ):
             result["data"] = {"exception.type": _scrub_text(error_type)}
+        # The SDK's http.server transactions and http.client spans record the
+        # response code here. An integer in range carries no request text.
+        status_code = _http_status_code(
+            {"status_code": data.get("http.response.status_code")}
+        )
+        if status_code is not None:
+            result.setdefault("data", {})["http.response.status_code"] = status_code
     return result
 
 
@@ -706,6 +738,10 @@ def _scrub_trace_and_tags(event: dict, *, feed_pass: str | None = None) -> None:
             for key in ("component", "region", "cloud_deployment")
             if type(tags) is dict and key in tags
         }
+        if type(tags) is dict:
+            code = _http_status_tag(tags.get("http.status_code"))
+            if code is not None:
+                event["tags"]["http.status_code"] = code
     if "contexts" in event:
         # set_context accepts arbitrary text, including on the root transaction.
         # Read trace independently: Profile.to_json needs its ID even when an
@@ -794,6 +830,16 @@ def _parameterized_logentry(entry: dict, log_record: object) -> dict:
     if type(formatted) is str and template == formatted:
         return {"message": _REDACTED}  # No distinct template to retain.
     message = _scrub_text(template)
+    if sanitize_websocket_text(template) != template:
+        return {"message": message}  # The remaining slots no longer match the args.
+    if (
+        type(formatted) is str
+        and len(formatted) <= _MAX_TEXT
+        and sanitize_websocket_text(formatted) != formatted
+    ):
+        # The path and query may be assembled from both the template and the
+        # arguments. Neither half alone is a reliable diagnostic.
+        return {"message": _REDACTED}
     if message == _REDACTED:
         counts = _usage_log_params(template, entry["params"])
         if counts is not None:
@@ -825,6 +871,13 @@ def _scrub_request(event: dict) -> None:
         # A profiled transaction requires a name, even without a matched route.
         event["transaction"] = "unresolved request"
         event["transaction_info"] = {"source": "url"}
+    elif name is not None and not route:
+        # A socket transaction need not have an HTTP request attached.
+        event["transaction"] = (
+            sanitize_websocket_text(name)
+            if type(name) is str and len(name) <= _MAX_TEXT
+            else _REDACTED
+        )
     if type(request) is not dict:
         event.pop("request", None)
         return
@@ -838,7 +891,9 @@ def _scrub_request(event: dict) -> None:
     for key in ("cookies", "query_string"):
         if key in request:
             clean[key] = _REDACTED
-    if "data" in request and not _is_telemetry_url(request.get("url")):
+    # The validated method only: an unknown one counts as sensitive.
+    url, verb = request.get("url"), clean.get("method")
+    if "data" in request and not _is_telemetry_url(url, verb):
         clean["data"] = _REDACTED
     headers = request.get("headers")
     if type(headers) is dict and len(headers) <= _MAX_ITEMS:
@@ -882,7 +937,19 @@ def _scrub_extra(event: dict, grpc_logger: bool) -> None:
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
-_STRUCTURED_EVENTS = ("vapi_api_error", "insight_stage_failed", "model_check_failed")
+_STRUCTURED_EVENTS = (
+    "vapi_api_error",
+    "insight_stage_failed",
+    "model_check_failed",
+    # Sign-in callback failures (saml2_auth.views), titled by stage.
+    "oauth_callback_failed",
+    "oauth_token_exchange_failed",
+    "oauth_identity_rejected",
+    "oauth_profile_exchange_failed",
+    "oauth_id_token_missing",
+    "oauth_authorize_failed",
+    "oauth_marketplace_onboarding_check_failed",
+)
 _WORKER_LOG_FIELDS = "_tfc_sentry_log_fields"
 
 
@@ -1244,19 +1311,19 @@ def _expected_log_outcome(event: dict, hint: dict) -> bool:
     return False
 
 
-def _is_telemetry_url(url: object) -> bool:
-    """True when ``url`` names a path whose body must never reach Sentry.
+def _is_telemetry_url(url: object, method: str | None = None) -> bool:
+    """True when a ``method`` request to ``url`` has a body that must never reach
+    Sentry. Without a method, a path that is sensitive for any method counts.
 
-    Reuses ``SENSITIVE_BODY_PATH_PREFIXES`` (as its patterns) so the OTel
-    middleware and the Sentry scrubber agree on which paths are sensitive;
-    previously the prefix was hardcoded here and could silently drift from the
-    middleware copy.
+    Reads the middleware's ``sensitive_body_patterns`` (every prefix, exact and
+    method-bound detail path, as patterns), so the OTel middleware and the
+    Sentry scrubber agree on which requests are sensitive.
     """
     if type(url) is not str or len(url) > _MAX_TEXT:
         return True  # Unknown target: discard its body.
-    from tfc.telemetry.middleware import SENSITIVE_BODY_PATHS
+    from tfc.telemetry.middleware import sensitive_body_patterns
 
-    return any(pattern.search(url) for pattern in SENSITIVE_BODY_PATHS)
+    return any(pattern.search(url) for pattern in sensitive_body_patterns(method))
 
 
 def _scrub_breadcrumbs(event: dict) -> None:
@@ -1485,6 +1552,8 @@ def init_sentry(
     """
     # Process-approved client identity, not request state.
     global _feed_django_client_ref  # noqa: PLW0603
+
+    install_websocket_redaction()
 
     # Prevent double initialization
     if component in _initialized_components:

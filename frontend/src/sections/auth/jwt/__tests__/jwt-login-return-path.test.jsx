@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   login: vi.fn(),
+  enqueue: vi.fn(),
 }));
 
 vi.mock("src/routes/hooks", async () => ({
@@ -50,7 +51,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
   usePostLoginPath: () => DEFAULT_PATH,
 }));
 vi.mock("src/components/snackbar", () => ({
-  useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
+  useSnackbar: () => ({ enqueueSnackbar: mocks.enqueue }),
 }));
 vi.mock("@simplewebauthn/browser", () => ({
   browserSupportsWebAuthn: () => true,
@@ -115,9 +116,7 @@ async function signIn(method = "password") {
   }
   await user.type(await screen.findByLabelText("Email address"), "user@example.com");
   await user.type(screen.getByLabelText("Password"), "password");
-  await user.click(
-    screen.getByRole("button", { name: "Continue", exact: true }),
-  );
+  await user.click(screen.getByRole("button", { name: "Log in", exact: true }));
 }
 
 describe("login return path", () => {
@@ -179,6 +178,81 @@ describe("login return path", () => {
   });
 });
 
+describe("invitation accept step", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it.each([
+    ["an accepted link", () => mocks.get.mockResolvedValueOnce({ data: {} })],
+    [
+      "a link for another signed-in user",
+      () =>
+        mocks.get.mockRejectedValueOnce({ code: "authenticated_user_mismatch" }),
+    ],
+  ])("replaces the accept step in history for %s", async (_, respond) => {
+    window.history.replaceState({}, "", "/auth/jwt/invitation/accept/id/example");
+    const before = window.history.length;
+    respond();
+    renderLogin();
+    await waitFor(() =>
+      expect(window.location.pathname).toBe(
+        "/auth/jwt/invitation/set-password/id/example",
+      ),
+    );
+    // Back from the next page skips the used link.
+    expect(window.history.length).toBe(before);
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["/\\other.example", "//other.example", "https://other.example"])(
+    "keeps the full-page exit inside the app (returnTo=%j)",
+    async (returnTo) => {
+      mocks.post.mockResolvedValue({ status: 200, data: {} });
+      mocks.login.mockResolvedValue(undefined);
+      mocks.get.mockRejectedValueOnce(new Error("Invitation unavailable"));
+      window.history.replaceState(
+        {},
+        "",
+        `/auth/jwt/invitation/accept/id/example?returnTo=${encodeURIComponent(returnTo)}`,
+      );
+      const replace = vi.fn();
+      vi.stubGlobal("location", { ...window.location, replace });
+      await signIn();
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(DEFAULT_PATH));
+    },
+  );
+});
+
+describe("password success notice on the login page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  it.each([
+    ["/auth/jwt/login", 1],
+    ["/auth/jwt/invitation/accept/id/example", 0],
+  ])("on %s shows a stored notice %i time(s)", async (path, times) => {
+    if (path.includes("invitation")) {
+      mocks.get.mockRejectedValueOnce(new Error("Invitation unavailable"));
+    }
+    sessionStorage.setItem(
+      "passwordSuccessNotice",
+      JSON.stringify({ id: "reset", at: Date.now() }),
+    );
+    window.history.replaceState({}, "", path);
+    renderLogin();
+    await screen.findByRole("button", { name: "Log in", exact: true });
+    // The login card shows the notice inline.
+    expect(
+      screen.queryAllByText("New password set successfully"),
+    ).toHaveLength(times);
+  });
+});
+
 describe("login UTM params", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -194,7 +268,7 @@ describe("login UTM params", () => {
     renderLogin();
 
     expect(
-      screen.getByRole("button", { name: "Continue", exact: true }),
+      screen.getByRole("button", { name: "Log in", exact: true }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });
@@ -216,7 +290,7 @@ describe("login UTM params", () => {
     renderLogin();
 
     expect(
-      screen.getByRole("button", { name: "Continue", exact: true }),
+      screen.getByRole("button", { name: "Log in", exact: true }),
     ).toBeInTheDocument();
     expect(localStorage.getItem("utm_params")).toBe("utm_source=a");
   });

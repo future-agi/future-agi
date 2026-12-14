@@ -54,6 +54,7 @@ from tfc.utils.api_serializers import (
     EmptyRequestSerializer,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tracer.utils.sdk_urls import sdk_base_url_export
 
 logger = structlog.get_logger(__name__)
 
@@ -823,6 +824,7 @@ class ChatSendMessageView(APIView):
                 workspace=request.workspace,
                 messages=chat_request.messages,
                 metrics=chat_request.metrics,
+                final_turn=bool(chat_request.final_turn),
             )
             if response is None:
                 return self.gm.bad_request("Failed to send message")
@@ -888,7 +890,11 @@ class ChatSDKCodeView(APIView):
             except RunTest.DoesNotExist:
                 return self.gm.not_found("Run test not found")
 
-            rendered_code = CHAT_SDK_CODE.format(run_id=run_test.id)
+            # The SDK defaults to Future AGI Cloud: off it, name this install's
+            # API next to the keys.
+            rendered_code = CHAT_SDK_CODE.format(
+                run_id=run_test.id, base_url_export=sdk_base_url_export()
+            )
 
             return self.gm.success_response(
                 {

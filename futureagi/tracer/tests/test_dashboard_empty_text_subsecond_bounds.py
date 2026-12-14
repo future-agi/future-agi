@@ -22,6 +22,7 @@ from tracer.views.dashboard import _normalize_dashboard_query_filters
 
 START = datetime(2026, 10, 20, 12, 0, 0, 500000, tzinfo=UTC)
 US = timedelta(microseconds=1)
+UNSTAMPED_START = START + timedelta(seconds=1)
 LABEL = "44444444-4444-4444-8444-444444444444"
 TEMPLATE = "33333333-3333-4333-8333-333333333333"
 LEAF = {
@@ -45,9 +46,9 @@ METRICS = {
 }
 
 
-def _build(family, start, end, *, latest=True, filtered=True, indexed=False):
+def _build(family, start, end, *, latest=True, filtered=True, indexed=False, leaf=LEAF):
     # Exercise both placements accepted by the widget API.
-    leaves = [LEAF] if filtered else []
+    leaves = [leaf] if filtered else []
     if indexed:
         leaves.append(
             {
@@ -98,6 +99,16 @@ def test_other_dashboard_windows_keep_their_bindings():
             assert f"{name}_exact_us" not in params
 
 
+@pytest.fixture(autouse=True)
+def skip_template_lookup(monkeypatch):
+    # Template metadata lives in PostgreSQL, not in these ClickHouse fixtures.
+    monkeypatch.setattr(
+        DashboardQueryBuilderV2,
+        "_resolve_eval_template_identity",
+        lambda self, metric, fallback: fallback,
+    )
+
+
 @pytest.fixture(scope="module")
 def dashboard_rows():
     # Both candidate selectors need a witness at the inclusive bound. A row at
@@ -109,6 +120,7 @@ def dashboard_rows():
         (START, {"stage": "prod"}),
         (START, {}),
         (START + US, {"stage": ""}),
+        (UNSTAMPED_START, {"stage": ""}),
     ]
     with (
         _ch_test_owned_database("test_dashboard_bounds_") as db,
@@ -131,9 +143,10 @@ def dashboard_rows():
                 "INSERT INTO spans (id, trace_id, project_id, start_time, attrs_string, attrs_number, _version) VALUES",
                 [(span, trace, PROJECT, start, attrs, {"rating": 1.0}, 1)],
             )
-            config = json.dumps(
-                json.dumps({"trace_id": trace, "output": {"output": 1}})
-            )
+            payload = {"trace_id": trace, "output": {"output": 1}}
+            if start != UNSTAMPED_START:
+                payload["project_id"] = PROJECT
+            config = json.dumps(json.dumps(payload))
             client.execute(
                 "INSERT INTO usage_apicalllog (id, source_id, organization_id, status, created_at, config, _peerdb_version) VALUES",
                 [(i, TEMPLATE, ORG, "success", start, config, 1)],
@@ -168,19 +181,76 @@ def dashboard_rows():
     ],
     ids=["system-replay", "system-raw", "custom", "eval", "annotation"],
 )
-def test_dashboard_counts_empty_text_in_one_microsecond(
-    dashboard_rows, monkeypatch, family, latest
-):
-    # Template lookup is PostgreSQL metadata, not part of these CH reads.
-    monkeypatch.setattr(
-        DashboardQueryBuilderV2,
-        "_resolve_eval_template_identity",
-        lambda self, metric, fallback: fallback,
-    )
+def test_dashboard_counts_empty_text_in_one_microsecond(dashboard_rows, family, latest):
     query, params = _build(family, START, START + US, latest=latest)
     assert "%(start_date)s" not in query and "%(end_date)s" not in query
     result = dashboard_rows.execute(query, params)
     assert [value for bucket, value in result] == [2]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "leaf",
+    [
+        LEAF,
+        {
+            "column_id": "latency",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "number",
+                "filter_op": "equals",
+                "filter_value": 0,
+            },
+        },
+    ],
+    ids=["empty-text", "zero-latency"],
+)
+def test_unstamped_eval_does_not_match_root_span_filters(dashboard_rows, leaf):
+    start = UNSTAMPED_START.replace(microsecond=0)
+    end = start + timedelta(seconds=1)
+    for filtered, expected in [(False, [1]), (True, [])]:
+        sql, params = _build("eval", start, end, filtered=filtered, leaf=leaf)
+        rows = dashboard_rows.execute(sql, params, settings={"join_use_nulls": 0})
+        assert [value for _, value in rows] == expected
+
+
+@pytest.mark.integration
+def test_annotation_eval_filter_respects_stamp_on_shared_trace(dashboard_rows):
+    start = START.replace(microsecond=0) + timedelta(days=1)
+    trace, other = str(uuid4()), str(uuid4())
+    dashboard_rows.execute(
+        "INSERT INTO traces (id, project_id, _version) VALUES",
+        [(trace, PROJECT, 1), (trace, other, 1)],
+    )
+    config = json.dumps(
+        json.dumps({"trace_id": trace, "project_id": PROJECT, "output": {"output": 1}})
+    )
+    dashboard_rows.execute(
+        "INSERT INTO usage_apicalllog (id, source_id, organization_id, status, created_at, config, _peerdb_version) VALUES",
+        [(100, TEMPLATE, ORG, "success", start, config, 1)],
+    )
+    leaf = {
+        "column_id": TEMPLATE,
+        "output_type": "SCORE",
+        "filter_config": {
+            "col_type": "EVAL_METRIC",
+            "filter_type": "number",
+            "filter_op": "equals",
+            "filter_value": 1,
+        },
+    }
+    sql, params = _build("annotation", start, start + timedelta(seconds=1), leaf=leaf)
+    insert = (
+        "INSERT INTO model_hub_score (id, label_id, organization_id, trace_id, "
+        "tracer_project_id, created_at, _peerdb_version) VALUES"
+    )
+    dashboard_rows.execute(insert, [(str(uuid4()), LABEL, ORG, trace, other, start, 1)])
+    assert dashboard_rows.execute(sql, params) == []
+    controls = [
+        (str(uuid4()), LABEL, ORG, trace, stamp, start, 1) for stamp in (PROJECT, None)
+    ]
+    dashboard_rows.execute(insert, controls)
+    assert [value for _, value in dashboard_rows.execute(sql, params)] == [2]
 
 
 @pytest.mark.integration

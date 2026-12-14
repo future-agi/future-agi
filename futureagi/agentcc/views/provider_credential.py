@@ -9,6 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
+from urllib3.exceptions import ReadTimeoutError
 
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -73,6 +74,32 @@ _RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key.
 _LISTING_URL_ERRORS = frozenset(
     {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
 )
+
+# Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
+# with 401 or 403.
+_GOOGLE_KEY_REJECTED_REASONS = frozenset({"API_KEY_INVALID"})
+
+
+def _google_key_rejected(response):
+    """Whether a Google error body gives the key itself as the reason.
+
+    Only each detail's ``reason`` is read; the body is neither logged nor
+    returned.
+    """
+    try:
+        body = response.json()
+    except (ValueError, RecursionError):
+        # A malformed or deeply nested body is not a key rejection, and this
+        # runs inside the caller's error handler, so it must not raise.
+        return False
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    reasons = {
+        str(item["reason"])
+        for item in (details if isinstance(details, list) else [])
+        if isinstance(item, dict) and item.get("reason")
+    }
+    return bool(_GOOGLE_KEY_REJECTED_REASONS & reasons)
 
 
 def _join_api_endpoint(base_url, api_path_prefix, path):
@@ -581,8 +608,9 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             # Only the URL checks' own messages are shown. Any other error's
             # text can carry the key (an invalid header repeats its value, and
             # the Gemini listing sends it in the URL), so its class stands in.
-            if str(e) in _LISTING_URL_ERRORS:
-                return self._gm.bad_request(str(e))
+            for message in _LISTING_URL_ERRORS:
+                if e.args == (message,):
+                    return self._gm.bad_request(message)
             logger.warning(
                 "fetch_models_refused",
                 provider_name=provider_name,
@@ -593,21 +621,48 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 f"Failed to fetch models from provider ({type(e).__name__})."
             )
         except Exception as e:
+            # Requests wraps a read timeout during response body consumption
+            # in ConnectionError rather than raising its Timeout subclass.
+            if isinstance(e, http_requests.Timeout) or (
+                isinstance(e, http_requests.ConnectionError)
+                and isinstance(e.__context__, ReadTimeoutError)
+            ):
+                logger.warning("fetch_models_timeout")
+                return self._gm.custom_error_response(
+                    504,
+                    "Model lookup timed out. Check the provider's base URL and try "
+                    "again, or enter model IDs manually.",
+                    code="provider_timeout",
+                )
             # The class and status only: an HTTP error's text carries the
             # request URL, and the Gemini listing sends the key in its query.
             response = getattr(e, "response", None)
+            status = getattr(response, "status_code", None)
             logger.warning(
-                "fetch_models_error",
-                provider_name=provider_name,
-                api_format=api_format,
-                base_url=base_url,
-                error_type=type(e).__name__,
-                status_code=getattr(response, "status_code", None),
+                "fetch_models_error", error_type=type(e).__name__, status_code=status
             )
-            # Never expose raw exception message — may contain credentials/URLs
-            return self._gm.success_response(
-                {"models": [], "error": "Failed to fetch models from provider"}
+            # Deepgram answers a key that is not valid with 401 (a 403 on its
+            # projects check is a valid usage-only key and lists models). That
+            # key gets an empty list with the listing's error, not a 502.
+            if api_format == _DEEPGRAM_API_FORMAT and status == HTTPStatus.UNAUTHORIZED:
+                return self._gm.success_response(
+                    {"models": [], "error": "Failed to fetch models from provider"}
+                )
+            if status in (401, 403) or (
+                status == 400 and _google_key_rejected(response)
+            ):
+                return self._gm.custom_error_response(
+                    502,
+                    "Provider denied model lookup. Check the API key and permissions.",
+                    code="provider_auth_rejected",
+                )
+            message = (
+                "Model list not found. Check the provider's base URL and API path."
+                if status == 404
+                else "Could not load the provider's models. Check the base URL or "
+                "enter model IDs manually."
             )
+            return self._gm.custom_error_response(502, message)
 
     def _fetch_models_from_provider(
         self, provider_name, base_url, api_key, api_format, api_path_prefix=None
@@ -627,7 +682,7 @@ class AgentccProviderCredentialViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
         if api_format == "azure":
             return []
 
-        timeout = 15
+        timeout = (3.05, 15)  # Connect, then read (seconds).
 
         # Validate user-supplied base_url and use safe session to prevent SSRF
         # (including DNS rebinding).

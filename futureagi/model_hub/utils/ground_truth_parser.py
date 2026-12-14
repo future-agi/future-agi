@@ -5,8 +5,11 @@ Ground truth file parser — handles CSV, Excel (XLS/XLSX), and JSON uploads.
 import csv
 import io
 import json
+from itertools import zip_longest
 
 import structlog
+
+from model_hub.utils.spreadsheet_reader import bounded_rows, open_upload_workbook
 
 logger = structlog.get_logger(__name__)
 
@@ -93,21 +96,8 @@ def _parse_json(file_obj) -> tuple[list[str], list[dict]]:
 
 
 def _parse_excel(file_obj) -> tuple[list[str], list[dict]]:
-    try:
-        from openpyxl import load_workbook
-    except ImportError:
-        raise ValueError(
-            "Excel parsing requires openpyxl. Install it with: pip install openpyxl"
-        )
-
-    try:
-        wb = load_workbook(file_obj, read_only=True, data_only=True)
-    except Exception as e:
-        raise ValueError(f"Failed to read Excel file: {e}")
-
-    ws = wb.active
-    rows = list(ws.iter_rows(values_only=True))
-    wb.close()
+    with open_upload_workbook(file_obj) as workbook:
+        rows = list(bounded_rows(workbook.active))
 
     if not rows:
         raise ValueError("Excel file is empty.")
@@ -115,15 +105,29 @@ def _parse_excel(file_obj) -> tuple[list[str], list[dict]]:
     if len(rows) < 2:
         raise ValueError("Excel file has headers but no data rows.")
 
-    columns = [
-        str(c).strip() if c is not None else f"column_{i}"
-        for i, c in enumerate(rows[0])
-    ]
+    width = max(map(len, rows))
+    named = {i: str(c).strip() for i, c in enumerate(rows[0]) if c is not None}
+    reserved = set(named.values())
+    if len(reserved) != len(named):
+        raise ValueError("Excel file has duplicate column names.")
+
+    columns = []
+    for i in range(width):
+        if i in named:
+            columns.append(named[i])
+            continue
+        name = f"column_{i}"
+        suffix = 1
+        while name in reserved:
+            name = f"column_{i}_{suffix}"
+            suffix += 1
+        reserved.add(name)
+        columns.append(name)
 
     data = []
     for row in rows[1:]:
         row_dict = {}
-        for col_name, value in zip(columns, row):
+        for col_name, value in zip_longest(columns, row):
             # Convert Excel types to JSON-safe values
             if value is None:
                 row_dict[col_name] = ""

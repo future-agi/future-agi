@@ -355,10 +355,13 @@ cd fi-collector
 go build -o bin/fi-collector ./cmd/fi-collector
 ```
 
-**Note:** Token-based cost computation also includes a per-organization fallback (`CustomAIModel`)
-for models not in the litellm table. Custom model pricing is stored in the Django Postgres database
-(scoped by organization); the collector reads it on-demand and caches for 24 hours. When neither
-the litellm table nor custom pricing applies, the span's cost is 0.
+**Note:** Token-based cost computation first applies an exact configured price (`CustomAIModel`)
+for the span's model name, including for models the litellm table also prices. Custom model pricing
+is stored in the Django Postgres database; the collector reads only the prices visible from the
+authenticated workspace, the same visibility the Django app applies, and caches each for 24 hours.
+The litellm table lookups (exact key, the OpenRouter rate for OpenRouter traffic, a provider-checked
+prefix, then the other Claude version spelling) are fallbacks. When none applies, the span's cost
+is 0.
 
 ## Ingest limits and backpressure
 
@@ -403,7 +406,13 @@ previously accepted batch still fits, nor acceptance of burst-delivery loss.
 
 Quota refusals are HTTP 429 without Retry-After and gRPC RESOURCE_EXHAUSTED
 without RetryInfo. The Go SDK and Collector otlp exporter do not retry that
-gRPC status; some other SDKs do. Temporary project resolution failures are
+gRPC status; some other SDKs do. When Redis is configured but the quota check
+gets no answer from it, or the org's plan cannot be read (from the Redis cache
+or, on a cache miss, PostgreSQL), the request is not admitted unchecked: it is
+refused with 503 + Retry-After: 1 / UNAVAILABLE (counted as
+`quota_unavailable`), and exporters retry it. A failed plan read is not cached,
+so the next request reads it again; an org without a subscription row is on
+the free plan. Temporary project resolution failures are
 503 + Retry-After: 1 / UNAVAILABLE and are not negatively cached. This includes
 an authentication-cache entry expired, evicted or replaced before or during
 project lookup/create, even a same-workspace replacement. The old lookup cannot merge
