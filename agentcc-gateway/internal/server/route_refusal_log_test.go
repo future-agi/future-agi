@@ -54,6 +54,7 @@ func rrlGateway(t *testing.T) (srv *Server, up *plUpstream, entries func() []map
 		{Name: "rrl-groups", Key: rrlGroupKey, Owner: "t", KeyType: "byok", Metadata: map[string]string{"org_id": rrlOrg, "access_groups": "small"}},
 	}
 	cfg.Routing.AccessGroups = config.AccessGroupsConfig{"small": {Models: []string{"other-model"}}}
+	cfg.Routing.ProviderLock.Enabled = true
 	off := false
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "operator-openai-key", APIFormat: "openai", Models: []string{"m-chat"}, AutoDiscover: &off}
 	cfg.Providers["other"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "operator-other-key", APIFormat: "openai", Models: []string{"other-model"}, AutoDiscover: &off}

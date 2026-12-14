@@ -1619,14 +1619,24 @@ def evidence_row_select_sql(source_sql: str) -> str:
         "attributes_extra",
     )
     container_flags = ("ev_c_x", "ev_c_s_eval", "ev_c_s_meta", "ev_c_s_raw")
-    a_cand_expr = "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw"
+    cand_aliases = evidence_candidate_aliases()
+    leaf_aliases = [
+        (name, expr)
+        for name, expr in cand_aliases
+        if name not in ("ev_a_cand", "ev_cand")
+    ]
+    cand_map = dict(cand_aliases)
+    a_cand_expr = cand_map.get(
+        "ev_a_cand", "ev_c_keys OR ev_c_x OR ev_c_s_eval OR ev_c_s_meta OR ev_c_s_raw"
+    )
+    cand_expr = cand_map.get("ev_cand", f"{a_cand_expr} OR ev_c_m OR ev_c_r")
 
     stage = _select_stage(
         [
             *base_cols,
             "metadata",
             "resource_attrs",
-            *(f"{expr} AS {name}" for name, expr in _candidate_expressions()),
+            *(f"{expr} AS {name}" for name, expr in leaf_aliases),
         ],
         source_sql,
     )
@@ -1635,7 +1645,7 @@ def evidence_row_select_sql(source_sql: str) -> str:
             *base_cols,
             *container_flags,
             f"toUInt8({a_cand_expr}) AS ev_a_cand",
-            f"toUInt8({a_cand_expr} OR ev_c_m OR ev_c_r) AS ev_cand",
+            f"toUInt8({cand_expr}) AS ev_cand",
             f"if({a_cand_expr}, {_trim_json_sql('attributes_extra')}, '') AS ev_x",
             "if(ev_c_m, toJSONString(metadata), '{}') AS ev_m",
             "if(ev_c_r, toJSONString(resource_attrs), '{}') AS ev_r",

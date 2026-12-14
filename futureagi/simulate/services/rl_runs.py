@@ -436,10 +436,6 @@ def start_run(
         if earlier.get("secret"):
             _forget_policy_key(environment.organization_id, earlier["secret"])
     try:
-        from simulate.services.hosted_harness_ingress import (
-            _trusted_self_hosted_https_fallback,
-        )
-
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),

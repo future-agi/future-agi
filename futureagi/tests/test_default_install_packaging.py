@@ -138,11 +138,9 @@ def test_standalone_app_service_contract() -> None:
     app = _compose(STANDALONE_COMPOSE)["services"]["app"]
     env = app["environment"]
     # A published image only: a failed pull must never turn into a source build.
-    manifest_version = json.loads(
-        (ROOT / ".release-please-manifest.json").read_text(encoding="utf-8")
-    )["."]
-    assert app["image"] == (
-        f"futureagi/standalone:${{FUTURE_AGI_VERSION:-v{manifest_version}}}"
+    release_tag = f"v{json.loads((ROOT / '.release-please-manifest.json').read_text('utf-8'))['.']}"
+    assert (
+        app["image"] == f"futureagi/standalone:${{FUTURE_AGI_VERSION:-{release_tag}}}"
     )
     assert "build" not in app
     assert env["NO_STARTUP_DB_MUTATIONS"] == "true"
@@ -232,15 +230,31 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
-    assert f"--config {SECRETS_DIR}/agentcc.yaml" in gateway["command"]
+    assert gateway["user"] == "appuser"
+    assert _programs()["sandbox"]["user"] == "sandbox"
+    assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
-        f'GOOGLE_APPLICATION_CREDENTIALS="{SECRETS_DIR}/vertex.json"'
-        in (gateway["environment"])
+        'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
+        in gateway["environment"]
     )
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
     assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    assert "chmod 700 /data " in start
+    # prepare_object_store_dirs, called with /data: 0700 without `objects`.
+    assert "prepare_object_store_dirs /data\n" in start
+    assert 'chmod 700 "$data" "${dirs[@]}"' in start
+    assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
+    assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert "install -d -m 0750 -o root -g appuser /run/futureagi/secrets" in start
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/agentcc.yaml "
+        "/run/futureagi/secrets/agentcc.yaml" in start
+    )
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/vertex.json "
+        "/run/futureagi/secrets/vertex.json" in start
+    )
 
 
 def _image_healthcheck() -> str:
@@ -348,6 +362,7 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "objects",
         "bootstrap",
         "api",
+        "billing_consumer",
         "collector",
         "gateway",
         "sandbox",
@@ -456,7 +471,11 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    assert "requirepass" in start and "umask 077" in start
+    # Redis runs as appuser: the config is service-group readable, never world.
+    assert "requirepass" in start and "umask 037" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert f"chgrp appuser {SECRETS_DIR}/redis.conf" in start
+    assert f"chmod 0640 {SECRETS_DIR}/redis.conf" in start
 
 
 def test_a_fatal_program_stops_the_container() -> None:
@@ -705,17 +724,101 @@ def test_start_points_google_credentials_at_the_mounted_key(
     """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
     docker-compose.yml mounts the file at SECRETS_DIR/vertex.json."""
     key = tmp_path / "vertex.json"
+    staged_dir = tmp_path / "run-secrets"
+    staged_dir.mkdir()
     # Without a key, compose mounts /dev/null there.
     key.write_text('{"type": "service_account"}' if key_mounted else "")
-    section = _start_section(
-        f"if [ -s {SECRETS_DIR}/vertex.json ]; then", "fi\n"
-    ).replace(f"{SECRETS_DIR}/vertex.json", str(key))
+    section = (
+        _start_section(
+            f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json",
+            "\nfi\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(f"{SECRETS_DIR}/vertex.json", str(key))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
     out = _run_start_section(
         section,
         {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
-        'printf %s "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}"',
+        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" "$STANDALONE_VERTEX_CREDENTIALS"',
     )
-    assert out == (str(key) if key_mounted else "<unset>")
+    gac, svc = out.split("|", 1)
+    staged_key = staged_dir / "vertex.json"
+    expected_key = str(staged_key if staged_key.exists() else key)
+    assert svc == expected_key
+    assert gac == (expected_key if key_mounted else "<unset>")
+
+
+@pytest.mark.parametrize("readable_by_appuser", [False, True])
+def test_start_stages_unreadable_gateway_secrets_for_appuser(
+    tmp_path, readable_by_appuser
+) -> None:
+    """When host permissions block appuser from reading bind-mounted secrets,
+    bin/start stages 0640 root:appuser copies under /run/futureagi/secrets."""
+    secrets_dir = tmp_path / "etc-secrets"
+    secrets_dir.mkdir()
+    agentcc = secrets_dir / "agentcc.yaml"
+    vertex = secrets_dir / "vertex.json"
+    agentcc.write_text("providers: {}\n", encoding="utf-8")
+    vertex.write_text('{"type": "service_account"}\n', encoding="utf-8")
+    staged_dir = tmp_path / "run-secrets"
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    install_log = tmp_path / "install.log"
+    (bin_dir / "id").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bin_dir / "su").write_text(
+        f"#!/bin/sh\nexit {0 if readable_by_appuser else 1}\n", encoding="utf-8"
+    )
+    (bin_dir / "install").write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{install_log}"\n'
+        'if [ "$1" = "-d" ]; then\n'
+        "  shift\n"
+        '  while [ "$#" -gt 1 ]; do shift; done\n'
+        '  mkdir -p "$1"\n'
+        "else\n"
+        '  src=""\n'
+        '  while [ "$#" -gt 1 ]; do src="$1"; shift; done\n'
+        '  cp "$src" "$1"\n'
+        "fi\n",
+        encoding="utf-8",
+    )
+    for tool in ("id", "su", "install"):
+        (bin_dir / tool).chmod(0o755)
+
+    section = (
+        _start_section(
+            "install -d -m 0750 -o root -g appuser /run/futureagi/secrets",
+            "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        )
+        .replace(SECRETS_DIR, str(secrets_dir))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
+    out = _run_start_section(
+        section,
+        {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        'printf "%s|%s|%s" "$AGENTCC_CONFIG_FILE" "$STANDALONE_VERTEX_CREDENTIALS" "$GOOGLE_APPLICATION_CREDENTIALS"',
+    )
+    agentcc_env, vertex_env, gac_env = out.split("|")
+    calls = install_log.read_text(encoding="utf-8").splitlines()
+    assert f"-d -m 0750 -o root -g appuser {staged_dir}" in calls
+    if readable_by_appuser:
+        assert agentcc_env == str(agentcc)
+        assert vertex_env == str(vertex)
+        assert gac_env == str(vertex)
+        assert len(calls) == 1
+    else:
+        staged_agentcc = staged_dir / "agentcc.yaml"
+        staged_vertex = staged_dir / "vertex.json"
+        assert agentcc_env == str(staged_agentcc)
+        assert vertex_env == str(staged_vertex)
+        assert gac_env == str(staged_vertex)
+        assert staged_agentcc.read_text(encoding="utf-8") == "providers: {}\n"
+        assert (
+            staged_vertex.read_text(encoding="utf-8") == '{"type": "service_account"}\n'
+        )
+        assert f"-m 0640 -o root -g appuser {agentcc} {staged_agentcc}" in calls
+        assert f"-m 0640 -o root -g appuser {vertex} {staged_vertex}" in calls
 
 
 @pytest.mark.parametrize(
@@ -812,9 +915,6 @@ STANDALONE_OWN_BACKEND_ENV = {
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
     "CH_ENABLED": "the app always has its ClickHouse",
     "CH_USE_REPLICATED_ENGINES": "one ClickHouse node",
-    "FUTURE_AGI_VERSION": (
-        "Standalone pins its default tag to the release manifest version"
-    ),
 }
 
 
@@ -1253,6 +1353,15 @@ def evaluate(ports, **kwargs):
 """
 
 
+def _landlock_alone(executor, monkeypatch) -> None:
+    """Network access on, as these Landlock checks need, and the run's
+    in-process guard left out, so the kernel alone decides what it reaches
+    (the guard would stop the probe's 127.0.0.1 first). Set after loading, so
+    no nftables table is loaded."""
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
+
+
 @pytest.mark.skipif(
     _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
 )
@@ -1263,20 +1372,49 @@ def test_fallback_connects_only_to_the_egress_ports(monkeypatch) -> None:
         ports = [allowed.getsockname()[1], internal.getsockname()[1]]
         monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
         executor = _load_executor(monkeypatch)
+        _landlock_alone(executor, monkeypatch)
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
     assert result["status"] == "success", result
     assert result["data"]["reason"] == "connected EACCES EACCES"
 
 
-def test_fallback_reaches_every_port_where_the_kernel_cannot_restrict_it(
-    executor, monkeypatch
+@pytest.mark.skipif(
+    _landlock_abi() < 4, reason="needs Landlock's TCP rules (Linux 6.7+)"
+)
+def test_fallback_connects_to_no_port_with_outbound_access_off(monkeypatch) -> None:
+    """With outbound access off, Landlock gives a run no port, the listed
+    egress ports included."""
+    with _listening() as allowed, _listening() as internal:
+        ports = [allowed.getsockname()[1], internal.getsockname()[1]]
+        monkeypatch.setenv("CODE_EXECUTOR_EGRESS_PORTS", str(ports[0]))
+        executor = _load_executor(monkeypatch)
+        monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", False)
+        monkeypatch.setattr(executor, "_python_network_guard", lambda: "")
+        result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": ports}, 10)
+    assert result["status"] == "success", result
+    assert result["data"]["reason"] == "EACCES EACCES EACCES"
+
+
+@pytest.mark.parametrize(
+    ("allow_network", "refusal"),
+    [
+        (False, "Outbound network access is disabled in code evaluation"),
+        (True, "EACCES"),
+    ],
+)
+def test_fallback_refuses_loopback_where_the_kernel_cannot_restrict_it(
+    executor, monkeypatch, allow_network, refusal
 ) -> None:
+    """Without Landlock's TCP rules, the eval script's own network guard
+    refuses connecting to and listening on loopback, whether or not outbound
+    network access is allowed."""
     monkeypatch.setattr(executor, "LANDLOCK_TCP_RULES", False)
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", allow_network)
     with _listening() as internal:
         port = internal.getsockname()[1]
         result = executor._execute_python_fallback(EGRESS_PROBE, {"ports": [port]}, 10)
     assert result["status"] == "success", result
-    assert result["data"]["reason"] == "connected listened"
+    assert result["data"]["reason"] == f"{refusal} {refusal}"
 
 
 @pytest.mark.parametrize(

@@ -204,13 +204,18 @@ def _trusted_self_hosted_https_fallback() -> str:
 def _public_base_url(
     request: object = None,
     *,
-    status_code: int = 400,
+    status_code: int = 500,
     error_status: int | None = None,
     raw: str | None = None,
 ) -> str:
     effective_status = error_status if error_status is not None else status_code
     configured = (
-        str((getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") if raw is None else raw) or "").strip().rstrip("/")
+        str(
+            (getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") if raw is None else raw)
+            or ""
+        )
+        .strip()
+        .rstrip("/")
     )
     value = configured or _trusted_self_hosted_https_fallback()
     if not value:
