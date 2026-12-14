@@ -122,7 +122,9 @@ describe("Single error toast on key mutations", () => {
     });
   });
 
-  it("emits only one error toast when EditKeyDialog fails to update", async () => {
+  // The gateway Edit dialog reports a failed save itself, inline, and its
+  // mutation opts out of the app-wide toast: one report, no toast.
+  it("reports a failed EditKeyDialog update once, inline, with no toast", async () => {
     mocks.patch.mockRejectedValueOnce({
       statusCode: 400,
       result: "Key name already exists",
@@ -142,12 +144,12 @@ describe("Single error toast on key mutations", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 
-    await waitFor(() => expect(enqueueSnackbar).toHaveBeenCalledTimes(1));
-    expect(enqueueSnackbar).toHaveBeenCalledWith("Failed to update API key", {
-      variant: "error",
-    });
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(1);
+    expect(mocks.patch).toHaveBeenCalledTimes(1);
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
   });
 
   it("shows inline alert without duplicate toast on legacy CreateApiKey duplicate-key error", async () => {
