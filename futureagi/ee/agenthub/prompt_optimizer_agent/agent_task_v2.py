@@ -48,12 +48,11 @@ futureagi_eval_types = [
     "DeterministicEvaluator",
 ]
 
-client = LLM(
-    model_name=ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN.model_name,
-    temperature=ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN.temperature,
-    max_tokens=ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN.max_tokens,
-    provider=ModelConfigs.CLAUDE_4_5_SONNET_BEDROCK_ARN.provider,
-)
+# No LLM client is built at import time. Every caller builds its own (see
+# get_updated_chat, step_v3 and PromptOptimizer). One built here ran while
+# Django loaded the URL conf, so with a licence key every process start,
+# `manage.py migrate` included, asked the licence server for a service token
+# and wrote the deployment telemetry row.
 
 
 def get_improvements(improvement_str):
