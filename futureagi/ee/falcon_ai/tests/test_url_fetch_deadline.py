@@ -291,13 +291,15 @@ def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, pa
         return result
 
     monkeypatch.setattr(ssrf_guard._DeadlineReader, "readinto", record_read_timeout)
-    # A byte every 0.3 s, under the 0.35 s inactivity timeout, so only the
+    # A byte every 0.3 s against a 1 s budget: several receives complete before
+    # the deadline, and no gap comes near the 1 s inactivity timeout. Only the
     # deadline can end the fetch early: without it the shortest response
-    # (/gzip, 24 body bytes) takes over 7 s, and the others longer. That gap
-    # lets the bound below allow seconds of a stalled CI runner.
+    # (/gzip, 24 body bytes) takes 6.9 s, and the others longer. That lets the
+    # bound below allow seconds of a stalled CI runner.
     slow_url_server.pace["gap"] = 0.3
+    budget = 1
     started = time.monotonic()
-    result = fetch_url_content(f"{slow_url_server.url}{path}", timeout=0.35)
+    result = fetch_url_content(f"{slow_url_server.url}{path}", timeout=budget)
     elapsed = time.monotonic() - started
 
     assert result.startswith("[Failed to fetch URL:"), result
@@ -305,13 +307,13 @@ def test_progressing_response_stops_at_deadline(monkeypatch, slow_url_server, pa
     if read_timeouts:
         # Every actual raw receive gets no more than the original budget;
         # progressing bytes cannot reset the clock to an inactivity timeout.
-        assert all(0 < value <= 0.35 for value in read_timeouts)
+        assert all(0 < value <= budget for value in read_timeouts)
         if len(read_timeouts) > 1:
             assert read_timeouts[-1] < read_timeouts[0]
     else:
-        assert elapsed >= 0.35  # Expired before any raw receive.
-    # Without a deadline the progressing response takes over 7 s (and /gzip
-    # would finish successfully rather than report a deadline).
+        assert elapsed >= budget  # Expired before any raw receive.
+    # Without a deadline the progressing response takes 6.9 s or more (and
+    # /gzip would finish successfully rather than report a deadline).
     assert elapsed < 5, f"{elapsed=} {read_starts=} {read_timeouts=}"
     # Timeout must close the actual transport, not just abandon a future while
     # the socket continues occupying a worker in the background.
