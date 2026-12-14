@@ -196,15 +196,19 @@ func TestKeyPolicyEnforceRedactionAndPassThroughAttribution(t *testing.T) {
 				rc.GuardrailRequest = rc.Request
 				rc.Request = nil
 			}
-			if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {
-				t.Fatalf("redaction blocked: %+v", res)
-			}
+			res := p.ProcessRequest(context.Background(), rc)
 			result := rc.GuardrailResults[0]
 			if route == "pass-through" {
-				if result.Outcome != "logged" || !strings.Contains(result.Message, "forwarded unchanged") {
-					t.Fatalf("pass-through reported rewrite: %+v", result)
+				// The forwarded body cannot carry the redaction, so it is refused.
+				if res.Action == pipeline.Continue || res.Error == nil || res.Error.Code != "input_guardrail_unsupported" || result.Outcome != "blocked" {
+					t.Fatalf("pass-through forwarded an unapplied redaction: %+v %+v", res, result)
 				}
-			} else if result.Outcome != "redacted" || string(rc.Request.Messages[0].Content) != `"rewritten"` {
+				return
+			}
+			if res.Action != pipeline.Continue {
+				t.Fatalf("redaction blocked: %+v", res)
+			}
+			if result.Outcome != "redacted" || string(rc.Request.Messages[0].Content) != `"rewritten"` {
 				t.Fatalf("missing rewrite: %+v %+v", result, rc.Request)
 			}
 		})

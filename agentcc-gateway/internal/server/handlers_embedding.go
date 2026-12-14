@@ -104,6 +104,9 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	rc.SelectedGuardrailRequest, inspectable = embeddingGuardrailRequest(&req)
 	if !inspectable {
 		rc.GuardrailInputUnsupported = "embedding input is not text; token IDs and unsupported input forms cannot be inspected"
+	} else {
+		// An Enforce redact/mask rewrites the input forwarded below.
+		rc.GuardrailNativeRewriter = embeddingRewriter{req: &req}
 	}
 	rc.GuardrailOutputUnsupported = "embedding output is a vector, not inspectable text"
 	rc.UserID = req.User

@@ -1,7 +1,9 @@
 package guardrails
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -252,9 +254,17 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 		return e.handleError(rule, res.err)
 	}
 	if mutates && !input.InspectionOnly {
+		rewrote := false
 		if input.Request != nil && runInput.Request != nil {
+			before, _ := json.Marshal(input.Request.Messages)
+			after, _ := json.Marshal(runInput.Request.Messages)
+			if res.cr != nil && !bytes.Equal(before, after) {
+				res.cr.InputRewritten = true
+				rewrote = true
+			}
 			input.Request.Messages = runInput.Request.Messages
 		}
+		noteStaticRemediation(ctx, rule, rewrote)
 		if input.Response != nil && runInput.Response != nil {
 			input.Response.Choices = runInput.Response.Choices
 		}

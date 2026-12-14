@@ -111,6 +111,9 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 			}
 			return pipeline.ResultError(models.ErrGuardrailBlocked("content_blocked", p.buildBlockMessage(result)))
 		}
+		if i := unwrittenRemediation(ctx, rc, stage, input, checks, outcomes, timeout); i >= 0 {
+			return p.refuseUnwrittenRemediation(rc, pol, checks[i])
+		}
 		if len(result.Triggered) > 0 {
 			p.addKeyPolicyMetadata(rc, result)
 		}
@@ -277,6 +280,29 @@ func (p *GuardrailPlugin) simulateKeyPolicy(ctx context.Context, checks []orgChe
 
 const passThroughNote = " (client's body was forwarded unchanged on this pass-through route)"
 
+// unwrittenRemediation finds an Enforce remediator that rewrote an inspection
+// projection, which no route forwards. It is replayed on the native request
+// when the route can rewrite it; the first that cannot apply is returned.
+func unwrittenRemediation(ctx context.Context, rc *models.RequestContext, stage Stage, input *CheckInput, checks []orgCheck, outcomes []*CheckResult, timeout time.Duration) int {
+	if stage != StagePre || !input.InspectionOnly {
+		return -1
+	}
+	for i, c := range checks {
+		if cr := outcomes[i]; mutatesInput(c.g) && cr != nil && cr.Err == nil && cr.InputRewritten && !deferNativeRemediation(ctx, rc, nativeRemediation{name: c.name, g: c.g, timeout: timeout, rewrote: true}) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (p *GuardrailPlugin) refuseUnwrittenRemediation(rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck) pipeline.PluginResult {
+	check := *c.check
+	check.Action = "block" // recorded as blocked: nothing reached the provider
+	c.check = &check
+	return p.refuseKeyPolicyRoute(rc, pol, c, unsupportedRouteCheck{name: c.name, code: "input_guardrail_unsupported", stage: StagePre,
+		reason: "this route forwards the request body unchanged, so the key policy's remediation cannot apply; refused instead of sending unredacted content"})
+}
+
 // getKeyPolicyGuardrail resolves a key-policy check from that policy's own
 // config, even an empty one, so it never runs the gateway's static instance,
 // which config.yaml may have configured for every request. It falls back to
@@ -313,7 +339,9 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 		return message, "blocked"
 	}
 	if cr.InputRewritten {
-		if rc.Request != nil && !rc.GuardrailInspectionOnly {
+		// A native rewriter applies the remediation to the forwarded request;
+		// without one the request is refused instead (see native_remediation.go).
+		if workingViewForwarded(rc) || rc.GuardrailNativeRewriter != nil {
 			return message, "redacted"
 		}
 		return message + passThroughNote, "logged"
@@ -345,7 +373,7 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 			outcome = "logged"
 		case wouldAction == "block":
 			outcome = "would_block"
-		case mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly):
+		case mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly) && rc.GuardrailNativeRewriter == nil:
 			// Even enforced, the gateway forwards the client's own body here.
 			outcome = "logged"
 		case mutatesInput(c.g) && cr.InputRewritten:
@@ -357,7 +385,7 @@ func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.Re
 		}
 		// A monitor check runs on a snapshot, so no client body was changed.
 		message = cr.Message
-		if outcome == "logged" && mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly) {
+		if outcome == "logged" && mutatesInput(c.g) && cr.InputRewritten && (rc.Request == nil || rc.GuardrailInspectionOnly) && rc.GuardrailNativeRewriter == nil {
 			message += passThroughNote
 		}
 	}

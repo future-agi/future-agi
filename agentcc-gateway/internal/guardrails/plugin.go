@@ -110,6 +110,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		return pipeline.ResultContinue()
 	}
 	ctx = p.withResolvedKeyPolicies(ctx, rc)
+	ctx, remediations := withNativeRemediationLog(ctx)
 	preserveSelectedProjection(rc, StagePre)
 	wasComplete := rc.Inspection.IsComplete(models.InspectionInput, inspectionPayload(rc, StagePre))
 	// With no view of the body every check below would run on nil and several
@@ -139,6 +140,9 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 		if pluginResult.Action != pipeline.Continue {
 			return pluginResult
 		}
+		if err := settleStaticRewrites(ctx, rc, remediations); err != nil {
+			return pipeline.ResultError(err)
+		}
 	}
 
 	// 2. Run dynamic guardrails from org config (managed mode).
@@ -147,6 +151,9 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	}
 	refreshInspection(rc, StagePre, wasComplete)
 	if err := p.AdmitSelectedRequest(ctx, rc); err != nil {
+		return pipeline.ResultError(err)
+	}
+	if err := p.applyNativeRemediations(ctx, rc, remediations); err != nil {
 		return pipeline.ResultError(err)
 	}
 	return pipeline.ResultContinue()
@@ -317,6 +324,27 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		outcomes, blockIdx = p.runOrgChecksParallel(ctx, checks, input, timeout, failOpen)
 	}
 
+	// A remediator on a projection the route does not forward is replayed on
+	// the native request (see native_remediation.go). Without a rewriter, one
+	// that changed content refuses the request as a block of that check.
+	unwritten := false
+	if blockIdx < 0 && stage == StagePre && !workingViewForwarded(rc) {
+		for i, c := range checks {
+			cr := outcomes[i]
+			if !mutatesInput(c.g) || cr == nil || cr.Err != nil {
+				continue
+			}
+			r := nativeRemediation{name: c.name, g: c.g, timeout: timeout, org: c.check, recorded: shouldTrigger(cr, c.check.ConfidenceThreshold)}
+			if !deferNativeRemediation(ctx, rc, r) && cr.InputRewritten {
+				check := *c.check
+				check.Action = "block" // recorded as blocked: nothing reached the provider
+				checks[i].check = &check
+				blockIdx, unwritten = i, true
+				break
+			}
+		}
+	}
+
 	result := &PipelineResult{}
 
 	// The blocking check goes first so block metadata and the error message
@@ -344,6 +372,9 @@ func (p *GuardrailPlugin) runOrgGuardrails(ctx context.Context, rc *models.Reque
 		rc.Metadata["guardrail_action"] = "blocked"
 		if stage == StagePost && rc.Response != nil {
 			rc.Response = &models.ChatCompletionResponse{Model: rc.Response.Model, Usage: rc.Response.Usage}
+		}
+		if unwritten {
+			return pipeline.ResultError(unwrittenRemediationError(blocker))
 		}
 		if err := outcomes[blockIdx].Err; err != nil {
 			return pipeline.ResultError(failureReply(err, p.buildBlockMessage(result)))

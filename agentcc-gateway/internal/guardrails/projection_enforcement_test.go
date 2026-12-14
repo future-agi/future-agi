@@ -58,6 +58,11 @@ func TestInspectionProjectionCannotHideFromLaterKeyBlock(t *testing.T) {
 						blocked = true
 					}
 				}
+				if source == "org" || source == "static" {
+					// The org/static redaction cannot reach the forwarded body, so it
+					// refuses the request itself before the key Block runs.
+					blocked = result.Error.Code == "input_guardrail_unsupported"
+				}
 				if !blocked {
 					t.Fatalf("missing blocker attribution: %+v", rc.GuardrailResults)
 				}
@@ -86,8 +91,19 @@ func TestInspectionProjectionReportsUnsupportedRemediation(t *testing.T) {
 			defer rc.Release()
 			rc.GuardrailRequest = rc.Request
 			rc.Request = nil
-			if r := p.ProcessRequest(context.Background(), rc); r.Action != pipeline.Continue {
-				t.Fatalf("nonblocking remediation refused: %+v", r)
+			res := p.ProcessRequest(context.Background(), rc)
+			if mode == "enforce" {
+				// Enforce never forwards content its redaction could not reach.
+				if res.Action == pipeline.Continue || res.Error == nil || res.Error.Code != "input_guardrail_unsupported" {
+					t.Fatalf("unapplied enforce redaction was forwarded: %+v", res)
+				}
+				if len(rc.GuardrailResults) != 1 || rc.GuardrailResults[0].Outcome != "blocked" {
+					t.Fatalf("results=%+v", rc.GuardrailResults)
+				}
+				return
+			}
+			if res.Action != pipeline.Continue {
+				t.Fatalf("nonblocking remediation refused: %+v", res)
 			}
 			if len(rc.GuardrailResults) != 1 {
 				t.Fatalf("results=%+v", rc.GuardrailResults)

@@ -292,12 +292,19 @@ func TestRuntimeR5NativeRemediationHTTP(t *testing.T) {
 				capture := &runtimeR5Capture{stage: guardrails.StagePre}
 				f := newRuntimeR5Fixture(t, gr, route.reply, capture, rules...)
 				status, body, calls := f.send(t, "POST", route.path, route.body, map[string]string{"Authorization": "Bearer sk-agentcc-r5-a"})
-				want, count := 200, 1
-				if strings.HasPrefix(scope, "selected") {
-					want, count = 403, 0
+				// The legacy completion's prompt is rewritten. The other routes
+				// forward the client's own body, so the redaction refuses them.
+				want, count, code := 200, 1, ""
+				if route.name != "completion" {
+					want, count, code = 403, 0, "input_guardrail_unsupported"
+				} else if strings.HasPrefix(scope, "selected") {
+					want, count, code = 403, 0, "content_blocked"
 				}
-				if status != want || len(calls) != count || (want == 403 && !bytes.Contains(body, []byte("content_blocked"))) {
+				if status != want || len(calls) != count || (want == 403 && !bytes.Contains(body, []byte(code))) {
 					t.Fatalf("status=%d want=%d calls=%d body=%s", status, want, len(calls), body)
+				}
+				if route.name != "completion" && strings.HasSuffix(scope, "static") {
+					return // the static redaction refuses before the org capture check runs
 				}
 				var view models.ChatCompletionRequest
 				if err := json.Unmarshal(capture.last(t), &view); err != nil {
@@ -306,8 +313,8 @@ func TestRuntimeR5NativeRemediationHTTP(t *testing.T) {
 				wantMessages, _ := json.Marshal([]models.Message{{Role: "user", Content: json.RawMessage(`"Contact [REDACTED:email]"`)}})
 				gotMessages, _ := json.Marshal(view.Messages)
 				runtimeR5EqualJSON(t, gotMessages, wantMessages)
-				if count == 1 && !bytes.Contains(calls[0], []byte("sample@example.com")) {
-					t.Fatal("legacy projection remediation changed the native wire body")
+				if count == 1 && (bytes.Contains(calls[0], []byte("sample@example.com")) || !bytes.Contains(calls[0], []byte("[REDACTED:email]"))) {
+					t.Fatalf("native wire body was not remediated: %s", calls[0])
 				}
 			})
 		}
