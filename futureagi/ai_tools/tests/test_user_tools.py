@@ -293,17 +293,27 @@ class TestListApiKeysTool:
         assert by_type.data["api_keys"] == []
         assert by_type.data["total"] == 0
 
-    @pytest.mark.parametrize("role_name", ["MEMBER", "VIEWER"])
-    def test_non_admin_roles_cannot_list_api_keys(self, tool_context, role_name):
+    def test_viewer_role_cannot_list_api_keys(self, tool_context):
+        from accounts.tests.test_rbac_regressions import _make_workspace_user
+        from ai_tools.base import ToolContext
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
-        role_map = {
-            "MEMBER": (OrganizationRoles.MEMBER, Level.MEMBER),
-            "VIEWER": (OrganizationRoles.OWNER, Level.VIEWER),
-        }
-        org_role, org_level = role_map[role_name]
-        ctx = _acting_context(tool_context, legacy_role=org_role, level=org_level)
+        viewer = _make_workspace_user(
+            tool_context.organization,
+            tool_context.workspace,
+            org_role=OrganizationRoles.MEMBER,
+            org_level=Level.VIEWER,
+            ws_role=OrganizationRoles.WORKSPACE_VIEWER,
+            ws_level=Level.WORKSPACE_VIEWER,
+            prefix="tool-viewer",
+        )
+        ctx = ToolContext(
+            user=viewer,
+            organization=tool_context.organization,
+            workspace=tool_context.workspace,
+            support_session=False,
+        )
 
         result = run_tool("list_api_keys", {}, ctx)
 

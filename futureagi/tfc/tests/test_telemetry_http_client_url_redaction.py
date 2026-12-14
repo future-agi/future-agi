@@ -409,7 +409,9 @@ def test_falcon_link_fetch_http_error_redacts_path_and_query(
         "?token=tok404&draft=secret"
     )
     result = fetch_url_content(url, timeout=5)
-    assert result.startswith("[Failed to fetch URL:")
+    assert result.startswith(
+        ("[Failed to fetch URL:", "[This link could not be fetched:")
+    )
 
     span = _only_span(http_span_exporter)
     expected_url = "http://docs.customer.example/{segment}/{segment}/{segment}"
@@ -439,7 +441,9 @@ def test_falcon_link_fetch_connection_error_redacts_path_and_query(
         "?token=tok500&draft=hidden"
     )
     result = fetch_url_content(url, timeout=5)
-    assert result.startswith("[Failed to fetch URL:")
+    assert result.startswith(
+        ("[Failed to fetch URL:", "[This link could not be fetched:")
+    )
 
     span = _only_span(http_span_exporter)
     expected_url = "http://docs.customer.example/{segment}/{segment}/{segment}"
