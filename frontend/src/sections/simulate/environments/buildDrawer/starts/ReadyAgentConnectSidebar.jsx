@@ -136,7 +136,7 @@ export default function ReadyAgentConnectSidebar({
                     : isError
                       ? "Couldn't check code connection availability."
                       : !readingEnabled
-                        ? "Code connections aren't available in this workspace."
+                        ? "Code connections are disabled on this deployment. Set HARNESS_AGENT_READING_ENABLED=true (see INSTALLATION.md) to enable GitHub and folder uploads, or connect a Retell agent below."
                         : null
                 }
                 uploadSlot={({ item, onPick }) => (

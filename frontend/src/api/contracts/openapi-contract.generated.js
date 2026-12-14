@@ -21836,6 +21836,43 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/model-hub/knowledge-base/files/retry/": {
+      post: {
+        operationId: "model-hub_knowledge-base_files_retry_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/KnowledgeBaseRetryRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/KnowledgeBaseRetryResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/model-hub/knowledge-base/get/": {
       get: {
         operationId: "model-hub_knowledge-base_get_list",
@@ -21878,6 +21915,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         responses: {
           200: {
             $ref: "#/definitions/LegacyKnowledgeBaseListResponse",
+          },
+          400: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          500: {
+            $ref: "#/definitions/ModelHubErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/model-hub/knowledge-base/readiness/": {
+      get: {
+        operationId: "model-hub_knowledge-base_readiness_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/KnowledgeBaseReadinessResponse",
           },
           400: {
             $ref: "#/definitions/ModelHubErrorResponse",
@@ -99780,6 +99849,19 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    KnowledgeBaseReadinessResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/KnowledgeBaseReadinessResult",
+        },
+      },
+    },
     KnowledgeBaseResponse: {
       required: ["status", "result"],
       type: "object",
@@ -99790,6 +99872,38 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/KnowledgeBaseItem",
+        },
+      },
+    },
+    KnowledgeBaseRetryRequest: {
+      required: ["kb_id"],
+      type: "object",
+      properties: {
+        kb_id: {
+          title: "Kb id",
+          type: "string",
+          format: "uuid",
+        },
+        file_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+          maxItems: 100,
+        },
+      },
+    },
+    KnowledgeBaseRetryResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/KnowledgeBaseRetryResult",
         },
       },
     },
@@ -136583,6 +136697,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         avg_time: {
           title: "Avg time",
           type: "number",
+          "x-nullable": true,
         },
         prompts: {
           type: "array",
@@ -153916,6 +154031,20 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    KnowledgeBaseReadinessResult: {
+      required: ["ready", "message"],
+      type: "object",
+      properties: {
+        ready: {
+          title: "Ready",
+          type: "boolean",
+        },
+        message: {
+          title: "Message",
+          type: "string",
+        },
+      },
+    },
     KnowledgeBaseItem: {
       required: [
         "id",
@@ -153961,6 +154090,29 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Updated at",
           type: "string",
           format: "date-time",
+        },
+      },
+    },
+    KnowledgeBaseRetryResult: {
+      required: ["kb_id", "retried_file_ids", "detail"],
+      type: "object",
+      properties: {
+        kb_id: {
+          title: "Kb id",
+          type: "string",
+          format: "uuid",
+        },
+        retried_file_ids: {
+          type: "array",
+          items: {
+            type: "string",
+            format: "uuid",
+          },
+        },
+        detail: {
+          title: "Detail",
+          type: "string",
+          minLength: 1,
         },
       },
     },
