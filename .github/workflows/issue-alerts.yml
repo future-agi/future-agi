@@ -6,25 +6,28 @@ name: Issue & PR Alerts to Slack
 on:
   issues:
     types: [opened, assigned]
-  pull_request:
+  # pull_request_target, not pull_request: external contributors open PRs from
+  # forks, and fork-originated pull_request runs get no secrets, so the
+  # external-only PR alert could never fire. This is safe here because the job
+  # only checks out and runs the base branch's own script; no PR code is
+  # checked out or executed, and the token stays read-only.
+  pull_request_target:
     types: [opened, reopened]
 
 jobs:
   alert:
-    # Skip on forks and on fork-originated PRs: SLACK_WEBHOOK_URL isn't exposed
-    # to those runs, so the job would only ever fail and redden external PRs.
-    # (Issue events always run in the base repo, so they keep working.)
-    if: >-
-      github.repository == 'future-agi/future-agi' &&
-      (github.event_name != 'pull_request' ||
-       github.event.pull_request.head.repo.full_name == github.repository)
+    # Skip on forks of this repo (no SLACK_WEBHOOK_URL there).
+    if: github.repository == 'future-agi/future-agi'
     runs-on: ubuntu-latest
     permissions:
       issues: read
       pull-requests: read
       contents: read
     steps:
+      # Base-branch checkout only (pull_request_target default); never the PR head.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:

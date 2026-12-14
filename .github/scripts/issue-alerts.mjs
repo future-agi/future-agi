@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Real-time issue/PR alerts to Slack so the team can triage immediately.
-// Invoked by .github/workflows/issue-alerts.yml on issue + pull_request events.
+// Invoked by .github/workflows/issue-alerts.yml on issue + pull_request_target events.
 //
 // Three alert kinds, selected via the EVENT_KIND env var:
 //   issue_opened   — a new issue was filed       → "review & triage"
