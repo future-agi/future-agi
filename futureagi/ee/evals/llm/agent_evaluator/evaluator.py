@@ -1555,6 +1555,16 @@ class AgentEvaluator:
             )
             self.agent_mode = "auto"
 
+        # A nested evaluation can replace the instance's current ID and flags.
+        eval_id = self._current_eval_id
+        has_context = _has_trace_data or self._has_context_data
+
+        def clear_eval_context():
+            if has_context:
+                from ai_tools.tools.web.trace_explorer import clear_context_data
+
+                clear_context_data(eval_id)
+
         # 2b. Protect fast path — single gateway call, no agent loop.
         call_type = kwargs.get("call_type", "")
         if self._is_protect or call_type in ("protect", "protect_flash"):
@@ -1575,6 +1585,8 @@ class AgentEvaluator:
                     **e.diagnostics,
                 )
                 raise
+            finally:
+                clear_eval_context()
 
         # 3. Run the agent loop
         logger.info(
@@ -1651,14 +1663,7 @@ class AgentEvaluator:
                 raise
             raise ValueError(USER_FACING_EVAL_FAILED) from e
         finally:
-            # Clean up any context data from the store. The legacy
-            # clear_trace_data wrapper routes to clear_context_data, which
-            # removes every root for this eval_id — covers both the
-            # legacy row-context path and the new auto-context roots.
-            if _has_trace_data or self._has_context_data:
-                from ai_tools.tools.web.trace_explorer import clear_trace_data
-
-                clear_trace_data(self._current_eval_id)
+            clear_eval_context()
 
     def _run_protect(
         self,

@@ -131128,6 +131128,8 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         failed_only: {
           title: "Failed only",
+          description:
+            "Retry only failed cells. Requires experiment_id when true.",
           type: "boolean",
           default: false,
         },

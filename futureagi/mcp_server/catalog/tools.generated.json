@@ -419,7 +419,7 @@
     },
     {
       "name": "run_dataset_evals",
-      "description": "Start the configured evaluations for a dataset.",
+      "description": "Start the configured evaluations for a dataset. To retry only failed cells, set failed_only to true and supply the required experiment_id.",
       "group": "datasets",
       "inputSchema": {
         "type": "object",
@@ -441,6 +441,7 @@
           },
           "failed_only": {
             "title": "Failed only",
+            "description": "Retry only failed cells. Requires experiment_id when true.",
             "type": "boolean",
             "default": false
           }

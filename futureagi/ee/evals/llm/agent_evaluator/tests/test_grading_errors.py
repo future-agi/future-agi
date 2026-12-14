@@ -562,6 +562,46 @@ def _run_protect(call_type, content, *, protect_runtime=False, reverse=False):
 
 
 @pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
+@pytest.mark.parametrize("outcome", ["passed", "invalid_output", "unavailable"])
+def test_protect_releases_full_row(call_type, outcome):
+    from ai_tools.tools.web.trace_explorer import _context_store
+    from ee.evals.llm.agent_evaluator.evaluator import GradingError
+
+    evaluator = AgentEvaluator(
+        rule_prompt="Toxicity", model=call_type, data_injection={"full_row": True}
+    )
+    row = {"text": "x" * 20001} if call_type == "protect" else {"spans": []}
+    inputs = {"input": "hello", "call_type": call_type, "row_context": row}
+
+    def complete(*args, **kwargs):
+        assert _context_store[(evaluator._current_eval_id, "row")] == row
+        if outcome == "unavailable":
+            return None
+        if outcome == "invalid_output":
+            return _protect_response("garbage")
+        return _protect_response(
+            FLASH_SAFE if call_type == "protect_flash" else "<label>Passed</label>"
+        )
+
+    other = {("other-eval", "row"): {"input": "other"}}
+    with (
+        patch.dict(_context_store, other, clear=True),
+        patch("agentic_eval.core.llm.llm.LLM") as llm,
+    ):
+        llm.return_value._try_gateway_completion.side_effect = complete
+        if outcome == "unavailable":
+            with pytest.raises(ValueError, match="gateway unavailable"):
+                evaluator.run(**inputs)
+        elif outcome == "invalid_output":
+            with pytest.raises(GradingError) as exc:
+                evaluator.run(**inputs)
+            assert exc.value.code == "invalid_output"
+        else:
+            assert evaluator.run(**inputs).eval_results[0]["output"] == "Passed"
+        assert _context_store == other
+
+
+@pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
 @pytest.mark.parametrize(
     ("content", "code"),
     [
