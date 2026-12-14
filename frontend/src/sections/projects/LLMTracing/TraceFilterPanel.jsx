@@ -69,6 +69,7 @@ import {
   getPickerOptionValue,
   getPickerValueIdentity,
   normalizePickerValues,
+  readsRemoteFilterValues,
   usesFreeTextValue,
 } from "./filterValuePickerUtils";
 import { ID_ONLY_FIELDS } from "./idFields";
@@ -1864,6 +1865,15 @@ export function mergeRetainedAttributeProperties(
   return [...nonAttributes, ...retainedAttributes, ...catalogAttributeFallback];
 }
 
+const NON_ATTRIBUTE_CATALOG_CATEGORIES = new Set([
+  "system_metric",
+  "systemMetric",
+  "eval_metric",
+  "evalMetric",
+  "annotation_metric",
+  "annotationMetric",
+]);
+
 export function shouldUseLegacyAttributeSearchFallback({
   unifiedCatalogActive,
   open,
@@ -1872,19 +1882,23 @@ export function shouldUseLegacyAttributeSearchFallback({
   search,
   searchSettled,
   catalog,
+  category = "all",
 }) {
   // The current property catalog is authoritative when it returns a matching
   // definition. During rollout, however, the observed-key projection can be
   // healthy enough to return HTTP 200 while still missing a key that the
   // bounded legacy reader can discover from the live trace data. Restrict the
-  // compatibility read to a settled, terminal, empty search so ordinary
-  // browsing remains on the catalog and a genuine catalog error keeps its
-  // existing retry behavior.
+  // compatibility read to a settled, terminal catalog result with no
+  // attribute definitions, so ordinary browsing remains on the catalog and a
+  // genuine catalog error keeps its existing retry behavior. Matches in other
+  // categories do not suppress the read, and only All and Attributes, which
+  // list attributes, can start it.
   return Boolean(
     unifiedCatalogActive &&
       open &&
       hasScope &&
       (source === "traces" || source === "spans") &&
+      (category === "all" || category === "attribute") &&
       String(search || "").trim() &&
       searchSettled &&
       catalog?.isSuccess &&
@@ -1892,8 +1906,30 @@ export function shouldUseLegacyAttributeSearchFallback({
       !catalog?.isError &&
       !catalog?.cursorChainStopped &&
       !catalog?.hasNextPage &&
-      (catalog?.metrics || []).length === 0,
+      (catalog?.metrics || []).every((metric) =>
+        NON_ATTRIBUTE_CATALOG_CATEGORIES.has(metric?.category),
+      ),
   );
+}
+
+// Count the attributes recovered by the bounded legacy read. A terminal read
+// is counted from its loaded rows; a partial read can only use the server
+// total when that total covers the loaded rows and no local predicate has
+// removed some of them.
+function getLegacyAttributeFallbackCount({
+  attributes,
+  totalCount,
+  hasNextPage,
+  locallyFiltered = false,
+}) {
+  const loadedCount = new Set(
+    (attributes || [])
+      .filter((property) => property.category === "attribute")
+      .map((property) => property.id),
+  ).size;
+  if (!hasNextPage) return loadedCount;
+  if (locallyFiltered || !Number.isSafeInteger(totalCount)) return null;
+  return totalCount >= loadedCount ? totalCount : null;
 }
 
 export function shouldUseRetainedAttributePages({
@@ -1970,7 +2006,17 @@ export function PropertyPickerPaginationControl({
   );
 }
 
-function PropertyPicker({
+// Enter/Space on a focusable non-button control clicks it, as on a native
+// button, so keyboard and pointer share one handler. Keys from nested
+// controls (e.g. a deletable chip) are left to those controls.
+const clickOnActivationKey = (event) => {
+  if (event.target !== event.currentTarget) return;
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  event.currentTarget.click();
+};
+
+export function PropertyPicker({
   anchorEl,
   open,
   onClose,
@@ -2139,7 +2185,13 @@ function PropertyPicker({
       : catalogProperties;
   }, [isSimulator, propertyFilter, searchedCatalog.metrics, source]);
   // Users and Sessions also read the trace catalog, but an empty result on
-  // those pickers must not trigger a legacy trace-attribute request.
+  // those pickers must not trigger a legacy trace-attribute request. The read
+  // starts when the search has no attribute definitions, even if other
+  // categories match, and only while All or Attributes is selected. Each view
+  // decides from the request it pages: Attributes from its scoped page, so
+  // unpaged non-attribute matches cannot hold the read back; All from the
+  // search-wide pages once exhausted, since a first-page count would start
+  // the read before the user has paged through the other matches.
   const legacyAttributeSearchFallbackRequested =
     (pickerSource === "traces" || pickerSource === "spans") &&
     shouldUseLegacyAttributeSearchFallback({
@@ -2149,7 +2201,8 @@ function PropertyPicker({
       source,
       search: debouncedCatalogSearch,
       searchSettled: catalogSearchSettled,
-      catalog: searchedCatalog,
+      catalog: category === "attribute" ? searchedCatalog : allSearchCatalog,
+      category,
     });
   const allSearchCatalogHasExactCounts = Boolean(
     allSearchCatalog.categoryCountsExact &&
@@ -2340,9 +2393,19 @@ function PropertyPicker({
       ),
     [exactAttributeProperties, legacyAttributeFallback.data],
   );
+  // With the unified catalog on, the retained hook is idle, so a pending
+  // fallback read must itself keep the attribute lists in a loading state.
+  const legacyAttributeFallbackPending = Boolean(
+    unifiedCatalogActive &&
+      legacyAttributeFallbackActive &&
+      !legacyAttributeFallbackOwnsInventory &&
+      (legacyAttributeFallback.isLoading || legacyAttributeFallback.isFetching),
+  );
   const effectiveAttributeLoading = legacyAttributeFallbackOwnsInventory
     ? legacyAttributeFallback.isLoading
-    : exactAttributeLoading;
+    : exactAttributeLoading ||
+      (legacyAttributeFallbackPending &&
+        ["all", "attribute"].includes(category));
   const effectiveAttributeReadState = legacyAttributeFallbackOwnsInventory
     ? legacyAttributeFallback.queryReadState
     : exactAttributeReadState;
@@ -2455,7 +2518,46 @@ function PropertyPicker({
     ],
   );
 
+  // The recovered rows belong to the search, not to the selected category.
+  // Once the read has run for this settled search, keep counting its cached
+  // result while System, Evals or Annotations is selected (the query is
+  // disabled there but still returns that result), so the totals do not
+  // drop back to the catalog's attribute count on category navigation.
+  const searchWideCatalogHasNoAttributes = Boolean(
+    (pickerSource === "traces" || pickerSource === "spans") &&
+      (source === "traces" || source === "spans") &&
+      debouncedCatalogSearch &&
+      catalogSearchSettled &&
+      allSearchCatalogHasExactCounts &&
+      allSearchCatalog.categoryCounts?.custom_attribute === 0,
+  );
+  const legacyAttributeFallbackCount =
+    unifiedCatalogActive &&
+    legacyAttributeFallback.isSuccess &&
+    (legacyAttributeFallbackOwnsInventory || searchWideCatalogHasNoAttributes)
+      ? getLegacyAttributeFallbackCount({
+          attributes: legacyAttributeFallback.data,
+          totalCount: legacyAttributeFallback.totalCount,
+          hasNextPage: legacyAttributeFallback.hasNextPage,
+          locallyFiltered: Boolean(propertyFilter),
+        })
+      : undefined;
   const counts = useMemo(() => {
+    // Catalog counts cannot include attributes that only the legacy read
+    // found, so count those rows in Attributes and in All.
+    const withLegacyAttributes = (c) => {
+      if (legacyAttributeFallbackCount === undefined) return c;
+      const catalogAttributeCount = c.attribute;
+      c.attribute = legacyAttributeFallbackCount;
+      c.all = [
+        c.all,
+        catalogAttributeCount,
+        legacyAttributeFallbackCount,
+      ].every(Number.isSafeInteger)
+        ? c.all - catalogAttributeCount + legacyAttributeFallbackCount
+        : null;
+      return c;
+    };
     // Dataset columns are a complete local inventory. Catalog totals (when
     // supplied) do not describe this picker's client-side text search.
     if (source === "dataset" && !unifiedCatalogActive && search.trim()) {
@@ -2513,18 +2615,18 @@ function PropertyPicker({
           ? c.system + c.eval + c.annotation + c.attribute
           : null;
       }
-      return c;
+      return withLegacyAttributes(c);
     }
     if (unifiedCatalogActive) {
       // A current-catalog page is only a window into the inventory, even
       // when its cursor is exhausted. Missing optional counts stay unknown.
-      return {
+      return withLegacyAttributes({
         all: null,
         system: null,
         eval: null,
         annotation: null,
         attribute: null,
-      };
+      });
     }
     const exactLookupOwnsAttributeInventory =
       (legacyAttributeFallbackOwnsInventory || enableExactAttributeLookup) &&
@@ -2552,6 +2654,7 @@ function PropertyPicker({
     effectiveCatalogCategoryCountsExact,
     enableExactAttributeLookup,
     effectiveAttributeTotalCount,
+    legacyAttributeFallbackCount,
     legacyAttributeFallbackOwnsInventory,
     propertiesWithExactAttribute,
     source,
@@ -3057,12 +3160,17 @@ function PropertyPicker({
                   data-filter-property-option={prop.id}
                   data-filter-property-category={prop.category}
                   data-filter-property-label={prop.name}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
+                    // The Popper unmounts this row; keep focus on its trigger.
+                    anchorEl?.focus?.();
                     onSelect(prop);
                     onClose();
                     setSearch("");
                     setCategory("all");
                   }}
+                  onKeyDown={clickOnActivationKey}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -3368,6 +3476,7 @@ function ValuePicker({
           : undefined
         : undefined,
     enabled:
+      readsRemoteFilterValues(source) &&
       !hasStaticChoices &&
       !isSkillField &&
       !isSessionFreeTextField &&
@@ -3553,7 +3662,11 @@ function ValuePicker({
       )}
       <Box
         data-filter-value-trigger={property?.id || ""}
+        role="button"
+        tabIndex={0}
+        aria-expanded={Boolean(anchorEl)}
         onClick={(e) => setAnchorEl(e.currentTarget)}
+        onKeyDown={clickOnActivationKey}
         sx={{
           display: "flex",
           alignItems: "center",
@@ -3841,7 +3954,13 @@ function ValuePicker({
                 data-filter-value-option={String(optionValue)}
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
+                tabIndex={0}
+                // A pointer press keeps focus where it was (the search
+                // field), so Escape still reaches the popover after the
+                // list re-renders; Tab still reaches the row.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => toggleValue(opt)}
+                onKeyDown={clickOnActivationKey}
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -4901,6 +5020,19 @@ const TraceFilterPanel = ({
       (exactAttributeSource === "traces" || exactAttributeSource === "spans") &&
       ((queryPropertyCatalog.legacyFallbackRequired &&
         queryCatalogSearchSettled) ||
+        // Same settled compatibility read as the property picker with All
+        // selected; Users and Sessions keep their trace attributes on the
+        // catalog.
+        ((source === "traces" || source === "spans") &&
+          shouldUseLegacyAttributeSearchFallback({
+            unifiedCatalogActive: unifiedPropertyCatalogActive,
+            open,
+            hasScope: Boolean(observeId || allowWorkspaceScope),
+            source: exactAttributeSource,
+            search: debouncedQueryCatalogSearch,
+            searchSettled: queryCatalogSearchSettled,
+            catalog: queryPropertyCatalog,
+          })) ||
         (!unifiedPropertyCatalogActive &&
           (allowWorkspaceScope || Boolean(debouncedQueryCatalogSearch)))),
   );
@@ -5094,6 +5226,14 @@ const TraceFilterPanel = ({
       (queryPropertyCatalog.legacyFallbackRequired ||
         queryLegacyAttributeFallbackOwnsInventory),
   );
+  // After a settled empty catalog search the field list waits on the
+  // fallback read, so report it as loading instead of "No options".
+  const queryLegacyAttributeFallbackPending = Boolean(
+    queryLegacyAttributeFallbackActive &&
+      !queryLegacyAttributeFallbackOwnsInventory &&
+      (queryLegacyAttributeFallback.isLoading ||
+        queryLegacyAttributeFallback.isFetching),
+  );
   const queryHasNextFieldPage = queryLegacyAttributeFallbackControlsPagination
     ? Boolean(queryLegacyAttributeFallback.hasNextPage)
     : unifiedPropertyCatalogActive
@@ -5211,7 +5351,8 @@ const TraceFilterPanel = ({
     source: queryValueSource,
   });
   const shouldFetchQueryValues = Boolean(
-    open &&
+    readsRemoteFilterValues(source) &&
+      open &&
       activeTab === "query" &&
       activeQueryField &&
       !isQuerySessionFreeTextField &&
@@ -5881,10 +6022,11 @@ const TraceFilterPanel = ({
                     )
                   : unifiedPropertyCatalogActive
                     ? Boolean(
-                        trimmedQueryFieldSearch &&
+                        (trimmedQueryFieldSearch &&
                           (!queryCatalogSearchSettled ||
                             (queryPropertyCatalog.isLoading &&
-                              !queryPropertyCatalog.isFetchingNextPage)),
+                              !queryPropertyCatalog.isFetchingNextPage))) ||
+                          queryLegacyAttributeFallbackPending,
                       )
                     : queryAttributeLookupEnabled &&
                       ((queryAttributeLoading &&

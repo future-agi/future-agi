@@ -106,6 +106,7 @@ def get_default_trace_config():
         FieldConfig(id="output", name="Output", is_visible=True, group_by=None),
         FieldConfig(id="start_time", name="Timestamp", is_visible=True, group_by=None),
         FieldConfig(id="status", name="Status", is_visible=True, group_by=None),
+        FieldConfig(id="issues", name="Issues", is_visible=True, group_by=None),
         FieldConfig(id="latency", name="Latency", is_visible=True, group_by=None),
         FieldConfig(id="total_tokens", name="Tokens", is_visible=True, group_by=None),
         FieldConfig(id="cost", name="Total Cost", is_visible=True, group_by=None),
@@ -851,7 +852,7 @@ def get_annotation_labels_by_project(
     result: dict[str, list[AnnotationsLabels]] = {
         project_id: [] for project_id in normalized
     }
-    if not normalized:
+    if not normalized or organization is None:
         return result
 
     score_label_ids = AnnotationLabelScoresProjectPG().label_ids_by_project(
@@ -864,8 +865,7 @@ def get_annotation_labels_by_project(
         Q(project_id__in=normalized) | Q(id__in=referenced_ids),
         deleted=False,
     )
-    if organization is not None:
-        label_query = label_query.filter(organization=organization)
+    label_query = label_query.filter(organization=organization)
     labels = list(label_query.distinct())
     labels_by_id = {str(label.id): label for label in labels}
 

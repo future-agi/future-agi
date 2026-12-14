@@ -608,6 +608,25 @@ class NativeAcceptance:
               'this rehearsal upgrades from %s' % (latest,age//60,previous),flush=True)
         return fallback
 
+    def upgrade_source(self):
+        """The release an upgrade rehearsal starts from: a dispatched tag, else latest_source().
+
+        The upgrade legs and the Distributed trials (--resolve-source) both
+        call this, each in its own job. The calls can disagree when the latest
+        release's images land between them; scripts/update-rehearsal-proven.sh
+        then refuses the mismatched markers (fails closed) and the run needs a
+        rerun.
+        """
+        source=os.environ.get(UPGRADE_SOURCE_ENV,'')
+        if not source:
+            return self.latest_source()
+        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',source):
+            raise ValueError('upgrade source must be a stable vX.Y.Z tag')
+        release=get_json(RELEASE_API+'tags/'+source)
+        if release.get('tag_name') != source or release.get('draft') or release.get('prerelease'):
+            raise ValueError('upgrade source is not a published stable release')
+        return release
+
     def pull_pr_image(self, image, digest, pr_tag):
         """Prove mirror resolution, tag agreement and Docker Hub RepoDigests."""
         repository = parse_image_ref(image).repository
@@ -769,16 +788,7 @@ class NativeAcceptance:
             raise ValueError('a scenario can only be chosen in upgrade mode')
         versions=['v1.53.0','v1.54.0','v1.55.0']
         if mode == 'upgrade':
-            source=os.environ.get(UPGRADE_SOURCE_ENV,'')
-            if source:
-                if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',source):
-                    raise ValueError('upgrade source must be a stable vX.Y.Z tag')
-                release=get_json(RELEASE_API+'tags/'+source)
-                if release.get('tag_name') != source or release.get('draft') or release.get('prerelease'):
-                    raise ValueError('upgrade source is not a published stable release')
-            else:
-                release=self.latest_source()
-            versions=[release['tag_name']]
+            versions=[self.upgrade_source()['tag_name']]
         candidates,deployments={},{}
         for version in versions:
             candidates[version],directory=self.published(version,registry)
@@ -848,6 +858,31 @@ class NativeAcceptance:
         return result.returncode
 
 
+def resolve_source(out):
+    """Write the upgrade source tag to out/source-tag; 0 on success, 1 on a refusal.
+
+    The same NativeAcceptance.upgrade_source() as the upgrade legs: the latest
+    stable release when its images are on Docker Hub, else (within the grace)
+    the release before it, with the ::warning:: line and upgrade-source.json.
+    Never a source build.
+    """
+    try:
+        tag=NativeAcceptance(out).upgrade_source()['tag_name']
+        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',tag):
+            raise ValueError('upgrade source is not a stable vX.Y.Z tag')
+    except Exception as error:
+        reason = str(error)
+        token = os.environ.get(RELEASE_TOKEN_ENV)
+        if token:
+            reason = reason.replace(token, '[REDACTED]')
+        reason = redacted_tail(reason, limit=512)
+        (out/'failure.json').write_bytes(canonical_json(dict(status='failed',reason=reason)))
+        print('upgrade source not resolved: '+reason,file=sys.stderr)
+        return 1
+    (out/'source-tag').write_bytes(tag.encode('ascii')+b'\n')
+    return 0
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode',choices=('a-b-c','upgrade'),required=True)
@@ -856,9 +891,14 @@ def main(argv=None):
     # One upgrade scenario per run, so CI can run each on its own runner.
     # Without it, upgrade mode runs forward and then restore, as before.
     parser.add_argument('--scenario',choices=SCENARIOS)
+    # Only choose the upgrade source, as the upgrade legs do, and write its tag
+    # to --out/source-tag. The Distributed trials install that release.
+    parser.add_argument('--resolve-source',action='store_true')
     args=parser.parse_args(argv)
     if args.scenario is not None and args.mode != 'upgrade':
         parser.error('--scenario applies only to --mode upgrade')
+    if args.resolve_source and (args.mode != 'upgrade' or args.scenario is not None or args.plan):
+        parser.error('--resolve-source applies only to --mode upgrade, without --scenario or --plan')
     if args.plan:
         print(json.dumps(plan(args.mode),indent=2)); return 0
     if not native_ci() or args.out is None:
@@ -866,6 +906,8 @@ def main(argv=None):
     out=home_path(args.out)
     out.mkdir(mode=0o700)
     os.umask(0o077)
+    if args.resolve_source:
+        return resolve_source(out)
     status=1
     try:
         run=NativeAcceptance(out,scenario=args.scenario)

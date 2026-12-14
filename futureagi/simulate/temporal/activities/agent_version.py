@@ -6,6 +6,7 @@ from __future__ import annotations
 from asgiref.sync import sync_to_async
 from django.db import close_old_connections
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.types.agent_version import (
     AgentVersionFailure,
@@ -19,6 +20,8 @@ async def _run_db(fn, *args, **kwargs):
     """Run a step on a thread of its own: a reading holds its call for up to half
     an hour, and the shared thread would hold every other activity behind it."""
 
+    from simulate.services.hosted_harness import HostedHarnessError
+
     def _call():
         close_old_connections()
         try:
@@ -26,7 +29,17 @@ async def _run_db(fn, *args, **kwargs):
         finally:
             close_old_connections()
 
-    return await sync_to_async(_call, thread_sensitive=False)()
+    try:
+        return await sync_to_async(_call, thread_sensitive=False)()
+    except HostedHarnessError as exc:
+        raise ApplicationError(
+            exc.message,
+            exc.code,
+            exc.message,
+            exc.retryable,
+            type="HostedHarnessError",
+            non_retryable=not exc.retryable,
+        ) from exc
 
 
 def _step(outcome) -> AgentVersionStep:

@@ -19,6 +19,7 @@ from tracer.tests.test_span_physical_identity_latest import (
     OTHER_PROJECT,
     PROJECT,
     START,
+    add_span_metadata,
     attr_filter,
     row,
     time_filter,
@@ -28,7 +29,10 @@ from tracer.tests.test_span_physical_identity_latest import engine as engine
 
 @pytest.fixture
 def short_key_engine(request):
-    return request.getfixturevalue("engine")
+    execute, insert = request.getfixturevalue("engine")
+    # The content read of ``queries`` selects the span metadata.
+    add_span_metadata(execute)
+    return execute, insert
 
 
 class PreviousCandidateScope(SpanListQueryBuilderV2):

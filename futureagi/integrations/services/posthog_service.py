@@ -11,6 +11,19 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com"
 
+# Connections created without a host used to be saved with this placeholder
+# (``https://{platform}.com``), while their credentials were validated against
+# DEFAULT_POSTHOG_HOST. It is not a PostHog API host, so treat it as unset.
+_PLACEHOLDER_POSTHOG_HOSTS = frozenset({"https://posthog.com"})
+
+
+def resolve_posthog_host(host_url: str | None) -> str:
+    """Return the PostHog API host to call for a stored or submitted host."""
+    host = (host_url or "").strip().rstrip("/")
+    if not host or host.lower() in _PLACEHOLDER_POSTHOG_HOSTS:
+        return DEFAULT_POSTHOG_HOST
+    return host
+
 
 class PostHogService(BaseIntegrationService):
     """PostHog API client for exporting Agentcc LLM usage events.
@@ -23,6 +36,10 @@ class PostHogService(BaseIntegrationService):
     """
 
     TIMEOUT = 15
+    default_host_url = DEFAULT_POSTHOG_HOST
+
+    def normalize_host_url(self, host_url: str) -> str:
+        return resolve_posthog_host(host_url)
 
     def validate_credentials(
         self,
@@ -35,7 +52,7 @@ class PostHogService(BaseIntegrationService):
             if not api_key:
                 return {"valid": False, "error": "API key is required."}
 
-            host = (host_url or DEFAULT_POSTHOG_HOST).rstrip("/")
+            host = resolve_posthog_host(host_url)
             url = f"{host}/decide/?v=3"
 
             resp = outbound.request(
@@ -124,7 +141,7 @@ class PostHogService(BaseIntegrationService):
             return {"sent": 0}
 
         api_key = credentials.get("api_key", "")
-        host = (host_url or DEFAULT_POSTHOG_HOST).rstrip("/")
+        host = resolve_posthog_host(host_url)
         url = f"{host}/batch/"
 
         batch = []

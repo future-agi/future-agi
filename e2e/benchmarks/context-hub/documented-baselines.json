@@ -94,6 +94,24 @@
       ],
       "best_applicable_measured_actions": null,
       "strongest_configured_route": "requires_independent_customer_workflow_review"
+    },
+    {
+      "job": "J7",
+      "candidate_flow_refs": [
+        "LF22",
+        "LF23",
+        "LF17",
+        "LF18",
+        "LF19",
+        "LF16",
+        "LF14",
+        "LS-S42",
+        "LS-S43",
+        "CH22",
+        "CH23"
+      ],
+      "best_applicable_measured_actions": null,
+      "strongest_configured_route": "requires_independent_customer_workflow_review"
     }
   ],
   "flows": [

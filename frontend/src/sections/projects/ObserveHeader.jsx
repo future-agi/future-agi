@@ -415,7 +415,13 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
           {/* Tag editor */}
           {/* Keyed by project: a switch mounts a fresh editor (no open
               picker or saved state carried over to the next project). */}
-          {observeId && <TagEditor key={observeId} projectId={observeId} />}
+          {observeId && (
+            <TagEditor
+              key={observeId}
+              projectId={observeId}
+              projectName={currentProject?.label}
+            />
+          )}
           {/* Linked agent in header */}
           {observeId && projectDetail && (
             <ProjectAgentLink
@@ -555,9 +561,14 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
                 aria-label={reloadLabel}
                 onClick={() => {
                   // Use refreshData from LLMTracingView if available
-                  refreshData?.({ includeAggregations: false });
+                  const refreshHandled =
+                    refreshData?.(
+                      isAggregationRefreshing
+                        ? { includeAggregations: false, listOnly: true }
+                        : { includeAggregations: false },
+                    ) === true;
                   // Keep row/project data fresh. Aggregations listen for the
-                  // explicit event below and send `refresh=true` themselves.
+                  // explicit event below and send the exact refresh themselves.
                   queryClient.invalidateQueries({
                     queryKey: ["observe-projects"],
                   });
@@ -565,14 +576,16 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
                   // background revalidation), Reload stays available for the
                   // rows: it sends the list-only event, and the charts keep
                   // polling the refresh already under way.
-                  window.dispatchEvent(
-                    new CustomEvent(
-                      isAggregationRefreshing
-                        ? OBSERVE_LIST_REFRESH_EVENT
-                        : "observe-refresh",
-                      { detail: { observeId } },
-                    ),
-                  );
+                  if (!refreshHandled) {
+                    window.dispatchEvent(
+                      new CustomEvent(
+                        isAggregationRefreshing
+                          ? OBSERVE_LIST_REFRESH_EVENT
+                          : "observe-refresh",
+                        { detail: { observeId } },
+                      ),
+                    );
+                  }
                 }}
               >
                 {isAggregationRefreshing ? (
@@ -669,7 +682,9 @@ const ObserveHeader = ({ text, refreshData, resetFilters }) => {
           queryClient.invalidateQueries({ queryKey: ["project-list"] });
           setOpenConfigDialog(false);
         }}
-        refreshGrid={refreshData}
+        // A settings save re-reads the loaded rows in place; it is not a
+        // Reload, so it keeps the page and sends no forced chart read.
+        refreshGrid={() => refreshData?.({ inPlace: true })}
       />
     </Box>
   );

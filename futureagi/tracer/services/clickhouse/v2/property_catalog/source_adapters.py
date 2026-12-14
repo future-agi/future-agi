@@ -1019,7 +1019,8 @@ class CurrentDefinitionSource:
         from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
         from model_hub.models.run_prompt import PromptEvalConfig
         from model_hub.models.score import Score
-        from simulate.models import SimulateEvalConfig
+        from simulate.models import AgentDefinition, SimulateEvalConfig
+        from simulate.services.voice_binding import workspace_id_scope_q
         from tracer.models.custom_eval_config import CustomEvalConfig
 
         org, workspace = scope["organization_id"], scope["workspace_id"]
@@ -1149,14 +1150,17 @@ class CurrentDefinitionSource:
             )
         agent_id = scope.get("agent_definition_id")
         if agent_id:
+            agents = AgentDefinition.no_workspace_objects.filter(
+                workspace_id_scope_q(workspace, org)
+            )
             simulations = SimulateEvalConfig.no_workspace_objects.filter(
                 template_tenant,
+                run_test__agent_definition_id__in=agents.values("id"),
                 run_test__organization_id=org,
                 run_test__workspace_id=workspace,
                 run_test__deleted=False,
                 run_test__agent_definition_id=agent_id,
                 run_test__agent_definition__organization_id=org,
-                run_test__agent_definition__workspace_id=workspace,
                 run_test__agent_definition__deleted=False,
                 eval_template__deleted=False,
             )

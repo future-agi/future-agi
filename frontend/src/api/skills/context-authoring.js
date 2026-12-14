@@ -111,7 +111,7 @@ export function useSaveContextDraft(contextId) {
 }
 export function useDiscardContextDraft(contextId) {
   return useSkillV11Mutation({
-    send: async ({ revision }, config) => { await axios.delete(contextEndpoints.draft(contextId), { ...config, data: { revision } }); },
+    send: async ({ revision }, config) => { await axios.delete(contextEndpoints.draft(contextId), { ...config, params: { revision }, data: {} }); },
     invalidate: () => [contextParts(contextId), contextParts(null, 'list')],
   });
 }

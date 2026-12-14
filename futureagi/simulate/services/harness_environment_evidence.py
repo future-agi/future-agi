@@ -102,7 +102,7 @@ def _secret_safe(value: Any, *, key: str = "", schema: bool = False) -> Any:
             flags=re.IGNORECASE,
         )
         value = _redact(value, ())
-        value = re.sub(r"(\w+://)[^\s/@]+:[^\s/@]+@", r"\1[redacted]@", value)
+        value = re.sub(r"(?<!\w)(\w+://)[^\s/@:]+:[^\s/@]+@", r"\1[redacted]@", value)
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return str(value)

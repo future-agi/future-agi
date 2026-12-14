@@ -1,6 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import { useMemo } from "react";
+import Box from "@mui/material/Box";
 import {
   useWorkspaceFromList,
   useWorkspacesList,
@@ -34,6 +35,9 @@ import {
 
 // Design system: nav icons are Solar linear, the same set as the rest of
 // the product. Names not listed fall back to the old navbar SVGs.
+// An Epoch's own page: /simulate/environments/<env>/improvements/<epoch>.
+const EPOCH_PAGE = /\/simulate\/environments\/[^/]+\/improvements(\/|$)/;
+
 const SOLAR_NAV_ICONS = {
   ic_blog: "solar:chart-square-linear",
   ic_analytics: "solar:database-linear",
@@ -297,6 +301,8 @@ export function useNavData() {
             title: "Environment",
             path: paths.dashboard.simulate.environments.root,
             icon: <Iconify icon="solar:server-square-cloud-linear" />,
+            // An Epoch's page sits under its environment's path; Epochs owns it.
+            inactiveMatch: EPOCH_PAGE,
           },
           // Epochs run in environments, so an org restricted to Environments
           // sees them too; an org without Epoch does not.
@@ -305,6 +311,7 @@ export function useNavData() {
                 {
                   title: "Epochs",
                   path: paths.dashboard.simulate.epochs,
+                  activeMatch: EPOCH_PAGE,
                   icon: <Iconify icon="solar:magic-stick-3-linear" />,
                 },
               ]
@@ -444,11 +451,33 @@ const SettingsIcons = {
   Security: settingsIcon("Security"),
 };
 
+function CurrentWorkspaceMark() {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        px: 0.5,
+        py: 0.125,
+        borderRadius: 0.5,
+        bgcolor: "action.selected",
+        color: "text.primary",
+        typography: "s3",
+        fontWeight: "fontWeightMedium",
+        whiteSpace: "nowrap",
+      }}
+    >
+      Current
+    </Box>
+  );
+}
+
 export function useNavSettingsData() {
   const { user } = useAuthContext();
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
-  const { currentWorkspaceRole } = useWorkspace();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -488,7 +517,7 @@ export function useNavSettingsData() {
 
     const result = [];
 
-    // Section 1: Profile (all roles)
+    // Section 1: Profile and Developer (all roles)
     if (canAccess(RoutesName.profile)) {
       result.push({
         items: [
@@ -496,6 +525,11 @@ export function useNavSettingsData() {
             title: "Profile",
             path: "/dashboard/settings/profile-settings",
             icon: SettingsIcons.Profile,
+          },
+          {
+            title: "Developer",
+            path: paths.dashboard.settings.developer,
+            icon: <Iconify icon="solar:code-linear" width={20} />,
           },
         ],
       });
@@ -615,12 +649,17 @@ export function useNavSettingsData() {
           title: ws.display_name || ws.name,
           path: `/dashboard/settings/workspace/${ws.id}`,
           icon: SettingsIcons.Workspaces,
+          ...(currentWorkspaceId &&
+            String(ws.id) === String(currentWorkspaceId) && {
+              info: <CurrentWorkspaceMark />,
+            }),
         })),
       });
     }
 
     return result;
   }, [
+    currentWorkspaceId,
     effectiveRole,
     isOrgAdminPlus,
     isWsAdmin,

@@ -35,35 +35,62 @@ def get_or_create_session(connection, session_id=None, transport="stdio"):
     """
     from datetime import timedelta
 
+    from django.db import transaction
+    from django.db.models import Exists, OuterRef, Q
+    from django.db.models.functions import Greatest
     from django.utils import timezone
 
-    if session_id:
-        try:
-            session = MCPSession.objects.get(id=session_id, connection=connection)
+    sessions = MCPSession.objects.filter(connection=connection, transport=transport)
+    session = sessions.filter(pk=session_id).first() if session_id else None
+    if transport != "streamable_http":
+        if session:
             if session.status == "disconnected":
                 session.status = "active"
                 session.save(update_fields=["status", "last_activity_at"])
             return session
-        except MCPSession.DoesNotExist:
-            pass
+        return _create_session(connection, transport)
 
-    if transport == "streamable_http":
-        # Stateless HTTP has no caller-provided session identifier, so reuse
-        # the recent logical session instead of creating one for every POST.
-        cutoff = timezone.now() - timedelta(minutes=30)
-        recent = (
-            MCPSession.objects.filter(
-                connection=connection,
-                transport=transport,
-                status="active",
-                last_activity_at__gte=cutoff,
+    if session and session.status not in ("active", "disconnected"):
+        return session
+
+    now = timezone.now()
+    cutoff = now - timedelta(minutes=30)
+    active = sessions.filter(status="active")
+    reusable = active.filter(last_activity_at__gte=cutoff)
+    with transaction.atomic():
+        if session:
+            replacement = active.exclude(pk=session.pk).filter(
+                started_at__gte=session.started_at
             )
-            .order_by("-last_activity_at")
-            .first()
-        )
-        if recent:
-            return recent
+            sessions.filter(
+                ~Exists(replacement), pk=session.pk, status=session.status
+            ).update(
+                status="active",
+                ended_at=None,
+                last_activity_at=Greatest("last_activity_at", now),
+            )
 
+        # Close idle sessions and any duplicates left alongside the newest
+        # reusable session. Break start-time ties consistently across callers.
+        newer = reusable.filter(
+            Q(started_at__gt=OuterRef("started_at"))
+            | Q(started_at=OuterRef("started_at"), pk__gt=OuterRef("pk"))
+        )
+        active.filter(Q(last_activity_at__lt=cutoff) | Exists(newer)).update(
+            status="disconnected", ended_at=now
+        )
+        # A competing admission may have replaced an idle session while the
+        # update waited for its row lock.
+        recent = reusable.order_by("-started_at", "-pk").first()
+        if recent and active.filter(pk=recent.pk).update(
+            last_activity_at=Greatest("last_activity_at", now)
+        ):
+            recent.last_activity_at = max(recent.last_activity_at, now)
+            return recent
+        return _create_session(connection, transport)
+
+
+def _create_session(connection, transport):
     return MCPSession.objects.create(
         connection=connection,
         user=connection.user,
@@ -148,6 +175,36 @@ def _secret_param(key: object) -> bool:
     )
 
 
+def _is_uuid_string(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _plain_identifier_or_count(key: object, value: object) -> bool:
+    """Whether a name Sentry treats as sensitive holds an ordinary MCP value.
+
+    Token counts, candidate ids and the version-id map of a candidate pair are
+    not credentials, but only when the value has the expected shape.
+    """
+    name = _param_name(key)
+    if name in ("max_tokens", "min_tokens"):
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "candidate_id":
+        return _is_uuid_string(value)
+    if name == "candidates":
+        return (
+            isinstance(value, dict)
+            and bool(value)
+            and all(_is_uuid_string(item) for item in value.values())
+        )
+    return False
+
+
 def _value_map_param(key: object) -> bool:
     # One rule for usage records and Sentry, so neither keeps what the other drops.
     from tfc.logging.sentry import is_value_map_key
@@ -171,7 +228,7 @@ def redact_params(value: object) -> object:
                     if isinstance(item, dict)
                     else REDACTED
                 )
-            elif _secret_param(key):
+            elif _secret_param(key) and not _plain_identifier_or_count(key, item):
                 redacted[key] = REDACTED
             else:
                 redacted[key] = redact_params(item)

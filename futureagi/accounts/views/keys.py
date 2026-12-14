@@ -14,7 +14,11 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.models import OrgApiKey, User
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import (
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+    RequiresIndependentAuth,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -104,7 +108,13 @@ class CanReadOrganizationKey(BasePermission):
 
 
 class GetKeysView(APIView):
-    permission_classes = [IsAuthenticated, IsNotViewer, CanReadOrganizationKey]
+    permission_classes = [
+        IsAuthenticated,
+        IsNotViewer,
+        CanReadOrganizationKey,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
 
@@ -140,6 +150,11 @@ class GetKeysView(APIView):
             )
 
 
+# A session support started for the user may not switch or delete the
+# organization's keys. Every other sign-in, SSO included, keeps its access.
+SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
+
+
 class SecretKeyAPIViewSet(ViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, IsNotViewer]
@@ -149,6 +164,8 @@ class SecretKeyAPIViewSet(ViewSet):
         permission_classes = list(self.permission_classes)
         if self.action == "generate_secret_key":
             permission_classes.append(RequiresIndependentAuth)
+        elif self.action in SUPPORT_REFUSED_ACTIONS:
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
@@ -200,7 +217,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 .filter(deleted=False)
                 .exclude(type__in=("ingest", "platform_emit"))
                 .select_related("user", "minted_by")
-                .order_by(order_by)
+                .order_by(order_by, "id")
             )
 
             if search:
@@ -368,15 +385,49 @@ class SecretKeyAPIViewSet(ViewSet):
                 # The key's workspace outranks any header, so its calls always
                 # see the environment's workspace.
                 workspace = environment.workspace
+            elif key_type == "rl_trainer" and environment_id:
+                # Bound to one environment: refused on every other one's RL routes.
+                from simulate.models import HostedHarnessJob
+                from simulate.services.harness_provider import (
+                    request_organization,
+                    scope_jobs,
+                )
 
-            # A coding agent key acts as its minter but names no user, so builds
-            # that predate it refuse it instead of acting as that person.
+                environment = scope_jobs(
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        id=environment_id,
+                        organization=request_organization(request),
+                        environment__isnull=True,
+                    ),
+                    request,
+                ).first()
+                if environment is None:
+                    return self._gm.not_found("Environment not found")
+                workspace = environment.workspace
+
+            # A key minted with a workspace-bound API key belongs to that key's
+            # workspace, so it acts only there too.
+            caller_key = getattr(request, "org_api_key", None)
+            if (
+                workspace is None
+                and caller_key is not None
+                and caller_key.workspace_id is not None
+                and caller_key.type != "system"
+            ):
+                workspace = caller_key.workspace
+            # A user key minted from a signed-in session belongs to the session's
+            # workspace, so it is listed and managed there.
+            if workspace is None and key_type == "user" and caller_key is None:
+                workspace = getattr(request, "workspace", None)
+
+            # A coding agent or RL trainer key acts as its minter but names no user, so
+            # builds that predate it refuse it instead of acting as that person.
             owner = (
                 {"minted_by": request.user}
-                if key_type == "coding_agent"
+                if key_type in ("coding_agent", "rl_trainer")
                 else {"user": request.user}
             )
-            org_key = OrgApiKey.objects.create(
+            org_key = OrgApiKey(
                 name=key_name,
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
@@ -386,6 +437,10 @@ class SecretKeyAPIViewSet(ViewSet):
                 **owner,
                 expires_at=request.validated_data.get("expires_at"),
             )
+            # A user key minted with an unbound or system API key stays unbound.
+            if key_type == "user" and workspace is None and caller_key is not None:
+                org_key.disable_auto_workspace_assignment = True
+            org_key.save(force_insert=True)
             try:
                 from tfc.deployment_telemetry.events import record_event
 

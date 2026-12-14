@@ -24,7 +24,12 @@ from simulate.services.agent_versions import (
     version_at_head,
 )
 from simulate.services.harness_agent_changes import HeadResult
-from simulate.services.harness_agent_versions import POLICY_KEY, create_agent_version
+from simulate.services.harness_agent_versions import (
+    POLICY_KEY,
+    create_agent_version,
+    rejected_value_names,
+)
+from simulate.services.harness_credential_probes import ProbeResult
 from simulate.services.hosted_harness_gateway import _source_object_key
 from simulate.tests.test_agent_overview_api import _environment
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
@@ -1266,3 +1271,83 @@ class TestConfiguredAgentWithoutSideRow:
 
         assert version.id == parent.id
         assert _versions(livekit_agent) == 1
+
+
+PROBES = "simulate.services.harness_agent_versions._probe_values"
+
+
+def _probes(*, retryable=False):
+    def probe(values):
+        if "ANTHROPIC_API_KEY" not in values:
+            return []
+        return [
+            ProbeResult(
+                provider="anthropic",
+                label="Anthropic",
+                aliases=("ANTHROPIC_API_KEY",),
+                ok=values["ANTHROPIC_API_KEY"] != "sk-dead",
+                message="invalid x-api-key",
+                retryable=retryable,
+                rejected=values["ANTHROPIC_API_KEY"] == "sk-dead" and not retryable,
+            )
+        ]
+
+    return probe
+
+
+def test_a_rejected_key_makes_no_version(auth_client, agent, production):
+    with patch(PROBES, side_effect=_probes()):
+        response = _change(
+            auth_client,
+            agent,
+            kind="credentials",
+            secret_values={"ANTHROPIC_API_KEY": "sk-dead"},
+        )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    body = response.json()
+    assert body["code"] == "credentials_rejected"
+    assert body["details"]["invalid"] == ["ANTHROPIC_API_KEY"]
+    assert "sk-dead" not in response.content.decode()
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 1
+
+
+def test_a_key_the_provider_accepts_makes_a_version(auth_client, agent, production):
+    with patch(PROBES, side_effect=_probes()):
+        response = _change(
+            auth_client,
+            agent,
+            kind="credentials",
+            secret_values={"ANTHROPIC_API_KEY": "sk-live"},
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+    assert AgentVersion.objects.filter(agent_definition=agent).count() == 2
+
+
+def test_a_provider_that_cannot_be_reached_does_not_stop_the_save(
+    auth_client, agent, production
+):
+    with patch(PROBES, side_effect=_probes(retryable=True)):
+        response = _change(
+            auth_client,
+            agent,
+            kind="credentials",
+            secret_values={"ANTHROPIC_API_KEY": "sk-dead"},
+        )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.content
+
+
+def test_only_the_changed_names_are_held_against_a_save():
+    with patch(PROBES, side_effect=_probes()):
+        assert rejected_value_names({"anthropic_api_key": "sk-dead"}) == [
+            "ANTHROPIC_API_KEY"
+        ]
+        assert (
+            rejected_value_names(
+                {"ANTHROPIC_API_KEY": "sk-dead", "DB_URL": "pg://x"},
+                among=["DB_URL"],
+            )
+            == []
+        )

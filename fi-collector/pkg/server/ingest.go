@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,7 +36,9 @@ import (
 //     size or count limit) or 400 (malformed, too deep), gRPC
 //     INVALID_ARGUMENT. OTLP exporters drop the batch.
 //   - busy: retry later. HTTP 503 with Retry-After, gRPC UNAVAILABLE; a quota
-//     refusal is HTTP 429 without Retry-After, gRPC RESOURCE_EXHAUSTED.
+//     refusal is HTTP 429 without Retry-After, gRPC RESOURCE_EXHAUSTED. A
+//     quota check the quota backend cannot answer is plain busy (503 or
+//     UNAVAILABLE): the request is not admitted unchecked.
 //   - read timeout: the body or message did not arrive within
 //     otlpReadTimeout. HTTP 503 with Retry-After, gRPC DEADLINE_EXCEEDED.
 //
@@ -68,9 +71,60 @@ type rejection struct {
 	code       codes.Code
 	retryAfter string // optional override for existing simulation-routing refusals
 	logged     bool   // the simulation router owns its own severity/rate-limited log
+
+	decodeClass string // fixed diagnostic label; never taken from the decoder's text
+	byteOffset  int    // when decodeClass is set, -1 means unavailable
 }
 
-func (r *rejection) Error() string { return r.msg }
+var errOTLPDecode = errors.New("could not decode OTLP request")
+
+func (r *rejection) Error() string {
+	if r.reason == "malformed" {
+		return errOTLPDecode.Error()
+	}
+	return r.msg
+}
+
+// malformedRejection keeps the fixed diagnostic class in the log and the
+// generic decode message in the response. Use -1 when no offset is known.
+func malformedRejection(class string, offset int) *rejection {
+	return &rejection{reason: "malformed", decodeClass: class, byteOffset: offset}
+}
+
+// Only the scanner's fixed admission limits carry a client-facing explanation.
+// In particular, don't use an unexpected error's text, even if it is wrapped.
+func scanRejection(err error, class string, offset int) *rejection {
+	var se *scanError
+	if errors.As(err, &se) {
+		switch se {
+		case errValueTooDeep, errJSONTooDeep, errTooManySpans, errTooManyResourceSpans, errTooManyKeyValues, errResourceTooLarge:
+			prefix := "decode: "
+			if class == "prepared_shape" {
+				prefix = "prepared request: "
+			}
+			return &rejection{
+				reason: se.reason, tooLarge: se.tooLarge, msg: prefix + se.msg,
+				decodeClass: class, byteOffset: offset,
+			}
+		}
+	}
+	return malformedRejection(class, offset)
+}
+
+// jsoniter reports a position within its short context window, not an
+// absolute position in the body. Keep only that integer, never the context.
+func jsoniterByteOffset(err error) int {
+	_, tail, ok := strings.Cut(err.Error(), ", error found in #")
+	if ok {
+		digits, _, ok := strings.Cut(tail, " byte of ...|")
+		if ok && len(digits) <= 2 {
+			if n, err := strconv.Atoi(digits); err == nil && n >= 0 && n <= 10 {
+				return n
+			}
+		}
+	}
+	return -1
+}
 
 func (r *rejection) httpStatus() int {
 	if r.status != 0 {
@@ -119,6 +173,15 @@ var (
 	// were tried, so a retry makes progress (auth.ErrTooManyNewProjects).
 	rejectNewProjects = &rejection{reason: "new_projects", kind: rejectBusy,
 		msg: fmt.Sprintf("more than %d new project names in one request; up to %d are added per request, retry", auth.MaxNewProjectsPerRequest, auth.MaxNewProjectsPerRequest)}
+	// rejectNewProjectVersions: the same for new project versions
+	// (auth.MaxNewProjectVersionsPerRequest, auth.ErrTooManyNewProjectVersions).
+	rejectNewProjectVersions = &rejection{reason: "new_project_versions", kind: rejectBusy,
+		msg: fmt.Sprintf("more than %d new project versions in one request; up to %d are added per request, retry", auth.MaxNewProjectVersionsPerRequest, auth.MaxNewProjectVersionsPerRequest)}
+	// rejectQuotaUnavailable: the quota backend did not answer the request's
+	// quota check (auth.CheckResult.Unavailable). Retryable, with a fixed
+	// message; the metering log has the detail.
+	rejectQuotaUnavailable = &rejection{reason: "quota_unavailable", kind: rejectBusy,
+		msg: "quota check temporarily unavailable, retry later"}
 )
 
 // quotaRejection is a request over its key's usage quota (HTTP 429, gRPC
@@ -127,6 +190,16 @@ var (
 func quotaRejection(reason string) *rejection {
 	return &rejection{reason: "quota", kind: rejectBusy, status: http.StatusTooManyRequests,
 		code: codes.ResourceExhausted, msg: "quota exceeded: " + reason}
+}
+
+// usageRejection answers a quota check that did not allow the request: a
+// check the quota backend could not answer is retryable (rejectQuotaUnavailable);
+// anything else is over quota or paused (quotaRejection).
+func usageRejection(check auth.CheckResult) *rejection {
+	if check.Unavailable {
+		return rejectQuotaUnavailable
+	}
+	return quotaRejection(check.Reason)
 }
 
 // rejectRecvTooLarge is a gRPC message over the receive cap.
@@ -169,6 +242,15 @@ func (s *Server) logRejection(transport, code string, r *rejection, held int64) 
 	if r.kind == rejectPermanent {
 		level = s.log.Error // the exporter drops the batch
 	}
+	if r.reason == "malformed" || r.decodeClass != "" {
+		class, offset := r.decodeClass, r.byteOffset
+		if class == "" {
+			// An unclassified refusal must not fall through to logging msg.
+			class, offset = "malformed", -1
+		}
+		level("OTLP request refused", "error_class", class, "byte_offset", offset)
+		return
+	}
 	level("OTLP request refused",
 		"transport", transport, "reason", r.reason, "code", code, "err", r.msg,
 		"wire_in_use", s.wire.inUse.Load(), "work_in_use", s.work.inUse.Load(),
@@ -195,7 +277,7 @@ func (s *Server) rejectHTTP(w http.ResponseWriter, ct string, r *rejection) {
 	if counted, ok := w.(*authStatusWriter); ok {
 		counted.counted = true
 	}
-	writeHTTPRefusal(w, ct, st, r.grpcCode(), r.msg)
+	writeHTTPRefusal(w, ct, st, r.grpcCode(), r.Error())
 }
 
 // writeHTTPRefusal answers HTTP status st with a google.rpc.Status (code,
@@ -236,7 +318,7 @@ func (s *Server) rejectGRPC(r *rejection) error {
 	if ok, held := s.countRejection("grpc", code.String(), r); ok && !r.logged {
 		s.logRejection("grpc", code.String(), r, held)
 	}
-	return status.Error(code, r.msg)
+	return status.Error(code, r.Error())
 }
 
 // countAuthRefusals counts the OTLP/HTTP auth middleware's 401s in
@@ -282,18 +364,20 @@ func (s *Server) leaseWork(ctx context.Context, body []byte, jsonBody bool, head
 	}
 	stamps := resourceStamps(ctx, values)
 	var shape otlpShape
-	var err error
 	if jsonBody {
-		shape, err = scanOTLPJSON(body, stamps)
-	} else {
-		shape, err = scanOTLPProto(body, stamps)
-	}
-	if err != nil {
-		var se *scanError
-		if errors.As(err, &se) {
-			return nil, &rejection{reason: se.reason, tooLarge: se.tooLarge, msg: "decode: " + se.msg}
+		// Keep the scanner cursor, not its error text.
+		j := jsonScan{b: body}
+		j.s.stamps = stamps
+		if err := j.request(); err != nil {
+			return nil, scanRejection(err, "json_scan", j.i)
 		}
-		return nil, &rejection{reason: "malformed", msg: "decode: " + err.Error()}
+		shape = j.s
+	} else {
+		var err error
+		shape, err = scanOTLPProto(body, stamps)
+		if err != nil {
+			return nil, scanRejection(err, "protobuf_scan", -1)
+		}
 	}
 	if shape.rowJSONBytes > s.limits.maxEncoded {
 		return nil, &rejection{reason: "stored_size", tooLarge: true,
@@ -371,6 +455,8 @@ type IngestStats struct {
 	// that sent too many small DATA frames (grpc_small_frames) or had too
 	// many calls refused before they were accepted (grpc_refused_calls).
 	ConnectionsClosed map[string]int64 `json:"connections_closed"`
+	// PIIScrub is the PII scrub mode in force and its process-wide totals.
+	PIIScrub PIIScrubStats `json:"pii_scrub"`
 }
 
 // PoolStats describes one memPool.
@@ -410,6 +496,7 @@ func (s *Server) IngestStats() IngestStats {
 		st.Rejected[k] = v
 	}
 	s.stats.mu.Unlock()
+	st.PIIScrub = s.PIIScrubStats()
 	return st
 }
 

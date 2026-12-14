@@ -234,7 +234,7 @@ def test_user_bound_principals_keep_private_authoring(
     assert not HubSkillDraft.objects.filter(
         skill_id=private_draft.skill_id, user=user
     ).exists()
-    result(
+    restarted = result(
         client.put(
             url + "draft/",
             {
@@ -245,7 +245,12 @@ def test_user_bound_principals_keep_private_authoring(
             format="json",
         )
     )
-    assert client.delete(url + "draft/", {}, format="json").status_code == 204
+    assert (
+        client.delete(
+            f"{url}draft/?revision={restarted['revision']}", {}, format="json"
+        ).status_code
+        == 204
+    )
     assert not HubSkillDraft.objects.filter(
         skill_id=private_draft.skill_id, user=user
     ).exists()

@@ -3,6 +3,17 @@ from rest_framework import serializers
 from model_hub.models.api_key import ApiKey
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
 
+# The run prompt renderer's formats; "jinja" is the frontend's name for jinja2.
+TEMPLATE_FORMATS = ("f-string", "mustache", "jinja2", "jinja")
+
+
+def validate_template_format(value):
+    if value not in (None, "", *TEMPLATE_FORMATS):
+        raise serializers.ValidationError(
+            "template_format must be one of: " + ", ".join(TEMPLATE_FORMATS) + "."
+        )
+    return value
+
 
 class ApiKeyCreateSerializer(serializers.Serializer):
     provider = serializers.CharField(max_length=50)
@@ -25,6 +36,19 @@ class ApiKeyResponseSerializer(serializers.Serializer):
     provider = serializers.CharField(max_length=50)
     organization = serializers.UUIDField(required=False, allow_null=True)
     masked_actual_key = serializers.JSONField(required=False, allow_null=True)
+    auth_failed_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "When the provider last rejected this key; null once it is "
+            "accepted or replaced."
+        ),
+    )
+    auth_error_class = serializers.CharField(
+        required=False,
+        allow_null=True,
+        help_text="The provider's error class for that rejection.",
+    )
 
 
 class ApiKeyListResponseSerializer(serializers.Serializer):
@@ -66,8 +90,10 @@ class ApiKeySerializer(serializers.ModelSerializer):
             "organization",
             "masked_actual_key",
             "config_json",
+            "auth_failed_at",
+            "auth_error_class",
         ]
-        read_only_fields = ["organization"]
+        read_only_fields = ["organization", "auth_failed_at", "auth_error_class"]
 
 
 class LitellmSerializer(serializers.Serializer):
@@ -278,6 +304,10 @@ class PromptConfigSerializer(serializers.Serializer):
     #             raise serializers.ValidationError(f"Property '{prop_name}' must specify a 'type'")
 
     #     return value
+
+    def validate_run_prompt_config(self, value):
+        validate_template_format((value or {}).get("template_format"))
+        return value
 
     def validate_messages(self, value):
         if not value:

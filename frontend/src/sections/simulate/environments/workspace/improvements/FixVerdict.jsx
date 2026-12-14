@@ -19,7 +19,6 @@ import {
 } from "./fixRunView";
 import CheckLine from "./CheckLine";
 import { heldBackTally } from "./scenarioOutcomes";
-import { BUILD_TONES } from "../../buildEnvironment/buildTones";
 
 const num = { fontVariantNumeric: "tabular-nums" };
 const line = { typography: "s3", color: "text.subtitle" };
@@ -54,10 +53,10 @@ function Card({ card }) {
               typography: "s3",
               fontWeight: 600,
               ...num,
-              color: card.delta > 0 ? BUILD_TONES.green : BUILD_TONES.red,
+              color: card.delta > 0 ? "status.success.fg" : "status.danger.fg",
             }}
           >
-            {`${card.delta > 0 ? "▲" : "▼"} ${Math.abs(card.delta)} pts`}
+            {`${card.delta > 0 ? "↑" : "↓"} ${Math.abs(card.delta)} pts`}
           </Typography>
         )}
       </Stack>
@@ -72,7 +71,37 @@ function Card({ card }) {
 }
 Card.propTypes = { card: PropTypes.object.isRequired };
 
-function Checks({ tiers }) {
+// What a reviewer must know before trusting the winner, in the server's words:
+// the pull request lists the same sentences.
+function Caveats({ caveats }) {
+  if (!caveats.length) return null;
+  return (
+    <Box
+      data-testid="verdict-caveats"
+      sx={{ px: 2, py: 0.75, borderTop: "1px solid", borderColor: "divider" }}
+    >
+      {caveats.map((caveat) => (
+        <Stack key={caveat} direction="row" spacing={1} alignItems="baseline">
+          <Iconify
+            icon="solar:danger-triangle-linear"
+            width={14}
+            sx={{
+              color: "status.warning.fg",
+              flexShrink: 0,
+              alignSelf: "center",
+            }}
+          />
+          <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+            {caveat}
+          </Typography>
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+Caveats.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
+
+function Checks({ tiers, caveats }) {
   const [all, setAll] = useState(false);
   const failed = tiers.filter((t) => t.status === "failed");
   return (
@@ -94,27 +123,41 @@ function Checks({ tiers }) {
           }
           width={14}
           sx={{
-            color: failed.length ? BUILD_TONES.red : "text.secondary",
+            color: failed.length ? "status.danger.fg" : "text.secondary",
             flexShrink: 0,
           }}
         />
         <Typography
           noWrap
-          sx={{ typography: "s2", fontWeight: 600, flexShrink: 0 }}
+          sx={{ typography: "s1", fontWeight: 600, flexShrink: 0 }}
         >
           {checksLine(tiers)}
         </Typography>
         <Typography
           noWrap
           sx={{
-            typography: "s2",
-            color: BUILD_TONES.red,
+            typography: "s1",
+            color: "status.danger.fg",
             flex: 1,
             minWidth: 0,
           }}
         >
           {failed.map((t) => t.label || t.name).join(" · ")}
         </Typography>
+        {caveats.length > 0 && (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
+            data-testid="verdict-caveat-count"
+            sx={{ flexShrink: 0, color: "status.warning.fg" }}
+          >
+            <Iconify icon="solar:danger-triangle-linear" width={14} />
+            <Typography noWrap sx={{ typography: "s1", fontWeight: 600 }}>
+              {`${caveats.length} ${caveats.length === 1 ? "note" : "notes"}`}
+            </Typography>
+          </Stack>
+        )}
         <Button
           size="small"
           onClick={() => setAll((o) => !o)}
@@ -147,14 +190,14 @@ function Checks({ tiers }) {
         >
           {tiers.map((t) => (
             <Box key={t.name} sx={{ minWidth: 0 }}>
-              <CheckLine check={t} variant="s2" noWrap />
+              <CheckLine check={t} variant="s1" noWrap />
               {/* A tier that holds several checks, such as each ceiling,
                   shows what each one verified. */}
               {(t.parts || []).map((part) => (
                 <CheckLine
                   key={part.name}
                   check={part}
-                  variant="s2"
+                  variant="s1"
                   noWrap
                   sx={{ pl: 2.75 }}
                 />
@@ -163,40 +206,14 @@ function Checks({ tiers }) {
           ))}
         </Box>
       )}
+      {all && <Caveats caveats={caveats} />}
     </Box>
   );
 }
-Checks.propTypes = { tiers: PropTypes.array.isRequired };
-
-// What a reviewer must know before trusting the winner, in the server's words:
-// the pull request lists the same sentences.
-function Caveats({ caveats }) {
-  if (!caveats.length) return null;
-  return (
-    <Box
-      data-testid="verdict-caveats"
-      sx={{ px: 2, py: 0.75, borderTop: "1px solid", borderColor: "divider" }}
-    >
-      {caveats.map((caveat) => (
-        <Stack key={caveat} direction="row" spacing={1} alignItems="baseline">
-          <Iconify
-            icon="solar:danger-triangle-linear"
-            width={14}
-            sx={{
-              color: BUILD_TONES.amber,
-              flexShrink: 0,
-              alignSelf: "center",
-            }}
-          />
-          <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-            {caveat}
-          </Typography>
-        </Stack>
-      ))}
-    </Box>
-  );
-}
-Caveats.propTypes = { caveats: PropTypes.arrayOf(PropTypes.string).isRequired };
+Checks.propTypes = {
+  tiers: PropTypes.array.isRequired,
+  caveats: PropTypes.arrayOf(PropTypes.string).isRequired,
+};
 
 // Platform evals the winner scores worse on than the base version. They are
 // shown, never counted: the verdict stands on the scenarios' own checks.
@@ -208,9 +225,9 @@ function EvalWarnings({ warnings }) {
         <Iconify
           icon="solar:danger-triangle-linear"
           width={14}
-          sx={{ color: BUILD_TONES.amber, flexShrink: 0 }}
+          sx={{ color: "status.warning.fg", flexShrink: 0 }}
         />
-        <Typography sx={{ typography: "s2", fontWeight: 600 }}>
+        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
           {`Does worse on ${warnings.length} platform ${evals} than the current version. The verdict does not count them.`}
         </Typography>
       </Stack>
@@ -225,13 +242,13 @@ function EvalWarnings({ warnings }) {
         }}
       >
         {warnings.map((w, i) => [
-          <Typography key={`${i}-name`} noWrap sx={{ typography: "s2" }}>
+          <Typography key={`${i}-name`} noWrap sx={{ typography: "s1" }}>
             {w.name}
           </Typography>,
           <Typography
             key={`${i}-rate`}
             sx={{
-              typography: "s2",
+              typography: "s1",
               color: "text.secondary",
               fontVariantNumeric: "tabular-nums",
             }}
@@ -268,7 +285,7 @@ function HeldBackTally({ fix, winner }) {
         px: 2,
         mt: -0.75,
         pb: 1,
-        typography: "s2",
+        typography: "s1",
         color: "text.secondary",
       }}
     >
@@ -296,7 +313,7 @@ export default function FixVerdict({ fix }) {
   return (
     <Box
       sx={{
-        mb: 2,
+        mb: 3,
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "8px",
@@ -311,21 +328,7 @@ export default function FixVerdict({ fix }) {
         sx={{ px: 2, py: 1 }}
       >
         {limited && (
-          <Box
-            component="span"
-            sx={{
-              flexShrink: 0,
-              px: 0.75,
-              py: 0.25,
-              borderRadius: 0.5,
-              typography: "s3",
-              fontWeight: 600,
-              color: "status.warning.fg",
-              bgcolor: "status.warning.bg",
-            }}
-          >
-            Limited validation
-          </Box>
+          <StatusBadge role="warning" size="sm" label="Limited validation" />
         )}
         {!limited && verifiedLabel && (
           <StatusBadge
@@ -335,9 +338,7 @@ export default function FixVerdict({ fix }) {
             data-testid="verified-held-back-badge"
           />
         )}
-        <Typography
-          sx={{ typography: "s1", fontWeight: 600, lineHeight: 1.45 }}
-        >
+        <Typography sx={{ typography: "s1", fontWeight: 600 }}>
           {text}
         </Typography>
       </Stack>
@@ -348,7 +349,7 @@ export default function FixVerdict({ fix }) {
             px: 2,
             mt: -0.75,
             pb: 1,
-            typography: "s2",
+            typography: "s1",
             color: "text.secondary",
           }}
         >
@@ -377,7 +378,8 @@ export default function FixVerdict({ fix }) {
           <Card key={card.id} card={card} />
         ))}
       </Box>
-      {winner.verdict.tiers?.length > 0 && (
+      {/* Checks and caveats share one line; their detail opens with Show all. */}
+      {winner.verdict.tiers?.length > 0 ? (
         <Checks
           tiers={describeChecks(
             winner.verdict.tiers,
@@ -385,9 +387,11 @@ export default function FixVerdict({ fix }) {
             winner.verdict,
             winner.wording,
           )}
+          caveats={winner.wording?.caveats || []}
         />
+      ) : (
+        <Caveats caveats={winner.wording?.caveats || []} />
       )}
-      <Caveats caveats={winner.wording?.caveats || []} />
       {fix.eval_warnings?.length > 0 && (
         <EvalWarnings warnings={fix.eval_warnings} />
       )}

@@ -18,6 +18,7 @@ from simulate.serializers.simulator_agent import (
     SimulatorAgentValidationErrorResponseSerializer,
 )
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorWithDetailsResponseSerializer
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
@@ -27,11 +28,14 @@ def _serializer_error_response(errors):
 
 
 def simulator_agent_queryset(request):
-    queryset = SimulatorAgent.no_workspace_objects.filter(deleted=False)
     organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(organization=organization)
-    return queryset.filter(request_workspace_filter(request))
+    if organization is None:
+        return SimulatorAgent.no_workspace_objects.none()
+    return SimulatorAgent.no_workspace_objects.filter(
+        request_workspace_filter(request),
+        organization=organization,
+        deleted=False,
+    )
 
 
 class SimulatorAgentListView(APIView):
@@ -49,7 +53,19 @@ class SimulatorAgentListView(APIView):
     def get(self, request):
         # Get query parameters
         search_query = request.GET.get("search", "").strip()
-        page_size = int(request.GET.get("limit", 10))
+        try:
+            page_size = int(request.GET.get("limit", 10))
+            if page_size < 1:
+                raise ValueError
+        except ValueError:
+            return Response(
+                build_error_envelope(
+                    "limit must be a positive integer.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    details={"limit": ["Must be a positive integer."]},
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         queryset = simulator_agent_queryset(request)
 

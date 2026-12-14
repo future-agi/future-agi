@@ -113,6 +113,42 @@ def _sources_unreadable(cause: str) -> HostedHarnessError:
     )
 
 
+def _checked_agent(job: HostedHarnessJob) -> bool:
+    """Refuse, naming the version, a stored LiveKit or phone agent its pinned version
+    can't complete; put a completed one on the job. Whether the job changed."""
+    from simulate.services.connected_agent_config import stored_job_agent
+
+    stored = (job.payload or {}).get("agent")
+    agent = stored_job_agent(job)
+    if agent is None or agent == stored:
+        return False
+    job.payload = {**job.payload, "agent": agent}
+    return True
+
+
+def _refuse_while_workflow_exits(job: HostedHarnessJob) -> None:
+    """Refuse while the stopped build's gateway workflow is still returning. Its job
+    turns terminal before the workflow returns, and starting the same id again then
+    attaches to the exiting run, which launches nothing and leaves the build Queued."""
+    from simulate.temporal.client import hosted_harness_gateway_workflow_running
+
+    try:
+        workflow_running = hosted_harness_gateway_workflow_running(str(job.id))
+    except Exception as exc:
+        raise HostedHarnessError(
+            "scheduler_unavailable",
+            "The build could not start again; try again in a moment",
+            status_code=503,
+            retryable=True,
+        ) from exc
+    if workflow_running:
+        raise HostedHarnessError(
+            "build_still_stopping",
+            "This build is still stopping; try again in a moment",
+            status_code=409,
+        )
+
+
 def resume_point(job: HostedHarnessJob) -> ResumePoint:
     """Where a retry starts: the release checks once the world and scenarios were
     frozen, since the next launch reuses them; otherwise the start of the build."""
@@ -162,13 +198,22 @@ def retry_failed_build(
 ) -> tuple[HostedHarnessJob, ResumePoint]:
     """Queue a failed build again and start its workflow. A build whose agent could
     not be read reads it again, and waits for its design to be approved. Refused
-    with 409 for a run, a build that is not stopped, or a reading that failed for good,
-    and with 503 when the workflow could not start, in which case the build is
-    failed again with the failure it had."""
+    with 409 for a run, a build that is not stopped, a reading that failed for good, a
+    build whose previous workflow is still returning, or a version read as a browser
+    agent, and with 503 when Temporal can't be asked or the workflow could not start,
+    in which case the build is failed again with the failure it had."""
+    from simulate.services.harness_agent_versions import _side_row, browser_gate
     from simulate.services.harness_usage import require_harness_authoring
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     require_harness_authoring(str(job.organization_id))
+    if job.environment_id is None:
+        from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+        # Before any write: a re-queued Vapi or phone build would only fail at launch.
+        _refuse_if_saved_telephony_paused(job.payload or {})
+    # A version read as a browser agent would fail its sandbox the same way again.
+    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
     fail_stale_reading(job)
     with transaction.atomic():
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
@@ -214,12 +259,22 @@ def retry_failed_build(
                 "approve its design",
                 status_code=409,
             )
+        from simulate.services.connected_agent_config import refuse_unready_pin
+
+        # A LiveKit or phone version whose check never passed is built again
+        # by no retry, as no new build of it is.
+        refuse_unready_pin(locked)
         reread = _reading_failed(locked)
         point: ResumePoint = "start" if reread else resume_point(locked)
         if reread:
             reopen_reading(locked)
             _read_sources_again(request, locked)
         else:
+            # Asked before the job turns Queued, so a refusal leaves it stopped.
+            _refuse_while_workflow_exits(locked)
+            # The stored job is sent again as it is: check its agent the way a
+            # new build is checked, completing it only from its pinned version.
+            changed = _checked_agent(locked)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = "queued"
             locked.failure = None
@@ -234,6 +289,7 @@ def retry_failed_build(
                     "terminal_at",
                     "cancel_requested_at",
                     "cancel_reason",
+                    *(["payload"] if changed else []),
                     "updated_at",
                 ]
             )

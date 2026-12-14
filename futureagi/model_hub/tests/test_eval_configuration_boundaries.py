@@ -461,3 +461,41 @@ def test_custom_partial_and_unmapped_rules_are_unchanged():
         None,
         {"input": ""},
     )
+
+
+def test_input_too_large_to_grade_says_so_and_is_not_charged(
+    auth_client, organization, workspace, configured_runner, monkeypatch
+):
+    """The agent evaluator refuses an input over its first-message cap unsent.
+
+    The playground shows the refusal's own text, the call is recorded as an
+    error, and no usage event (the only charge) is emitted.
+    """
+    from ee.evals.futureagi.eval_deterministic.evaluator import DeterministicEvaluator
+    from ee.evals.llm.agent_evaluator.evaluator import InputTooLargeNotSent
+
+    monkeypatch.setattr(
+        DeterministicEvaluator, "run", MagicMock(side_effect=InputTooLargeNotSent())
+    )
+    emitted = []
+    monkeypatch.setattr(
+        "ee.usage.services.emitter.emit", lambda event, *a, **kw: emitted.append(event)
+    )
+    template = template_for(organization, workspace, "Grade {{input}}")
+    with capture_logs() as logs:
+        response = auth_client.post(
+            "/model-hub/eval-playground/",
+            {
+                "template_id": str(template.id),
+                "model": "turing_large",
+                "mapping": {"input": "Synthetic content"},
+                "config": {},
+            },
+            format="json",
+        )
+    assert response.status_code == 400
+    assert str(InputTooLargeNotSent()) in str(response.data)
+    assert "retry" not in str(response.data).lower()
+    assert_one_warning(logs)
+    assert configured_runner[0].status == APICallStatusChoices.ERROR.value
+    assert emitted == []

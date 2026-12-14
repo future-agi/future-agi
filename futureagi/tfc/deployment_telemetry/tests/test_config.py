@@ -13,10 +13,46 @@ from tfc.deployment_telemetry.config import (
 )
 
 
-@pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "on"])
-def test_disabled_values(monkeypatch, value):
-    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", value)
-    assert telemetry_is_disabled() is True
+@pytest.mark.parametrize(
+    ("do_not_track", "analytics", "legacy", "expected"),
+    [
+        (None, None, None, False),
+        ("1", None, None, True),
+        ("true", None, None, True),
+        ("false", "on", None, True),
+        ("0", None, None, False),
+        (" 0 ", None, None, False),
+        ("", None, None, False),
+        (None, "off", None, True),
+        (None, "0", None, True),
+        (None, "false", None, True),
+        (None, "no", None, True),
+        (None, "garbage", None, True),
+        (None, "on", None, False),
+        (None, "1", None, False),
+        (None, "true", None, False),
+        (None, " YES ", None, False),
+        (None, "", None, False),
+        (None, "on", "true", True),
+        (None, None, "1", True),
+        (None, None, " TRUE ", True),
+        (None, None, "yes", True),
+        (None, None, "on", True),
+        (None, None, "false", False),
+    ],
+)
+def test_telemetry_is_disabled(monkeypatch, do_not_track, analytics, legacy, expected):
+    for name, value in (
+        ("DO_NOT_TRACK", do_not_track),
+        ("FUTURE_AGI_ANALYTICS", analytics),
+        ("FUTURE_AGI_TELEMETRY_DISABLED", legacy),
+    ):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    assert telemetry_is_disabled() is expected
 
 
 @pytest.mark.parametrize("interval", [1, 2, 3, 4, 6, 8, 12, 24])

@@ -56,15 +56,21 @@ def call(db, organization, workspace):
 
 @pytest.fixture
 def bind(call, organization):
-    template = EvalTemplate.objects.create(
-        name="KPI template", organization=organization, config={}
-    )
+    # Each binding's type is declared on its template: one template per stored
+    # type, with the normalized type unset so the config output decides.
+    templates = {}
 
     def create(number, name, output_type, output, *, choices=()):
+        if output_type not in templates:
+            templates[output_type] = EvalTemplate.objects.create(
+                name=f"KPI {output_type} template",
+                organization=organization,
+                config={"output": output_type},
+            )
         binding = SimulateEvalConfig.objects.create(
             id=UUID(int=number),
             name=name,
-            eval_template=template,
+            eval_template=templates[output_type],
             run_test=call.test_execution.run_test,
             config={"run_config": {"choices": list(choices)}},
         )

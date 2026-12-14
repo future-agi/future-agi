@@ -194,15 +194,18 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        "A case can only be graded if your agent has the tool it needs — pair each world tool with yours.",
+        "A case can only be graded if your agent has the tool it needs. Pair each world tool with yours.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("World tool")).toBeInTheDocument();
     expect(screen.getByText("ShopMate's tool")).toBeInTheDocument();
-    // Paired tools fold into one row; the unpaired ones stay out, Not available.
+    // Mapped tools start collapsed; unmapped tools have their own expanded group.
     expect(
-      screen.getByRole("button", { name: "2 matched" }),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: "Mapped tools 2" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 1" }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(
       screen.getByRole("combobox", {
         name: "ShopMate's tool for create_draft",
@@ -231,12 +234,36 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(run()).toHaveTextContent("Run the 2 measurable cases");
     expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-contained");
+  });
+
+  it("keeps Run as the main action and says how few cases count when most can't be measured", async () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: {
+        ...FIT,
+        total: 10,
+        unmeasured: Array.from({ length: 9 }, (_, i) => ({
+          key: `case-${i}`,
+          title: `Case ${i}`,
+        })),
+      },
+      isError: false,
+    });
+    render();
+
+    expect(run()).toHaveTextContent("Run the 1 measurable case");
+    expect(run()).toBeEnabled();
+    expect(run()).toHaveClass("MuiButton-contained");
+    fireEvent.mouseOver(run());
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Only 1 of 10 cases can be measured.",
+    );
   });
 
   it("shows the matched pairs on request and counts a changed pairing again", () => {
     render();
 
-    fireEvent.click(screen.getByRole("button", { name: "2 matched" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mapped tools 2" }));
     fireEvent.mouseDown(
       screen.getByRole("combobox", { name: "ShopMate's tool for get_order" }),
     );
@@ -286,6 +313,12 @@ describe("Use with my agent", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Not available")).toHaveLength(3);
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 0" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 3" }),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("3 cases can't be measured with ShopMate"),
     ).toBeInTheDocument();

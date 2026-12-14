@@ -20,7 +20,8 @@ export const UI_ONLY_FEATURES = Object.freeze({
   },
   connectAgent: {
     label: "Connect an agent",
-    ask: "an endpoint to attach or change the agent an environment tests",
+    ask: "saving an agent connected this way, as Retell, Vapi, GitHub and upload already do",
+    note: "UI only: this way adds a sample agent kept in this browser. Nothing is saved, so it can't be connected.",
   },
   syncAgent: {
     label: "Sync agent",

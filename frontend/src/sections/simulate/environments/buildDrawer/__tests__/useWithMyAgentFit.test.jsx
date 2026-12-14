@@ -214,7 +214,7 @@ describe("the fit on screen", () => {
 
     expect(screen.getByText(/haven't been counted yet/)).toBeInTheDocument();
     expect(adapt()).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "2 matched" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mapped tools 2" }));
     expect(select("cancel")).toHaveTextContent("cancel_it");
 
     await waitFor(() => expect(asked).toHaveLength(1));
@@ -255,7 +255,7 @@ describe("the fit on screen", () => {
     expect(await screen.findByText("the fit timed out")).toBeInTheDocument();
     expect(screen.getByText("World tool")).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "2 matched" }),
+      screen.getByRole("button", { name: "Mapped tools 2" }),
     ).toBeInTheDocument();
     expect(adapt()).toBeDisabled();
 
@@ -320,4 +320,23 @@ describe("the fit on screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetchVersions).toHaveBeenCalled();
   });
+});
+
+it("shows runnable Train/Test counts even when no Test case is compatible", async () => {
+  render();
+  pick("ShopMate");
+  await waitFor(() => expect(asked).toHaveLength(1));
+  answer({
+    ...fitOf("ShopMate", TOOLS, SUGGESTED),
+    split_coverage: {
+      train: { runnable: 2, total: 2 },
+      test: { runnable: 0, total: 1 },
+    },
+  });
+  expect(
+    await screen.findByText(/2\/2 Train · 0\/1 Test scenarios runnable/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Direct runs include both splits/),
+  ).toBeInTheDocument();
 });

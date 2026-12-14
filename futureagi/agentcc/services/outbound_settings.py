@@ -90,8 +90,8 @@ _NAMED_PROVIDERS = {
     "zscaler-guard": "zscaler",
 }
 # The gateway's outbound address check refuses the local-use NAT64 prefix
-# (RFC 8215) even where private addresses are allowed; classify_ip counts it
-# as private.
+# (RFC 8215) even where private addresses are allowed. classify_ip refuses it
+# too; it stays listed here so this module states the gateway's rule itself.
 _NEVER_NETWORKS = (ipaddress.ip_network("64:ff9b:1::/48"),)
 # The guardrail policy API stores a check config's values under these keys
 # encrypted and keeps this value in their place

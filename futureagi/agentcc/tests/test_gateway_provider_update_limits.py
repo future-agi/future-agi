@@ -137,3 +137,35 @@ def test_legacy_concurrency_read_then_model_edit(auth_client, credential, rows, 
         "pk", "max_concurrent", "default_timeout_seconds", "models_list"
     ).get() == (credential.pk, 0, 60, ["original", "additional"])
     push.assert_called_once()
+
+
+@pytest.mark.parametrize("stored", ["", "Before"])
+def test_model_edit_keeps_the_saved_display_name(
+    auth_client, credential, rows, push, stored
+):
+    # The config read shows a blank display name as the provider name, and
+    # the dialog sends no display name back.
+    rows.update(display_name=stored, models_list=["original"])
+    read = auth_client.get("/agentcc/gateways/default/config/")
+    assert read.status_code == 200
+    config = read.data["result"]["providers"][NAME]
+    assert config["display_name"] == (stored or NAME)
+
+    response = auth_client.post(
+        URL,
+        {
+            "name": NAME,
+            "config": {
+                "default_timeout": config["default_timeout"],
+                "models": [*config["models"], "additional"],
+            },
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.data
+    assert rows.values_list("pk", "display_name", "models_list").get() == (
+        credential.pk,
+        stored,
+        ["original", "additional"],
+    )
+    push.assert_called_once()

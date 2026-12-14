@@ -40,7 +40,7 @@ describe("SIM-E2E-041's stubbed responses match the agent-fix-runs and calls con
     const read = SimulateApiAgentFixRunsReadResponse.parse(
       asContract(readyEpoch(ids)),
     );
-    expect(read.candidates[0]?.wording?.changes).toBe(CHANGES);
+    expect(read.candidates?.[0]?.wording?.changes).toBe(CHANGES);
     expect(read.scenario_names).toEqual({ [NAMED_KEY]: NAMED });
     expect(read.scenario_names).not.toHaveProperty(UNNAMED_KEY);
   });

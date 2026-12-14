@@ -381,10 +381,30 @@ def acceptance_reserve_seconds(mode, scenarios=None):
 def scheduler_wait_budget(policy, deadline, *, now=None):
     """One real cron delivery, a possible not-due delivery, and protected recovery."""
     now = time.monotonic() if now is None else now
-    required = policy.tick_timeout_seconds + 2*CRON_PERIOD_SECONDS + 60
-    if deadline-now <= required:
-        raise TimeoutError('measured acceptance budgets exceed remaining native job time')
+    delivery = 2*CRON_PERIOD_SECONDS + 60
+    required = policy.tick_timeout_seconds + delivery
+    remaining = deadline-now
+    if remaining <= required:
+        # Name the terms so a refused job shows which budget outgrew the clock.
+        # %.0f keeps a non-finite remaining from masking this refusal.
+        raise TimeoutError(
+            'measured acceptance budgets exceed remaining native job time: remaining=%.0fs, '
+            'tick_timeout_seconds=%ds, scheduler_delivery_seconds=%ds, scheduler_wait_budget=%ds'
+            % (remaining, policy.tick_timeout_seconds, delivery, required))
     return required
+
+
+def require_setup_and_update_budget(remaining, setup_seconds, wait_seconds):
+    """Refuse a fresh install whose setup plus one scheduled update cannot fit.
+
+    Takes values the caller already computed, so callers keep resolving
+    setup_timeout_seconds and scheduler_wait_budget through their own names.
+    The message names every term so a refusal shows which one ran short.
+    """
+    if remaining <= setup_seconds + wait_seconds:
+        raise TimeoutError('setup and one scheduled update exceed remaining native job time: '
+                           'remaining=%ds, setup_timeout_seconds=%ds, scheduler_wait_budget=%ds'
+                           % (remaining, setup_seconds, wait_seconds))
 
 
 def native_launcher_path(environ):
@@ -1535,6 +1555,7 @@ print(json.dumps({'identity':a['identity'],'absent':absent}))
                  'scripts/update_rehearsal_usage_reference.py',
                  'scripts/update_rehearsal_investigation_reference.py',
                  'scripts/update_rehearsal_call_snapshot_reference.py',
+                 'scripts/update_rehearsal_test_execution_reference.py',
                  'scripts/generate_update_manifest.py', 'deploy/standalone/bin/start',
                  'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',
                  # Read at runtime by deploy/update/contracts.py; older retained

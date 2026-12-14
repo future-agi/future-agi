@@ -1,12 +1,30 @@
+import hashlib
+import hmac
 import json
 import time
 import uuid
+from typing import cast
 
 import structlog
 from django.conf import settings
 from django.core.cache import cache
 
 logger = structlog.get_logger(__name__)
+
+
+def hashed_user_id(user_id) -> str:
+    """Return a keyed, non-reversible 16-hex-char digest of a user id for logs."""
+    if user_id is None:
+        return ""
+    raw = str(user_id)
+    if not raw:
+        return ""
+    secret = cast("str | bytes", settings.SECRET_KEY)
+    key = secret if isinstance(secret, bytes) else secret.encode()
+    return hmac.digest(key, f"2fa-challenge-user:{raw}".encode(), hashlib.sha256).hex()[
+        :16
+    ]
+
 
 CHALLENGE_TTL = getattr(settings, "TWO_FACTOR_CHALLENGE_TTL", 300)
 MAX_ATTEMPTS = 5
@@ -24,6 +42,20 @@ def _attempts_key(challenge_id):
 
 def _account_key(user_id, window):
     return f"2fa_rate:{user_id}:{window}"
+
+
+def _invalid_before_key(user_id):
+    return f"2fa_challenges_invalid_before:{user_id}"
+
+
+def _issued_before_invalidation(data) -> bool:
+    """Whether the challenge was created before its account's challenges were
+    last invalidated, e.g. by a password reset."""
+    cutoff: float | None = cache.get(_invalid_before_key(data.get("user_id")))
+    if cutoff is None:
+        return False
+    created_at: float = float(data.get("created_at") or 0)
+    return created_at <= cutoff
 
 
 def _count(key, timeout):
@@ -78,6 +110,10 @@ def validate_challenge(challenge_id, count_attempt=True):
 
     data = json.loads(raw)
 
+    if _issued_before_invalidation(data):
+        cache.delete(cache_key)
+        return None
+
     if not count_attempt:
         if cache.get(_attempts_key(challenge_id), 0) >= MAX_ATTEMPTS:
             cache.delete(cache_key)
@@ -95,7 +131,9 @@ def validate_challenge(challenge_id, count_attempt=True):
     for limit, window in ACCOUNT_LIMITS:
         if _count(_account_key(user_id, window), window) > limit:
             logger.warning(
-                "2fa_account_rate_limited", user_id=user_id, window_seconds=window
+                "2fa_account_rate_limited",
+                user_id_hash=hashed_user_id(user_id),
+                window_seconds=window,
             )
             return None
 
@@ -105,6 +143,15 @@ def validate_challenge(challenge_id, count_attempt=True):
 def clear_account_limits(user):
     """Forget an account's counted attempts, after its password was reset."""
     cache.delete_many([_account_key(user.id, window) for _, window in ACCOUNT_LIMITS])
+
+
+def invalidate_challenges(user):
+    """End every challenge the account has open, after its password was reset.
+
+    Challenges are not indexed by account, so this records the moment instead:
+    a challenge created at or before it is refused. Any such challenge expires
+    within ``CHALLENGE_TTL``, so the marker need not outlive that."""
+    cache.set(_invalid_before_key(user.id), time.time(), timeout=CHALLENGE_TTL)
 
 
 def consume_challenge(challenge_id):

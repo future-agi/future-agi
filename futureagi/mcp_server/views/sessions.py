@@ -6,6 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
 from mcp_server.models.session import MCPSession
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -13,6 +14,7 @@ from mcp_server.serializers.contracts import (
     MCPSessionRevokeResponseSerializer,
 )
 from mcp_server.serializers.session import MCPSessionSerializer
+from mcp_server.session_manager import active_session_filter
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_errors import build_error_envelope
 
@@ -22,7 +24,12 @@ class MCPSessionListView(APIView):
 
     # Sessions are listed across the whole organization, so only organization
     # Owners and Admins may read them, matching the dashboard page.
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={
@@ -47,7 +54,9 @@ class MCPSessionListView(APIView):
             organization=organization,
         )
 
-        if status_filter:
+        if status_filter == "active":
+            qs = qs.filter(active_session_filter(timezone.now()))
+        elif status_filter:
             qs = qs.filter(status=status_filter)
 
         qs = qs.order_by("-started_at")[:50]
@@ -61,7 +70,12 @@ class MCPSessionDetailView(APIView):
 
     # Any session in the organization can be revoked here, so only organization
     # Owners and Admins may call it.
-    permission_classes = [IsAuthenticated, IsOrganizationAdmin]
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={

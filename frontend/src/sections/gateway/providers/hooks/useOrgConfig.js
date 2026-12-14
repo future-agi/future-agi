@@ -8,7 +8,7 @@ function notifyOrgConfigResult(result, successMessage) {
   if (result?.gateway_synced === false) {
     enqueueSnackbar(
       result.gateway_warning ||
-        "Gateway sync failed. Changes will apply on next gateway restart.",
+        "Saved, but the gateway was not updated. Running gateways keep the previous config until a later sync succeeds.",
       { variant: "warning" },
     );
     return;

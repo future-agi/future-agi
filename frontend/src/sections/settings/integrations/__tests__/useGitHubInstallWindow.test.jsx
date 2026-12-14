@@ -75,6 +75,15 @@ const makeStorage = () => {
   };
 };
 
+const makePopup = () => ({
+  location: {},
+  closed: false,
+  opener: window,
+  sessionStorage: makeStorage(),
+  close: vi.fn(),
+  focus: vi.fn(),
+});
+
 let popup;
 let open;
 
@@ -84,14 +93,7 @@ beforeEach(() => {
   window.sessionStorage.clear();
   window.name = "";
   mockStartInstall.mockReset();
-  popup = {
-    location: {},
-    closed: false,
-    opener: window,
-    sessionStorage: makeStorage(),
-    close: vi.fn(),
-    focus: vi.fn(),
-  };
+  popup = makePopup();
   open = vi.spyOn(window, "open").mockReturnValue(popup);
 });
 
@@ -112,7 +114,7 @@ describe("useGitHubInstallWindow", () => {
     act(() => result.current.open());
     expect(open).toHaveBeenCalledWith(
       "",
-      GITHUB_INSTALL_WINDOW_NAME,
+      `${GITHUB_INSTALL_WINDOW_NAME}-${pendingToken()}`,
       expect.stringContaining("popup"),
     );
     expect(popup.opener).toBeNull();
@@ -270,6 +272,59 @@ describe("useGitHubInstallWindow", () => {
       },
     ]);
     listener.close();
+    close.mockRestore();
+  });
+
+  it("opens a fresh window when the last one is still on a GitHub page", () => {
+    const onFinished = vi.fn();
+    const close = vi.spyOn(window, "close").mockImplementation(() => {});
+    const named = new Map();
+    open.mockImplementation((url, name) => {
+      const existing = named.get(name);
+      if (existing && !existing.closed) return existing;
+      const win = makePopup();
+      named.set(name, win);
+      return win;
+    });
+    const earlier = renderHook(() => useGitHubInstallWindow(), { wrapper });
+    act(() => earlier.result.current.open());
+    const onGitHub = open.mock.results[0].value;
+    Object.defineProperty(onGitHub, "sessionStorage", {
+      get: () => {
+        throw new DOMException(
+          "Blocked a cross-origin frame.",
+          "SecurityError",
+        );
+      },
+    });
+    earlier.unmount();
+
+    const { result } = renderHook(
+      () => useGitHubInstallWindow({ onFinished }),
+      { wrapper },
+    );
+    act(() => result.current.open());
+    act(() =>
+      mockStartInstall.mock.lastCall[1].onSuccess({
+        data: { result: { install_url: "https://github.com/apps/x/new" } },
+      }),
+    );
+    const fresh = open.mock.results[1].value;
+    expect(onGitHub.location.href).toBeUndefined();
+    expect(fresh.location.href).toBe("https://github.com/apps/x/new");
+    const installToken = fresh.sessionStorage.getItem(GITHUB_INSTALL_WINDOW);
+    expect(installToken).toBe(pendingToken());
+
+    window.sessionStorage.setItem(GITHUB_INSTALL_WINDOW, installToken);
+    let reported;
+    act(() => {
+      reported = reportInstallOutcome({ outcome: "connected" });
+    });
+
+    expect(reported).toBe(true);
+    expect(close).toHaveBeenCalled();
+    expect(onFinished).toHaveBeenCalledWith("connected");
+    expect(result.current.status).toBe("idle");
     close.mockRestore();
   });
 

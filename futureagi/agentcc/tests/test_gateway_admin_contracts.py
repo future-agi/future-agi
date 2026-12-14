@@ -15,12 +15,17 @@ from agentcc.contracts.gateway_admin import (
     OrgConfig as GatewayOrgConfig,
 )
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.serializers.provider_credential import (
+    changes_destination,
+    holds_saved_credentials,
+)
 from agentcc.services.config_push import (
     _assemble_providers,
     _build_payload,
     push_all_org_configs,
 )
 from agentcc.views.gateway import _prepare_vertex_provider_config
+from integrations.services.credentials import CredentialManager
 
 ORG_CONFIG_FIXTURE = (
     Path(__file__).resolve().parent / "fixtures/gateway_org_config.full.json"
@@ -305,6 +310,103 @@ def test_assemble_providers_maps_legacy_aws_credentials_to_gateway_contract(
 @patch(
     "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
 )
+def test_assemble_providers_falls_back_to_an_extra_config_secret(
+    mock_manager,
+    mock_decrypt,
+):
+    # A row saved before secrets were refused in extra_config keeps working:
+    # a field the encrypted credentials lack is taken from there, under the
+    # first spelling the contract reads.
+    mock_decrypt.return_value = {}
+    mock_manager.filter.return_value = [
+        SimpleNamespace(
+            provider_name="custom",
+            encrypted_credentials=b"encrypted",
+            extra_config={
+                "apiKey": "synthetic-camel-key",
+                "api_key": "synthetic-snake-key",
+                "awsAccessKeyID": "synthetic-access-key",
+                "api_path_prefix": "/openai/v1",
+                "weight": 2,
+            },
+            base_url="https://api.provider.example",
+            api_format="openai",
+            models_list=["custom-model"],
+            default_timeout_seconds=30,
+            max_concurrent=10,
+            conn_pool_size=20,
+        )
+    ]
+
+    pushed = _assemble_providers("org-123")["custom"]
+
+    assert pushed["api_key"] == "synthetic-snake-key"
+    assert pushed["aws_access_key_id"] == "synthetic-access-key"
+    assert pushed["api_path_prefix"] == "/openai/v1"
+    assert pushed["weight"] == 2
+    assert "apiKey" not in pushed and "awsAccessKeyID" not in pushed
+
+
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_prefers_the_encrypted_credentials(
+    mock_manager,
+    mock_decrypt,
+):
+    mock_decrypt.return_value = {
+        "api_key": "synthetic-encrypted-key",
+        "aws_secret_access_key": "synthetic-encrypted-secret",
+    }
+    mock_manager.filter.return_value = [
+        SimpleNamespace(
+            provider_name="custom",
+            encrypted_credentials=b"encrypted",
+            extra_config={
+                "apiKey": "synthetic-legacy-key",
+                "api_key": "synthetic-legacy-snake-key",
+                "awsSecretAccessKey": "synthetic-legacy-secret",
+                "awsAccessKeyId": "synthetic-legacy-access-key",
+            },
+            base_url="https://api.provider.example",
+            api_format="openai",
+            models_list=["custom-model"],
+            default_timeout_seconds=30,
+            max_concurrent=10,
+            conn_pool_size=20,
+        )
+    ]
+
+    pushed = _assemble_providers("org-123")["custom"]
+
+    assert pushed["api_key"] == "synthetic-encrypted-key"
+    assert pushed["aws_secret_access_key"] == "synthetic-encrypted-secret"
+    # Only the field the encrypted credentials lack falls back.
+    assert pushed["aws_access_key_id"] == "synthetic-legacy-access-key"
+    assert "synthetic-legacy-key" not in json.dumps(pushed)
+    assert "synthetic-legacy-secret" not in json.dumps(pushed)
+
+
+def test_a_row_with_an_extra_config_secret_still_needs_a_key_to_move():
+    # The fallback is safe only because such a row counts as holding a key,
+    # so a move without a new one is refused (route tests:
+    # test_provider_credential_api.py TestSecretsOutsideTheEncryptedCredentials).
+    row = SimpleNamespace(
+        base_url="https://api.provider.example",
+        api_format="openai",
+        extra_config={"apiKey": "synthetic-legacy-key"},
+        encrypted_credentials=CredentialManager.encrypt({}),
+    )
+
+    assert holds_saved_credentials(row)
+    assert changes_destination(row, {"base_url": "https://elsewhere.example"})
+
+
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
 def test_assemble_providers_passes_encrypted_vertex_key_to_gateway_contract(
     mock_manager, mock_decrypt
 ):
@@ -372,6 +474,153 @@ def test_assemble_providers_skips_unsupported_credential_provider(
 
     assert "custom" not in providers
     assert providers["openai"]["api_key"] == "sk-test"
+
+
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_still_sends_a_row_holding_google_project_and_location(
+    mock_manager,
+    mock_decrypt,
+):
+    # Older Vertex rows hold the project and location beside the key: those are
+    # settings, not secrets, so the row is still sent without them.
+    mock_decrypt.side_effect = [
+        {
+            "service_account_json": '{"type":"service_account"}',
+            "gcp_project": "synthetic-project",
+            "gcp_location": "us-central1",
+            "project_id": "synthetic-project",
+            "location": "us-central1",
+        },
+    ]
+    mock_manager.filter.return_value = [
+        SimpleNamespace(
+            provider_name="vertex",
+            encrypted_credentials=b"encrypted",
+            extra_config={},
+            base_url=(
+                "https://us-central1-aiplatform.googleapis.com/v1beta1/"
+                "projects/demo-project/locations/us-central1"
+            ),
+            api_format="gemini",
+            models_list=["gemini-3.7-flash"],
+            default_timeout_seconds=60,
+            max_concurrent=10,
+            conn_pool_size=20,
+        ),
+    ]
+
+    providers = _assemble_providers("org-123")
+
+    assert providers["vertex"]["service_account_json"] == '{"type":"service_account"}'
+    for name in ("gcp_project", "gcp_location", "project_id", "location"):
+        assert name not in providers["vertex"]
+
+
+def _provider_row(name, extra_config=None):
+    return SimpleNamespace(
+        provider_name=name,
+        encrypted_credentials=b"encrypted",
+        extra_config=extra_config or {},
+        base_url="https://api.provider.example",
+        api_format="openai",
+        models_list=["custom-model"],
+        default_timeout_seconds=30,
+        max_concurrent=10,
+        conn_pool_size=20,
+    )
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [{"api_path_prefix": "/elsewhere"}, {"weight": "heavy"}, {"base_url": "x"}],
+)
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_ignores_a_credentials_setting_and_still_pushes_the_row(
+    mock_manager, mock_decrypt, setting
+):
+    # A setting in the encrypted credentials would override the row's own,
+    # out of sight of every read and of the move check; a wrong-typed one
+    # would fail the whole push. It is ignored, with a log line naming the
+    # field only, and the row is still pushed with its own settings.
+    mock_decrypt.side_effect = [
+        {"api_key": "synthetic-key-0018", **setting},
+        {"api_key": "synthetic-key-0019"},
+    ]
+    mock_manager.filter.return_value = [
+        _provider_row("custom", {"api_path_prefix": "/v1"}),
+        _provider_row("openai"),
+    ]
+
+    with patch("agentcc.services.config_push.logger") as logger:
+        providers = _assemble_providers("org-123")
+
+    assert set(providers) == {"custom", "openai"}
+    assert providers["custom"]["api_key"] == "synthetic-key-0018"
+    assert providers["custom"]["base_url"] == "https://api.provider.example"
+    assert providers["custom"]["api_path_prefix"] == "/v1"
+    assert "weight" not in providers["custom"]
+    events = {call.args[0]: call.kwargs for call in logger.warning.call_args_list}
+    assert events["provider_credential_fields_ignored"] == {
+        "provider": "custom",
+        "fields": list(setting),
+    }
+    assert "synthetic-key-0018" not in str(logger.mock_calls)
+
+
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_leaves_out_a_provider_the_contract_refuses(
+    mock_manager, mock_decrypt
+):
+    # Saved before credential types were checked; the contract's error
+    # repeats the value. Only the provider and field names are logged.
+    mock_decrypt.side_effect = [
+        {"api_key": {"value": "synthetic-key-0020"}},
+        {"api_key": "synthetic-key-0021"},
+    ]
+    mock_manager.filter.return_value = [
+        _provider_row("legacy"),
+        _provider_row("openai"),
+    ]
+
+    with patch("agentcc.services.config_push.logger") as logger:
+        providers = _assemble_providers("org-123")
+
+    assert set(providers) == {"openai"}
+    assert "synthetic-key-0020" not in str(logger.mock_calls)
+    events = {call.args[0]: call.kwargs for call in logger.warning.call_args_list}
+    assert events["provider_config_refused"]["provider"] == "legacy"
+    assert events["provider_config_refused"]["fields"] == ["api_key"]
+
+
+@pytest.mark.parametrize("weight", ["NaN", "inf", "-inf", "1e999", float("nan")])
+@patch("integrations.services.credentials.CredentialManager.decrypt")
+@patch(
+    "agentcc.models.provider_credential.AgentccProviderCredential.no_workspace_objects"
+)
+def test_assemble_providers_leaves_out_a_number_that_is_not_finite(
+    mock_manager, mock_decrypt, weight
+):
+    # A row saved before such values were refused. JSON has no inf or nan,
+    # so the weight is left out and the gateway's default applies.
+    mock_decrypt.return_value = {"api_key": "synthetic-key-0022"}
+    mock_manager.filter.return_value = [
+        _provider_row("custom", {"weight": weight, "api_path_prefix": "/v1"})
+    ]
+
+    providers = _assemble_providers("org-123")
+
+    assert "weight" not in providers["custom"]
+    assert providers["custom"]["api_path_prefix"] == "/v1"
+    json.dumps(providers, allow_nan=False)
 
 
 @patch("agentcc.services.config_push._build_payload")

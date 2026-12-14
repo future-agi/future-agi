@@ -45,6 +45,7 @@ export const paths = {
       workspaceIntegrationDetail: (workspaceId, id) =>
         `${ROOTS.DASHBOARD}/settings/workspace/${workspaceId}/integrations/${id}`,
       apiKeys: `${ROOTS.DASHBOARD}/settings/api_keys`,
+      developer: `${ROOTS.DASHBOARD}/settings/developer`,
       mcpServer: `${ROOTS.DASHBOARD}/settings/mcp-server`,
       falconAIConnectors: `${ROOTS.DASHBOARD}/settings/connectors`,
       orgSettings: `${ROOTS.DASHBOARD}/settings/org-settings`,
@@ -134,6 +135,7 @@ export const paths = {
     feed: `${ROOTS.DASHBOARD}/error-feed`,
     errorFeed: {
       root: `${ROOTS.DASHBOARD}/error-feed`,
+      alerts: `${ROOTS.DASHBOARD}/error-feed/alerts`,
       detail: (id) => `${ROOTS.DASHBOARD}/error-feed/${id}`,
     },
     // The Insights hub (behind the insightsHub flag). Not the Observe

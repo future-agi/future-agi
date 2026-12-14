@@ -264,6 +264,37 @@ describe("EnvironmentWorkspace run start", () => {
     );
   });
 
+  it("passes the sealed release composition into the versioned run plan", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    const composition = { suite: { name: "ready_base" }, alignment: {} };
+    const get = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/harness-environments/job-done/")
+        ? Promise.resolve({
+            data: {
+              id: "job-done",
+              overview: {
+                id: "job-done",
+                name: "Done Environment",
+                status: "completed",
+                agent_type: "chat",
+                scenario_count: 1,
+                run: { run_test_id: "rt1", test_execution_id: "ex1" },
+              },
+              composition,
+            },
+          })
+        : get(url),
+    );
+    const user = userEvent.setup();
+    renderWorkspace();
+    await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+    await waitFor(() =>
+      expect(dialog.mock.lastCall[0].env.composition).toEqual(composition),
+    );
+  });
+
   it("keeps a Viewer's header Run disabled and says why", async () => {
     access.current = { canEdit: false, canRun: false };
     getHarnessJob.mockResolvedValue(JOB);
@@ -347,12 +378,19 @@ describe("EnvironmentWorkspace run start", () => {
           return Promise.resolve({
             data: {
               agent: [
-                { id: "a1", status: "active", is_default: true, pickable: true },
+                {
+                  id: "a1",
+                  status: "active",
+                  is_default: true,
+                  pickable: true,
+                },
               ],
               environment: [
                 { id: "e1", status: "active", is_default: true, pickable },
               ],
-              suite: [{ id: "s1", status: "active", is_default: true, pickable }],
+              suite: [
+                { id: "s1", status: "active", is_default: true, pickable },
+              ],
             },
           });
         }
@@ -440,6 +478,19 @@ describe("EnvironmentWorkspace run start", () => {
         },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
+    );
+  });
+
+  it("keeps an open plan's trials when the selection bar's Run changes its scenarios", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    const user = userEvent.setup();
+    renderWorkspace();
+
+    await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+    await user.click(screen.getByRole("button", { name: "run selection" }));
+    expect(screen.getByTestId("run-dialog")).toHaveTextContent(
+      JSON.stringify({ scenarioIds: ["k1", "k2"], trials: 1 }),
     );
   });
 

@@ -31,12 +31,12 @@ const MCPOverviewTab = ({ mcpStatus }) => {
         sx={{ mb: 3 }}
         items={[
           {
-            label: "MCP status",
+            label: "MCP configuration",
             value: status.enabled ? "Enabled" : "Disabled",
           },
           { label: "Active sessions", value: Number(status.sessions || 0) },
           { label: "Total tools", value: Number(status.tools || 0) },
-          { label: "Connected servers", value: servers.length },
+          { label: "Configured servers", value: servers.length },
           { label: "Resources", value: Number(status.resources || 0) },
           { label: "Prompts", value: Number(status.prompts || 0) },
         ]}
@@ -54,7 +54,7 @@ const MCPOverviewTab = ({ mcpStatus }) => {
             align="center"
             sx={{ py: 3 }}
           >
-            No MCP servers connected. Add a server from the Servers tab.
+            No MCP servers configured. Add a server to save its settings.
           </Typography>
         </Section>
       ) : (
@@ -94,7 +94,7 @@ const MCPOverviewTab = ({ mcpStatus }) => {
                         sx={{ fontVariantNumeric: "tabular-nums" }}
                         align="right"
                       >
-                        {getMCPServerToolCount(server)}
+                        {getMCPServerToolCount(server) ?? "—"}
                       </TableCell>
                     </TableRow>
                   );

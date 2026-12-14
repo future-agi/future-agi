@@ -147,9 +147,10 @@ describe("ScenariosStep — unsaved changes", () => {
     );
 
     await waitFor(() => expect(onStartRun).toHaveBeenCalledTimes(1));
-    const [keys] = onStartRun.mock.calls[0];
-    expect(keys).toHaveLength(29);
-    expect(keys).not.toContain("key-0");
+    // Every saved scenario runs: the added row has nothing saved, so none is left out by name.
+    const [keys, , { exclude }] = onStartRun.mock.calls[0];
+    expect(keys).toBeUndefined();
+    expect(exclude).toEqual([]);
   });
 
   it("says to save first when the selection holds only added rows", async () => {
