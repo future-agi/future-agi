@@ -110,7 +110,7 @@ func TestRejectDisabledCORSPreflight(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	req := httptest.NewRequest(http.MethodOptions, "/v1/chat/completions", nil)
-	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("Origin", "https://origin.example.test")
 	req.Header.Set("Access-Control-Request-Method", "POST")
 	rec := httptest.NewRecorder()
 	mw.ServeHTTP(rec, req)
