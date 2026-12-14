@@ -252,7 +252,7 @@ export default function AgentEnvironmentsTab() {
               Each environment tests the version in production unless its
               default says otherwise
             </Typography>
-            <BuildEnvironmentButton agent={agent} canEdit={canEdit} />
+            <BuildEnvironmentButton agent={agent} canEdit={canEdit} primary />
           </Stack>
         }
       >

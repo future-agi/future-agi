@@ -284,6 +284,9 @@ class TestPersonaCRUD:
         payload = {
             "name": "Created Persona",
             "description": "A persona created via the API",
+            "personality": ["Friendly and cooperative"],
+            "communication_style": ["Direct and concise"],
+            "accent": ["american"],
         }
         payload.update(overrides)
         return payload
@@ -335,6 +338,21 @@ class TestPersonaCRUD:
         persona = Persona.no_workspace_objects.get(id=response.json()["result"]["id"])
         assert persona.workspace_id == workspace.id
         assert persona.workspace_id != other_workspace.id
+
+    def test_create_without_behavioural_settings_keeps_api_defaults(self, auth_client):
+        # The persona form requires these settings; the API keeps them optional
+        # so existing API and SDK callers that leave them out still work.
+        response = auth_client.post(
+            "/simulate/api/personas/",
+            {
+                "name": "API Persona",
+                "description": "A persona created without behavioural settings",
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        assert Persona.no_workspace_objects.filter(name="API Persona").exists()
 
     def test_retrieve_returns_persona_detail(self, auth_client, source_persona):
         response = auth_client.get(f"/simulate/api/personas/{source_persona.id}/")

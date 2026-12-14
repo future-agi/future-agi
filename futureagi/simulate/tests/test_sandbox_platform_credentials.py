@@ -827,7 +827,9 @@ def test_an_auto_job_with_only_a_provider_key_name_gets_nothing_for_it(
 
     assert stored["agent"]["connector"] == "auto"
     assert sandbox_phone_telephony(stored) == {}
-    assert host not in _resolved_egress_domains(stored, secrets, {}, None)
+    assert host not in _resolved_egress_domains(
+        stored, secrets, {}, None, browser_sites=[]
+    )
     assert _webrtc_egress_cidrs(stored, secrets) == ()
     # Its launch is refused (see below) rather than run without telephony.
     refusal = _explicit_connector_refusal(stored, secrets)

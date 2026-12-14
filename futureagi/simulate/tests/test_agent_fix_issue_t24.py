@@ -16,6 +16,7 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix import FixRequest
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
+from simulate.selectors.agent_fix import engine_brief
 from simulate.selectors.agent_fix_issue import default_environment
 from simulate.services.agent_fix_issue import advance_issue_job
 from simulate.services.harness_versioning.read import run_version_labels
@@ -181,6 +182,38 @@ class TestIssuePlanMetadataAndWarnings:
         warning_codes = [w["code"] for w in body["fit_warnings"]]
         assert "modality_mismatch" in warning_codes
 
+    @pytest.mark.parametrize(
+        ("fields", "shown"),
+        [
+            (
+                {"rca_fix": "  Re-read the booking before quoting.  "},
+                "Re-read the booking before quoting.",
+            ),
+            ({}, None),
+            ({"rca_fix": "   "}, None),
+            # An issue of sessions is left as it was.
+            ({"rca_fix": "Re-read it.", "eval_target_type": "session"}, None),
+        ],
+    )
+    def test_plan_carries_the_root_cause_fix_but_never_its_synthesis(
+        self, auth_client, environment, issue, fields, shown
+    ):
+        synthesis = "Root cause: the agent reuses a stale booking quote."
+        for name, value in {"rca_synthesis": synthesis, **fields}.items():
+            setattr(issue, name, value)
+        issue.save()
+        traces = _members(issue, 3)
+
+        with _roots(_sdk(traces)):
+            res = auth_client.get(
+                f"{ISSUES}/plan/",
+                {"cluster_id": issue.cluster_id, "project_id": str(issue.project_id)},
+            )
+
+        assert res.status_code == 200, res.content
+        assert res.json()["rca_fix"] == shown
+        assert synthesis not in res.content.decode()
+
 
 class TestDiagnosisOverrideFlow:
     def test_diagnosis_override_flows_from_create_and_run_into_fix_request(
@@ -268,6 +301,46 @@ class TestDiagnosisOverrideFlow:
         assert job.fix_run is not None
         req = FixRequest.model_validate(job.fix_run.request)
         assert req.diagnosis_override == override_text
+
+    def test_root_cause_synthesis_reaches_the_epoch_brief(
+        self, auth_client, environment, issue, user, boundaries
+    ):
+        issue.rca_synthesis = "  The agent reuses a stale booking quote.  "
+        issue.save(update_fields=["rca_synthesis"])
+        job, _case = _in_review(environment, issue, user, drafts=1)
+        run_res = auth_client.post(
+            f"{ISSUES}/{job.id}/run/",
+            {
+                "case_ids": _kept(job),
+                "surfaces": ["prompt"],
+                "budget_credits": 500,
+                "max_minutes": 30,
+            },
+            format="json",
+        )
+        assert run_res.status_code == 202, run_res.content
+        job.refresh_from_db()
+        baseline = job.baseline_run
+        assert baseline is not None
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        baseline.refresh_from_db()
+        baseline_keys = [
+            ex.source_scenario.scenario_key
+            for ex in baseline.scenario_executions.select_related("source_scenario")
+        ]
+        _receipts(baseline, {key: {"refunded": False} for key in baseline_keys})
+
+        assert advance_issue_job(str(job.id)) is True
+        job.refresh_from_db()
+        assert job.fix_run is not None
+        stored = FixRequest.model_validate(job.fix_run.request)
+        assert stored.rca_synthesis == "The agent reuses a stale booking quote."
+        request = engine_brief(job.fix_run).request
+        assert request.rca_synthesis == "The agent reuses a stale booking quote."
+        # Carried beside the diagnosis: no override is made from it.
+        assert request.diagnosis_override is None
 
 
 class TestRunVersionLabelsAndMustPassSummary:

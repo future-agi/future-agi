@@ -186,3 +186,54 @@ def test_refused_subprotocol_token_gets_the_invalid_token_close_code(path):
     with patch("tfc.middleware.jwt_auth.logger") as logger:
         asyncio.run(run())
     assert query_token_events(logger) == []
+
+
+def test_epoch_socket_uses_the_subprotocol_and_receives_channel_layer_update(
+    user, workspace
+):
+    from simulate.utils.websocket_notifications import notify_epoch_update
+
+    org = user.organization
+    token = access_token(user)
+    query = f"scope=epochs&workspace_id={workspace.pk}&organization_id={org.pk}"
+    fix_run_id = str(uuid4())
+    env_id = str(uuid4())
+
+    async def run():
+        socket = WebsocketCommunicator(
+            APPLICATION, f"{SIMULATION}?{query}", subprotocols=offer(token)
+        )
+        assert await socket.connect(timeout=10) == (True, AUTH_PROTOCOL)
+        try:
+            await asyncio.to_thread(
+                notify_epoch_update,
+                fix_run_id=fix_run_id,
+                organization_id=org.pk,
+                environment_id=env_id,
+                workspace_id=workspace.pk,
+                event="stage_changed",
+                state="running",
+                stage="diagnose",
+                step="diagnose",
+            )
+            received = await socket.receive_json_from(timeout=10)
+            assert received == {
+                "type": "epoch_update",
+                "data": {
+                    "event": "stage_changed",
+                    "fix_run_id": fix_run_id,
+                    "environment_id": env_id,
+                    "workspace_id": str(workspace.pk),
+                    "state": "running",
+                    "stage": "diagnose",
+                    "step": "diagnose",
+                    "queue": None,
+                    "eval_grading": None,
+                },
+            }
+        finally:
+            await socket.disconnect()
+
+    with patch("tfc.middleware.jwt_auth.logger") as logger:
+        asyncio.run(run())
+    assert query_token_events(logger) == []

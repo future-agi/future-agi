@@ -16,6 +16,7 @@ from tracer.models.trace_investigation import (
     TraceInvestigationJob,
     TraceInvestigationJobState,
 )
+from tracer.services.project_deletion import soft_delete_projects
 from tracer.services.simulation_investigation import (
     SimulationInvestigationConflict,
     _project_for_execution,
@@ -26,7 +27,10 @@ from tracer.services.trace_investigation import (
     claim_due_investigations,
     publish_investigation,
 )
-from tracer.tests.test_simulation_investigation import _failure_result
+from tracer.tests.test_simulation_investigation import (
+    _failure_result,
+    _unreadable_result,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -358,3 +362,208 @@ def test_a_stopped_runs_diagnosis_measures_no_cancelled_call(
     assert summary["measured_call_count"] == 14
     assert summary["excluded_call_ids"] == [str(failed.id)]
     assert str(cancelled.id) not in summary["unanalyzed_call_ids"]
+
+
+def test_a_renamed_debug_project_does_not_read_the_run_twice(
+    auth_client, organization, workspace
+):
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    auth_client.post(_url(execution))
+    _read_every_call()
+    before = _jobs(execution)
+    project = Project.objects.get(name=f"Simulation Debug {execution.id}")
+    # One call's read ended unread, so asking again reads that call once more.
+    retried = next(iter(before))
+    TraceInvestigationJob.no_workspace_objects.filter(id=retried).update(
+        state=TraceInvestigationJobState.CANCELLED
+    )
+    Project.objects.filter(id=project.id).update(name="Renamed")
+
+    asked_again = auth_client.post(_url(execution))
+    _read_every_call()
+    diagnosis = auth_client.get(_url(execution)).json()
+
+    assert asked_again.status_code == 202
+    after = _jobs(execution)
+    assert after.keys() == before.keys()
+    assert after[retried] == (
+        before[retried][0] + 1,
+        TraceInvestigationJobState.COMPLETED,
+    )
+    runs_projects = Project.all_objects.filter(
+        metadata__simulation_test_execution_id=str(execution.id)
+    )
+    assert list(runs_projects.values_list("id", flat=True)) == [project.id]
+    assert diagnosis["status"] == "completed"
+    # Each read call finds one failure, and each call counts once.
+    assert len(diagnosis["findings"]) == len(before)
+    assert len({finding["id"] for finding in diagnosis["findings"]}) == len(before)
+    assert diagnosis["report"]["coverage"]["observed_call_count"] == len(before)
+
+
+def test_a_deleted_debug_project_gets_no_new_read(auth_client, organization, workspace):
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    auth_client.post(_url(execution))
+    _read_every_call()
+    project = Project.objects.get(name=f"Simulation Debug {execution.id}")
+    # One call's read ended unread. A read again would land in the deleted
+    # project, whose reports never group.
+    TraceInvestigationJob.no_workspace_objects.filter(
+        id=next(iter(_jobs(execution)))
+    ).update(state=TraceInvestigationJobState.CANCELLED)
+    before = _jobs(execution)
+    soft_delete_projects(Project.objects.filter(id=project.id), "experiment")
+
+    asked_again = auth_client.post(_url(execution))
+    served = _read_every_call()
+    diagnosis = auth_client.get(_url(execution)).json()
+
+    assert asked_again.status_code == 202
+    assert served == set()
+    assert _jobs(execution) == before
+    runs_projects = Project.all_objects.filter(
+        metadata__simulation_test_execution_id=str(execution.id)
+    )
+    assert list(runs_projects.values_list("id", flat=True)) == [project.id]
+    # The diagnosis it holds stays readable, each call counted once.
+    assert diagnosis["status"] == "completed"
+    assert len(diagnosis["findings"]) == len(before)
+
+
+def test_a_deleted_debug_project_with_nothing_read_is_refused(
+    auth_client, organization, workspace
+):
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    auth_client.post(_url(execution))
+    TraceInvestigationJob.no_workspace_objects.filter(test_execution=execution).update(
+        state=TraceInvestigationJobState.CANCELLED
+    )
+    before = _jobs(execution)
+    soft_delete_projects(
+        Project.objects.filter(name=f"Simulation Debug {execution.id}"), "experiment"
+    )
+
+    response = auth_client.post(_url(execution))
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "conflict"
+    assert _jobs(execution) == before
+
+
+def test_a_failed_read_is_not_read_again_into_a_deleted_debug_project(
+    auth_client, organization, workspace
+):
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    auth_client.post(_url(execution))
+    claim = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=1
+    )["claims"][0]
+    # The project is deleted while the call is read, and the read fails.
+    soft_delete_projects(Project.objects.filter(id=claim["project_id"]), "experiment")
+    job = TraceInvestigationJob.no_workspace_objects.get(id=claim["job_id"])
+    result = _unreadable_result(claim, job.call_execution)
+
+    publish_investigation(
+        idempotency_key=str(claim["attempt_id"]),
+        lease_token=claim["lease_token"],
+        result=result,
+        wire_result_digest=result["result_digest"],
+    )
+
+    job.refresh_from_db()
+    assert (job.state, job.generation) == (TraceInvestigationJobState.COMPLETED, 1)
+
+
+def test_a_copy_that_read_the_calls_is_shown_over_an_original_that_did_not(
+    auth_client, organization, workspace
+):
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    auth_client.post(_url(execution))
+    # The original's reads all ended unread, and it was renamed.
+    original = Project.objects.get(name=f"Simulation Debug {execution.id}")
+    TraceInvestigationJob.no_workspace_objects.filter(project=original).update(
+        state=TraceInvestigationJobState.CANCELLED
+    )
+    Project.objects.filter(id=original.id).update(name="Renamed")
+    # An older build then made a copy for the run and read every call there.
+    copy = Project.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="Simulation Debug copy",
+        trace_type="experiment",
+        model_type="Numeric",
+        source=ProjectSourceChoices.SIMULATOR.value,
+        metadata={"simulation_test_execution_id": str(execution.id)},
+    )
+    read = execution.calls.exclude(status=CallExecution.CallStatus.CANCELLED)
+    for call in read:
+        TraceInvestigationJob.objects.create(
+            project=copy,
+            test_execution=execution,
+            call_execution=call,
+            organization_id=organization.id,
+            workspace_id=workspace.id,
+            workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+            not_before=timezone.now(),
+        )
+    _read_every_call()
+    before = _jobs(execution)
+
+    diagnosis = auth_client.get(_url(execution)).json()
+    asked_again = auth_client.post(_url(execution))
+
+    assert diagnosis["status"] == "completed"
+    assert len(diagnosis["findings"]) == read.count()
+    assert diagnosis["report"]["coverage"]["observed_call_count"] == read.count()
+    # Every call is read in the copy, so none is read again.
+    assert asked_again.status_code == 202
+    assert _jobs(execution) == before
+
+
+def test_a_copy_of_the_debug_project_does_not_count_a_call_twice(
+    auth_client, organization, workspace
+):
+    execution = _eligible_run(
+        organization, workspace, TestExecution.ExecutionStatus.COMPLETED
+    )
+    auth_client.post(_url(execution))
+    _read_every_call()
+    read = len(_jobs(execution))
+    # A copy made for the run after its project was renamed, with a second,
+    # unread job for each of its calls.
+    copy = Project.objects.create(
+        organization=organization,
+        workspace=workspace,
+        name="Simulation Debug copy",
+        trace_type="experiment",
+        model_type="Numeric",
+        source=ProjectSourceChoices.SIMULATOR.value,
+        metadata={"simulation_test_execution_id": str(execution.id)},
+    )
+    for call in execution.calls.exclude(status=CallExecution.CallStatus.CANCELLED):
+        TraceInvestigationJob.objects.create(
+            project=copy,
+            test_execution=execution,
+            call_execution=call,
+            organization_id=organization.id,
+            workspace_id=workspace.id,
+            workload_type=InvestigationWorkload.SIMULATION_TEST_EXECUTION,
+            not_before=timezone.now(),
+        )
+
+    diagnosis = auth_client.get(_url(execution)).json()
+
+    assert diagnosis["status"] == "completed"
+    assert len(diagnosis["findings"]) == read
+    assert diagnosis["report"]["coverage"]["observed_call_count"] == read
+    assert diagnosis["report"]["coverage"]["read_complete"] is True

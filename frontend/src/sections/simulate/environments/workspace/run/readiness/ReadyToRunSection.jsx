@@ -7,6 +7,7 @@ import CustomTooltip from "src/components/tooltip";
 import Iconify from "src/components/iconify";
 import { useRecheck } from "src/api/simulate-environments/readiness";
 import {
+  isReadinessNotApplicable,
   isVersioningDisabled,
   useRetryAgentVersion,
 } from "src/api/simulate-environments/versions";
@@ -48,7 +49,7 @@ const isBlocked = (line) => line.status === "blocked";
  * to know after it. Without the report's count it falls back to the check's own state.
  */
 function verdictOf({ selection, checking, blockers, view, noteState }) {
-  const { running, requested } = selection || {};
+  const { running, requested, next } = selection || {};
   const counted = Number.isInteger(running) && requested > 0;
   if (checking) return { title: COPY.summary.checking, role: "info" };
   if (noteState === "failed")
@@ -68,12 +69,20 @@ function verdictOf({ selection, checking, blockers, view, noteState }) {
       return { title: COPY.summary.toLook(view.open.length), role: "warning" };
     return { title: COPY.summary.ready, role: "success" };
   }
-  if (running === 0)
+  if (running === 0) {
+    const nextVerdict = next && COPY.nextVerdict[next];
+    if (nextVerdict)
+      return {
+        title: nextVerdict.title,
+        rest: COPY.verdictRest[noteState] ?? null,
+        role: STATE_ROLE[noteState] ?? nextVerdict.role,
+      };
     return {
       title: COPY.summary.cantStart,
       rest: COPY.verdictRest.allHeld(requested),
       role: "danger",
     };
+  }
   const some = running < requested;
   return {
     title: some
@@ -187,6 +196,8 @@ export default function ReadyToRunSection({
     );
   }
   if (!view) {
+    // A ready release has nothing to check: its run plays what was sealed.
+    if (isReadinessNotApplicable(readiness.error)) return null;
     // No saved version yet: nothing to check, and the run still goes.
     if (isVersioningDisabled(readiness.error)) {
       return onlyRow(
@@ -620,6 +631,7 @@ ReadyToRunSection.propTypes = {
   selection: PropTypes.shape({
     running: PropTypes.number,
     requested: PropTypes.number,
+    next: PropTypes.oneOf(Object.keys(COPY.nextVerdict)),
     held_back: PropTypes.shape({ count: PropTypes.number }),
   }),
   // What sits between the row and the card: the held-back scenarios.

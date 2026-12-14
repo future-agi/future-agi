@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axios from "src/utils/axios";
+import { evidenceImportsKey } from "src/api/simulate-environments/evidenceImports";
+import { evidenceReviewKey } from "src/api/simulate-environments/evidenceReview";
 import {
   ENV,
   IMPORT,
@@ -33,7 +35,7 @@ const show = (routes: Routes) => {
   const calls = serve(axios, routes);
   const onReview = vi.fn();
   const onClose = vi.fn();
-  renderWithQuery(
+  const rendered = renderWithQuery(
     <DraftingProgress
       env={ENV}
       importId={IMPORT}
@@ -41,7 +43,7 @@ const show = (routes: Routes) => {
       onClose={onClose}
     />,
   );
-  return { ...calls, onReview, onClose };
+  return { ...calls, client: rendered.client, onReview, onClose };
 };
 
 // 45 cases: 20 drafted, the next 20 drafting, 5 queued.
@@ -216,5 +218,80 @@ describe("DraftingProgress", () => {
     expect(
       await screen.findByRole("button", { name: "Review 0 drafts" }),
     ).toBeDisabled();
+  });
+
+  it("reports blocked cases instead of '0 drafts ready' when drafting fails", async () => {
+    const cases = [
+      reviewCase({
+        id: "b1",
+        status: "blocked",
+        reason_code: "drafting_failed",
+        scenario_name: "",
+        source_ref: "transcript-1",
+      }),
+      reviewCase({
+        id: "b2",
+        status: "blocked",
+        reason_code: "timed_out",
+        scenario_name: "",
+        source_ref: "transcript-2",
+      }),
+    ];
+    show({ [REVIEW]: review(cases) });
+
+    expect(
+      await screen.findByText("2 cases couldn't be drafted"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("0 drafts ready")).toBeNull();
+    expect(screen.getByTestId("progress-row-b1")).toHaveTextContent(
+      "Drafting failed for this batch. Import the evidence again to retry.",
+    );
+    expect(screen.getByTestId("progress-row-b2")).toHaveTextContent(
+      "Drafting took too long and stopped. Import the evidence again to retry.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Review 0 drafts" }),
+    ).toBeDisabled();
+  });
+
+  it("invalidates open imports when drafting finishes or blocks", async () => {
+    const queued = rows("queued", 1);
+    const blocked = [
+      reviewCase({
+        id: "queued-0",
+        status: "blocked",
+        reason_code: "drafting_failed",
+        scenario_name: "",
+        source_ref: "session-0",
+      }),
+    ];
+    let current = review(queued, {
+      progress: progressOf(queued, {
+        drafting: 1,
+        queued: 0,
+        batches_total: 1,
+      }),
+    });
+    const { client } = show({ [REVIEW]: () => current });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    expect(await screen.findByText("Drafting 1 of 1…")).toBeInTheDocument();
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: evidenceImportsKey(ENV.id),
+    });
+
+    current = review(blocked);
+    await client.refetchQueries({
+      queryKey: evidenceReviewKey(ENV.id, IMPORT),
+    });
+
+    expect(
+      await screen.findByText("1 case couldn't be drafted"),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: evidenceImportsKey(ENV.id),
+      }),
+    );
   });
 });

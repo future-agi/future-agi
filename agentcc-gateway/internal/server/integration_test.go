@@ -21,7 +21,7 @@ import (
 func createRealServer(t *testing.T) *Server {
 	t.Helper()
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 
 	// OpenAI
 	if key := os.Getenv("OPENAI_API_KEY"); key != "" {

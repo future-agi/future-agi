@@ -301,6 +301,28 @@ def small_budget(monkeypatch):
     return SAMPLE_BUDGET
 
 
+# Tests whose claims include the production diagnostic wall keep it.
+PRODUCTION_WALL_TESTS = frozenset(
+    {"test_production_budget_growth_readonly1_bounds_all_physical_lag_reads"}
+)
+
+
+@pytest.fixture(autouse=True)
+def login_tolerant_timeouts(request, monkeypatch):
+    """Row bounds, not timing, are what these checks prove.
+
+    The server's row limit refuses a whole scan at any timeout. With the
+    production query timeout, a slow login of a newly created probing user on
+    a loaded runner reads as disconnected before any statement runs.
+    """
+    if request.node.originalname in PRODUCTION_WALL_TESTS:
+        return
+    from tracer.services.clickhouse import consistency
+
+    monkeypatch.setattr(consistency.ConsistencyChecker, "QUERY_TIMEOUT_MS", 20_000)
+    monkeypatch.setattr(consistency.ConsistencyChecker, "CHECK_TIMEOUT_SECONDS", 30)
+
+
 def _trace_lag_reads(recorded):
     return [
         entry
@@ -386,7 +408,7 @@ def test_large_current_mirror_is_healthy_when_whole_scans_are_refused(
 @pytest.mark.integration
 @pytest.mark.parametrize("profile", NO_PART_METADATA)
 def test_role_without_part_metadata_never_scans_a_large_mirror(
-    configure, large_mirror, statements, small_budget, monkeypatch, profile
+    configure, large_mirror, statements, small_budget, profile
 ):
     """No readable part metadata: bounded reads and unknown lag, not unhealthy.
 
@@ -396,12 +418,6 @@ def test_role_without_part_metadata_never_scans_a_large_mirror(
     endpoint unhealthy. Now every mirror has unknown lag and an actionable
     metadata failure (degraded), and no lag data statement is attempted.
     """
-    from tracer.services.clickhouse import consistency
-
-    # Row bounds, not timing: the server's row limit refuses a whole scan at
-    # any cap, and a slow login on a loaded server must not read disconnected.
-    monkeypatch.setattr(consistency.ConsistencyChecker, "QUERY_TIMEOUT_MS", 20_000)
-    monkeypatch.setattr(consistency.ConsistencyChecker, "CHECK_TIMEOUT_SECONDS", 30)
     admin, database, users = large_mirror
     (total,) = admin.execute("SELECT count() FROM tracer_trace")[0]
     if total <= SERVER_ROW_LIMIT:

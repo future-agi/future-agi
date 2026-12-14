@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync, cpSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const playwright = require.resolve('@playwright/test');
@@ -13,6 +13,15 @@ const cli = require.resolve('@playwright/test/cli');
 const lib = fileURLToPath(new URL('../lib/typesafe-live.ts', import.meta.url));
 const fixture = fileURLToPath(new URL('../lib/typesafe-lifecycle.ts', import.meta.url));
 
+const runPlaywright = (args, opts) => new Promise((resolve) => {
+  execFile(process.execPath, args, opts, (err, stdout, stderr) => {
+    const status = err ? (typeof err.code === 'number' ? err.code : null) : 0;
+    const fatal = err && (typeof err.code !== 'number' || err.killed || err.signal) ? err : null;
+    resolve({ status, stdout: stdout ?? '', stderr: stderr ?? '', error: fatal });
+  });
+});
+
+describe('typesafe live timeout lifecycle', { concurrency: Math.min(4, availableParallelism()) }, () => {
 for (const [mode, bodyVerdict, cleanupVerdict, error] of [
   ['timeout-rate', 'FAIL', 'PASS', 'Test timeout'],
   ['timeout-budget', 'FAIL', 'PASS', 'Test timeout'],
@@ -28,7 +37,7 @@ for (const [mode, bodyVerdict, cleanupVerdict, error] of [
   ['report-only', 'PASS', 'PASS', 'TypeSafe report could not be written'],
   ['pass', 'PASS', 'PASS', undefined],
 ]) {
-  test(`real Playwright fixture: ${mode} records body ${bodyVerdict} / cleanup ${cleanupVerdict}`, () => {
+  test(`real Playwright fixture: ${mode} records body ${bodyVerdict} / cleanup ${cleanupVerdict}`, async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'typesafe-runner-timeout-'));
     try {
       writeFileSync(path.join(dir, 'playwright.config.ts'), `export default {
@@ -140,8 +149,8 @@ for (const [mode, bodyVerdict, cleanupVerdict, error] of [
           });
         });
       `);
-      const child = spawnSync(process.execPath, [cli, 'test', '-c', path.join(dir, 'playwright.config.ts')], {
-        encoding: 'utf8', timeout: 20_000, env: { ...process.env, FORCE_COLOR: '0' },
+      const child = await runPlaywright([cli, 'test', '-c', path.join(dir, 'playwright.config.ts')], {
+        encoding: 'utf8', timeout: 30_000, maxBuffer: 10 * 1024 * 1024, env: { ...process.env, FORCE_COLOR: '0' },
       });
       writeFileSync(path.join(dir, 'runner.json'), child.stdout ?? '');
       writeFileSync(path.join(dir, 'runner.stderr'), child.stderr ?? '');
@@ -187,3 +196,4 @@ for (const [mode, bodyVerdict, cleanupVerdict, error] of [
     }
   });
 }
+});

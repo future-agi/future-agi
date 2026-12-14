@@ -975,14 +975,17 @@ const DetailPanelContent = ({
                             : row.source || "—"
                 }
               />
-              {row.version != null && row.version !== "" && (
+              {(detail.working_copy ||
+                (row.version != null && row.version !== "")) && (
                 <DetailRow
                   label="Version"
                   value={
-                    typeof row.version === "number" ||
-                    !String(row.version).startsWith("v")
-                      ? `v${row.version}`
-                      : String(row.version)
+                    detail.working_copy || row.version === "Working copy"
+                      ? "Working copy"
+                      : typeof row.version === "number" ||
+                          !String(row.version).startsWith("v")
+                        ? `v${row.version}`
+                        : String(row.version)
                   }
                 />
               )}

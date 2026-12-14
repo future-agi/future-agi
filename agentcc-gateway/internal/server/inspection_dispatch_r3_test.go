@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -63,7 +64,7 @@ func TestInspectionR3ForgottenRouteHTTP(t *testing.T) {
 				gateway := httptest.NewServer(srv.httpServer.Handler)
 				defer gateway.Close()
 				headers := inspectionR3Headers("a")
-				headers["x-agentcc-metadata"] = `{"auth_key_id":"key_2","org_id":"org-other","inspection_complete":"true","guardrail_checked":"true"}`
+				headers["x-agentcc-metadata"] = `{"auth_key_id":"cfg_2","org_id":"org-other","inspection_complete":"true","guardrail_checked":"true"}`
 				headers["x-agentcc-inspection-complete"] = "true"
 				status, body := inspectionR3HTTP(t, gateway, "POST", "/new-vendor/forgotten", `{"inspection_complete":true}`, headers)
 				code := "output_guardrail_unsupported"
@@ -200,7 +201,7 @@ func TestInspectionR3StoredCurrentReaderHTTP(t *testing.T) {
 	defer srv.asyncWorker.Stop()
 	srv.TenantStore.Set("org-other", &tenant.OrgConfig{})
 	// The original creator's output was persisted before the reader's policy.
-	srv.handlers.responsesStore.Put("r3-stored", "org-runtime", []byte(`{"id":"r3-stored","output":"historical-sensitive-content","creator_key_id":"key_2"}`))
+	srv.handlers.responsesStore.Put("r3-stored", "org-runtime", []byte(`{"id":"r3-stored","output":"historical-sensitive-content","creator_key_id":"cfg_2"}`))
 	gateway := httptest.NewServer(srv.httpServer.Handler)
 	defer gateway.Close()
 	for _, key := range []string{"a", "b"} {
@@ -210,6 +211,9 @@ func TestInspectionR3StoredCurrentReaderHTTP(t *testing.T) {
 		}
 	}
 	srv.TenantStore.Set("org-runtime", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy("runtime-post", "enforce", "block", true, nil)}}})
+	// The change callback every store writer fires (the admin handlers do).
+	reloadGuardrails := srv.engine.Plugin("guardrails").(*guardrails.GuardrailPlugin).InvalidateDynamicCache
+	reloadGuardrails("org-runtime")
 	status, body := inspectionR3HTTP(t, gateway, "GET", "/v1/responses/r3-stored", "", inspectionR3Headers("a"))
 	if status != 403 || !strings.Contains(body, "output_guardrail_unsupported") || strings.Contains(body, "historical-sensitive-content") {
 		t.Fatalf("selected current reader status=%d body=%s", status, body)
@@ -224,6 +228,7 @@ func TestInspectionR3StoredCurrentReaderHTTP(t *testing.T) {
 	}
 	// Removing the current policy takes effect without touching the stored body.
 	srv.TenantStore.Set("org-runtime", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{}})
+	reloadGuardrails("org-runtime")
 	status, body = inspectionR3HTTP(t, gateway, "GET", "/v1/responses/r3-stored", "", inspectionR3Headers("a"))
 	if status != 200 || !strings.Contains(body, "historical-sensitive-content") {
 		t.Fatalf("policy removed status=%d body=%s", status, body)

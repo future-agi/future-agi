@@ -40,6 +40,8 @@ func run(ctx context.Context, getenv func(string) string) error {
 }
 
 func main() {
+	// JSON lines on stderr, as the collector writes, so log alerts can read fields.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	// Reject old sequencer/ledger flags instead of silently reinterpreting them.
 	if len(os.Args) != 1 {
 		slog.Error("observed consumer accepts environment configuration only")

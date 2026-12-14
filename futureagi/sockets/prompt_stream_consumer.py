@@ -14,6 +14,13 @@ from model_hub.utils.async_improve_prompt_runner import improve_prompt_async
 from model_hub.utils.async_prompt_runner import run_template_async
 from model_hub.utils.websocket_direct_manager import WebSocketDirectManager
 from model_hub.views.prompt_template import replace_ids_with_column_name_async
+from sockets.membership import user_socket_group
+from sockets.no_workspace import (
+    mark_socket,
+    refuse_marked_socket,
+    workspace_organization_id,
+)
+from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.workspace_access import NOT_FOUND, WorkspaceAccessGate
 
@@ -47,6 +54,7 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         super().__init__(*args, **kwargs)
         self.session_uuid = None
         self.workspace_id = None
+        self.user_group_name = None
         self._guard = SamlSocketGuard(self)
         self._tasks = set()
 
@@ -62,6 +70,23 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         self.session_uuid = str(uuid4())
         params = parse_qs(self.scope.get("query_string", b"").decode())
         self.workspace_id = params.get("workspace_id", [None])[0]
+
+        await mark_socket(self.scope, self.user, await self._socket_organization())
+        if await refuse_marked_socket(self):
+            return
+
+        # The per-user group lets a logout or password reset close this socket
+        # while it is idle.
+        if getattr(self, "channel_layer", None) is not None:
+            try:
+                group = user_socket_group(self.user.id)
+                await self.channel_layer.group_add(group, self.channel_name)
+                self.user_group_name = group
+            except Exception as exc:  # noqa: BLE001 - frame checks still apply
+                logger.warning(
+                    "prompt_stream_user_group_join_failed",
+                    error_type=type(exc).__name__,
+                )
 
         logger.info(
             f"PromptStream connection established: user={self.user.id}, "
@@ -79,14 +104,34 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
                 f"Failed to send WebSocket message (connection likely closed): {e}"
             )
 
+    async def membership_changed(self, event):
+        """Recheck the sign-in now; the user's sessions may have ended.
+
+        This socket is not bound to an organization, so the event's
+        ``organization_id`` does not matter here.
+        """
+
+        self._guard.expire()
+        await self._guard.ensure_token_live()
+
     async def disconnect(self, close_code):
         self._guard.stop()
         logger.info(
             f"PromptStream connection closed: session={self.session_uuid}, code={close_code}"
         )
+        if self.user_group_name:
+            try:
+                await self.channel_layer.group_discard(
+                    self.user_group_name, self.channel_name
+                )
+            except Exception as exc:  # noqa: BLE001 - the socket is gone either way
+                logger.warning(
+                    "prompt_stream_user_group_leave_failed",
+                    error_type=type(exc).__name__,
+                )
         # A dropped socket must not lose a paid-for run: the runner saves its
-        # output after the loop and the UI polls for it. Only a revoked SAML
-        # session stops its work.
+        # output after the loop and the UI polls for it. Only a revoked sign-in
+        # (a refused SAML credential or a retired access token) stops its work.
         if self._guard.revoked:
             for task in tuple(self._tasks):
                 task.cancel()
@@ -113,6 +158,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
     # Access resolution — the single gate.
     # ------------------------------------------------------------------
 
+    async def _socket_organization(self):
+        """The organization this socket acts in: the requested workspace's, as
+        every frame resolves it, else the one its credential selects."""
+        organization_id = await database_sync_to_async(workspace_organization_id)(
+            self.workspace_id
+        )
+        if organization_id is not None:
+            return organization_id
+        return await resolve_socket_organization(self.scope, self.user)
+
     def _access_gate(self):
         return WorkspaceAccessGate(
             user=self.user,
@@ -134,8 +189,13 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
         result into an error frame + the right WS_CLOSE_CODE_* and close the
         socket. Returns ``(None, None)`` on failure, ``(workspace, org_id)``
         on success.
+
+        Every execute path saves shared rows or calls a model, so the user
+        must be allowed to write in the workspace, as the REST endpoints for
+        the same actions require. A Viewer gets the error frame and a
+        WS_CLOSE_CODE_PERMISSION_DENIED close before anything is saved.
         """
-        result = await self._access_gate().resolve()
+        result = await self._access_gate().resolve(require_write=True)
         if not result.ok:
             await self._send_ws_error(result.message, correlation=correlation)
             close_code = (
@@ -266,6 +326,16 @@ class PromptStreamConsumer(AsyncJsonWebsocketConsumer):
             # Legacy/org-wide template — fall back to the looser org check.
             await self._send_ws_error(
                 "Template does not belong to the selected workspace's organization.",
+                correlation=correlation,
+            )
+            await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)
+            return None
+        elif not getattr(workspace, "is_default", False):
+            # A template with no workspace belongs to its organization's
+            # default workspace: the REST views only show it there
+            # (_default_workspace_q in tfc/utils/base_viewset.py).
+            await self._send_ws_error(
+                "Template does not belong to the selected workspace.",
                 correlation=correlation,
             )
             await self.close(code=WS_CLOSE_CODE_PERMISSION_DENIED)

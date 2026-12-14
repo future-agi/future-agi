@@ -4,7 +4,7 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import { CODE_BLOCK_COPY, MONO } from "./world.constants";
 
-export default function CodeBlock({ file, code }) {
+export default function CodeBlock({ file, code, children, bodyRef }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(code);
@@ -65,7 +65,10 @@ export default function CodeBlock({ file, code }) {
           </IconButton>
         </Tooltip>
       </Stack>
-      <Box sx={{ px: 2.5, py: 1.5, maxHeight: 360, overflow: "auto" }}>
+      <Box
+        ref={bodyRef}
+        sx={{ px: 2.5, py: 1.5, maxHeight: 360, overflow: "auto" }}
+      >
         <Typography
           component="pre"
           sx={{
@@ -77,7 +80,7 @@ export default function CodeBlock({ file, code }) {
             m: 0,
           }}
         >
-          {code}
+          {children ?? code}
         </Typography>
       </Box>
     </Box>
@@ -87,4 +90,7 @@ export default function CodeBlock({ file, code }) {
 CodeBlock.propTypes = {
   file: PropTypes.string,
   code: PropTypes.string.isRequired,
+  // Shown in place of `code` (e.g. with matches marked); Copy still copies `code`.
+  children: PropTypes.node,
+  bodyRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };
