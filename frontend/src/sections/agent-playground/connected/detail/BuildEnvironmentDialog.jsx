@@ -32,6 +32,7 @@ import {
   useAgentVersion,
   useBuildPreflight,
 } from "src/api/agents/agentDetail";
+import { useFoundCheck } from "src/api/agents/agentConnect";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -88,6 +89,12 @@ const scenarioCountOf = (text) => {
 const isPendingStatus = (status) =>
   status === "pending" || status === "in_progress";
 
+const FOUND_CHECK = "found_check";
+const FOUND_CHECK_TEXT =
+  "Confirm the entry, prompt, tools and model we found. You can review them on the Definition tab.";
+const isOpenFoundCheck = (check) =>
+  check.name === FOUND_CHECK && check.status === "pending";
+
 const checkToneOf = (status) => {
   if (status === "ok") {
     return { label: "Verified", color: "status.success.fg" };
@@ -104,7 +111,15 @@ const checkToneOf = (status) => {
   return { label: "Failed", color: "status.danger.fg" };
 };
 
-function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
+function PreflightCard({
+  preflight,
+  warned,
+  isRefreshing,
+  onRerun,
+  canConfirm,
+  confirming,
+  onConfirm,
+}) {
   if (preflight.isLoading) {
     return (
       <Stack
@@ -193,9 +208,7 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
   const ok = Boolean(preflight.data.ok);
   const failedCount = visibleChecks.filter(
     (c) =>
-      c.status !== "ok" &&
-      c.status !== "warning" &&
-      !isPendingStatus(c.status),
+      c.status !== "ok" && c.status !== "warning" && !isPendingStatus(c.status),
   ).length;
   const inProgressCount = visibleChecks.filter(
     (c) => c.status === "in_progress",
@@ -204,6 +217,12 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
     isPendingStatus(c.status),
   ).length;
   const onlyPending = !ok && failedCount === 0 && pendingCount > 0;
+  const needsConfirmation =
+    onlyPending &&
+    inProgressCount === 0 &&
+    visibleChecks.every(
+      (c) => !isPendingStatus(c.status) || isOpenFoundCheck(c),
+    );
   const checkNoun = `check${visibleChecks.length === 1 ? "" : "s"}`;
   const headerIcon =
     ok && !warned
@@ -225,9 +244,11 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
       ? `Needs attention — ${failedCount} of ${visibleChecks.length} ${checkNoun} failed`
       : inProgressCount > 0
         ? `Checks in progress — ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
-        : pendingCount > 0
-          ? `Pending — ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
-          : "Needs attention"
+        : needsConfirmation
+          ? "Needs your confirmation"
+          : pendingCount > 0
+            ? `Pending — ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
+            : "Needs attention"
     : warned
       ? "Ready with warnings"
       : "Ready to build";
@@ -283,12 +304,14 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
       </Stack>
       {visibleChecks.map((check) => {
         const tone = checkToneOf(check.status);
+        const confirmable = failedCount === 0 && isOpenFoundCheck(check);
         return (
           <Stack
             key={check.name}
             direction="row"
-            alignItems="flex-start"
+            alignItems={confirmable ? "center" : "flex-start"}
             spacing={1.5}
+            data-testid={confirmable ? "build-env-found-check" : undefined}
             sx={{
               px: 1.5,
               py: 0.875,
@@ -305,19 +328,34 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun }) {
                 overflowWrap: "anywhere",
               }}
             >
-              {check.message}
+              {confirmable ? FOUND_CHECK_TEXT : check.message}
             </Typography>
-            <Typography
-              sx={{
-                typography: "s3",
-                fontWeight: 600,
-                color: tone.color,
-                flexShrink: 0,
-                pt: 0.125,
-              }}
-            >
-              {tone.label}
-            </Typography>
+            {confirmable && canConfirm ? (
+              <LoadingButton
+                size="small"
+                variant="outlined"
+                color="inherit"
+                loading={Boolean(confirming)}
+                disabled={Boolean(isRefreshing)}
+                onClick={onConfirm}
+                data-testid="build-env-found-check-confirm"
+                sx={{ flexShrink: 0 }}
+              >
+                Looks right
+              </LoadingButton>
+            ) : (
+              <Typography
+                sx={{
+                  typography: "s3",
+                  fontWeight: 600,
+                  color: tone.color,
+                  flexShrink: 0,
+                  pt: 0.125,
+                }}
+              >
+                {tone.label}
+              </Typography>
+            )}
           </Stack>
         );
       })}
@@ -330,6 +368,9 @@ PreflightCard.propTypes = {
   warned: PropTypes.bool.isRequired,
   isRefreshing: PropTypes.bool,
   onRerun: PropTypes.func,
+  canConfirm: PropTypes.bool,
+  confirming: PropTypes.bool,
+  onConfirm: PropTypes.func,
 };
 
 /**
@@ -464,6 +505,16 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     (node) => node?.scrollIntoView?.({ block: "nearest" }),
     [],
   );
+  const foundCheck = useFoundCheck(agent.id);
+  const confirmFound = () => {
+    setErrorOpen(false);
+    foundCheck.mutate(undefined, {
+      onError: (e) => {
+        setError(errorMessage(e));
+        setErrorOpen(true);
+      },
+    });
+  };
   const keysSaved = (saved) => {
     setRefusedAtBuild(null);
     setErrorOpen(false);
@@ -487,6 +538,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     !preflightHasFailure &&
     !preflightInProgress &&
     preflightChecks.some((check) => check.status === "pending");
+  const awaitingFoundCheck =
+    preflightPending &&
+    preflightChecks.every(
+      (check) => check.status !== "pending" || isOpenFoundCheck(check),
+    );
   const reason =
     !canEdit && rejectedKeys.length
       ? "Ask an editor to replace the rejected keys"
@@ -509,9 +565,11 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                       : preflight.data && !preflight.data.ok
                         ? preflightInProgress
                           ? "Wait for the checks to finish first"
-                          : preflightPending
-                            ? "Complete the pending checks first"
-                            : "Fix what the preflight found first"
+                          : awaitingFoundCheck
+                            ? "Confirm what we found first"
+                            : preflightPending
+                              ? "Complete the pending checks first"
+                              : "Fix what the preflight found first"
                         : "";
   const canBuild =
     canEdit &&
@@ -732,6 +790,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               preflight.refetch?.();
               list.refetch?.();
             }}
+            canConfirm={canEdit && !building}
+            confirming={foundCheck.isPending}
+            onConfirm={confirmFound}
           />
 
           {!isPhone && !waitingForDetail && projectStateKnown && (

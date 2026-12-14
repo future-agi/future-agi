@@ -66,6 +66,12 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
 const auth = vi.hoisted(() => ({ role: "Owner" }));
 vi.mock("src/auth/hooks", () => ({ useAuthContext: () => auth }));
 
+const foundCheck = vi.hoisted(() => ({ mutate: null, isPending: false }));
+vi.mock("src/api/agents/agentConnect", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useFoundCheck: () => foundCheck,
+}));
+
 vi.mock(
   "src/api/simulate-environments/environments",
   async (importOriginal) => ({
@@ -166,6 +172,8 @@ beforeEach(() => {
   mockNavigate.mockReset();
   mockSnackbar.mockReset();
   auth.role = "Owner";
+  foundCheck.mutate = vi.fn();
+  foundCheck.isPending = false;
   mockCreateJob.mockReset();
   mockChangeVersion.mockReset();
   mockPreflightArgs.mockReset();
@@ -279,45 +287,116 @@ describe("BuildEnvironmentDialog", () => {
     expect(card).not.toHaveTextContent("Needs attention");
     expect(card).not.toHaveTextContent("Failed");
     expect(within(card).getByText("In progress")).toBeInTheDocument();
-    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(
+      within(card).getByTestId("build-env-found-check-confirm"),
+    ).toBeInTheDocument();
     expect(within(card).getAllByText("Verified")).toHaveLength(2);
     expect(buildButton()).toBeDisabled();
     await expectSubmitTooltip("Wait for the checks to finish first");
   });
 
-  it("shows Pending state when only a confirmation check remains", async () => {
-    preflight.current = {
-      data: {
-        ok: false,
-        checks: [
-          { name: "version", status: "ok", message: "v1 is ready" },
-          {
-            name: "code",
-            status: "ok",
-            message: "the commit's code is stored",
-          },
-          {
-            name: "credentials",
-            status: "ok",
-            message: "0 credential names come from the version",
-          },
-          {
-            name: "found_check",
-            status: "pending",
-            message: "check what we found about this agent first",
-          },
-        ],
-      },
-    };
+  const onlyFoundCheckOpen = () => ({
+    data: {
+      ok: false,
+      checks: [
+        { name: "version", status: "ok", message: "v1 is ready" },
+        {
+          name: "code",
+          status: "ok",
+          message: "the commit's code is stored",
+        },
+        {
+          name: "credentials",
+          status: "ok",
+          message: "0 credential names come from the version",
+        },
+        {
+          name: "found_check",
+          status: "pending",
+          message: "check what we found about this agent first",
+        },
+      ],
+    },
+  });
+
+  it("asks for confirmation in the dialog when only the found check remains", async () => {
+    preflight.current = onlyFoundCheckOpen();
     renderDialog();
 
     const card = screen.getByTestId("build-env-preflight");
-    expect(card).toHaveTextContent("Pending — 1 of 4 checks pending");
-    expect(card).not.toHaveTextContent("Needs attention");
+    expect(card).toHaveTextContent("Needs your confirmation");
+    expect(card).not.toHaveTextContent("Pending");
     expect(card).not.toHaveTextContent("Failed");
-    expect(within(card).getByText("Pending")).toBeInTheDocument();
+    const row = within(card).getByTestId("build-env-found-check");
+    expect(row).toHaveTextContent(
+      "Confirm the entry, prompt, tools and model we found. You can review them on the Definition tab.",
+    );
+    expect(
+      within(row).getByRole("button", { name: "Looks right" }),
+    ).toBeEnabled();
     expect(buildButton()).toBeDisabled();
-    await expectSubmitTooltip("Complete the pending checks first");
+    await expectSubmitTooltip("Confirm what we found first");
+  });
+
+  it("confirms what was found from the dialog", () => {
+    preflight.current = onlyFoundCheckOpen();
+    renderDialog();
+
+    fireEvent.click(screen.getByRole("button", { name: "Looks right" }));
+
+    expect(foundCheck.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("enables Build once the confirmed checks come back passing", () => {
+    preflight.current = onlyFoundCheckOpen();
+    const client = new QueryClient();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(buildButton()).toBeDisabled();
+
+    preflight.current = {
+      data: {
+        ok: true,
+        checks: onlyFoundCheckOpen().data.checks.filter(
+          (check) => check.name !== "found_check",
+        ),
+      },
+    };
+    rerender(
+      <QueryClientProvider client={client}>
+        <BuildEnvironmentDialog agent={AGENT} open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.queryByTestId("build-env-found-check")).toBeNull();
+    expect(buildButton()).toBeEnabled();
+  });
+
+  it("shows why the confirmation failed", async () => {
+    foundCheck.mutate = vi.fn((_vars, { onError }) =>
+      onError({ response: { data: { detail: "Nothing was read yet" } } }),
+    );
+    preflight.current = onlyFoundCheckOpen();
+    renderDialog();
+
+    fireEvent.click(screen.getByRole("button", { name: "Looks right" }));
+
+    expect(await screen.findByText("Nothing was read yet")).toBeInTheDocument();
+  });
+
+  it("shows the found check as Pending to someone who can't edit", () => {
+    auth.role = "Viewer";
+    preflight.current = onlyFoundCheckOpen();
+    renderDialog();
+
+    const row = screen.getByTestId("build-env-found-check");
+    expect(within(row).getByText("Pending")).toBeInTheDocument();
+    expect(
+      within(row).queryByRole("button", { name: "Looks right" }),
+    ).toBeNull();
   });
 
   it("counts only failed checks when a failed check appears alongside a pending check", async () => {
@@ -354,6 +433,9 @@ describe("BuildEnvironmentDialog", () => {
     expect(card).toHaveTextContent("Needs attention — 1 of 4 checks failed");
     expect(within(card).getByText("Failed")).toBeInTheDocument();
     expect(within(card).getByText("Pending")).toBeInTheDocument();
+    expect(
+      within(card).queryByRole("button", { name: "Looks right" }),
+    ).toBeNull();
     expect(buildButton()).toBeDisabled();
     await expectSubmitTooltip("Fix what the preflight found first");
   });
