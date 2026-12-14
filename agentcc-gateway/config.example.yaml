@@ -380,6 +380,12 @@ providers:
   #   # prices you are actually billed under model_database.overrides (see the
   #   # "Override model metadata" block below) before relying on budgets/credits.
 
+  # orcarouter:
+  #   api_key: "${ORCAROUTER_API_KEY}"
+  #   type: "orcarouter"
+  #   models:
+  #     - orcarouter/auto
+
 # Explicit model-to-provider mapping (overrides provider-level models).
 # model_map:
 #   gpt-4o: openai
