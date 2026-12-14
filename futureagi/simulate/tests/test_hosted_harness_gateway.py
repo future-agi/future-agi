@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import tracemalloc
 import uuid
@@ -1606,6 +1607,64 @@ def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
         HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
 
     assert frozen == [b"early-authoring", b"final-authoring"]
+
+
+@pytest.mark.django_db
+def test_rl_serve_written_after_the_certificate_is_frozen_again(
+    organization, monkeypatch
+):
+    """The build writes rl-serve.json last, after the certificate a snapshot was already
+    frozen with: the snapshot follows it once, so the lock knows what a sandbox serves."""
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="freeze-late-rl-serve"
+    )
+    attempt = SimpleNamespace(id="attempt-1", job_id=job.id, attempt_number=1)
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
+        "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/authoring/generic-harness/certification.json": b'{"certified":true}',
+        "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
+        "/tmp/authoring-rerun.tar.gz": b"certified-authoring",
+    }
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
+        process=SimpleNamespace(
+            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime",
+        lambda *args, **kwargs: None,
+    )
+
+    def store(stored_job, body, **kwargs):
+        key = f"harness-authoring/{stored_job.organization_id}/{stored_job.id}.tar.gz"
+        payload = dict(stored_job.payload)
+        payload["metadata"] = {**payload["metadata"], "authoring_object_key": key}
+        type(stored_job).no_workspace_objects.filter(id=stored_job.id).update(
+            payload=payload
+        )
+        frozen.append(body)
+        return key
+
+    frozen: list[bytes] = []
+    with patch(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        side_effect=store,
+    ):
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        assert frozen == [b"certified-authoring"]
+
+        files["/work/authoring/rl-serve.json"] = (
+            b'{"version":1,"unserved":{"one":"kept as written for policy_conflict"}}'
+        )
+        files["/tmp/authoring-rerun.tar.gz"] = b"served-authoring"
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+
+    assert frozen == [b"certified-authoring", b"served-authoring"]
 
 
 @pytest.mark.django_db
@@ -6864,7 +6923,8 @@ def _windowed_recovery(monkeypatch, stream, *, max_artifact_bytes=0):
 
 @pytest.mark.parametrize("stop", ["window", "size"])
 def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
-    pulled, closed = [], []
+    pulled = []
+    closed = threading.Event()
 
     def stream(clock):
         # A gzip header, then empty stored blocks without end: it inflates to
@@ -6878,7 +6938,7 @@ def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
                 yield chunk
                 chunk = b"\x00\x00\x00\xff\xff" * 13107
         finally:
-            closed.append(True)
+            closed.set()
 
     gateway, attempt, clock, timeouts = _windowed_recovery(monkeypatch, stream)
     for name in ("ingest_artifact", "ingest_event_batch", "ingest_manifest"):
@@ -6890,21 +6950,25 @@ def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
     if stop == "window":
         with pytest.raises(TimeoutError):
             gateway._recover_offline_delivery(attempt, within=25)
+        # The reader thread closes the stream once it sees the consumer gone.
+        assert closed.wait(timeout=10)
         # Every provider call, the download included, was capped by the window,
         # and the stream stopped at the first chunk that arrived past it.
         assert timeouts == {"get": 15, "exec": 25, "download": 25}
-        assert len(pulled) == 3
-        assert clock["t"] == 30
+        # The reader thread may prefetch past the chunk that tripped the window.
+        assert len(pulled) >= 3
+        assert clock["t"] >= 30
     else:
         with pytest.raises(HostedHarnessError) as error:
             gateway._recover_offline_delivery(attempt, within=1000)
         assert error.value.code == "offline_delivery_too_large"
+        assert closed.wait(timeout=10)
         # A window longer than every cap leaves the caps as they are, and the
         # byte cap still stops the download at the first chunk past it.
         assert timeouts == {"get": 15, "exec": 120, "download": 180}
         max_bytes = 16 * 1024 * 1024
-        assert sum(pulled) - pulled[-1] <= max_bytes < sum(pulled)
-    assert closed == [True]
+        # The reader thread runs at most a couple of chunks ahead of the consumer.
+        assert max_bytes < sum(pulled) <= max_bytes + 4 * 65535
 
 
 # The spool's entries in replay order: two artifacts, 101 events in batches of 100

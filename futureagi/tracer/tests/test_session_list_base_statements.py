@@ -7,6 +7,9 @@ from uuid import UUID
 
 import pytest
 
+from tracer.services.clickhouse.v2.query_builders import (
+    session_list as session_list_module,
+)
 from tracer.services.clickhouse.v2.query_builders.session_list import (
     SessionListQueryBuilderV2,
 )
@@ -71,6 +74,39 @@ def builder(cls=SessionListQueryBuilderV2):
             datetime(2026, 11, 1, tzinfo=UTC),
         ),
     )
+
+
+@pytest.fixture
+def resource_mark_source(monkeypatch):
+    """Lift the resource-mark guard so the statements of the future path are
+    exercised; the guard itself is asserted by the tests that do not use this."""
+    monkeypatch.setattr(session_list_module, "CURRENT_FACTS_RESOURCE_MARK_SOURCE", True)
+
+
+def test_bound_current_facts_never_serve_while_no_resource_mark_source():
+    assert session_list_module.CURRENT_FACTS_RESOURCE_MARK_SOURCE is False
+    ids = [str(UUID(int=101))]
+    current = builder()
+    # Every other condition holds and the read itself permits the project.
+    current.bind_current_facts(qualified_read())
+    assert current._current_facts.permits(PROJECT)
+    assert current._current_facts_available() is False
+    assert current.candidate_slice_narrows_root_scan() == (
+        builder().candidate_slice_narrows_root_scan()
+    )
+    sql, _ = current.build_page_hydration_query(ids)
+    assert "list_current_members" not in sql
+    assert current.build_page_hydration_query(ids) == (
+        builder().build_page_hydration_query(ids)
+    )
+
+
+def test_production_read_permits_no_project_while_guard_is_off():
+    fixture_read = qualified_read()
+    read = CurrentFactsRead(fixture_read.manifest, fixture_read.org_id)
+    assert session_list_module.CURRENT_FACTS_RESOURCE_MARK_SOURCE is False
+    for project in (PROJECT, UUID(int=101), str(PROJECT), "other-project"):
+        assert read.permits(project) is False
 
 
 def test_vendored_baseline_runs_without_git_history(monkeypatch, tmp_path):
@@ -150,7 +186,9 @@ def test_native_unbound_entry_point_is_identical_to_recorded_baseline():
         ("manifest_id", str(UUID(int=99))),
     ],
 )
-def test_each_unproven_authority_condition_uses_native_sql(field, value):
+def test_each_unproven_authority_condition_uses_native_sql(
+    resource_mark_source, field, value
+):
     read = qualified_read()
     read.authority = replace(read.authority, **{field: value})
     current = builder()
@@ -160,7 +198,9 @@ def test_each_unproven_authority_condition_uses_native_sql(field, value):
     )
 
 
-def test_released_pin_wrong_project_and_nondefault_filter_use_native():
+def test_released_pin_wrong_project_and_nondefault_filter_use_native(
+    resource_mark_source,
+):
     read = qualified_read()
     current = builder()
     current.bind_current_facts(read)
@@ -182,7 +222,9 @@ def test_released_pin_wrong_project_and_nondefault_filter_use_native():
     assert not current._current_facts_available()
 
 
-def test_qualified_count_has_no_limit_or_mutable_predicate_before_collapse():
+def test_qualified_count_has_no_limit_or_mutable_predicate_before_collapse(
+    resource_mark_source,
+):
     current = builder()
     current.bind_current_facts(qualified_read())
     sql, params = current.build_candidate_count_query()
@@ -370,7 +412,9 @@ def test_native_hydration_source_seam_preserves_baseline_sql_and_parameters():
     assert_sql_equal_without_session_resource_mark((sql, params), (old_sql, old_params))
 
 
-def test_current_hydration_uses_members_and_loses_access_after_pin_release():
+def test_current_hydration_uses_members_and_loses_access_after_pin_release(
+    resource_mark_source,
+):
     ids = [str(UUID(int=101))]
     current = builder()
     read = qualified_read()

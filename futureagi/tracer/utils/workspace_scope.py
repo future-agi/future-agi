@@ -13,10 +13,13 @@ def get_request_organization(request):
 def project_workspace_scope_q(request, project_prefix="project__"):
     """Rows whose project lies in the request's organization and workspace.
 
-    With no workspace the scope is the organization, except for a request that
-    reads no workspace rows (``withholds_workspace_rows``), which matches none.
+    With no organization the filter matches no rows. With no workspace the
+    scope is the organization, except for a request that reads no workspace
+    rows (``withholds_workspace_rows``), which matches none.
     """
     organization = get_request_organization(request)
+    if organization is None:
+        return no_rows_q()
     scope = Q(**{f"{project_prefix}organization": organization})
 
     workspace = getattr(request, "workspace", None) or getattr(

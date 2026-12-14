@@ -3,7 +3,7 @@ import traceback
 from datetime import datetime, timedelta
 
 import structlog
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Count, Exists, Max, Min, OuterRef, Q
 from django.http import Http404
@@ -64,6 +64,7 @@ from tracer.utils.monitor_graphs import (
     monitor_graph_postgres_budget,
     start_monitor_graph_deadline,
 )
+from tracer.validators import validate_slack_webhook_url
 
 logger = structlog.get_logger(__name__)
 
@@ -467,6 +468,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
+        except ValidationError as exc:
+            detail = (
+                exc.message_dict
+                if hasattr(exc, "message_dict")
+                else {"slack_webhook_url": exc.messages}
+            )
+            return self._gm.bad_request(detail)
         except Exception as e:
             traceback.print_exc()
             logger.info(f"Error occurred while updating Alert Monitor: {str(e)}")
@@ -553,12 +561,35 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
             # Update on the un-annotated queryset: _base_monitor_queryset()
             # attaches Count/Max aggregates, which Django rejects in UPDATE.
-            updated_count = (
-                super()
-                .get_queryset()
-                .filter(id__in=matching_ids)
-                .update(is_mute=is_mute)
-            )
+            if is_mute:
+                updated_count = (
+                    super()
+                    .get_queryset()
+                    .filter(id__in=matching_ids)
+                    .update(is_mute=True)
+                )
+            else:
+                # Bulk updates skip Model.save(). Check the same locked rows
+                # that will be enabled, before changing any of the selection.
+                unannotated = super().get_queryset().filter(id__in=matching_ids)
+                if hasattr(unannotated, "select_for_update"):
+                    selected = UserAlertMonitor.objects.filter(pk__in=matching_ids)
+                    with transaction.atomic():
+                        rows = (
+                            selected.select_for_update(of=("self",))
+                            .order_by("pk")
+                            .only("pk", "is_mute", "slack_webhook_url")
+                        )
+                        selected_ids = []
+                        for monitor in rows.iterator():
+                            if monitor.is_mute:
+                                validate_slack_webhook_url(monitor.slack_webhook_url)
+                            selected_ids.append(monitor.pk)
+                        updated_count = UserAlertMonitor.objects.filter(
+                            pk__in=selected_ids
+                        ).update(is_mute=False)
+                else:
+                    updated_count = unannotated.update(is_mute=False)
 
             action_str = "muted" if is_mute else "unmuted"
             return self._gm.success_response(
@@ -566,6 +597,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "message": f"{updated_count} User Alerts have been {action_str} successfully."
                 }
             )
+        except ValidationError as exc:
+            return self._gm.bad_request({"slack_webhook_url": exc.messages})
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Error occurred while updating User Alerts: {str(e)}"
@@ -745,6 +778,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request(
                 {"name": f"An alert with the name '{new_name}' already exists."}
             )
+
+        try:
+            validate_slack_webhook_url(monitor.slack_webhook_url)
+        except ValidationError as exc:
+            return self._gm.bad_request({"slack_webhook_url": exc.messages})
 
         threshold_metric_value = monitor.threshold_metric_value
         if (

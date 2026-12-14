@@ -41,6 +41,7 @@ vi.mock("src/utils/logger", () => ({
 }));
 
 import logger from "src/utils/logger";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { WebSocketProvider } from "../use-socket";
 
 class FakeWebSocket {
@@ -139,8 +140,11 @@ describe("WebSocketProvider token handling", () => {
     );
     mocks.get.mockReset();
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("rememberMe", "true");
     localStorage.setItem("refreshToken", "refresh-1");
+    // The signed-in tab knows its account, so its sockets open at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
   });
 
   afterEach(() => {
@@ -148,6 +152,7 @@ describe("WebSocketProvider token handling", () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("connects with the stored token the REST client refreshed, not the stale context token", async () => {

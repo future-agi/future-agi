@@ -261,6 +261,7 @@ export default function RunDetail({
     identity,
     stats,
     liveWebMetrics: runLiveWebMetrics,
+    hasStepTrajectories,
     error: runError,
   } = useRunDetail(testId, executionId, {
     envName: env?.name,
@@ -277,6 +278,8 @@ export default function RunDetail({
   );
   const showLiveWebMetrics =
     measuredPassRate != null || botChallengeRate != null;
+  // RLDS and SFT read step trajectories; a run without any offers only CSV.
+  const showTrajectoryExports = hasStepTrajectories === true;
   // Until the run's first summary arrives the header knows nothing about it, so
   // it holds placeholders rather than a made-up title ("Run complete") and
   // zero counts that then swap for the real run. A failed load, from either
@@ -497,8 +500,8 @@ export default function RunDetail({
       // What the table shows: its search and filters.
       await exportRunResults(executionId, tableQuery, { format });
       enqueueSnackbar("Run export downloaded", { variant: "success" });
-    } catch {
-      enqueueSnackbar("Run export could not be generated", {
+    } catch (error) {
+      enqueueSnackbar(await exportErrorMessage(error), {
         variant: "error",
       });
     } finally {
@@ -834,32 +837,36 @@ export default function RunDetail({
                 secondary="Filtered calls and evaluation scores as CSV"
               />
             </MenuItem>
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("rlds_jsonl")}
-            >
-              <ListItemIcon>
-                <Iconify icon="solar:database-linear" width={16} />
-              </ListItemIcon>
-              <ListItemText
-                {...EXPORT_MENU_TEXT_PROPS}
-                primary="Export RLDS (JSONL)"
-                secondary="Step-level visual trajectories as RLDS JSONL"
-              />
-            </MenuItem>
-            <MenuItem
-              sx={EXPORT_MENU_ITEM_SX}
-              onClick={() => exportResults("sft_jsonl")}
-            >
-              <ListItemIcon>
-                <Iconify icon="solar:chat-square-code-linear" width={16} />
-              </ListItemIcon>
-              <ListItemText
-                {...EXPORT_MENU_TEXT_PROPS}
-                primary="Export SFT (JSONL)"
-                secondary="Measured episodes formatted for supervised fine-tuning"
-              />
-            </MenuItem>
+            {showTrajectoryExports && (
+              <MenuItem
+                sx={EXPORT_MENU_ITEM_SX}
+                onClick={() => exportResults("rlds_jsonl")}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:database-linear" width={16} />
+                </ListItemIcon>
+                <ListItemText
+                  {...EXPORT_MENU_TEXT_PROPS}
+                  primary="Export RLDS (JSONL)"
+                  secondary="Step-level visual trajectories as RLDS JSONL"
+                />
+              </MenuItem>
+            )}
+            {showTrajectoryExports && (
+              <MenuItem
+                sx={EXPORT_MENU_ITEM_SX}
+                onClick={() => exportResults("sft_jsonl")}
+              >
+                <ListItemIcon>
+                  <Iconify icon="solar:chat-square-code-linear" width={16} />
+                </ListItemIcon>
+                <ListItemText
+                  {...EXPORT_MENU_TEXT_PROPS}
+                  primary="Export SFT (JSONL)"
+                  secondary="Measured episodes formatted for supervised fine-tuning"
+                />
+              </MenuItem>
+            )}
           </Menu>
           {resumeState?.resumable &&
             (fixRun ||
@@ -1481,6 +1488,46 @@ RunDetail.propTypes = {
   runStarting: PropTypes.bool,
   creditBanner: PropTypes.node,
 };
+
+async function exportErrorMessage(error) {
+  const fallback = "Run export could not be generated";
+  const data = error?.response?.data;
+  try {
+    if (typeof Blob !== "undefined" && data instanceof Blob) {
+      const raw =
+        typeof data.text === "function"
+          ? await data.text()
+          : await new Promise((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.onerror = () => reject(reader.error);
+              reader.readAsText(data);
+            });
+      const parsed = JSON.parse(raw);
+      const msg = parsed?.detail || parsed?.message || parsed?.error;
+      if (typeof msg === "string" && msg.trim()) return msg.trim();
+    } else if (data && typeof data === "object") {
+      const msg = data.detail || data.message || data.error;
+      if (typeof msg === "string" && msg.trim()) return msg.trim();
+    }
+  } catch {
+    return fallback;
+  }
+  if (error && typeof error === "object") {
+    const explicit = error.detail || error.error;
+    if (typeof explicit === "string" && explicit.trim()) {
+      return explicit.trim();
+    }
+    if (
+      !(error instanceof Error) &&
+      typeof error.message === "string" &&
+      error.message.trim()
+    ) {
+      return error.message.trim();
+    }
+  }
+  return fallback;
+}
 
 function stopNoticeOf(identity, live) {
   const stop = identity?.stop;

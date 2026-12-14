@@ -22,7 +22,7 @@ from ee.falcon_ai.credentials import (
     FalconCredentialError,
     decrypt_falcon_token,
 )
-from ee.falcon_ai.models import CONNECTOR_CHANGED
+from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
@@ -122,16 +122,25 @@ def _result_carrying(data, name):
     return data["result"]
 
 
+HEADER_RESAVE_REQUIRED = (
+    "This connector's credential header name is not allowed. "
+    "Re-save the connector with an allowed API key header."
+)
+
+
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
-    Sessions are cached per connector and URL to avoid reinitializing on every
-    call.
+    Sessions are cached per connector (id, URL, transport and a hash of its
+    credential) to avoid reinitializing on every call. Connectors that share a
+    URL each keep their own session, and a changed URL, transport or credential
+    opens a new session.
     """
 
     TIMEOUT = 30.0  # seconds per call
     _request_id = 0
-    # Cache: (connector id, connector_url) -> (session_id, endpoint_url)
+    # Cache: (connector_id, connector_url, transport, credential_hash)
+    #     -> (session_id, endpoint_url)
     #
     # Session cache is process-level (not shared across workers).
     # In multi-worker deployments (e.g., gunicorn with multiple workers),
@@ -412,7 +421,10 @@ class MCPConnectorProxy:
 
     @staticmethod
     def _session_cache_key(connector):
-        """Cache key for a connector's session: id, URL, and credential fingerprint."""
+        """Cache key for a connector's session: the connector itself, not
+        only its URL, so two connectors pointing at the same server never
+        share a remote session, plus its transport and a hash of its current
+        credential. ``None`` when the connector has no id."""
         connector_id = getattr(connector, "id", None)
         if connector_id is None:
             connector_id = getattr(connector, "pk", None)
@@ -421,12 +433,20 @@ class MCPConnectorProxy:
         return (
             str(connector_id),
             connector.server_url,
+            str(getattr(connector, "transport", "") or ""),
             MCPConnectorProxy._credential_fingerprint(connector),
         )
 
     def _session_key(self, connector):
         """A session belongs to one connector at one address with one credential."""
         return self._session_cache_key(connector)
+
+    def _drop_other_sessions(self, cache_key):
+        """Drop entries kept for this connector under an older URL,
+        transport or credential."""
+        for key in list(self._session_cache):
+            if key[0] == cache_key[0] and key != cache_key:
+                self._session_cache.pop(key, None)
 
     def _get_cached_session(self, connector):
         """Get cached session for a connector, if any."""
@@ -436,15 +456,14 @@ class MCPConnectorProxy:
         cached = self._session_cache.get(cache_key)
         if cached:
             return cached  # (session_id, endpoint_url)
+        self._drop_other_sessions(cache_key)
         return None, None
 
     def _cache_session(self, connector, session_id, url):
         """Cache a successful session for reuse and drop stale credential entries."""
         cache_key = self._session_cache_key(connector)
         if session_id and cache_key is not None:
-            for key in list(self._session_cache):
-                if key[0] == cache_key[0] and key != cache_key:
-                    self._session_cache.pop(key, None)
+            self._drop_other_sessions(cache_key)
             self._session_cache[cache_key] = (session_id, url)
 
     def _clear_session(self, connector):
@@ -666,6 +685,16 @@ class MCPConnectorProxy:
                 return {"success": False, "error": CONNECTOR_CHANGED}
 
             return {"success": True, "tools": tools, "count": len(tools)}
+        except ConnectorChanged:
+            # A token refresh lost to another change: nothing was sent and
+            # nothing is saved, the stored state included.
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except AttemptRefused as refused:
+            from channels.db import database_sync_to_async
+
+            message = str(refused)
+            await database_sync_to_async(self._save_error)(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             from channels.db import database_sync_to_async
 
@@ -707,6 +736,14 @@ class MCPConnectorProxy:
             tools = _result_carrying(data, "tools")["tools"]
             self._save_discovery(connector, tools)
             return {"success": True, "tools": tools, "count": len(tools)}
+        except ConnectorChanged:
+            # A token refresh lost to another change: nothing was sent and
+            # nothing is saved, the stored state included.
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except AttemptRefused as refused:
+            message = str(refused)
+            self._save_error(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             self._save_error(connector, AUTH_REQUIRED)
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
@@ -788,6 +825,9 @@ class MCPConnectorProxy:
                     )
                     await self._check_background_async()
                     await asyncio.sleep(self._background_timeout(1))
+        except ConnectorChanged:
+            await self._check_background_async()
+            return self._connector_changed_tool_result(connector, tool_name)
         except AttemptRefused as refused:
             await self._check_background_async()
             return {"content": str(refused), "is_error": True}
@@ -863,6 +903,9 @@ class MCPConnectorProxy:
                     )
                     self._check_background()
                     time.sleep(self._background_timeout(1))
+        except ConnectorChanged:
+            self._check_background()
+            return self._connector_changed_tool_result(connector, tool_name)
         except AttemptRefused as refused:
             self._check_background()
             return {"content": str(refused), "is_error": True}
@@ -901,12 +944,32 @@ class MCPConnectorProxy:
             )
             _result_carrying(data, "tools")
             return {"success": True, "status_code": 200}
+        except ConnectorChanged:
+            return {"success": False, "error": CONNECTOR_CHANGED}
+        except AttemptRefused as refused:
+            return {"success": False, "error": str(refused)}
         except FalconCredentialError:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except NotAConnectorAnswer:
             return {"success": False, "error": NOT_A_CONNECTOR}
         except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
             return {"success": False, "error": _mcp_request_error_message(error)}
+
+    @staticmethod
+    def _connector_changed_tool_result(connector, tool_name):
+        """The answer to a tool call whose token refresh lost to another
+        change: nothing was sent to the server."""
+        logger.warning(
+            "mcp_tool_call_connector_changed",
+            connector=connector.name,
+            tool=tool_name,
+        )
+        return {
+            "content": (
+                f"Error calling {connector.name}.{tool_name}: {CONNECTOR_CHANGED}"
+            ),
+            "is_error": True,
+        }
 
     def _build_headers(self, connector):
         """Build auth headers for the MCP server."""
@@ -916,6 +979,11 @@ class MCPConnectorProxy:
             "Accept": "application/json, text/event-stream",
         }
         if connector.auth_type in ("api_key", "bearer"):
+            if connector.auth_type == "api_key" and not outbound.header_name_allowed(
+                connector.auth_header_name
+            ):
+                logger.warning("mcp_connector_header_refused", connector=connector.name)
+                raise AttemptRefused(HEADER_RESAVE_REQUIRED)
             value = (
                 decrypt_token(connector.auth_header_value)
                 if decrypt_token is not _DEFAULT_DECRYPT_TOKEN
@@ -924,8 +992,7 @@ class MCPConnectorProxy:
             if not value:
                 raise FalconCredentialError("Connector credential is missing")
             if connector.auth_type == "api_key":
-                if outbound.header_name_allowed(connector.auth_header_name):
-                    headers[connector.auth_header_name] = value
+                headers[connector.auth_header_name] = value
             else:
                 headers["Authorization"] = f"Bearer {value}"
         elif connector.auth_type == "oauth":

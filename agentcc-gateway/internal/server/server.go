@@ -53,42 +53,43 @@ import (
 
 // Server is the Agentcc gateway HTTP server.
 type Server struct {
-	videoAudit       *audit.Logger
-	videoAuditOnce   sync.Once
-	cfg              *config.Config
-	adminMu          sync.RWMutex
-	configPath       string
-	reloadHooks      []func(*config.Config) // run after a config reload applied
-	httpServer       *http.Server
-	httpsServer      *http.Server
-	certs            *certReloader
-	lifecycle        sync.Mutex
-	listenAddrs      map[string]string
-	stopCertReload   context.CancelFunc
-	shuttingDown     bool
-	internalServer   *http.Server
-	internalInitErr  error
-	router           *Router
-	registry         *providers.Registry
-	engine           *pipeline.Engine
-	handlers         *Handlers
-	keyStore         *auth.KeyStore
-	keyHandlers      *KeyHandlers
-	orgHandlers      *OrgConfigHandlers // the per-org config admin handlers
-	metricsRegistry  *metrics.Registry
-	batchProcessor   *batch.Processor
-	delegated        *auth.EnvelopeVerifier
-	clusterMgr       *cluster.Manager
-	TenantStore      *tenant.Store
-	OrgProviderCache *providers.OrgProviderCache
-	asyncWorker      *async.Worker
-	videoWorker      *lifecycle.Worker
-	videoExporter    otel.SpanExporter
-	videoInitErr     error
-	shadowFlusher    *routing.ShadowFlusher
-	realtimeTracker  *realtime.SessionTracker
-	earlyHTTP        *EarlyHTTPListener
-	ready            atomic.Bool
+	videoAudit           *audit.Logger
+	videoAuditOnce       sync.Once
+	cfg                  *config.Config
+	adminMu              sync.RWMutex
+	configPath           string
+	reloadHooks          []func(*config.Config) // run after a config reload applied
+	httpServer           *http.Server
+	httpsServer          *http.Server
+	certs                *certReloader
+	lifecycle            sync.Mutex
+	listenAddrs          map[string]string
+	stopCertReload       context.CancelFunc
+	shuttingDown         bool
+	internalServer       *http.Server
+	internalInitErr      error
+	router               *Router
+	registry             *providers.Registry
+	engine               *pipeline.Engine
+	handlers             *Handlers
+	keyStore             *auth.KeyStore
+	keyHandlers          *KeyHandlers
+	orgHandlers          *OrgConfigHandlers // the per-org config admin handlers
+	metricsRegistry      *metrics.Registry
+	batchProcessor       *batch.Processor
+	delegated            *auth.EnvelopeVerifier
+	clusterMgr           *cluster.Manager
+	TenantStore          *tenant.Store
+	OrgProviderCache     *providers.OrgProviderCache
+	asyncWorker          *async.Worker
+	videoWorker          *lifecycle.Worker
+	videoExporter        otel.SpanExporter
+	videoInitErr         error
+	shadowFlusher        *routing.ShadowFlusher
+	realtimeTracker      *realtime.SessionTracker
+	earlyHTTP            *EarlyHTTPListener
+	ready                atomic.Bool
+	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
 	// key list from the control plane, when one syncs keys (readyHandler).
 	hosted                 bool
@@ -227,7 +228,6 @@ func (s *Server) newBatchProcessor(redisClient *redisstate.Client) *batch.Proces
 		// submitter never reads, so no replica of an earlier version claims
 		// these batches during a rolling update.
 		opts = append(opts, batch.WithSharedStore(redisstate.NewBatchStore(redisClient, prefix+"batch:"), nodeID))
-		warnIfRedisEvicts(redisClient, "batch")
 		return batch.NewSharedProcessor(handler, batch.NewRedisStore(redisClient, prefix+"batch:v2:"), opts...)
 	}
 	return batch.NewProcessor(handler, opts...)
@@ -1382,6 +1382,18 @@ func (s *Server) MarkInitialSyncDone() {
 	s.initialSyncDone.Store(true)
 }
 
+// SetStateStoreDurability records the startup Redis durability probe result so
+// GET /readyz can include it without querying Redis on each readiness poll.
+func (s *Server) SetStateStoreDurability(report *redisstate.DurabilityReport) {
+	if report == nil {
+		s.stateStoreDurability.Store(nil)
+		return
+	}
+	cp := *report
+	cp.Stores = append([]string(nil), report.Stores...)
+	s.stateStoreDurability.Store(&cp)
+}
+
 // readyHandler answers /readyz, which the readiness probe reads: a replica
 // that answers 200 is sent traffic. One whose control plane syncs keys is not
 // ready until its first key sync has loaded them: before that it knows only
@@ -1397,9 +1409,21 @@ func (s *Server) MarkInitialSyncDone() {
 func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	report := s.stateStoreDurability.Load()
+	writeBody := func(code int, body map[string]any) {
+		if report != nil {
+			body["state_store"] = report
+		}
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(body)
+	}
 	if !s.ready.Load() {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready"}`))
+		if report == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"not_ready"}`))
+			return
+		}
+		writeBody(http.StatusServiceUnavailable, map[string]any{"status": "not_ready"})
 		return
 	}
 	// Redis is reported, not gated on. /readyz is the Kubernetes readiness probe
@@ -1418,21 +1442,41 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case s.accountPoolInitErr != nil:
-		w.WriteHeader(http.StatusServiceUnavailable)
-		json.NewEncoder(w).Encode(map[string]any{
+		writeBody(http.StatusServiceUnavailable, map[string]any{
 			"status": "not_ready",
 			"reason": "account_pool_vault_unavailable",
 			"detail": s.accountPoolInitErr.Error(),
 		})
 	case s.hosted && !s.hostedDependenciesReady(r.Context()):
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready","reason":"hosted_dependencies"}`))
+		if report == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"not_ready","reason":"hosted_dependencies"}`))
+			return
+		}
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "hosted_dependencies",
+		})
 	case s.delegated != nil && s.cfg.Admin.Token != "" && !s.delegated.Ready(time.Now()):
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready","reason":"delegated nonce epoch warming"}`))
+		if report == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"not_ready","reason":"delegated nonce epoch warming"}`))
+			return
+		}
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "delegated nonce epoch warming",
+		})
 	case s.waitForKeyList && !s.keyStore.KeyListLoaded() && !s.keyStore.AppHasNoKeyTable():
-		w.WriteHeader(http.StatusServiceUnavailable)
-		w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
+		if report == nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status":"not_ready","reason":"waiting for the first key sync from the control plane"}`))
+			return
+		}
+		writeBody(http.StatusServiceUnavailable, map[string]any{
+			"status": "not_ready",
+			"reason": "waiting for the first key sync from the control plane",
+		})
 	case s.waitForKeyList && s.keyStore != nil && s.keyStore.ControlPlanePre733():
 		body := map[string]any{
 			"status":               "ready",
@@ -1442,8 +1486,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(body)
+		writeBody(http.StatusOK, body)
 	default:
 		// A saturated provider entry (admission) does not make the replica
 		// unready: its other entries still serve, and every replica would
@@ -1469,8 +1512,7 @@ func (s *Server) readyHandler(w http.ResponseWriter, r *http.Request) {
 		if redisDegraded {
 			body["redis"] = "degraded"
 		}
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(body)
+		writeBody(http.StatusOK, body)
 	}
 }
 

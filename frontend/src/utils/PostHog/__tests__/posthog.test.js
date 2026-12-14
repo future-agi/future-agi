@@ -499,3 +499,24 @@ describe("PostHog stored values sent with flag requests", () => {
     expect(store.register).not.toHaveBeenCalled();
   });
 });
+
+describe("PostHog replay policy on callback and token-carrying landings", () => {
+  const originalUrl = window.location.href;
+  afterEach(() => {
+    window.history.replaceState(null, "", originalUrl);
+  });
+
+  it.each([
+    "/mcp/authorize?request_id=req-1",
+    "/mcp/oauth/consent?code=c1&state=s1",
+    "/saml2_auth/complete?token=t1",
+    "/sos?access=a1&refresh=r1",
+    "/dashboard?id_token=tok-1",
+    "/dashboard?onboarding_partner_token=tok-2",
+  ])("disables session recording on landing at %s", async (path) => {
+    window.history.replaceState(null, "", path);
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    expect(mocks.posthog.init.mock.calls[0][1].disable_session_recording).toBe(true);
+  });
+});

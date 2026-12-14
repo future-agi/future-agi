@@ -44,13 +44,15 @@ const initial = {
   checks: [],
   is_active: true,
 };
-// The gateway writes PII remediation back only to a request it forwards
-// itself under an Enforce policy: Monitor checks a private copy, and a
-// pass-through route forwards the client's own request.
+// The gateway writes PII remediation into the request the model gets only
+// under an Enforce policy: Monitor checks a private copy. On a pass-through
+// route (/v1/responses, native /v1/messages and Gemini, embeddings) the
+// rewrite goes into the body forwarded, or the request is refused when it
+// cannot. Native /v1/completions forwards the client's prompt as sent.
 const REMEDIATION_MONITOR_NOTE =
   "Monitor mode only logs, so content is not redacted.";
 const REMEDIATION_ENFORCE_NOTE =
-  "Content is not redacted on pass-through routes, which forward the request unchanged.";
+  "On pass-through routes such as /v1/responses, the redaction is written into the forwarded request, or the request is refused if it cannot be. Native /v1/completions still forwards the prompt unchanged.";
 const errorText = (value) => {
   if (Array.isArray(value)) return value.map(errorText).join(" ");
   if (value && typeof value === "object")

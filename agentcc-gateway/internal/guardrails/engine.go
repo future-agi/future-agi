@@ -182,10 +182,12 @@ func (e *Engine) run(ctx context.Context, stage Stage, rules []resolvedRule, inp
 		// Failure policy precedes scoring; admission remains an auditable outcome.
 		if checkResult.FailureAdmitted {
 			effectiveAction = ActionLog
+		} else if remediatorFailureBlocks(rule.guardrail, checkResult) {
+			effectiveAction = ActionBlock
 		}
 
 		// Apply threshold.
-		triggered := shouldTrigger(checkResult, effectiveThreshold)
+		triggered := remediatorFailureBlocks(rule.guardrail, checkResult) || shouldTrigger(checkResult, effectiveThreshold)
 		if !triggered {
 			continue
 		}
@@ -310,13 +312,35 @@ func blocking(rules []resolvedRule, p *policy.Policy, rp policy.RequestPolicy) [
 // why such a check's rewrite was not applied: it timed out or panicked. The
 // copy it may still write is its own, and fail_open does not apply to it.
 func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInput, request bool) (cr *CheckResult, unapplied string) {
-	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
-	defer cancel()
-
+	mutates := mutatesInput(rule.guardrail)
 	checkInput, commit := input, (func())(nil)
-	if request {
+	cloned := false
+	if input != nil && input.InspectionOnly {
+		// Static remediators and inspection-only checks must not modify the
+		// shared projection: org and key policies run after them against the
+		// same actual wire input.
+		owned, err := cloneCheckInput(input)
+		if err != nil {
+			return e.handleError(rule, err), ""
+		}
+		checkInput = owned
+	} else if request && rewritesRequest(rule.guardrail) {
+		checkInput, commit = isolate(rule.guardrail, input)
+	} else if mutates && input != nil {
+		// Run content-rewriting static checks on a private snapshot so failed
+		// or timed-out checks never leave partial edits.
+		owned, err := cloneCheckInput(input)
+		if err != nil {
+			return e.handleError(rule, err), ""
+		}
+		checkInput = owned
+		cloned = true
+	} else if request {
 		checkInput, commit = isolate(rule.guardrail, input)
 	}
+
+	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
+	defer cancel()
 
 	// Run check with panic recovery.
 	type result struct {
@@ -373,17 +397,48 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 	}
 	if commit != nil {
 		commit()
+	} else if cloned {
+		if input.Request != nil && checkInput.Request != nil {
+			input.Request.Messages = checkInput.Request.Messages
+		}
+		if input.Response != nil && checkInput.Response != nil {
+			input.Response.Choices = checkInput.Response.Choices
+		}
+	}
+	if input != nil && input.InspectionOnly && mutates && res.cr != nil && !res.cr.Pass {
+		res.cr.Message += passThroughNote
 	}
 	return res.cr, ""
 }
 
-// runAsync runs rule's check in the background, on a copy of the messages
-// it reads (snapshot): the request does not wait for it, so nothing it reads
-// may change under it, and nothing it writes reaches the request or the
-// answer. A rule that rewrites what it reads only logs in async mode. It
-// shares what the request's checks read in its tool calls' arguments
-// (ctx's argumentsCache), and none of ctx's deadline or cancellation.
+// runAsync runs rule's check in the background, on its own snapshot of the
+// messages, metadata, and caller metadata keys it reads (asyncCheckInput and
+// snapshot): the request does not wait for it, so nothing it reads may change
+// under it, credentials stay out of its metadata copy, and nothing it writes
+// reaches the request or the answer. A rule that rewrites what it reads only
+// logs in async mode. It shares what the request's checks read in its tool
+// calls' arguments (ctx's argumentsCache), and none of ctx's deadline or
+// cancellation.
 func (e *Engine) runAsync(ctx context.Context, rule resolvedRule, input *CheckInput) {
+	// The check outlives the request, so it runs on its own snapshot.
+	if input != nil {
+		owned, err := asyncCheckInput(input)
+		if err != nil {
+			e.handleError(rule, err)
+			return
+		}
+		if mutatesInput(rule.guardrail) && !input.InspectionOnly {
+			cloned, err := cloneCheckInput(owned)
+			if err != nil {
+				e.handleError(rule, err)
+				return
+			}
+			cloned.Metadata = owned.Metadata
+			cloned.CallerMetadataKeys = owned.CallerMetadataKeys
+			owned = cloned
+		}
+		input = owned
+	}
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:

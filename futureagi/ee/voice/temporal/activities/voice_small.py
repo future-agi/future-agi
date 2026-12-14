@@ -227,8 +227,9 @@ async def prepare_call(input: PrepareCallInput) -> PrepareCallOutput:
                 )
         # If scenario workspace is None, skip scenario workspace validation
 
-        # Determine call direction from call_metadata
-        call_metadata = call.call_metadata or {}
+        # Determine call direction from call_metadata (strip any legacy plaintext provider key)
+        call_metadata = dict(call.call_metadata or {})
+        call_metadata.pop("user_api_key", None)
         is_outbound = call_metadata.get("call_direction") == "outbound"
 
         # Ensure agent_definition_id is in metadata (required by create_phone_call for scenario_flow)

@@ -38,6 +38,10 @@ from simulate.models import AgentDefinition, CallExecution, Scenarios, TestExecu
 from simulate.models.scenarios import run_test_scenario_scope
 from simulate.services.call_provider import record_hosted_voice_target
 from simulate.services.phone_telephony import E164_PATTERN as _E164
+from simulate.temporal.constants import (
+    HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS,
+    HOSTED_RUNNER_PARENT_SLACK_SECONDS,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -70,6 +74,26 @@ def _fixed_overhead_seconds() -> float:
 def _leased_overhead_seconds() -> float:
     """A leased-room case also pays the room drain's connect timeout."""
     return _fixed_overhead_seconds() + _CONNECT_TIMEOUT_SECONDS
+
+
+# One chat case is a synthetic-user conversation of at most the environment's
+# ``max_turns`` exchanges; this is its share of the run's wall-clock budget.
+_CHAT_CASE_SECONDS = 180.0
+# The kit's own default outer deadline (``TimeoutPolicy.run_seconds``).
+_CHAT_MIN_RUN_SECONDS = 300.0
+
+
+def _chat_run_seconds(case_count: int) -> int:
+    """The chat child's outer run deadline.
+
+    The kit runs a chat spec's cases one after another inside a single
+    ``wait_for(run_seconds)``, so the deadline has to grow with the number of
+    cases. It stays inside the parent activity's fixed chat budget, less the
+    slack the parent keeps for spawning, uploads and finalizing.
+    """
+    ceiling = HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS - HOSTED_RUNNER_PARENT_SLACK_SECONDS
+    wanted = max(_CHAT_MIN_RUN_SECONDS, max(1, case_count) * _CHAT_CASE_SECONDS)
+    return int(min(wanted, ceiling))
 
 
 def _leased_room_run_seconds(case_count: int, max_seconds: float) -> float:
@@ -361,6 +385,9 @@ def build_start_runner_job(
         return job
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
+    dataset = _personas_for_scenarios(
+        scenarios, selected_keys=selected_keys, row_order=row_order
+    )
 
     spec = {
         "schema_version": _SPEC_SCHEMA_VERSION,
@@ -381,10 +408,9 @@ def build_start_runner_job(
         },
         "scenario": {
             "name": run_test.name or "hosted-run",
-            "dataset": _personas_for_scenarios(
-                scenarios, selected_keys=selected_keys, row_order=row_order
-            ),
+            "dataset": dataset,
         },
+        "execution": {"timeout": {"run_seconds": _chat_run_seconds(len(dataset))}},
         "evidence": {"sources": [], "required_capabilities": []},
         "metadata": {
             "run_test_id": str(run_test.id),

@@ -392,7 +392,7 @@ def _build_version(client, workspace, definition, version):
     )
 
 
-def test_build_refusal_names_a_version_made_before_versions_were_checked(
+def test_build_refusal_names_a_version_with_no_checked_settings(
     versioning, client, user, workspace, gates
 ):
     definition = AgentDefinition.objects.create(
@@ -403,7 +403,38 @@ def test_build_refusal_names_a_version_made_before_versions_were_checked(
         workspace=workspace,
     )
     version = definition.create_version(
-        description="p", commit_message="before versions", status="active"
+        description="p", commit_message="no checked settings", status="active"
+    )
+
+    built = _build_version(client, workspace, definition, version)
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert body["error"] == "version_not_buildable"
+    assert body["reason"] == "unchecked"
+    assert body["agent_version_id"] == str(version.id)
+    assert body["message"] == (
+        "This agent version can't be built from here: it has no checked settings"
+        " to build from, and this agent's source can't be synced"
+    )
+
+
+def test_build_refusal_of_another_workspaces_agent_gives_no_advice_for_it(
+    versioning, client, user, organization, workspace, gates
+):
+    definition = AgentDefinition.objects.create(
+        agent_name="harbor",
+        agent_type=AgentDefinition.AgentTypeChoices.VOICE,
+        provider="livekit_bridge",
+        inbound=True,
+        organization=user.organization,
+        workspace=workspace,
+    )
+    version = definition.create_version(
+        description="p", commit_message="no checked settings", status="active"
+    )
+    AgentDefinition.no_workspace_objects.filter(id=definition.id).update(
+        workspace=_other_workspace(organization, user)
     )
 
     built = _build_version(client, workspace, definition, version)
@@ -413,9 +444,8 @@ def test_build_refusal_names_a_version_made_before_versions_were_checked(
     assert body["error"] == "version_not_buildable"
     assert body["reason"] == "unchecked"
     assert body["message"] == (
-        "This agent version can't be built from here: it was made before agent"
-        " versions were checked. Add or sync a version of the agent to build"
-        " from it"
+        "This agent version can't be built from here: it has no checked settings"
+        " to build from"
     )
 
 

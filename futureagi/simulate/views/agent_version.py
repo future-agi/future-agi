@@ -1,13 +1,12 @@
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
@@ -31,7 +30,10 @@ from simulate.serializers.response.run_test_evals import (
     EvalSummaryResponseSerializer,
 )
 from simulate.serializers.test_execution import CallExecutionSerializer
-from simulate.services.agent_definition import CredentialsNeedReentry
+from simulate.services.agent_definition import (
+    CredentialsNeedReentry,
+    validate_agent_knowledge_base,
+)
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import connected_agent
 from simulate.services.hosted_harness import HostedHarnessError
@@ -222,27 +224,7 @@ class CreateAgentVersionView(APIView):
 
                 if "knowledge_base" in validated:
                     kb_id = validated["knowledge_base"]
-                    if kb_id is not None:
-                        # Validate knowledge base belongs to organization
-                        organization = (
-                            getattr(request, "organization", None)
-                            or request.user.organization
-                        )
-                        if not KnowledgeBaseFile.objects.filter(
-                            id=kb_id, organization=organization
-                        ).exists():
-                            return Response(
-                                build_error_envelope(
-                                    "Invalid data for agent update",
-                                    status_code=status.HTTP_400_BAD_REQUEST,
-                                    details={
-                                        "knowledge_base": [
-                                            "Knowledge base not found in your organization."
-                                        ]
-                                    },
-                                ),
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
+                    validate_agent_knowledge_base(kb_id, agent=agent)
                     agent.knowledge_base_id = kb_id
                     changed_fields.append("knowledge_base")
                 if changed_fields:
@@ -295,6 +277,8 @@ class CreateAgentVersionView(APIView):
             return _error_response(
                 "Agent definition not found", status.HTTP_404_NOT_FOUND
             )
+        except serializers.ValidationError as error:
+            return _error_response(error.detail, status.HTTP_400_BAD_REQUEST)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:

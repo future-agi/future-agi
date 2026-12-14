@@ -2068,10 +2068,7 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
   const check = receipts.steps.find(
     (step) => step.name === "Every Skills job finished as this run requires",
   );
-  assert.ok(
-    check,
-    "Every Skills job finished as this run requires step missing",
-  );
+  assert.ok(check, "missing Skills receipts gate step");
   const result = (overrides, journeys) => {
     const needs = Object.fromEntries(
       receipts.needs.map((id) => [id, { result: "success" }]),
