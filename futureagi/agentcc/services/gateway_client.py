@@ -48,8 +48,8 @@ def resolve_gateway_admin_url():
 AGENTCC_GATEWAY_URL = resolve_gateway_public_url()
 # Internal URL for container-to-container communication (e.g. http://agentcc-gateway:8080)
 AGENTCC_GATEWAY_INTERNAL_URL = resolve_gateway_internal_url()
-# Internal URL for gateway admin API calls (e.g. http://agentcc-gateway:8081)
-AGENTCC_ADMIN_URL = resolve_gateway_admin_url()
+# Optional dedicated internal URL for gateway admin API calls (e.g. http://agentcc-gateway:8081)
+AGENTCC_ADMIN_URL = os.environ.get("AGENTCC_ADMIN_URL", "")
 AGENTCC_ADMIN_TOKEN = os.environ.get("AGENTCC_ADMIN_TOKEN", "")
 AGENTCC_ADMIN_TOKEN_PREVIOUS = os.environ.get("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
 
@@ -297,10 +297,15 @@ class GatewayClient:
 
 def get_gateway_client():
     """Factory: create a GatewayClient from environment variables."""
+    admin_url = (
+        os.environ.get("AGENTCC_ADMIN_URL")
+        or AGENTCC_ADMIN_URL
+        or AGENTCC_GATEWAY_INTERNAL_URL
+    )
     return GatewayClient(
         base_url=AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=AGENTCC_ADMIN_TOKEN,
-        admin_base_url=AGENTCC_ADMIN_URL,
+        admin_base_url=admin_url,
     )
 
 
