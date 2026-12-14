@@ -193,6 +193,7 @@ def agent_with_two_versions(db, org_and_user):
         workspace=workspace,
         model="gpt-4o",
         provider="vapi",
+        inbound=True,
     )
 
     v1 = agent.create_version(
@@ -238,7 +239,7 @@ def test_agent_version_diff_api_success(org_and_user, agent_with_two_versions):
     response = view(request, agent_id=agent.id)
 
     assert response.status_code == status.HTTP_200_OK
-    data = response.data["data"]
+    data = response.data["result"]
 
     # Verify base and target metadata
     assert data["base_version"]["version_number"] == 1
@@ -306,7 +307,7 @@ def test_agent_version_changelog_api_success(org_and_user, agent_with_two_versio
     response = view(request, agent_id=agent.id)
 
     assert response.status_code == status.HTTP_200_OK
-    changelog = response.data["data"]
+    changelog = response.data["result"]
 
     assert len(changelog) == 2
     # Newest version first

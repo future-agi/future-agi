@@ -3,12 +3,27 @@ Conftest for model_hub app tests.
 Provides fixtures specific to model_hub models and test data.
 """
 
+from unittest.mock import MagicMock, patch
+
 import pytest
 
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+
+
+@pytest.fixture(autouse=True)
+def stub_provider_key_probe():
+    """Saving a flat provider key probes the provider with a live litellm call
+    (#10396). Keep every key save in these tests off the network: a returned
+    response means the provider accepted the key. Tests of the reject path
+    patch the probe again inside their own body."""
+    with patch(
+        "model_hub.utils.provider_key_validation.litellm.completion",
+        return_value=MagicMock(),
+    ) as mock_completion:
+        yield mock_completion
 
 
 @pytest.fixture(autouse=True)

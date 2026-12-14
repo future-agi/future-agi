@@ -403,6 +403,8 @@ class TestExperimentEditPinHandling:
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
             patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # Eval-only edits queue the eval rerun workflow (TH-5259).
+            patch("tfc.temporal.experiments.start_experiment_eval_rerun_workflow"),
         ):
             response = auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
@@ -442,6 +444,8 @@ class TestExperimentEditPinHandling:
         with (
             patch("model_hub.views.experiment_runner.ExperimentRunner"),
             patch("tfc.temporal.experiments.start_experiment_v2_workflow"),
+            # Eval-only edits queue the eval rerun workflow (TH-5259).
+            patch("tfc.temporal.experiments.start_experiment_eval_rerun_workflow"),
         ):
             response = auth_client.put(
                 f"/model-hub/experiments/v2/{experiment.id}/",
