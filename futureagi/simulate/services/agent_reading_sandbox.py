@@ -53,6 +53,7 @@ from simulate.services.hosted_harness_gateway import (
     _CHAT_RUNTIME_PATH,
     _alk_source_overlay,
     _authoring_egress_domains,
+    _hostname_from_url,
     _platform_simulator_material,
     _validate_resolved_egress_domains,
     acquire_source_archive,
@@ -68,6 +69,10 @@ from simulate.services.hosted_sandbox import (
     get_sandbox_provider,
 )
 from simulate.services.reading_archive import scope_archive_to_subfolder
+from simulate.services.reading_model_credentials import (
+    revoke as revoke_model_token,
+)
+from simulate.services.reading_model_credentials import sandbox_model_material
 from simulate.temporal.constants import READING_ACTIVITY_TIMEOUT_SECONDS
 
 logger = structlog.get_logger(__name__)
@@ -162,18 +167,48 @@ def _provider() -> SandboxRuntimeProvider:
     return get_sandbox_provider()
 
 
-def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
-    simulator_env = _platform_simulator_material()
+def _launch_spec(
+    provider: SandboxRuntimeProvider,
+    labels: dict[str, str],
+    organization_id: Any = None,
+):
+    """The sandbox's spec, environment, private simulator file and timeout, and the run's
+    model token. The sandbox reaches models only through the platform's endpoint on that
+    token, never with a platform gateway key. The caller revokes the token."""
+    timeout = min(
+        int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
+        READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
+    )
+    simulator_env, token = sandbox_model_material(
+        _platform_simulator_material(),
+        organization_id=organization_id,
+        run_seconds=timeout,
+        label=",".join(f"{k}={v}" for k, v in sorted(labels.items())) or "reading",
+    )
+    try:
+        launch = _reading_launch(provider, labels, simulator_env, timeout)
+    except BaseException:
+        revoke_model_token(token)
+        raise
+    return (*launch, timeout, token)
+
+
+def _reading_launch(
+    provider: SandboxRuntimeProvider,
+    labels: dict[str, str],
+    simulator_env: Mapping[str, str],
+    timeout: int,
+):
     domains = set(_authoring_egress_domains(simulator_env, "", provider_profile=False))
+    # The model endpoint is on the platform; a configured domain list may not name it.
+    platform_host = _hostname_from_url(simulator_env["AGENTCC_BASE_URL"])
+    if platform_host:
+        domains.add(platform_host)
     _validate_resolved_egress_domains(domains, max_domains=provider.max_egress_domains)
     if provider.name == "e2b":
         cpu_units, memory_mb, disk_gb = E2BSandboxRuntimeProvider.configured_resources()
     else:
         cpu_units, memory_mb, disk_gb = 2, 4096, 10
-    timeout = min(
-        int(getattr(settings, "ALK_HOSTED_READING_TIMEOUT", 2400)),
-        READING_ACTIVITY_TIMEOUT_SECONDS - _SANDBOX_OVERHEAD_SECONDS,
-    )
     spec = SandboxLaunchSpec(
         cpu_units=cpu_units,
         memory_mb=memory_mb,
@@ -202,7 +237,7 @@ def _launch_spec(provider: SandboxRuntimeProvider, labels: dict[str, str]):
             int(getattr(settings, "ALK_HOSTED_READING_MAX_MODEL_CALLS", 60))
         ),
     }
-    return spec, env, material, timeout
+    return spec, env, material
 
 
 @contextmanager
@@ -211,11 +246,20 @@ def _sandbox(
     job_document: Mapping[str, Any],
     labels,
     files: Mapping[str, bytes] | None = None,
+    *,
+    organization_id: Any = None,
 ):
-    """A sandbox with the source and job document in place, deleted on the way out."""
+    """A sandbox with the source and job document in place, deleted on the way out. The
+    run's model token is revoked on the way out too."""
     provider = _provider()
-    spec, env, material, timeout = _launch_spec(provider, labels)
-    sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    spec, env, material, timeout, token = _launch_spec(
+        provider, labels, organization_id
+    )
+    try:
+        sandbox = provider.create(spec, timeout=provider.create_timeout_seconds)
+    except BaseException:
+        revoke_model_token(token)
+        raise
     try:
         sandbox.fs.upload_file(source_archive, "/work/source.tar.gz")
         sandbox.fs.upload_file(
@@ -260,6 +304,7 @@ def _sandbox(
             )
         yield sandbox, env, timeout
     finally:
+        revoke_model_token(token)
         try:
             provider.delete(sandbox, timeout=120, wait=True)
         except Exception:  # noqa: BLE001 - the lease deletes a sandbox left behind
@@ -523,10 +568,14 @@ def run_reading(
     collect: Callable[[SandboxRun], Any],
     files: Mapping[str, bytes] | None = None,
     on_progress: Callable[[ReadingProgress], None] | None = None,
+    organization_id: Any = None,
 ) -> Any:
     """Run one reading command in a fresh sandbox and hand its files to ``collect``
-    before the sandbox goes away."""
-    with _sandbox(source_archive, job_document, labels, files) as (
+    before the sandbox goes away. The sandbox reaches models on a token of its own,
+    bound to ``organization_id``; without one the reading is refused."""
+    with _sandbox(
+        source_archive, job_document, labels, files, organization_id=organization_id
+    ) as (
         sandbox,
         env,
         timeout,
@@ -1020,6 +1069,7 @@ def read_version(
         labels=labels,
         collect=_collect_with_diagnostics,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1221,6 +1271,7 @@ def read_version_contract(
         collect=_collect_contract_with_diagnostics,
         files=files,
         on_progress=diagnostics.on_progress,
+        organization_id=runtime.organization_id,
     )
     _bill(runtime, job_document["run_id"], spend, check_id=check_id)
     if failure is not None:
@@ -1569,6 +1620,7 @@ def scan_source(scan_id: UUID | str) -> None:
         labels={"futureagi.agent_scan": str(scan.id), "futureagi.reading": "scan"},
         collect=collect,
         on_progress=diagnostics.on_progress,
+        organization_id=scan.organization_id,
     )
     diagnostics_meta = diagnostics.meta
     if spend:

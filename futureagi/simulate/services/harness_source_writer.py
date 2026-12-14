@@ -14,6 +14,10 @@ from simulate.services.hosted_sandbox.guest_files import (
     SandboxFileTooLargeError,
     read_archive_bytes,
 )
+from simulate.services.reading_model_credentials import (
+    revoke as revoke_model_token,
+)
+from simulate.services.reading_model_credentials import sandbox_model_material
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +39,22 @@ def author_additions(owner, files, pin, cases):
     if "manifest.json" not in files:
         raise missing_snapshot_error()
     provider = gateway.HostedHarnessGateway().client
-    material = gateway._platform_simulator_material()
+    ttl = gateway._authoring_ttl_seconds(provider.name)
+    # The writer runs beside the environment's sources: it reaches models only through
+    # the platform's endpoint on a token for this run, never with a platform gateway key.
+    material, token = sandbox_model_material(
+        gateway._platform_simulator_material(),
+        organization_id=getattr(owner, "organization_id", None),
+        run_seconds=ttl,
+        label=f"reviewed-append job={owner.pk}",
+    )
+    try:
+        return _author(owner, files, pin, cases, provider, material, ttl)
+    finally:
+        revoke_model_token(token)
+
+
+def _author(owner, files, pin, cases, provider, material, ttl):
     env = {
         k: material[k]
         for k in (
@@ -50,10 +69,13 @@ def author_additions(owner, files, pin, cases):
         if k in material
     }
     domains = gateway._authoring_egress_domains(env, "", provider_profile=False)
+    # The model endpoint is on the platform; a configured domain list may not name it.
+    platform_host = gateway._hostname_from_url(env["AGENTCC_BASE_URL"])
+    if platform_host and platform_host not in domains:
+        domains = [platform_host, *domains]
     gateway._validate_resolved_egress_domains(
         domains, max_domains=provider.max_egress_domains
     )
-    ttl = gateway._authoring_ttl_seconds(provider.name)
     cpu_units, memory_mb, disk_gb = harness_capacity.resolve_fixed_runtime_resources(
         owner.payload["runtime"]
     )

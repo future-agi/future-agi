@@ -37,6 +37,7 @@ from simulate.views.prompt_simulation import (
     PromptSimulationListCreateView,
     PromptSimulationScenariosView,
 )
+from simulate.views.reading_model import AgentReadingModelView
 from simulate.views.rl_front_door import (
     CheckKeyView,
     CreateSessionView,
@@ -316,6 +317,26 @@ urlpatterns = [
         "api/agent-fix-engine/<uuid:pk>/v1/chat/completions",
         AgentFixModelView.as_view(),
         name="agent-fix-engine-model",
+    ),
+    # A reading or scenario-writer sandbox's model calls, on its run's token, at the
+    # paths a gateway client builds from its base URL (no trailing slash).
+    path(
+        "api/agent-reading-model/v1/messages",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "messages"},
+        name="agent-reading-model-messages",
+    ),
+    path(
+        "api/agent-reading-model/v1/messages/count_tokens",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "count_tokens"},
+        name="agent-reading-model-count-tokens",
+    ),
+    path(
+        "api/agent-reading-model/v1/chat/completions",
+        AgentReadingModelView.as_view(),
+        {"endpoint": "chat_completions"},
+        name="agent-reading-model-chat-completions",
     ),
     path(
         "test-executions/<uuid:test_execution_id>/debug-analysis/",

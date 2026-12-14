@@ -1804,8 +1804,20 @@ def test_missing_world_snapshot_stops_before_sandbox_launch(monkeypatch):
     assert exc.value.code == "source_world_snapshot_missing"
 
 
+def _writer_model_route(settings, monkeypatch, writer):
+    """The writer's model calls go through the platform's endpoint on a run token."""
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+    monkeypatch.setattr(
+        writer.gateway,
+        "_platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "harness-model"},
+    )
+
+
 @pytest.mark.parametrize("writer_exit", [0, 1])
-def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exit):
+def test_writer_cleanup_preserves_result_or_writer_error(
+    monkeypatch, settings, writer_exit
+):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1820,10 +1832,12 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
-    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    _writer_model_route(settings, monkeypatch, writer)
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
-        pk="test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="test",
+        organization_id="org-1",
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     if writer_exit:
         with pytest.raises(HostedHarnessError) as exc:
@@ -1834,7 +1848,7 @@ def test_writer_cleanup_preserves_result_or_writer_error(monkeypatch, writer_exi
     sandbox.delete.assert_called_once()
 
 
-def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch):
+def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch, settings):
     from unittest.mock import Mock
 
     from simulate.services import harness_source_writer as writer
@@ -1861,10 +1875,12 @@ def test_writer_stops_reading_additions_past_the_size_limit(monkeypatch):
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
-    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    _writer_model_route(settings, monkeypatch, writer)
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
-        pk="test", payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}}
+        pk="test",
+        organization_id="org-1",
+        payload={"runtime": {"cpu_units": 2, "memory_mb": 2048}},
     )
     files = {"scenarios.json": b"[]", "manifest.json": b"{}"}
 

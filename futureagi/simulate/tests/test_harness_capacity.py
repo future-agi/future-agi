@@ -382,10 +382,17 @@ def test_author_additions_clamps_stored_runtime_to_e2b_template(settings, monkey
     monkeypatch.setattr(
         writer.gateway, "HostedHarnessGateway", lambda: SimpleNamespace(client=provider)
     )
-    monkeypatch.setattr(writer.gateway, "_platform_simulator_material", lambda: {})
+    # The writer's model calls go through the platform's endpoint on a run token.
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example.test"
+    monkeypatch.setattr(
+        writer.gateway,
+        "_platform_simulator_material",
+        lambda: {"ALK_HARNESS_MODEL": "harness-model"},
+    )
     monkeypatch.setattr(writer.gateway, "_alk_source_overlay", lambda: None)
     owner = SimpleNamespace(
         pk="legacy-8cpu",
+        organization_id="org-1",
         payload={"runtime": {"cpu_units": 8, "memory_mb": 16384, "disk_gb": 20}},
     )
 
