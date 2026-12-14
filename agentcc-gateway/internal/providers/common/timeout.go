@@ -62,7 +62,15 @@ func ReadError(err error, status int, label string) *models.APIError {
 	if timedOut(err) {
 		return models.ErrGatewayTimeout(label + " timed out")
 	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
+	// A transport error names the request URL (configured credentials and
+	// all) and the dial address: it is told by its fixed category
+	// (TransportCause). Any other read error, such as a body over its size
+	// limit, keeps its own text.
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %s", label, TransportCause(err)))
+	}
+	return models.ErrUpstreamProvider(status, fmt.Sprintf("%s: %v", label, err))
 }
 
 // TransportCause maps a provider transport or read error to a fixed failure

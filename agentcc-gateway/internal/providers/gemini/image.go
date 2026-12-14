@@ -163,7 +163,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		if common.TimedOut(ctx, err) {
 			return models.ErrGatewayTimeout("gemini: image request timed out")
 		}
-		return models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: image request failed: %s", common.TransportCause(err)))
+		return models.ErrUpstreamProvider(0, "gemini: image request failed: "+withoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -190,7 +190,9 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 func withoutURL(err error) string {
 	var ue *url.Error
 	if errors.As(err, &ue) && ue.Err != nil {
-		return ue.Op + ": " + ue.Err.Error()
+		// The operation names the call; the cause is its fixed category,
+		// without the dial address (common.TransportCause).
+		return ue.Op + ": " + common.TransportCause(ue.Err)
 	}
 	return err.Error()
 }

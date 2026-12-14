@@ -61,7 +61,8 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/accounts/omega/session-exchange/": Object.freeze({
     group: "accounts",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason: "Omega session exchange; served by accounts/views/omega_session.py and kept out of the OpenAPI schema.",
+    reason:
+      "Omega session exchange; served by accounts/views/omega_session.py and kept out of the OpenAPI schema.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
   "/tracer/omega/deployments/{deployment_id}/observe/": Object.freeze({

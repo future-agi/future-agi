@@ -20,6 +20,7 @@ from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.omega_session import AUDIENCE, HostAssertionSigner
+from omega_rollout.testing import admit_for_tests
 
 
 def _ephemeral_signer() -> HostAssertionSigner:
@@ -82,6 +83,21 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
     client = APIClient()
 
     with patch.object(HostAssertionSigner, "from_environment", return_value=signer):
+        # 0. A workspace admitted to no hosted product is refused, minting nothing
+        r_dark = client.post(
+            url,
+            {"audience": AUDIENCE},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {bearer}",
+            HTTP_X_ORGANIZATION_ID=str(org.pk),
+            HTTP_X_WORKSPACE_ID=str(ws.pk),
+        )
+        assert r_dark.status_code == 404, r_dark.data
+        assert r_dark.data["code"] == "product_not_admitted"
+        assert "accessToken" not in r_dark.data
+
+        admit_for_tests(org)
+
         # 1. Valid browser token exchanges cleanly
         r_browser = client.post(
             url,

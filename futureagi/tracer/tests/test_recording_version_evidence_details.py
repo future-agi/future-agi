@@ -588,7 +588,9 @@ def test_the_evidence_statement_and_the_candidate_probe_share_one_candidate_test
             function.cache_clear()
 
     head = "WITH\n    1 = 1 AS ev_c_sentinel,\n    ev_c_sentinel AS ev_cand"
-    assert evidence.startswith(head + ",\n    if(ev_cand, "), evidence[:200]
+    # The evidence statement is staged (evidence_row_select_sql): its first
+    # stage projects the candidate test's flags, built from the same function.
+    assert "\n    1 = 1 AS ev_c_sentinel\n" in evidence, evidence[:400]
     assert probe.startswith(head + "\nSELECT "), probe[:200]
     assert "AS ev_c_keys" not in evidence
     assert "AS ev_c_keys" not in probe
@@ -615,9 +617,14 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
         "tupleElement(ev_out, 2) AS ev_element"
     )
     cap = simulation_recordings.EVIDENCE_CAP
-    assert simulation_recordings.evidence_statement(cap).startswith(
-        f"WITH\n    {aliases}\nSELECT "
+    # The staged evidence statement projects every candidate flag, verbatim
+    # and in order, in its first stage (evidence_row_select_sql).
+    flags = ",\n    ".join(
+        f"{expression} AS {name}"
+        for name, expression in candidates
+        if name not in ("ev_a_cand", "ev_cand")
     )
+    assert flags in simulation_recordings.evidence_statement(cap)
     # The probe opens with the same aliases, and only those, counts the rows,
     # reads every column of the evidence statement whole and returns the
     # overflow modes, ``final`` and the table filters (as text) it runs

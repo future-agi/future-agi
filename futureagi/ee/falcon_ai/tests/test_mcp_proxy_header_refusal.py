@@ -85,30 +85,39 @@ def test_discover_tools_sync_refuses_without_outbound_call():
     proxy = MCPConnectorProxy()
     connector = _connector("Metadata-Flavor")
 
-    with patch.object(proxy, "_post_with_fallback") as post_mock:
+    with (
+        patch.object(proxy, "_post_with_fallback") as post_mock,
+        patch("ee.falcon_ai.mcp_proxy.save_connector") as save_mock,
+    ):
         result = proxy.discover_tools_sync(connector)
 
     post_mock.assert_not_called()
     assert result["success"] is False
     assert "re-save" in result["error"].lower()
-    assert connector.is_verified is False
-    assert "re-save" in connector.last_error.lower()
-    connector.save_if_target_unchanged.assert_called_once()
+    # The refusal is saved on the connector: not verified, with its reason.
+    save_mock.assert_called_once()
+    saved = save_mock.call_args.args[1]
+    assert saved["is_verified"] is False
+    assert "re-save" in saved["last_error"].lower()
 
 
 def test_discover_tools_async_refuses_without_outbound_call():
     proxy = MCPConnectorProxy()
     connector = _connector("Proxy-Authorization")
 
-    with patch.object(proxy, "_async_post_with_fallback", new=AsyncMock()) as post_mock:
+    with (
+        patch.object(proxy, "_async_post_with_fallback", new=AsyncMock()) as post_mock,
+        patch("ee.falcon_ai.mcp_proxy.save_connector") as save_mock,
+    ):
         result = asyncio.run(proxy.discover_tools(connector))
 
     post_mock.assert_not_called()
     assert result["success"] is False
     assert "re-save" in result["error"].lower()
-    assert connector.is_verified is False
-    assert "re-save" in connector.last_error.lower()
-    connector.save_if_target_unchanged.assert_called_once()
+    save_mock.assert_called_once()
+    saved = save_mock.call_args.args[1]
+    assert saved["is_verified"] is False
+    assert "re-save" in saved["last_error"].lower()
 
 
 def test_test_connection_sync_refuses_without_outbound_call():

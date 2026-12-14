@@ -183,9 +183,11 @@ BASE_HEADERS = {
 
 
 @pytest.mark.parametrize("header_name", DROPPED)
-def test_a_call_under_such_a_name_carries_no_credential_and_decrypts_none(
+def test_a_call_under_such_a_name_is_refused_and_decrypts_none(
     header_name, monkeypatch, user, workspace
 ):
+    # The call is refused before anything is sent, never sent without its
+    # credential, and the stored credential is never decrypted for it.
     record = stored_connector(user, workspace, header_name)
 
     def no_decrypt(value):
@@ -194,9 +196,10 @@ def test_a_call_under_such_a_name_carries_no_credential_and_decrypts_none(
     monkeypatch.setattr(mcp_proxy, "decrypt_falcon_token", no_decrypt)
     monkeypatch.setattr(mcp_proxy, "decrypt_token", no_decrypt)
 
-    headers = mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
+    with pytest.raises(mcp_proxy.AttemptRefused) as refused:
+        mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
 
-    assert headers == BASE_HEADERS
+    assert str(refused.value) == mcp_proxy.HEADER_RESAVE_REQUIRED
 
 
 @pytest.mark.parametrize("header_name", CARRIED)

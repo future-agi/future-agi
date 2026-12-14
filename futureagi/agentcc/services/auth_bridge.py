@@ -69,6 +69,10 @@ BULK_KEY_VALUE_FIELDS = (
     "metadata",
     "expires_at",
     "organization_id",
+    # The key's own user and its metadata enforcement mode, both in every
+    # SyncedKey (gateway_key_payload).
+    "user_id",
+    "metadata_enforcement",
 )
 
 

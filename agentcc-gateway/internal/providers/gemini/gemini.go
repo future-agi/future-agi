@@ -457,7 +457,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 		if common.TimedOut(ctx, err) {
 			return nil, models.ErrGatewayTimeout("gemini: request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %s", common.TransportCause(err)))
+		return nil, models.ErrUpstreamProvider(0, "gemini: request failed: "+withoutURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -586,7 +586,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 				errs <- models.ErrGatewayTimeout("gemini: request timed out")
 				return
 			}
-			errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("gemini: request failed: %s", common.TransportCause(err)))
+			errs <- models.ErrUpstreamProvider(0, "gemini: request failed: "+withoutURL(err))
 			return
 		}
 		defer resp.Body.Close()

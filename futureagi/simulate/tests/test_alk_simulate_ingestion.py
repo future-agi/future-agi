@@ -4988,6 +4988,9 @@ class TestHostedRerunHandsOverOnlyItsCalls:
                     "status": "completed",
                     "transcript": _transcript_payload(),
                     "result_digest": _HELD_DIGESTS[0],
+                    # The case's identity, as the template scenario row holds
+                    # it: an SDK result without it is refused for such a row.
+                    "persona": str({"name": "Caller 0"}),
                 },
                 format="json",
             )
