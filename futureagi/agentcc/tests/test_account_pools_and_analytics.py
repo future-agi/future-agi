@@ -162,6 +162,10 @@ def test_get_account_pools_rehydrates_when_gateway_empty():
             return_value=persisted,
         ),
         patch(
+            "agentcc.views.account_pools.list_persisted_oauth_client_configs",
+            return_value=[],
+        ),
+        patch(
             "agentcc.views.account_pools.rehydrate_org_accounts_to_gateway"
         ) as mock_rehydrate,
         patch("agentcc.views.account_pools.rehydrate_oauth_configs_to_gateway"),
@@ -626,6 +630,7 @@ def test_list_hides_api_key_accounts_and_shows_owner_names():
         ),
         patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
         patch(f"{_VIEWS}.list_persisted_accounts", return_value=[]),
+        patch(f"{_VIEWS}.list_persisted_oauth_client_configs", return_value=[]),
         patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway"),
         patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway"),
         patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway"),
@@ -656,6 +661,7 @@ def test_list_rehydrates_only_accounts_missing_from_gateway():
         ),
         patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
         patch(f"{_VIEWS}.list_persisted_accounts", return_value=persisted),
+        patch(f"{_VIEWS}.list_persisted_oauth_client_configs", return_value=[]),
         patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway") as rehydrate,
         patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway") as rehydrate_cfg,
         patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway") as rehydrate_pol,
@@ -1337,3 +1343,32 @@ def test_oauth_exchange_maps_expired_state_and_strips_raw_invalid_input():
     assert resp.data["error"]["code"] == "invalid_oauth_state"
     assert "invalid input:" not in resp.data["error"]["message"].lower()
     assert "Connect OAuth Account" in resp.data["error"]["message"]
+
+
+@pytest.mark.django_db
+def test_list_persisted_oauth_client_configs_reads_db_secret_free(organization):
+    persistence.AgentccAccountPoolOAuthConfig.objects.create(
+        organization=organization,
+        provider="GitHub",
+        client_id=" gh-client ",
+        encrypted_client_secret=b"ciphertext",
+        redirect_uri="http://localhost:3031/dashboard/gateway/accounts",
+    )
+    persistence.AgentccAccountPoolOAuthConfig.objects.create(
+        organization=organization,
+        provider="xai",
+        client_id="xai-client",
+        deleted=True,
+    )
+
+    configs = persistence.list_persisted_oauth_client_configs(organization.id)
+
+    assert configs == [
+        {
+            "provider": "github",
+            "client_id": "gh-client",
+            "redirect_uri": "http://localhost:3031/dashboard/gateway/accounts",
+            "configured": True,
+            "has_secret": True,
+        }
+    ]

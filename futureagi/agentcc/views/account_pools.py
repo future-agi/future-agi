@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
@@ -438,7 +439,13 @@ class AccountPoolsCollectionView(APIView):
         persisted = list_persisted_accounts(org_id, caller_user_id=user_id, role=role)
         try:
             persisted_oauth_configs = list_persisted_oauth_client_configs(org_id)
-        except (DatabaseError, RuntimeError, ValueError, TypeError):
+        except (
+            DatabaseError,
+            DjangoValidationError,
+            RuntimeError,
+            ValueError,
+            TypeError,
+        ):
             logger.warning("account_pool_oauth_configs_read_failed", org_id=org_id)
             persisted_oauth_configs = []
         if gw_status == status.HTTP_200_OK and isinstance(body, dict):

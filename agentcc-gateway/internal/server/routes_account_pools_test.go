@@ -124,7 +124,6 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 	}
 }
 
-
 func TestAccountPoolOAuthClientConfigRouteAcceptsPUTAndPOST(t *testing.T) {
 	srv := newKeyAuthRouteServer(t)
 	// Unauthenticated PUT must fail closed with 401 (GAP-05)
