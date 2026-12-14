@@ -1,7 +1,7 @@
 """
 Run params preparation for non-dataset callers.
 
-Handles: few-shot injection, criteria, eval_name, required_keys,
+Handles: few-shot injection, criteria, eval_name, required_keys, optional_keys,
 param_modalities, config_params_desc — the common parts of
 EvaluationRunner.map_fields() used by standalone, tracer, simulate, playground.
 
@@ -37,7 +37,7 @@ def prepare_run_params(
 
     Takes pre-resolved inputs (key→value mapping) and injects the extra
     params that evaluators expect: few_shots, criteria, eval_name,
-    required_keys, param_modalities, config_params_desc.
+    required_keys, optional_keys, param_modalities, config_params_desc.
 
     Args:
         inputs: dict of pre-resolved key→value pairs (from caller)
@@ -86,10 +86,14 @@ def prepare_run_params(
                 "config_params_desc"
             ]
 
-    # CustomPromptEvaluator and AgentEvaluator: inject required_keys
+    # required_keys includes template variables that are optional at run time.
     if eval_type_id in ("CustomPromptEvaluator", "AgentEvaluator"):
-        if "required_keys" not in run_params:
-            run_params["required_keys"] = eval_template.config.get("required_keys", [])
+        run_params.setdefault(
+            "required_keys", eval_template.config.get("required_keys", [])
+        )
+        optional_keys = eval_template.config.get("optional_keys")
+        if optional_keys is not None:
+            run_params.setdefault("optional_keys", optional_keys)
 
     return run_params
 
