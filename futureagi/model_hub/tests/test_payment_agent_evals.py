@@ -1,7 +1,7 @@
 """The payment-agent evals load through the seeder and are offered where they work.
 
-payment_agent_policy (219) is a judge the environments harness can offer: the
-policy is the agent prompt, which every run has. payment_policy_adherence (220)
+payment_agent_policy (231) is a judge the environments harness can offer: the
+policy is the agent prompt, which every run has. payment_policy_adherence (232)
 reads structured tool calls and takes its policy as settings, so its YAML does
 not offer it to environments: the harness would fill ``output`` with transcript
 text, which holds no tool calls. These tests run without a database.
@@ -39,8 +39,8 @@ def evals_by_name():
 
 
 def test_both_load_with_their_ids(evals_by_name):
-    assert evals_by_name[JUDGE]["eval_id"] == 219
-    assert evals_by_name[CODE]["eval_id"] == 220
+    assert evals_by_name[JUDGE]["eval_id"] == 231
+    assert evals_by_name[CODE]["eval_id"] == 232
 
 
 def test_judge_prompt_matches_declared_inputs(evals_by_name):
