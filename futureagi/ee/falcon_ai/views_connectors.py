@@ -80,8 +80,8 @@ def _is_workspace_admin(user, workspace_id):
     )
 
 
-def _can_manage_connector(request, connector):
-    """Whether the requester may change, delete, test or sign in ``connector``.
+def _can_manage_connector_user(user, connector):
+    """Whether ``user`` may change, delete, test or sign in ``connector``.
 
     True for an organization admin or owner, for its creator while they can
     still open its workspace, and for a workspace admin of that workspace.
@@ -90,8 +90,7 @@ def _can_manage_connector(request, connector):
     workspace has no workspace admins: only its creator and the
     organization's admins and owners may manage it.
     """
-    user = getattr(request, "user", None)
-    if user is None or not user.is_authenticated:
+    if user is None or not user.is_authenticated or not user.is_active:
         return False
     organization = connector.organization
     if _is_org_admin(user, organization):
@@ -104,6 +103,11 @@ def _can_manage_connector(request, connector):
     if is_creator and user.can_access_workspace(connector.workspace):
         return True
     return _is_workspace_admin(user, connector.workspace_id)
+
+
+def _can_manage_connector(request, connector):
+    """Whether the requester may change, delete, test or sign in ``connector``."""
+    return _can_manage_connector_user(getattr(request, "user", None), connector)
 
 
 def _get_connector_for_request(request, connector_id, *, for_update=False):
@@ -506,7 +510,9 @@ class MCPConnectorAuthenticateView(APIView):
             )
 
             try:
-                auth_url = build_authorization_url(connector, redirect_uri)
+                auth_url = build_authorization_url(
+                    connector, redirect_uri, initiated_by=request.user
+                )
                 return Response(
                     {
                         "status": True,
@@ -685,7 +691,9 @@ class MCPConnectorOAuthCallbackView(APIView):
 
         # Look up connector and validate state
         try:
-            connector = MCPConnector.objects.get(
+            connector = MCPConnector.objects.select_related(
+                "organization", "workspace", "oauth_initiated_by"
+            ).get(
                 id=connector_id,
                 oauth_state=state,
             )
@@ -704,6 +712,28 @@ class MCPConnectorOAuthCallbackView(APIView):
         # Every save below is skipped if the connector is pointed at another
         # server while a call to this one runs.
         loaded_target = (connector.server_url, connector.transport)
+
+        # Verify the user who initiated the OAuth flow still has permission to
+        # manage this connector; refuse and clear pending state otherwise.
+        initiator = connector.oauth_initiated_by
+        if not _can_manage_connector_user(initiator, connector):
+            logger.warning(
+                "oauth_callback_initiator_ineligible",
+                connector=str(connector.id),
+            )
+            connector.oauth_code_verifier = ""
+            connector.oauth_state = ""
+            connector.oauth_initiated_by = None
+            connector.save_if_target_unchanged(
+                loaded_target,
+                ["oauth_code_verifier", "oauth_state", "oauth_initiated_by"],
+                expected={"oauth_state": state},
+            )
+            return self._close_window_response(
+                success=False,
+                message="Authentication session is no longer valid",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
 
         # Exchange code for tokens
         from ee.falcon_ai.oauth_client import exchange_code_for_tokens

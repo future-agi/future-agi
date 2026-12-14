@@ -165,6 +165,30 @@ def record_login_failure(email, client_ip):
     return _count_failure(login_attempt_keys(email, client_ip)[0])
 
 
+def _peer_failure_key(client_ip):
+    return f"signin_peer_failures_v2:{_digest('peer-failures', client_ip)}"
+
+
+def record_peer_signin_failure(client_ip):
+    """Track failed sign-ins from a source across all target addresses."""
+    try:
+        return _count_failure(_peer_failure_key(client_ip))
+    except Exception as exc:  # noqa: BLE001 - best-effort signal
+        logger.warning(
+            "signin_peer_failure_record_failed",
+            error_type=type(exc).__name__,
+        )
+        return 0
+
+
+def peer_signin_failure_count(client_ip) -> int:
+    """Return recent failed sign-in count for this source across addresses."""
+    try:
+        return int(cache.get(_peer_failure_key(client_ip)) or 0)
+    except Exception:  # noqa: BLE001 - best-effort signal
+        return 0
+
+
 def reserve_account_attempt(email):
     """Reserve one attempt in the count of the email, shared by every peer,
     before its password is checked, and return the count with it.

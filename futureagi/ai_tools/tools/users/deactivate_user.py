@@ -34,7 +34,10 @@ class DeactivateUserTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
-        from accounts.views.workspace_management import clear_user_redis_cache
+        from accounts.views.workspace_management import (
+            SessionCacheUnavailableError,
+            clear_user_redis_cache,
+        )
         from ai_tools.tools.users._membership import (
             org_member_user_ids,
             refuse_support_session,
@@ -89,7 +92,13 @@ class DeactivateUserTool(BaseTool):
         # go inactive, and the account goes off only when no other
         # organization membership is active. Lock order: the account row,
         # then its membership rows.
-        clear_user_redis_cache(target_user.id)
+        try:
+            clear_user_redis_cache(target_user.id, fail_closed=True)
+        except SessionCacheUnavailableError:
+            return ToolResult.error(
+                "Session cache unavailable; user deactivation aborted.",
+                error_code="SERVICE_UNAVAILABLE",
+            )
         with transaction.atomic():
             target_user.lock_row()
             OrganizationMembership.no_workspace_objects.filter(

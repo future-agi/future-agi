@@ -133,48 +133,65 @@ except ImportError:
 logger = structlog.get_logger(__name__)
 
 
-def clear_user_redis_cache(user_id):
+class SessionCacheUnavailableError(Exception):
+    """Raised when session cache revocation fails and removal must fail closed."""
+
+
+def _user_session_cache_keys(user_id, token_rows):
+    keys = []
+    for token_id, auth_type in token_rows:
+        if auth_type == AuthTokenType.ACCESS.value:
+            keys.append(f"access_token_{token_id}")
+        elif auth_type == AuthTokenType.REFRESH.value:
+            keys.append(f"refresh_token_{token_id}")
+    keys.extend(
+        [
+            f"user_{user_id}",
+            f"user_profile_{user_id}",
+            f"user_org_{user_id}",
+            f"user_workspace_{user_id}",
+        ]
+    )
+    return keys
+
+
+def revoke_user_sessions_in_atomic(user_id):
+    """Deactivate DB tokens and delete session cache keys inside an atomic block.
+
+    Raises ``SessionCacheUnavailableError`` if the session cache cannot be
+    updated so the caller's transaction rolls back and fails closed.
+    """
+    user_tokens = AuthToken.objects.filter(user_id=user_id, is_active=True)
+    token_rows = list(user_tokens.values_list("id", "auth_type"))
+    keys = _user_session_cache_keys(user_id, token_rows)
+    user_tokens.update(is_active=False)
+    try:
+        for cache_key in keys:
+            cache.delete(cache_key)
+    except Exception as exc:  # noqa: BLE001 - fail closed when cache is down
+        logger.error(f"Error clearing Redis cache for user {user_id}: {str(exc)}")
+        raise SessionCacheUnavailableError(
+            "Session cache unavailable; session revocation failed"
+        ) from exc
+
+
+def clear_user_redis_cache(user_id, *, fail_closed: bool = False):
     """
     Clear all Redis cache entries for a user (access tokens and refresh tokens)
-    This ensures immediate logout when user is deleted or deactivated
+    This ensures immediate logout when user is deleted or deactivated.
+
+    When ``fail_closed`` is True, raises ``SessionCacheUnavailableError`` if
+    the session cache cannot be cleared so callers can roll back or refuse
+    the membership change.
     """
     try:
-        # Get all active tokens for the user
-        user_tokens = AuthToken.objects.filter(user_id=user_id, is_active=True)
+        revoke_user_sessions_in_atomic(user_id)
+    except SessionCacheUnavailableError:
+        if fail_closed:
+            raise
+        return False
 
-        # Clear access token cache entries
-        for token in user_tokens.filter(auth_type=AuthTokenType.ACCESS.value):
-            cache_key = f"access_token_{str(token.id)}"
-            cache.delete(cache_key)
-            logger.info(f"Cleared access token cache: {cache_key}")
-
-        # Clear refresh token cache entries
-        for token in user_tokens.filter(auth_type=AuthTokenType.REFRESH.value):
-            cache_key = f"refresh_token_{str(token.id)}"
-            cache.delete(cache_key)
-            logger.info(f"Cleared refresh token cache: {cache_key}")
-
-        # Clear any other potential user-related cache entries
-        # This is a safety measure to catch any other cached user data
-        try:
-            # Clear any user-specific cache keys that might exist
-            user_cache_patterns = [
-                f"user_{user_id}",
-                f"user_profile_{user_id}",
-                f"user_org_{user_id}",
-                f"user_workspace_{user_id}",
-            ]
-            for pattern in user_cache_patterns:
-                cache.delete(pattern)
-                logger.info(f"Cleared potential user cache: {pattern}")
-        except Exception as cache_error:
-            logger.warning(
-                f"Error clearing additional user cache patterns: {str(cache_error)}"
-            )
-
-        # Deactivate all tokens in database
-        user_tokens.update(is_active=False)
-
+    try:
         # Once this commits, every open socket of the user rechecks its token,
         # whichever organization it is bound to, and one opened with a retired
         # token closes.
@@ -185,8 +202,8 @@ def clear_user_redis_cache(user_id):
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
 
-    except Exception as e:  # noqa: BLE001 - best-effort cleanup
-        logger.error(f"Error clearing Redis cache for user {user_id}: {str(e)}")
+    except Exception as e:  # noqa: BLE001 - best-effort socket revalidation
+        logger.error(f"Error revalidating sockets for user {user_id}: {str(e)}")
         return False
 
 
@@ -1882,8 +1899,8 @@ class DeleteUserAPIView(APIView):
                     if is_last_active_owner(target_user, organization):
                         return self._gm.bad_request("Cannot delete the last owner")
 
-                    # Clear Redis cache for immediate logout
-                    clear_user_redis_cache(target_user_id)
+                    # Clear Redis cache for immediate logout (fail closed if cache down)
+                    clear_user_redis_cache(target_user_id, fail_closed=True)
 
                     # Remove from all workspaces
                     WorkspaceMembership.no_workspace_objects.filter(
@@ -1901,6 +1918,17 @@ class DeleteUserAPIView(APIView):
                     }
                 )
 
+        except SessionCacheUnavailableError:
+            return Response(
+                {
+                    "status": False,
+                    "result": {
+                        "error": "Session cache unavailable; please try again.",
+                        "error_code": "SERVICE_UNAVAILABLE",
+                    },
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         except Exception as e:
             logger.exception(f"Error in deleting user: {str(e)}")
             return self._gm.bad_request("Error in deleting user")
@@ -1953,14 +1981,17 @@ class DeactivateUserAPIView(APIView):
             if target_user == user:
                 return self._gm.bad_request("Cannot deactivate your own account")
 
-            with transaction.atomic():
-                with cooperative_pg_response_writer():
-                    # Lock the account before its memberships to count active owners.
-                    if is_last_active_owner(target_user, organization):
-                        return self._gm.bad_request("Cannot deactivate the last owner")
+            try:
+                with transaction.atomic():
+                    with cooperative_pg_response_writer():
+                        # Lock the account before its memberships to count active owners.
+                        if is_last_active_owner(target_user, organization):
+                            return self._gm.bad_request(
+                                "Cannot deactivate the last owner"
+                            )
 
-                    # Clear Redis cache for immediate logout
-                    clear_user_redis_cache(target_user_id)
+                        # Clear Redis cache for immediate logout (fail closed if cache down)
+                        clear_user_redis_cache(target_user_id, fail_closed=True)
 
                     # Deactivate organization membership for this org
                     OrganizationMembership.no_workspace_objects.filter(
@@ -1981,6 +2012,17 @@ class DeactivateUserAPIView(APIView):
                         # Recorded as this organization's, so only it can
                         # turn the account back on.
                         target_user.deactivate_account(organization.id)
+            except SessionCacheUnavailableError:
+                return Response(
+                    {
+                        "status": False,
+                        "result": {
+                            "error": "Session cache unavailable; please try again.",
+                            "error_code": "SERVICE_UNAVAILABLE",
+                        },
+                    },
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
 
             # The membership bulk updates above send no model signal.
             from sockets.membership import close_sockets_for_membership
@@ -2794,6 +2836,11 @@ class ManageTeamView(APIView):
                     )
                     workspace_membership.is_active = False
                     workspace_membership.save()
+                    from accounts.models.user import OrgApiKey
+
+                    OrgApiKey.no_workspace_objects.filter(
+                        user=member, workspace=workspace, enabled=True
+                    ).update(enabled=False)
                     return self._gm.success_response(
                         {
                             "message": f"Member removed from workspace '{workspace.name}' successfully.",
@@ -2811,7 +2858,19 @@ class ManageTeamView(APIView):
                 ).update(is_active=False)
 
                 # Clear Redis cache for immediate logout before deleting user
-                clear_user_redis_cache(member.id)
+                try:
+                    clear_user_redis_cache(member.id, fail_closed=True)
+                except SessionCacheUnavailableError:
+                    return Response(
+                        {
+                            "status": False,
+                            "result": {
+                                "error": "Session cache unavailable; please try again.",
+                                "error_code": "SERVICE_UNAVAILABLE",
+                            },
+                        },
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
 
                 member.delete()
                 return self._gm.success_response(
@@ -2838,6 +2897,11 @@ class ManageTeamView(APIView):
                         )
                         workspace_membership.is_active = False
                         workspace_membership.save()
+                        from accounts.models.user import OrgApiKey
+
+                        OrgApiKey.no_workspace_objects.filter(
+                            user=member, workspace=workspace, enabled=True
+                        ).update(enabled=False)
                         return self._gm.success_response(
                             {
                                 "message": f"Invited member removed from workspace '{workspace.name}' successfully.",

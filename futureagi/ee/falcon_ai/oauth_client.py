@@ -218,7 +218,7 @@ def _authorization_server_changed(previous: dict, current: dict) -> bool:
     )
 
 
-def build_authorization_url(connector, redirect_uri: str) -> str:
+def build_authorization_url(connector, redirect_uri: str, initiated_by=None) -> str:
     """Build the full OAuth authorization URL with PKCE.
 
     Discovers metadata if needed, registers client if needed, generates
@@ -235,6 +235,7 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
         "oauth_client_secret",
         "oauth_code_verifier",
         "oauth_state",
+        "oauth_initiated_by",
     ]
 
     # Step 1: Discover metadata if not cached. Metadata cached before its
@@ -269,9 +270,10 @@ def build_authorization_url(connector, redirect_uri: str) -> str:
     pkce = generate_pkce()
     connector.oauth_code_verifier = pkce["code_verifier"]
 
-    # Step 4: Generate state
+    # Step 4: Generate state and bind initiating user
     state = secrets.token_urlsafe(32)
     connector.oauth_state = state
+    connector.oauth_initiated_by = initiated_by
 
     # Step 5: Save connector, unless it was pointed elsewhere meanwhile
     if not connector.save_if_target_unchanged(loaded_target, fields):
@@ -343,9 +345,10 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     else:
         connector.oauth_token_expires_at = None
 
-    # Clear PKCE and state (single-use)
+    # Clear PKCE, state, and initiator (single-use)
     connector.oauth_code_verifier = ""
     connector.oauth_state = ""
+    connector.oauth_initiated_by = None
     connector.is_verified = True
     connector.last_error = ""
 
@@ -357,6 +360,7 @@ def exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
             "oauth_token_expires_at",
             "oauth_code_verifier",
             "oauth_state",
+            "oauth_initiated_by",
             "is_verified",
             "last_error",
         ],

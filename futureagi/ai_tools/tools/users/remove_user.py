@@ -36,7 +36,10 @@ class RemoveUserTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
-        from accounts.views.workspace_management import clear_user_redis_cache
+        from accounts.views.workspace_management import (
+            SessionCacheUnavailableError,
+            clear_user_redis_cache,
+        )
         from ai_tools.tools.users._membership import (
             org_member_user_ids,
             refuse_support_session,
@@ -86,7 +89,13 @@ class RemoveUserTool(BaseTool):
         # go inactive (kept, so Reactivate can restore them), and the account
         # goes off only when no other organization membership is active. Lock
         # order: the account row, then its membership rows.
-        clear_user_redis_cache(target_user.id)
+        try:
+            clear_user_redis_cache(target_user.id, fail_closed=True)
+        except SessionCacheUnavailableError:
+            return ToolResult.error(
+                "Session cache unavailable; user removal aborted.",
+                error_code="SERVICE_UNAVAILABLE",
+            )
         with transaction.atomic():
             target_user.lock_row()
             removed_membership = OrganizationMembership.no_workspace_objects.filter(
@@ -95,6 +104,9 @@ class RemoveUserTool(BaseTool):
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
             ).update(is_active=False)
+            if removed_membership is None and target_user.organization_id == org.id:
+                target_user.organization = None
+                target_user.save(update_fields=["organization"])
             ws_count = WorkspaceMembership.no_workspace_objects.filter(
                 user=target_user,
                 workspace__organization=org,
@@ -102,7 +114,10 @@ class RemoveUserTool(BaseTool):
             ).update(is_active=False)
             has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, is_active=True
-            ).exists()
+            ).exists() or (
+                target_user.organization_id is not None
+                and target_user.organization_id != org.id
+            )
             if not has_other_orgs:
                 # Recorded as this organization's, so only it can turn the
                 # account back on. One that is already off keeps its source.
