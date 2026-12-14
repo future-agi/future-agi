@@ -44,3 +44,33 @@ func TestStreamChatCompletion_UpstreamErrorMidStreamEndsTheStream(t *testing.T) 
 		t.Error("the chunks before the error were not delivered")
 	}
 }
+
+func TestStreamChatCompletion_CleanEOFWithoutDoneEndsWithError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\n")
+	}))
+	defer ts.Close()
+
+	var req models.ChatCompletionRequest
+	if err := json.Unmarshal([]byte(`{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"hi"}]}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	chunks, errs := newTestProvider(t, ts.URL).StreamChatCompletion(context.Background(), &req)
+
+	got := 0
+	for range chunks {
+		got++
+	}
+	err := <-errs
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("stream ended with %v after %d chunks, want an incomplete-stream APIError", err, got)
+	}
+	if apiErr.Status != http.StatusBadGateway || apiErr.Code != "upstream_error" || apiErr.Message != "upstream stream ended before completing" {
+		t.Errorf("error = %d %q %q, want 502 upstream_error", apiErr.Status, apiErr.Code, apiErr.Message)
+	}
+	if got != 1 {
+		t.Errorf("chunks delivered = %d, want 1", got)
+	}
+}

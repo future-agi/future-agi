@@ -290,6 +290,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+		sentChunk := false
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -318,14 +319,26 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 
 			select {
 			case chunks <- chunk:
+				sentChunk = true
 			case <-ctx.Done():
 				return
 			}
 		}
 
+		if ctx.Err() != nil {
+			return
+		}
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
-				errs <- common.ReadError(err, 0, "stream read")
+			errs <- common.ReadError(err, 0, "stream read")
+			return
+		}
+		if sentChunk {
+			// Without [DONE] the upstream closed before finishing the stream.
+			errs <- &models.APIError{
+				Status:  http.StatusBadGateway,
+				Type:    models.ErrTypeUpstream,
+				Code:    "upstream_error",
+				Message: "upstream stream ended before completing",
 			}
 		}
 	}()

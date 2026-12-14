@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -92,6 +93,7 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 	// A step can fail before the run reports its final usage. After reporting
 	// a failure, keep observing the run for accounting only.
 	reported := false
+	finished := false
 	fail := func(err error) {
 		if !reported {
 			if apiErr := streamEndError(ctx, err); apiErr != nil {
@@ -123,6 +125,12 @@ func (h *Handlers) relayRunStream(w http.ResponseWriter, ctx context.Context, rc
 			rc.AddError(apiErr)
 			out = assistantsStreamErrorEvent(apiErr)
 			reported = true
+		} else if assistantsTerminalEvent(ev.Name, data) && (readErr == nil || bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]"))) {
+			finished = true
+		}
+		if readErr == io.EOF && !finished && !reported {
+			fail(incompleteStreamError())
+			return
 		}
 		if len(out) > 0 {
 			if _, writeErr := w.Write(out); writeErr != nil {

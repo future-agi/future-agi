@@ -192,6 +192,83 @@ func TestAssistantsRunLastErrorIsMappedAndUsageIsCharged(t *testing.T) {
 	}
 }
 
+func TestAssistantsRunEarlyEOFFailsWithOneGatewayError(t *testing.T) {
+	const head = "event: thread.run.created\ndata: " + runQueued + "\n\n"
+	const completed = "event: thread.run.completed\ndata: " + runCompleted + "\n\n"
+	const stepErr = "event: thread.run.step.expired\ndata: " + `{"object":"thread.run.step","last_error":{"message":"provider-only detail"}}` + "\n\n"
+	const truncated = "provider-truncated-tail"
+
+	for _, tc := range []struct {
+		name        string
+		stream      string
+		wantHead    string
+		wantMessage string
+		wantTokens  int
+	}{
+		{
+			name:        "eof after created",
+			stream:      head,
+			wantHead:    head,
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  0,
+		},
+		{
+			name:        "eof after completed without done",
+			stream:      head + completed,
+			wantHead:    head + completed,
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  15,
+		},
+		{
+			name:        "eof after mapped error sends no second error",
+			stream:      head + stepErr,
+			wantHead:    head,
+			wantMessage: "upstream reported an error in the stream",
+			wantTokens:  0,
+		},
+		{
+			name:        "unterminated event at eof",
+			stream:      head + "event: thread.message.delta\ndata: {\"delta\":\"" + truncated,
+			wantHead:    head,
+			wantMessage: "upstream stream ended before completing",
+			wantTokens:  0,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &capturePlugin{}
+			gateway := gatewayForEventStream(t, tc.stream, capture)
+
+			status, body := assistantsCall(t, gateway, http.MethodPost, "/v1/threads/thread_1/runs", "creator", `{"assistant_id":"asst_1","stream":true}`, nil)
+			if status != http.StatusOK || strings.Contains(body, "provider-only detail") || strings.Contains(body, truncated) {
+				t.Fatalf("unexpected stream: status=%d body=%q", status, body)
+			}
+			assertNotFinished(t, body)
+			rest, ok := strings.CutPrefix(body, tc.wantHead)
+			if !ok {
+				t.Fatalf("relayed prefix mismatch:\n got %q\nwant prefix %q", body, tc.wantHead)
+			}
+			frames := sseFrames(rest)
+			if len(frames) != 1 || frames[0].event != "error" || !strings.HasSuffix(rest, "\n\n") {
+				t.Fatalf("want one error frame after relayed events, got %q", rest)
+			}
+			if code, message := streamError(t, rest); code != "upstream_error" || message != tc.wantMessage {
+				t.Errorf("error = %q %q, want upstream_error %q", code, message, tc.wantMessage)
+			}
+			if capture.runs.Load() != 1 || capture.status.Load() != http.StatusBadGateway {
+				t.Errorf("post-plugins: %d runs, status %d; want one 502", capture.runs.Load(), capture.status.Load())
+			}
+			got := capture.usage.Load()
+			if tc.wantTokens == 0 {
+				if got != nil {
+					t.Errorf("run usage = %+v, want nil", got)
+				}
+			} else if got == nil || got.TotalTokens != tc.wantTokens {
+				t.Errorf("run usage = %+v, want %d tokens", got, tc.wantTokens)
+			}
+		})
+	}
+}
+
 // A run stream that reaches its deadline ends with an error event, as every
 // other stream does.
 func TestAssistantsRunStreamAtDeadlineEndsWithAnError(t *testing.T) {

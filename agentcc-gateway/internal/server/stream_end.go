@@ -118,6 +118,63 @@ func mappedStreamError(name string, data []byte, root streamScope) *models.APIEr
 	}
 }
 
+// incompleteStreamError is the gateway-owned error for an upstream stream
+// that closed cleanly (EOF) before sending its terminal event.
+func incompleteStreamError() *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusBadGateway,
+		Type:    models.ErrTypeUpstream,
+		Code:    "upstream_error",
+		Message: "upstream stream ended before completing",
+	}
+}
+
+// anthropicTerminalEvent reports whether an Anthropic SSE event marks the
+// end of a message stream.
+func anthropicTerminalEvent(name string, data []byte) bool {
+	if name == "message_stop" {
+		return true
+	}
+	if name != "" {
+		return false
+	}
+	var ev struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(data, &ev) == nil && ev.Type == "message_stop"
+}
+
+// genaiTerminalEvent reports whether a GenAI SSE chunk carries a terminal
+// finish reason or prompt block reason.
+func genaiTerminalEvent(data []byte) bool {
+	var chunk struct {
+		Candidates []struct {
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
+		PromptFeedback *struct {
+			BlockReason string `json:"blockReason"`
+		} `json:"promptFeedback"`
+	}
+	if json.Unmarshal(data, &chunk) != nil {
+		return false
+	}
+	for _, c := range chunk.Candidates {
+		if c.FinishReason != "" && c.FinishReason != "FINISH_REASON_UNSPECIFIED" {
+			return true
+		}
+	}
+	if chunk.PromptFeedback != nil && chunk.PromptFeedback.BlockReason != "" && chunk.PromptFeedback.BlockReason != "BLOCK_REASON_UNSPECIFIED" {
+		return true
+	}
+	return false
+}
+
+// assistantsTerminalEvent reports whether an Assistants SSE event marks the
+// end of a run stream.
+func assistantsTerminalEvent(name string, data []byte) bool {
+	return name == "done" || (name == "" && bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")))
+}
+
 func streamFailureName(name string) bool {
 	switch strings.ToLower(name) {
 	case "error", "response.failed", "thread.run.failed", "thread.run.step.failed":
