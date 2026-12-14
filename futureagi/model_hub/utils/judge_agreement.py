@@ -106,7 +106,8 @@ def confusion(pairs, categories=None, detail=True) -> _ConfusionResult:
     }
     if not total:
         return out
-    out["accuracy"] = round(agreement.agreement_rate(pairs), 4)
+    rate = agreement.agreement_rate(pairs)
+    out["accuracy"] = None if rate is None else round(rate, 4)
     if not detail:
         return out
     labels = list(categories or sorted({label for pair in pairs for label in pair}))

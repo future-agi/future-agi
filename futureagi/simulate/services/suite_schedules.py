@@ -37,10 +37,11 @@ MAX_HISTORY = 100
 LAUNCH_GRACE = timedelta(hours=6)
 _SKIP_REASON_LIMIT = 500
 
-_TERMINAL_STATUS = {
-    TestExecution.ExecutionStatus.COMPLETED: SuiteScheduleRun.Status.COMPLETED,
-    TestExecution.ExecutionStatus.FAILED: SuiteScheduleRun.Status.FAILED,
-    TestExecution.ExecutionStatus.CANCELLED: SuiteScheduleRun.Status.CANCELLED,
+# Keyed by the stored status value.
+_TERMINAL_STATUS: dict[str, str] = {
+    TestExecution.ExecutionStatus.COMPLETED.value: SuiteScheduleRun.Status.COMPLETED,
+    TestExecution.ExecutionStatus.FAILED.value: SuiteScheduleRun.Status.FAILED,
+    TestExecution.ExecutionStatus.CANCELLED.value: SuiteScheduleRun.Status.CANCELLED,
 }
 
 
@@ -451,7 +452,7 @@ def sync_run(entry: SuiteScheduleRun) -> bool:
         entry.finished_at = timezone.now()
         entry.save(update_fields=["status", "finished_at", "updated_at"])
         return True
-    status = _TERMINAL_STATUS.get(execution.status)
+    status = _TERMINAL_STATUS.get(str(execution.status))
     if status is None:
         return False
     entry.status = status

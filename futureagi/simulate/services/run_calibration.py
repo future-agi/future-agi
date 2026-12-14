@@ -147,7 +147,8 @@ def grader_label(row: Any, threshold: float) -> str | None:
     if not is_sealed_verdict(row):
         return None
     raw = row.get("output") if isinstance(row, dict) else row
-    return normalize_judge(raw, "score", threshold)
+    label: str | None = normalize_judge(raw, "score", threshold)
+    return label
 
 
 def _threshold(config) -> float:
@@ -342,7 +343,8 @@ def regrade_labelled_calls(
 
     before = run_agreement(test_execution, grader_key)
     definition_before_edit = question_definition(config)
-    edits = {key: revision[key] for key in REVISION_FIELDS if key in (revision or {})}
+    revision = revision or {}
+    edits = {key: revision[key] for key in REVISION_FIELDS if key in revision}
     if edits:
         artifact_level = harness_artifact_level(test_execution.run_test_id)
 

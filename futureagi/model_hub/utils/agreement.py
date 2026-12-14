@@ -34,7 +34,7 @@ def cohens_kappa(
     total = len(pairs)
     if not total:
         return None
-    observed = agreement_rate(pairs)
+    observed = sum(1 for judge, human in pairs if judge == human) / total
     judge_counts = Counter(judge for judge, _ in pairs)
     human_counts = Counter(human for _, human in pairs)
     labels = list(categories or sorted(set(judge_counts) | set(human_counts)))
