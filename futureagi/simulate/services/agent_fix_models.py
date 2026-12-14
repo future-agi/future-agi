@@ -119,6 +119,21 @@ def _reserve_call(fix_run: AgentFixRun, body: bytes) -> _ReservedCall:
             f"the improvement engine may not call {model!r}",
             status_code=403,
         )
+    chosen_proposer = (
+        fix_run.request.get("proposer_model")
+        if isinstance(fix_run.request, dict)
+        else None
+    )
+    if (
+        isinstance(chosen_proposer, str)
+        and chosen_proposer
+        and model != chosen_proposer
+    ):
+        raise HostedHarnessError(
+            "fix_model_not_allowed",
+            f"this epoch is restricted to proposer model {chosen_proposer!r}, not {model!r}",
+            status_code=403,
+        )
     if isinstance(request, dict) and request.get("stream"):
         raise HostedHarnessError(
             "fix_model_stream_unsupported",

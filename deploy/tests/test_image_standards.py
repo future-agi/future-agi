@@ -2634,7 +2634,34 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "X-Frame-Options",
                 "Referrer-Policy",
                 "Permissions-Policy",
+                "Content-Security-Policy-Report-Only",
             ],
+        )
+        csp_directives = [
+            line for line in directives if "Content-Security-Policy-Report-Only" in line
+        ]
+        self.assertEqual(len(csp_directives), 1)
+        for token in (
+            "default-src 'self'",
+            "script-src 'self'",
+            "object-src 'none'",
+            "base-uri 'self'",
+            "frame-ancestors 'none'",
+            "connect-src ",
+        ):
+            self.assertIn(token, csp_directives[0])
+        helm_copy = (
+            ROOT
+            / "deploy"
+            / "helm"
+            / "futureagi"
+            / "files"
+            / "frontend"
+            / "security-headers.conf"
+        )
+        self.assertEqual(
+            SECURITY_HEADERS.read_text(encoding="utf-8"),
+            helm_copy.read_text(encoding="utf-8"),
         )
 
 
@@ -2643,9 +2670,7 @@ class NginxAccessLog(unittest.TestCase):
 
     def test_the_frontend_image_logs_paths_without_query_or_referrer(self):
         text = nginx_config("frontend/nginx.conf")
-        formats = dict(
-            re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text)
-        )
+        formats = dict(re.findall(r"log_format\s+(\S+)\s+((?:'[^']*'\s*)+);", text))
         servers = nginx_blocks(text, "server")
         self.assertEqual(len(servers), 1)
         used = re.findall(r"access_log\s+\S+\s+(\S+);", servers[0])

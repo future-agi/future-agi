@@ -213,12 +213,21 @@ def test_judge_only_or_zero_simulator_tokens_charges_once_when_graded(
     with django_capture_on_commit_callbacks(execute=True):
         _finished(_session(lock), None, graded=True)
         _finished(_session(lock), _record(0), graded=True)
+        # Sandbox-reported platform failure_domain cannot cancel a graded episode charge.
         _finished(
             _session(lock),
             _record(0, outcome="failed", failure_domain=domain),
             graded=True,
         )
+        # Only a relay-observed platform failure suppresses charging.
+        rl_sessions._emit_episode_usage(
+            _session(lock),
+            _record(0, outcome="failed", failure_domain=domain),
+            billable=True,
+            platform_failure=True,
+        )
     assert [(e.event_type, e.amount) for e in charges] == [
+        ("text_call", 1),
         ("text_call", 1),
         ("text_call", 1),
     ]
@@ -227,13 +236,24 @@ def test_judge_only_or_zero_simulator_tokens_charges_once_when_graded(
 def test_a_platform_failure_is_not_charged(
     lock, charges, django_capture_on_commit_callbacks
 ):
-    """As ``emit_harness_usage`` skips a call ended by our own infrastructure."""
+    """Relay-observed platform failures skip billing, while sandbox-claimed platform
+    failure_domain on a billable episode cannot cancel its charge."""
     from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
     domain = sorted(PLATFORM_FAILURE_DOMAINS)[0]
     with django_capture_on_commit_callbacks(execute=True):
-        _finished(_session(lock), _record(150, outcome="failed", failure_domain=domain))
+        rl_sessions._emit_episode_usage(
+            _session(lock),
+            _record(150, outcome="failed", failure_domain=domain),
+            billable=True,
+            platform_failure=True,
+        )
     assert charges == []
+
+    with django_capture_on_commit_callbacks(execute=True):
+        _finished(_session(lock), _record(150, outcome="failed", failure_domain=domain))
+    assert [(e.event_type, e.amount) for e in charges] == [("text_call", 150)]
+    assert charges[0].properties["failure_domain"] is None
 
 
 def test_funding_outcome_and_domain_come_from_the_record(
