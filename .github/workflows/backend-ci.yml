@@ -1189,9 +1189,8 @@ jobs:
     #     never mixed), and it is an index whose revision label is R (every
     #     platform's org.opencontainers.image.revision label); R is an
     #     ancestor of the head under test; and every file of the build
-    #     recipe (Dockerfile.base,
-    #     requirements.sandbox.txt, the context's .dockerignore and
-    #     .github/workflows/base-image-publish.yml) has the same mode and blob
+    #     recipe (Dockerfile.base and requirements.sandbox.txt, the files
+    #     that trigger this job) has the same mode and blob
     #     at R as at that head and at the checkout (the test merge commit on
     #     pull_request). A published tag pinned without a digest fails, and
     #     the message names the index digest to pin.

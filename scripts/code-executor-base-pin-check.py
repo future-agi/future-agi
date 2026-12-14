@@ -79,24 +79,27 @@ REGISTRY_URL = "https://registry-1.docker.io/v2/" + REPOSITORY
 DOCKERFILE = "futureagi/code-executor/Dockerfile"
 # base-image-publish.yml builds code-executor-base from this context.
 BUILD_CONTEXT = "futureagi/code-executor"
-# The build recipe: every file the publish build reads. Dockerfile.base, the
-# context's .dockerignore, the workflow that runs the build (its build-args
-# and context mapping), and every source Dockerfile.base copies from the
-# context (COPY/ADD without --from=; today requirements.sandbox.txt only).
-# The test file parses Dockerfile.base and fails when a copied source is
-# missing here, and refuses a RUN --mount (a bind mount reads the context
-# without a COPY), so this list cannot drift from the Dockerfile. The parser
-# fails closed on what it does not model (parser directives other than a
-# digest-pinned syntax, blank or comment lines inside a continued
-# instruction, characters outside printable ASCII except printable text in
-# a comment line after the first instruction, quoted or escaped flags,
-# a --from= that is not an earlier stage). Whenever the check runs, it
-# compares every file listed here.
+# The build recipe: the files that decide what the publish build makes, and
+# exactly the files whose change runs this check (PIN_INPUTS in
+# .github/scripts/ci_scope.py; the tests keep the two equal). Dockerfile.base
+# and every source it copies from the context (COPY/ADD without --from=;
+# today requirements.sandbox.txt only). The test file parses Dockerfile.base
+# and fails when a copied source is missing here, and refuses a RUN --mount (a
+# bind mount reads the context without a COPY), so this list cannot drift from
+# the Dockerfile. The shared base-image-publish.yml and the context's
+# .dockerignore are left out on purpose: the workflow builds six base images
+# and changes for reasons unrelated to this one, and a recipe file that does
+# not trigger the check would make an unrelated later edit fail the next
+# Dockerfile.base change or promotion, with a new tag the only way out. The
+# parser fails closed on what it does not model (parser directives other than
+# a digest-pinned syntax, blank or comment lines inside a continued
+# instruction, characters outside printable ASCII except printable text in a
+# comment line after the first instruction, quoted or escaped flags, a
+# --from= that is not an earlier stage). Whenever the check runs, it compares
+# every file listed here.
 RECIPE = (
     "futureagi/code-executor/Dockerfile.base",
     "futureagi/code-executor/requirements.sandbox.txt",
-    "futureagi/code-executor/.dockerignore",
-    ".github/workflows/base-image-publish.yml",
 )
 REGULAR_MODES = ("100644", "100755")
 LS_TREE_RE = re.compile(r"([0-7]{6}) ([a-z]+) ([0-9a-f]{40})\t(.+)")

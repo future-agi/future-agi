@@ -1299,18 +1299,27 @@ def missing_from_recipe(text):
 
 class Recipe(unittest.TestCase):
     def test_the_recipe_is_what_the_publish_build_reads(self):
-        for path in (
-            DOCKERFILE_BASE,
-            REQUIREMENTS,
-            "futureagi/code-executor/.dockerignore",
-            ".github/workflows/base-image-publish.yml",
-        ):
+        for path in (DOCKERFILE_BASE, REQUIREMENTS):
             self.assertIn(path, pin.RECIPE)
         self.assertEqual(len(set(pin.RECIPE)), len(pin.RECIPE))
         for path in pin.RECIPE:
             with self.subTest(path=path):
                 self.assertTrue((ROOT / path).is_file(), path)
                 self.assertFalse((ROOT / path).is_symlink(), path)
+
+    def test_the_recipe_is_exactly_what_triggers_the_check(self):
+        # A recipe file outside ci_scope.PIN_INPUTS could change without the
+        # check running, and the next Dockerfile.base change or promotion
+        # would then fail on a pin that was valid when it merged.
+        scope_spec = importlib.util.spec_from_file_location(
+            "ci_scope_for_pin_check", ROOT / ".github" / "scripts" / "ci_scope.py"
+        )
+        scope = importlib.util.module_from_spec(scope_spec)
+        scope_spec.loader.exec_module(scope)
+        self.assertEqual(
+            {path.encode() for path in pin.RECIPE}, set(scope.PIN_INPUTS)
+        )
+        self.assertNotIn(".github/workflows/base-image-publish.yml", pin.RECIPE)
 
     def test_every_context_file_dockerfile_base_copies_is_in_the_recipe(self):
         text = dockerfile_base_text()
@@ -2110,9 +2119,14 @@ class Workflow(unittest.TestCase):
         job = job_block(self.text, "code-executor-base-pin")
         # A required check name (through "Backend Tests Pass"); keep it.
         self.assertIn("    name: code-executor base pin is new\n", job)
-        self.assertIn("if: needs.changes.outputs.executor_base == 'true'", job)
+        # dev's header adds queue-pool, !cancelled() and a pool-dependent
+        # runner and persist-credentials; either header is accepted.
+        self.assertIn("needs.changes.outputs.executor_base == 'true'", job)
         self.assertIn("          fetch-depth: 0\n", job)
-        self.assertIn("          persist-credentials: false\n", job)
+        self.assertRegex(
+            job,
+            r"\n          persist-credentials: (false|\$\{\{ needs\.queue-pool\.outputs\.pool != 'blacksmith' \}\})\n",
+        )
         self.assertIn("HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}", job)
         self.assertIn("tag=$(scripts/code-executor-base-pin.sh)", job)
         self.assertIn("digest=$(scripts/code-executor-base-pin.sh --digest)", job)
@@ -2134,7 +2148,9 @@ class Workflow(unittest.TestCase):
 
     def test_this_file_runs_in_the_scope_policy_job(self):
         job = job_block(self.text, "policy-self-test")
-        self.assertNotIn("\n    if:", job)
+        # Runs on every change: no condition, or only dev's !cancelled() guard.
+        for condition in re.findall(r"\n    if: (.*)", job):
+            self.assertEqual(condition.strip(), "${{ !cancelled() }}")
         # A full checkout: PinScript and Recipe read scripts/ and futureagi/.
         self.assertNotIn("sparse-checkout", job)
         self.assertIn("run: python3 -I .github/scripts/test_code_executor_base_pin_check.py", job)

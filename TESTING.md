@@ -247,10 +247,10 @@ actionlint .github/workflows/*.yml
 `futureagi/code-executor/Dockerfile` builds `FROM` the
 `futureagi/code-executor-base` tag it pins in `ARG CODE_EXECUTOR_BASE`, and
 base tags are immutable. When a pull request changes a file of the base's
-build recipe (`futureagi/code-executor/Dockerfile.base`,
-`futureagi/code-executor/requirements.sandbox.txt`,
-`futureagi/code-executor/.dockerignore` or
-`.github/workflows/base-image-publish.yml`; `RECIPE` in the script), the
+build recipe (`futureagi/code-executor/Dockerfile.base` or
+`futureagi/code-executor/requirements.sandbox.txt`; `RECIPE` in the script,
+equal to `PIN_INPUTS` in `.github/scripts/ci_scope.py`, which decides when the
+check runs), the
 `backend-ci.yml` job `code-executor base pin is new`
 (`scripts/code-executor-base-pin-check.py`, tested by
 `.github/scripts/test_code_executor_base_pin_check.py` in the Scope policy
