@@ -118,7 +118,7 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
         return _query_result(["trace_id"], [{"trace_id": TRACE_ID}])
     if "SELECT DISTINCT toString(trace_session_id)" in query:
         return _query_result(["trace_session_id"], [{"trace_session_id": SESSION_ID}])
-    if "root_io.1 AS input" in query and "trace_session_id" in query:
+    if "root_io.1 AS input" in query and "AS trace_session_id" in query:
         cols = [
             "trace_id",
             "input",
@@ -346,7 +346,7 @@ def test_execute_read_sends_max_execution_time_to_native_clickhouse_driver(monke
     assert sent_settings["timeout_overflow_mode"] == "throw"
     assert not is_application_read()
 
-    # The cap does not leak into subsequent uncapped analytics statements.
+    # The cap does not persist into subsequent uncapped analytics statements.
     service.execute_ch_query("SELECT 1")
     assert native.execute.call_args.kwargs["settings"]["max_execution_time"] == 0
 
