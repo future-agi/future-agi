@@ -392,8 +392,12 @@ def create_port(
     Returns:
         The created Port instance.
     """
+    owner = node.graph_version.graph
     ref_port = _resolve_ref_port(
-        node, port_data.get("ref_port_id"), port_data["direction"]
+        node,
+        port_data.get("ref_port_id"),
+        port_data["direction"],
+        reference_versions(owner.organization_id, owner.workspace_id),
     )
 
     port = Port(

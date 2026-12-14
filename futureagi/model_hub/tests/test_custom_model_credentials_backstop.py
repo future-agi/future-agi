@@ -63,7 +63,9 @@ SERVICE_ACCOUNT = {
     "private_key": "synthetic-private-key",
     "client_email": "synthetic@synthetic-project.iam.gserviceaccount.com",
     "client_id": "000000000000000000000",
+    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
     "token_uri": "https://oauth2.googleapis.com/token",
+    "universe_domain": "googleapis.com",
 }
 NOT_A_SERVICE_ACCOUNT = {"project_id": "synthetic-project", "location": "us-central1"}
 # Settings a Bedrock row may carry next to valid keys that must never reach
