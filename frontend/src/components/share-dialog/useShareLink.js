@@ -26,6 +26,8 @@ export default function useShareLink({
   const loadingSeenGen = useRef(-1);
   const verifiedGen = useRef(-1);
 
+  // Only the caller's own links: a member can't change a colleague's link, so
+  // the dialog uses (or creates) the caller's own.
   const {
     data: links,
     isLoading: linksLoading,
@@ -34,7 +36,9 @@ export default function useShareLink({
     dataUpdatedAt: linksUpdatedAt,
     isFetching: linksFetching,
     refetch: refetchLinks,
-  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null);
+  } = useGetSharedLinks(open ? resourceType : null, open ? resourceId : null, {
+    mine: true,
+  });
   const createMutation = useCreateSharedLink();
 
   const activeLink = useMemo(() => {

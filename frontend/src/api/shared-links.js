@@ -11,13 +11,22 @@ const SHARED_LINKS_KEY = "shared-links";
  * Get shared links for a specific resource.
  * @param {string} resourceType - "trace" | "dashboard" | "eval_run" | etc.
  * @param {string} resourceId - UUID of the resource
+ * @param {{ mine?: boolean }} [options] - mine: only the caller's own links
  */
-export const useGetSharedLinks = (resourceType, resourceId) => {
+export const useGetSharedLinks = (
+  resourceType,
+  resourceId,
+  { mine = false } = {},
+) => {
   return useQuery({
-    queryKey: [SHARED_LINKS_KEY, resourceType, resourceId],
+    queryKey: [SHARED_LINKS_KEY, resourceType, resourceId, mine],
     queryFn: () =>
       axios.get(endpoints.sharedLinks.list, {
-        params: { resource_type: resourceType, resource_id: resourceId },
+        params: {
+          resource_type: resourceType,
+          resource_id: resourceId,
+          ...(mine && { mine: true }),
+        },
       }),
     select: (d) => {
       const body = d.data;
