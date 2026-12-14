@@ -251,10 +251,12 @@ class PostHogMiddleware:
                 self._capture_rejected_event(request, response, duration_ms)
             return
 
+        from tfc.utils.path_redaction import redact_request_path
+
         # Build properties
         properties = {
             "method": request.method,
-            "path": request.path,
+            "path": redact_request_path(request),
             "status_code": response.status_code,
             "duration_ms": duration_ms,
             "content_type": response.get("Content-Type", ""),
