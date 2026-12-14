@@ -446,7 +446,7 @@ def upload_demo_dataset(organization_id, user_id):
             experiment.experiments_datasets.add(exp_dataset)
 
             # --- Create EVALUATION Columns and Metrics (Pass 1) ---
-            ans_similarity_template = EvalTemplate.no_workspace_objects.get(eval_id=101)
+            ans_similarity_template = EvalTemplate.no_workspace_objects.get(eval_id=57)
             groundedness_template = EvalTemplate.no_workspace_objects.get(eval_id=47)
             eval_metrics_map = {}
             eval_cols_map = {}
@@ -454,23 +454,32 @@ def upload_demo_dataset(organization_id, user_id):
             for column in dataset_data["column_config"]:
                 if column["origin_type"] == SourceChoices.EVALUATION.value:
                     eval_template = None
-                    user_eval_config = {}
-                    user_eval_config["reason_column"] = True
+                    user_eval_config: dict[str, Any] = {"reason_column": True}
 
                     try:
+                        instance_config: dict[str, Any]
                         if column["name"] == "Answer Similarity":
                             eval_template = EvalTemplate.no_workspace_objects.get(
-                                eval_id=101
+                                eval_id=57
                             )
                             instance_config = {
-                                "config": {},
+                                "config": {
+                                    "comparator": {
+                                        "type": "option",
+                                        "default": "CosineSimilarity",
+                                    },
+                                    "failure_threshold": {
+                                        "type": "float",
+                                        "default": 0.5,
+                                    },
+                                },
                                 "mapping": {
-                                    "reference": rev_col_map[
+                                    "expected_response": rev_col_map[
+                                        "6ed50ca8-4aeb-48db-a68d-7a570e3a92ac"
+                                    ],  # 'answer' column ID
+                                    "response": rev_col_map[
                                         "4a502202-ad6e-4cea-a295-426cf977dfb4"
                                     ],  # 'generated answer' column ID
-                                    "hypothesis": rev_col_map[
-                                        "6ed50ca8-4aeb-48db-a68d-7a570e3a92ac"
-                                    ],  # 'expected answer' column ID
                                 },
                             }
                         elif column["name"] == "Groundedness":
@@ -486,6 +495,9 @@ def upload_demo_dataset(organization_id, user_id):
                                     "input": rev_col_map[
                                         "cf635e5b-92af-460d-a62b-8b22c64287d9"
                                     ],  # 'question' column ID
+                                    "context": rev_col_map[
+                                        "2e25aa95-7fb0-4804-8319-219cb7981c63"
+                                    ],  # 'context' column ID
                                 },
                             }
                         else:
@@ -497,12 +509,15 @@ def upload_demo_dataset(organization_id, user_id):
                         if not eval_template:
                             continue
 
-                        current_eval_config = instance_config["config"]
+                        current_eval_config: dict[str, Any] = instance_config["config"]
 
-                        user_eval_config["config"] = {
+                        resolved_defaults = {
                             key: value.get("default")
                             for key, value in current_eval_config.items()
                         }
+                        user_eval_config["config"] = resolved_defaults
+                        if resolved_defaults and column["name"] == "Answer Similarity":
+                            user_eval_config["params"] = dict(resolved_defaults)
                         user_eval_config["mapping"] = instance_config["mapping"]
                         logger.info(
                             f"Eval mapping AFTER operation for '{column['name']}': {user_eval_config['mapping']}"

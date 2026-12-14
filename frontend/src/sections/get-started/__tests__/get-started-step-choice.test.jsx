@@ -27,7 +27,7 @@ vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { organization_role: "Owner" } }),
 }));
 vi.mock("src/contexts/OrganizationContext", () => ({
-  useOrganization: () => ({ currentOrganizationId: "org-1" }),
+  useOrganization: () => ({ currentOrganizationId: "org-1", isReady: true }),
 }));
 vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "ws-1" }),

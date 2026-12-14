@@ -444,3 +444,12 @@ def test_is_sensitive_environment_name_allows_non_secret_settings(name):
     detector = getattr(credential_validation, "is_sensitive_environment_name", None)
     assert detector is not None
     assert detector(name) is False
+
+
+def test_private_github_without_installation_says_how_to_connect():
+    errors = _source_errors({**_GITHUB, "visibility": "private"})
+
+    assert [str(message) for message in errors["installation_id"]] == [
+        "This repository is private. Install the Future AGI GitHub App on it and "
+        "enter its installation ID."
+    ]

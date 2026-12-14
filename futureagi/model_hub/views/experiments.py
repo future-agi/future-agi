@@ -3608,17 +3608,22 @@ class AddExperimentEvalView(APIView):
 
             logger.info(f"CONFIG: {validated_data.get('config')}")
             selected_template = template
+            # V2 experiments use snapshot_dataset for eval execution
+            eval_dataset = experiment.snapshot_dataset or experiment.dataset
             try:
                 normalized_config = normalize_eval_runtime_config(
                     selected_template.config, validated_data.get("config", {})
                 )
                 _validate_eval_metric_mapping(selected_template, normalized_config)
+                _validate_experiment_eval_mapping_columns(
+                    normalized_config.get("mapping", {}),
+                    eval_dataset,
+                    is_snapshot=bool(experiment.snapshot_dataset_id),
+                )
             except ValueError as e:
                 return self._gm.bad_request(str(e))
             normalized_config = _with_default_reason_column(normalized_config)
             # Create UserEvalMetric
-            # V2 experiments use snapshot_dataset for eval execution
-            eval_dataset = experiment.snapshot_dataset or experiment.dataset
             user_eval_metric = UserEvalMetric.objects.create(
                 name=validated_data.get("name"),
                 organization=organization,
@@ -4748,6 +4753,69 @@ def _translate_single_mapping_value(value, column_mapping):
         new_id = str(snapshot_col.id)
         return f"{new_id}.{json_path}" if json_path else new_id
     return value  # No mapping found — keep original
+
+
+def _validate_experiment_eval_mapping_columns(
+    mapping, eval_dataset, *, is_snapshot: bool = False
+):
+    """Reject column UUIDs in ``mapping`` that do not belong to ``eval_dataset``."""
+    if not isinstance(mapping, dict) or eval_dataset is None:
+        return
+
+    from uuid import UUID as _UUID
+
+    from model_hub.views.eval_runner import (
+        _extract_column_id_and_path,
+        _is_knowledge_base_uuid,
+        _is_special_mapping_value,
+    )
+
+    candidate_uuids: list[str] = []
+    raw_by_norm: dict[str, str] = {}
+    for raw_val in mapping.values():
+        items = raw_val if isinstance(raw_val, list) else [raw_val]
+        for item in items:
+            if not item or not isinstance(item, str):
+                continue
+            stripped = item.strip()
+            if not stripped or _is_special_mapping_value(stripped):
+                continue
+            if "{{" in stripped and "}}" in stripped:
+                continue
+            base_ref, _ = _extract_column_id_and_path(stripped)
+            if not base_ref or not isinstance(base_ref, str):
+                continue
+            try:
+                norm_uuid = str(_UUID(base_ref))
+            except (ValueError, AttributeError):
+                continue
+            if _is_knowledge_base_uuid(norm_uuid, eval_dataset):
+                continue
+            if norm_uuid not in raw_by_norm:
+                candidate_uuids.append(norm_uuid)
+                raw_by_norm[norm_uuid] = base_ref
+
+    if not candidate_uuids:
+        return
+
+    valid_ids = {
+        str(col_id)
+        for col_id in Column.objects.filter(
+            dataset=eval_dataset,
+            id__in=candidate_uuids,
+            deleted=False,
+        ).values_list("id", flat=True)
+    }
+    invalid_ids = [raw_by_norm[uid] for uid in candidate_uuids if uid not in valid_ids]
+    if invalid_ids:
+        scope = "snapshot dataset" if is_snapshot else "dataset"
+        joined = ", ".join(f"'{cid}'" for cid in invalid_ids)
+        label = "ID" if len(invalid_ids) == 1 else "IDs"
+        verb = "does" if len(invalid_ids) == 1 else "do"
+        raise ValueError(
+            f"Invalid column {label} {joined} in evaluation mapping: "
+            f"{verb} not belong to the experiment's {scope}."
+        )
 
 
 def _validate_eval_metric_mapping(template, config):

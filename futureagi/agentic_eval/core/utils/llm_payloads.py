@@ -666,6 +666,50 @@ def detect_and_build_media_blocks(
     return media_blocks, key_media_types
 
 
+def _enforce_strict_json_schema(node):
+    """Recursively enforce strict OpenAI json_schema rules on schema objects.
+
+    Strict structured-output endpoints require ``additionalProperties: False``
+    on every ``object`` schema and require ``required`` to name every property key.
+    """
+    if isinstance(node, list):
+        for item in node:
+            _enforce_strict_json_schema(item)
+        return node
+    if not isinstance(node, dict):
+        return node
+
+    properties = node.get("properties")
+    if node.get("type") == "object" or isinstance(properties, dict):
+        node["additionalProperties"] = False
+        if isinstance(properties, dict):
+            required = list(node.get("required") or [])
+            for key in properties:
+                if key not in required:
+                    required.append(key)
+            node["required"] = required
+            for prop_schema in properties.values():
+                _enforce_strict_json_schema(prop_schema)
+
+    for key in ("items", "additionalProperties"):
+        child = node.get(key)
+        if isinstance(child, (dict, list)):
+            _enforce_strict_json_schema(child)
+
+    for branch_key in ("anyOf", "oneOf", "allOf"):
+        branches = node.get(branch_key)
+        if isinstance(branches, list):
+            _enforce_strict_json_schema(branches)
+
+    for defs_key in ("$defs", "definitions"):
+        defs = node.get(defs_key)
+        if isinstance(defs, dict):
+            for def_schema in defs.values():
+                _enforce_strict_json_schema(def_schema)
+
+    return node
+
+
 def response_format_schema(
     output_type: str,
     choices: list[str] | None = None,
@@ -691,21 +735,22 @@ def response_format_schema(
     else:
         result_schema = {"type": "string"}
 
+    schema = _enforce_strict_json_schema(
+        {
+            "type": "object",
+            "properties": {
+                "result": result_schema,
+                "explanation": {"type": "string"},
+            },
+            "required": ["result", "explanation"],
+            "additionalProperties": False,
+        }
+    )
     return {
         "type": "json_schema",
         "json_schema": {
             "name": "eval_result",
-            "schema": {
-                "type": "object",
-                "properties": {
-                    "result": result_schema,
-                    "explanation": {"type": "string"},
-                },
-                "required": ["result", "explanation"],
-                # Strict OpenAI-compatible backends (structured outputs) reject
-                # an object schema without ``additionalProperties: false`` (400).
-                "additionalProperties": False,
-            },
+            "schema": schema,
         },
     }
 

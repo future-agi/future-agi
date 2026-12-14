@@ -4435,6 +4435,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
 
             analytics = V2AnalyticsQueryService()
             read_deadline = ReadDeadline.start(VOICE_CALL_DETAIL_DEADLINE_MS)
+            analytics = V2AnalyticsQueryService()
             detail = read_trace_detail(
                 analytics=analytics,
                 project_ids=project_ids,

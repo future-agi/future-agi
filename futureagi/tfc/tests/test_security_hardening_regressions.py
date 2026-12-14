@@ -199,9 +199,21 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
         rl_sessions._emit_episode_usage(
             fake_session,
             forged_record,
-            billable=True,
-            server_move_count=4,
-            server_platform_failure=False,
+        )
+        assert len(emitted) == 1
+        assert emitted[0]["record"]["amount"] == 1
+        assert emitted[0]["record"]["failure_domain"] is None
+
+        emitted.clear()
+        rl_sessions._emit_episode_usage(
+            fake_session,
+            {
+                "action": "text_call",
+                "amount": 4,
+                "funding": "platform",
+                "outcome": "failed",
+                "failure_domain": "agent",
+            },
         )
         assert len(emitted) == 1
         assert emitted[0]["record"]["amount"] == 4
@@ -211,22 +223,9 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
         rl_sessions._emit_episode_usage(
             fake_session,
             {"action": "invalid_bad"},
-            billable=True,
-            server_move_count=3,
-            server_platform_failure=False,
         )
         assert len(emitted) == 1
-        assert emitted[0]["record"]["amount"] == 3
-
-        emitted.clear()
-        rl_sessions._emit_episode_usage(
-            fake_session,
-            forged_record,
-            billable=True,
-            server_move_count=4,
-            server_platform_failure=True,
-        )
-        assert emitted == []
+        assert emitted[0]["record"]["amount"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -288,13 +287,20 @@ def test_livekit_url_validator_blocks_private_and_loopback_hosts(bad_url):
         validate_livekit_url_value(bad_url)
 
 
-def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects():
+def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects(monkeypatch):
+    from ee.voice.services.livekit.bridge.connector import ConnectorConfig
     from ee.voice.services.livekit.bridge.livekit_connector import (
         LiveKitBridgeConnector,
-        _no_redirect_session,
     )
+    from simulate.services import livekit_url_policy
+    from simulate.services.livekit_url_policy import (
+        LiveKitUrlRefused,
+        create_livekit_aiohttp_session,
+    )
+    from tfc.utils.ssrf_guard import SsrfBlocked
 
-    cfg = SimpleNamespace(
+    monkeypatch.delenv("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS", raising=False)
+    cfg = ConnectorConfig(
         api_key="k",
         livekit_api_secret="s",
         assistant_id="agent-1",
@@ -303,10 +309,23 @@ def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects():
         call_id="call-1",
     )
     connector = LiveKitBridgeConnector(cfg)
-    with pytest.raises(RuntimeError, match="Failed to connect to LiveKit"):
+    with pytest.raises(LiveKitUrlRefused) as exc_info:
         asyncio.run(connector.connect())
+    assert isinstance(exc_info.value, SsrfBlocked)
 
-    assert callable(_no_redirect_session)
+    async def _check_redirect_hook():
+        session = create_livekit_aiohttp_session(allow_private=False, plain=False)
+        try:
+            return [
+                hook
+                for trace in session.trace_configs
+                for hook in trace.on_request_redirect
+            ]
+        finally:
+            await session.close()
+
+    hooks = asyncio.run(_check_redirect_hook())
+    assert livekit_url_policy._refuse_redirect in hooks
 
 
 def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():

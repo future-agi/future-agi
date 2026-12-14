@@ -13,6 +13,7 @@ import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { useErrorFeedTrends } from "src/api/errorFeed/error-feed";
+import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
 import { useSharedIssue } from "../sharedIssueContext";
 import { LoadingScreen } from "src/components/loading-screen";
 

@@ -145,10 +145,8 @@ export default function WidgetScreenshot({ config }) {
   const [loadedImage, setLoadedImage] = useState(null);
   const [approvedExternalSrc, setApprovedExternalSrc] = useState(null);
   const imageState = classifyScreenshotUrl(screenshotUrl);
-  const externalApproved =
-    imageState.kind === "external" && approvedExternalSrc === imageState.src;
-  const shouldRenderImage =
-    imageState.kind === "immediate" || externalApproved;
+  const externalApproved = imageState.kind === "external" && approvedExternalSrc === imageState.src;
+  const shouldRenderImage = imageState.kind === "immediate" || externalApproved;
 
   // Track container size for coordinate scaling
   React.useEffect(() => {
@@ -239,6 +237,7 @@ export default function WidgetScreenshot({ config }) {
           }}
         />
       )}
+
       {imageState.kind === "external" && !externalApproved && (
         <Box
           sx={{

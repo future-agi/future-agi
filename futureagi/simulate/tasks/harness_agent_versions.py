@@ -77,7 +77,10 @@ def read_harness_agent_version_document(
         capacity_wait_mode,
         read_version,
     )
-    from simulate.services.agent_version_steps import reuse_parent_reading
+    from simulate.services.agent_version_steps import (
+        reuse_parent_reading,
+        skips_unread_credentials_reading,
+    )
     from simulate.services.sandbox_admission import AgentReadingCapacityDeferred
     from tfc.logging.temporal.context import try_activity_info
 
@@ -85,6 +88,8 @@ def read_harness_agent_version_document(
     try:
         if reuse_parent_reading(version_id) is not None:
             return "reused"
+        if skips_unread_credentials_reading(version_id):
+            return "skipped"
         info = try_activity_info()
         try:
             with capacity_wait_mode(

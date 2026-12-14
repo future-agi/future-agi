@@ -3059,9 +3059,11 @@ def run_preflight_checks(
         and _source_inspection_enabled()
         and source_kind not in {"remote", "provider", "website"}
     ):
+        from simulate.services.harness_design_review import _PROVIDER_CONNECTORS
         from simulate.services.harness_source_inspection import (
             finding_to_preflight_check,
             inspect_source,
+            manifest_finding,
         )
 
         try:
@@ -3078,17 +3080,32 @@ def run_preflight_checks(
                 subfolder=subfolder,
                 entry=_picked_entry_text(secret_payload),
             )
+            agent = secret_payload["agent"]
+            # A hosted provider build starts no repo entrypoint; it has none to pick.
+            hosted_provider = str(agent.get("connector") or "") in _PROVIDER_CONNECTORS
             source_checks = [
                 finding_to_preflight_check(finding)
                 for finding in source_inspection.findings
+                if not (
+                    hosted_provider and finding.reason_code == "entrypoint_ambiguous"
+                )
             ]
+            if agent.get("mode") == "environment_backed":
+                # The repo's lifecycle manifest must declare the platform built for.
+                manifest = manifest_finding(
+                    archive,
+                    (agent.get("config") or {}).get("lifecycle_manifest"),
+                    str(agent.get("connector") or ""),
+                )
+                if manifest is not None:
+                    source_checks.append(finding_to_preflight_check(manifest))
             if source_inspection.has_blocker:
                 empty_readiness = {
                     "missing": [],
                     "required_files": [],
                     "source_inspection": source_inspection,
                     "report": {
-                        "scanned_files": 0,
+                        "scanned_files": source_inspection.files_read,
                         "detected_connectors": [],
                         "requirements": [],
                         "credential_choices": [],
@@ -4547,6 +4564,7 @@ class HostedHarnessProvider:
             design_review_pending,
             review_contract_for,
             review_wanted,
+            unreviewed_build,
         )
         from simulate.services.harness_versioning.versions import versioning_enabled
         from simulate.services.hosted_harness import (
@@ -4774,7 +4792,9 @@ class HostedHarnessProvider:
                 "agent_source_explicit_commit": True,
             }
         review_contract = (
-            review_contract_for(connected_runtime) if connected_build else None
+            review_contract_for(connected_runtime)
+            if connected_build and not unreviewed_build(payload)
+            else None
         )
         review_pending = review_contract is not None or (
             review_wanted(payload, connected_runtime)

@@ -449,6 +449,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     "masked_actual_key": self._mask_gateway_provider_credential(cred),
                     "auth_failed_at": None,
                     "auth_error_class": None,
+                    "source": "gateway",
                 }
             )
         return entries
@@ -459,6 +460,9 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         legacy_items = list(self.get_serializer(queryset, many=True).data)
+        for item in legacy_items:
+            if isinstance(item, dict):
+                item.setdefault("source", "model_hub")
         gateway_items = self._gateway_byok_entries(
             item.get("provider") for item in legacy_items
         )
@@ -2658,7 +2662,13 @@ class RetrieveRunPromptColumnConfigView(APIView):
     def get(self, request):
         try:
             # Get the column and verify it's a run prompt column
-            column_id = request.query_params.get("column_id")
+            raw_column_id = request.query_params.get("column_id")
+            if raw_column_id is None or not str(raw_column_id).strip():
+                return self._gm.bad_request("column_id is required.")
+            try:
+                column_id = uuid.UUID(str(raw_column_id).strip())
+            except (ValueError, AttributeError, TypeError):
+                return self._gm.bad_request("column_id must be a valid UUID.")
             column = _request_column_queryset(request).filter(id=column_id).first()
             if not column:
                 return self._gm.not_found(

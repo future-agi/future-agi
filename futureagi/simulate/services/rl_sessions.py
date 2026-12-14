@@ -2052,9 +2052,9 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
         return True
     if (
         fetch_log
-        and not session.log_key
-        and session.sandbox_session_id
-        and session.test_evaluation_id is None
+        and not getattr(session, "log_key", None)
+        and getattr(session, "sandbox_session_id", None)
+        and getattr(session, "test_evaluation_id", None) is None
     ):
         try:
             fetch_episode_log(session_id)

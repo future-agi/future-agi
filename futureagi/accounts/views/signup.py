@@ -1593,21 +1593,25 @@ def accept_invitation_mail(request, uidb64, token):
             if invite.is_expired:
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
+            # Accept the invite before activating the account so accept() sees
+            # whether the account has ever been active before this link.
+            try:
+                invite.accept(user)
+            except ValueError:
+                # accept() re-reads the invite under its lock. One that expired,
+                # left Pending, or targets a removed membership grants nothing.
+                transaction.set_rollback(True)
+                return _gm.bad_request("Invitation link is invalid or has expired.")
+
+            # accept() stored the invited workspace in config with its own
+            # UPDATE; re-read so the save below does not put the old config back.
+            # An account that is already active (the signed-in invitee) keeps
+            # its password; only a first activation sets it.
+            user.refresh_from_db()
             if not user.is_active:
                 user.password = make_password(new_password)
                 user.is_active = True
                 user.save()  # this consumes the token
-
-            # Accept the invite — activates OrganizationMembership and
-            # WorkspaceMembership records created during dual-write.
-            try:
-                invite.accept(user)
-            except ValueError:
-                # accept() re-reads the invite under its lock. One that expired
-                # or left Pending since the read above grants nothing, and the
-                # password and activation written above are rolled back.
-                transaction.set_rollback(True)
-                return _gm.bad_request("Invitation link is invalid or has expired.")
 
             user.update_config(
                 selected_organization_id=str(org.id),

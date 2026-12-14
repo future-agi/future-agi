@@ -19,6 +19,11 @@ import SOSLoginPage from "src/pages/SOSLoginPage";
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 
+// Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
+// on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
+// have run, and main.jsx imports this module before calling it.
+let useSentryRoutes;
+
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
 const OssSetupView = lazyWithRetry(
@@ -140,7 +145,8 @@ export default function Router() {
     ],
     [rootTarget, dashboardRoutesArray],
   );
-  const element = useRoutes(routes);
+  useSentryRoutes ??= Sentry.wrapUseRoutesV6(useRoutes);
+  const element = useSentryRoutes(routes);
 
   // Publish exactly the tree useRoutes committed, before passive redirects.
   // Abandoned renders and the provisional deployment-mode tree never start GA.

@@ -11,6 +11,7 @@
 # Optional services in this file:
 #   --profile ml        `serving`: embedding-based evals and knowledge bases
 #   --profile sandbox   privileged nsjail `code-executor` for code evals
+#   (The Omega gateway is a separate overlay: deploy/docker-compose.omega.standalone.yml.)
 #
 #   ./bin/install        or        docker compose up -d
 #
@@ -506,6 +507,7 @@ services:
           memory: 1G
           cpus: "2"
     restart: unless-stopped
+
 
 volumes:
   app-data:

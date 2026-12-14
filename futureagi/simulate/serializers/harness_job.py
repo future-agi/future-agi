@@ -415,7 +415,12 @@ class HarnessSourceSerializer(serializers.Serializer):
                 )
             if attrs["visibility"] == "private" and not attrs.get("installation_id"):
                 raise serializers.ValidationError(
-                    {"installation_id": "required for private github sources"}
+                    {
+                        "installation_id": (
+                            "This repository is private. Install the Future AGI "
+                            "GitHub App on it and enter its installation ID."
+                        )
+                    }
                 )
         elif kind == "bundle":
             missing = {
@@ -475,6 +480,8 @@ HOSTED_AGENT = "hosted_agent"
 MCP_CLIENT = "mcp_client"
 HOSTED_AGENT_CONFIG = ("name", "instructions", "model")
 HOSTED_AGENT_MODELS = ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.8-flash")
+# Matches ALK ``ProviderImportSpec.public_capability`` (``fi/alk/harness/provider_import.py``).
+_PUBLIC_CAPABILITY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _HOSTED_AGENT_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 
 
@@ -812,6 +819,16 @@ class HarnessAgentSerializer(serializers.Serializer):
                     raise serializers.ValidationError(
                         {"config": f"{path_key} must be an absolute safe URL path"}
                     )
+            capability = str(config.get("public_capability") or "").strip()
+            if capability and not _PUBLIC_CAPABILITY_RE.fullmatch(capability):
+                raise serializers.ValidationError(
+                    {
+                        "config": (
+                            "public_capability must be a lowercase identifier "
+                            "(letters, digits, underscores, starting with a letter)"
+                        )
+                    }
+                )
         return attrs
 
     def _validate_code_agent(self, attrs):
@@ -1154,9 +1171,33 @@ class HarnessJobCreateSerializer(serializers.Serializer):
         runtime = attrs["runtime"]
         agent = attrs["agent"]
         source = attrs.get("source")
+        release_context = bool(
+            self.context.get("composition") or self.context.get("adaptation")
+        )
+        # Standalone ``provider_import`` rewires custom tools to an HTTP server
+        # compiled from the submitted repository (ALK never synthesizes tool
+        # implementations without a repo or a release bundle). Only release
+        # compositions and adaptations supply ``release_tool_server.py`` without
+        # a user repository.
+        if (
+            agent.get("mode") == "provider_import"
+            and not release_context
+            and (source is None or source.get("kind") == "provider")
+        ):
+            raise serializers.ValidationError(
+                {
+                    "source": (
+                        "provider_import requires a repository source (github or archive) "
+                        "that implements the agent's tool webhooks; use connect_only "
+                        "without a repository or attach the agent to a ready environment"
+                    )
+                }
+            )
         provider_target_mode = agent["connector"] == HOSTED_AGENT or agent.get(
             "mode"
-        ) in {"connect_only", "provider_import"}
+        ) in (
+            {"connect_only", "provider_import"} if release_context else {"connect_only"}
+        )
         no_source = PROVIDER_TARGET_CONNECTORS | {HOSTED_AGENT}
         if source is None:
             if agent["connector"] not in no_source or not provider_target_mode:

@@ -18368,6 +18368,7 @@ export const ModelHubAnnotationQueuesItemsListQueryParams = zod.object({
   assigned_to: zod.string().optional(),
   review_status: zod.string().optional(),
   ordering: zod.enum(["created_at", "-created_at"]).optional(),
+  page_size: zod.number().min(1).optional(),
 });
 
 export const modelHubAnnotationQueuesItemsListResponseResultsItemPriorityMin =
@@ -18661,7 +18662,14 @@ export const ModelHubAnnotationQueuesItemsAddItemsResponse = zod.object({
   result: zod.object({
     added: zod.number(),
     duplicates: zod.number(),
-    errors: zod.array(zod.string().min(1)),
+    errors: zod.array(
+      zod.object({
+        error: zod.string().min(1),
+        source_type: zod.string().min(1).optional(),
+        source_id: zod.string().min(1).optional(),
+        code: zod.string().min(1).optional(),
+      }),
+    ),
     queue_status: zod.string().min(1),
     total_matching: zod.number().optional(),
     total_matching_is_lower_bound: zod.boolean().optional(),

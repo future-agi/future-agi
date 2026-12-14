@@ -21,6 +21,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce, Greatest
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
@@ -260,8 +261,11 @@ class WorkspaceListAPIView(APIView):
                     get_error_message("USER_ORGANIZATION_CONNECTION_ERROR")
                 )
 
-            # Check if user has global workspace access (Owner, Admin roles)
-            if user.has_global_workspace_access(organization):
+            org_level = user.get_membership_level(organization)
+            if org_level is None:
+                return self._gm.forbidden_response(get_error_message("NOT_ORG_MEMBER"))
+
+            if org_level >= Level.ADMIN:
                 # User can see all workspaces in the organization
                 workspaces = Workspace.objects.filter(
                     organization=organization, is_active=True
@@ -332,12 +336,6 @@ class WorkspaceListAPIView(APIView):
             data = serializer.data
 
             # Enrich with user's workspace level for each workspace
-            from tfc.constants.levels import Level
-
-            org_membership = OrganizationMembership.objects.filter(
-                user=user, organization=organization, is_active=True
-            ).first()
-            org_level = org_membership.level_or_legacy if org_membership else 0
             ws_memberships = {
                 str(wm.workspace_id): wm
                 for wm in WorkspaceMembership.no_workspace_objects.filter(
@@ -347,7 +345,7 @@ class WorkspaceListAPIView(APIView):
                 )
             }
 
-            if org_level and org_level >= Level.ADMIN:
+            if org_level >= Level.ADMIN:
                 # Org Admin+ auto-have WS Admin in all workspaces
                 for ws_data in data:
                     ws_data["user_ws_level"] = Level.WORKSPACE_ADMIN
@@ -2069,10 +2067,13 @@ class DeactivateUserAPIView(APIView):
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
+                    # Close any pending invites in this organization before updating memberships.
+                    OrganizationInvite.cancel_pending_for(target_user, organization)
+
                     # Deactivate organization membership for this org
                     OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, organization=organization
-                    ).update(is_active=False)
+                    ).update(is_active=False, updated_at=timezone.now())
 
                     # Deactivate all workspace memberships for this user in this org
                     WorkspaceMembership.no_workspace_objects.filter(
