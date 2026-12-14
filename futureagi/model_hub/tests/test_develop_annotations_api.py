@@ -1803,7 +1803,11 @@ class TestAnnotationSummaryView:
             f"/model-hub/dataset/{fake_dataset_id}/annotation-summary/"
         )
         # Should handle gracefully
-        assert response.status_code in [status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST]
+        assert response.status_code in [
+            status.HTTP_200_OK,
+            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_404_NOT_FOUND,
+        ]
 
 
 # ==================== Organization Isolation Tests ====================

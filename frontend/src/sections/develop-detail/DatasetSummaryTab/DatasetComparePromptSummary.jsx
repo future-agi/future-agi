@@ -197,8 +197,15 @@ const DatasetComparePromptSummary = (props) => {
                         typography={"s1"}
                         fontWeight={"fontWeightSemiBold"}
                       >
-                        {temp[item.valueKey]}
-                        {item.unit}
+                        {(() => {
+                          const raw = temp?.[item.valueKey];
+                          const isMissing =
+                            raw === null ||
+                            raw === undefined ||
+                            raw === "" ||
+                            (typeof raw === "number" && !Number.isFinite(raw));
+                          return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
+                        })()}
                       </Typography>
                     </Box>
                   );
