@@ -439,9 +439,16 @@ def _request_scoped_user_eval_metric_queryset(request, dataset_id, experiment_id
     if not experiment:
         return UserEvalMetric.objects.none()
 
-    eval_dataset = experiment.snapshot_dataset or experiment.dataset
-    return _request_user_eval_metric_queryset(request, eval_dataset.id).filter(
-        source_id=str(experiment.id)
+    # Evals created through the experiment page land on the snapshot, while the
+    # eval-group, MCP and additional-evaluations paths still write them against
+    # experiment.dataset. Accept both so neither kind 404s.
+    eval_dataset_ids = {
+        candidate
+        for candidate in (experiment.dataset_id, experiment.snapshot_dataset_id)
+        if candidate
+    }
+    return _request_user_eval_metric_queryset(request).filter(
+        dataset_id__in=eval_dataset_ids, source_id=str(experiment.id)
     )
 
 
@@ -8939,7 +8946,15 @@ class EditAndRunUserEvalView(APIView):
 
                 # Set status to NOT_STARTED
                 if run:
-                    eval_metric.status = StatusType.NOT_STARTED.value
+                    # An experiment eval must be re-run by the experiment runner,
+                    # which fills one column per variant. NOT_STARTED would be
+                    # dispatched as a dataset eval that only writes
+                    # replace_column_id and leaves the other variants RUNNING.
+                    eval_metric.status = (
+                        StatusType.EXPERIMENT_EVALUATION.value
+                        if experiment_id
+                        else StatusType.NOT_STARTED.value
+                    )
                     # Reset eval cells + their reason cells across all matching
                     # columns (one per EDT for experiments, one for datasets).
                     if corresponding_column_ids:

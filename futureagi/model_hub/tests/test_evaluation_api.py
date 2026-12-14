@@ -2615,10 +2615,10 @@ def experiment_eval_scope(
         snapshot_dataset=snapshot,
     )
 
-    def add_eval(name):
+    def add_eval(name, on_dataset=None):
         metric = UserEvalMetric.objects.create(
             name=name,
-            dataset=snapshot,
+            dataset=on_dataset or snapshot,
             organization=organization,
             workspace=workspace,
             template=eval_template,
@@ -2767,3 +2767,58 @@ class TestExperimentScopedEvalLookup:
         assert response.status_code == status.HTTP_200_OK
         metric.refresh_from_db()
         assert metric.deleted is True
+
+    def test_an_eval_written_on_the_experiment_dataset_is_still_found(
+        self, auth_client, experiment_eval_scope
+    ):
+        # Eval groups, the MCP add_experiment_eval tool and the additional
+        # evaluations view write experiment evals against experiment.dataset
+        # even when the experiment has a snapshot.
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Group Eval", on_dataset=scope.dataset)
+
+        response = auth_client.get(
+            f"/model-hub/develops/{scope.dataset.id}/get_eval_structure/{metric.id}/"
+            f"?eval_type=user&experiment_id={scope.experiment.id}"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        assert response.json()["result"]["eval"]["id"] == str(metric.id)
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/stop_user_eval/{metric.id}/",
+            {"experiment_id": str(scope.experiment.id)},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+
+    def test_edit_and_run_queues_an_experiment_eval_for_the_experiment_runner(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric = scope.add_eval("Experiment Eval")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/edit_and_run_user_eval/{metric.id}/",
+            {"config": {}, "experiment_id": str(scope.experiment.id), "run": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        metric.refresh_from_db()
+        assert metric.status == StatusType.EXPERIMENT_EVALUATION.value
+
+    def test_edit_and_run_queues_a_dataset_eval_as_not_started(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        user_eval_metric.status = StatusType.COMPLETED.value
+        user_eval_metric.save(update_fields=["status"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/edit_and_run_user_eval/{user_eval_metric.id}/",
+            {"config": {}, "run": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.NOT_STARTED.value
