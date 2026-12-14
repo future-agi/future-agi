@@ -45,9 +45,10 @@ from simulate.selectors.agent_epoch_constraints import (
 from simulate.selectors.agent_fix import (
     agent_blocker,
     environment_state_blocker,
-    fix_lineage,
+    fix_lineages,
     fix_winner,
     fresh_draft_pieces,
+    is_continuable,
     is_retryable,
     launch_surfaces,
     limited_validation,
@@ -67,7 +68,10 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.models.trace_grouping import TraceGroupingIssueState
 from tracer.queries.feed import _current_memberships, is_voice_project
-from tracer.queries.grouping_redirect import resolve_issue_redirect
+from tracer.queries.grouping_redirect import (
+    MAX_ISSUE_REDIRECT_EDGES,
+    resolve_issue_redirect,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -76,8 +80,6 @@ _TOOL_NAME_RE = re.compile(r"\b([a-z][a-z0-9]*_[a-z0-9_]+)\s*\(")
 
 # Rows of the issue's newest members read to fill the pool: one trace can hold several.
 _RECENT_ROWS = SAMPLE_POOL * 5
-# Merges a read follows back, from an issue to the issues merged into it.
-_REDIRECT_HOPS = 3
 # The Observe kinds a sample imports as.
 _OBSERVE_KINDS = (
     EvidenceImport.SourceKind.SESSION,
@@ -394,8 +396,30 @@ def is_open(job: AgentFixIssueJob) -> bool:
     )
 
 
-def _issue_path(hops: int) -> str:
-    return "evidence_import__source_issue" + "__redirect_to" * hops
+def _merged_into(projects: dict[UUID, UUID]) -> dict[UUID, UUID]:
+    """Each issue whose merges redirect to one of the issues in ``projects`` (their
+    project by id), with the first of them it reaches; each reaches itself. Read back
+    as resolve_issue_redirect reads forward: through retired Error Feed issues of the
+    same project, up to MAX_ISSUE_REDIRECT_EDGES merges (the issues themselves at 0,
+    the farthest at MAX_ISSUE_REDIRECT_EDGES). One read per merge back, over the
+    issues the previous read reached."""
+    reaches = {one: one for one in projects}
+    frontier = set(projects)
+    for _ in range(MAX_ISSUE_REDIRECT_EDGES):
+        if not frontier:
+            break
+        retired = list(
+            TraceErrorGroup.all_objects.filter(
+                redirect_to_id__in=frontier, deleted=True, target_type="error_feed"
+            ).values_list("id", "redirect_to_id", "project_id")
+        )
+        frontier = set()
+        for one, into, project_id in retired:
+            if one in reaches or project_id != projects[reaches[into]]:
+                continue
+            reaches[one] = reaches[into]
+            frontier.add(one)
+    return reaches
 
 
 def jobs_of_issues(
@@ -403,38 +427,38 @@ def jobs_of_issues(
     *,
     environments: QuerySet[HostedHarnessJob] | None = None,
 ) -> dict[UUID, list[AgentFixIssueJob]]:
-    """Each issue's jobs, newest first, with the jobs of the issues merged into it (up to
-    _REDIRECT_HOPS merges back); only jobs on ``environments`` when given. A job on a
-    deleted environment is gone with it: it holds its issue no more."""
-    ids = {issue.id for issue in issues}
-    if not ids:
+    """Each issue's jobs, newest first, with the jobs of the issues merged into it, as
+    many merges back as live_issue follows forward; only jobs on ``environments`` when
+    given. A job on a deleted environment is gone with it: it holds its issue no
+    more."""
+    projects = {
+        issue.id: issue.project_id for issue in issues if issue.project_id is not None
+    }
+    if not projects:
         return {}
-    match = Q()
-    for hops in range(_REDIRECT_HOPS + 1):
-        match |= Q(**{f"{_issue_path(hops)}_id__in": ids})
-    match &= Q(environment__deleted=False)
+    reaches = _merged_into(projects)
+    match = Q(
+        evidence_import__source_issue_id__in=list(reaches), environment__deleted=False
+    )
     if environments is not None:
         match &= Q(environment__in=environments)
     jobs = (
         AgentFixIssueJob.no_workspace_objects.filter(match)
         .select_related(
             "environment",
-            "evidence_import",
+            "evidence_import__source_issue",
             "baseline_run",
             "fix_run",
-            *(_issue_path(hops) for hops in range(_REDIRECT_HOPS + 1)),
         )
         .order_by("-created_at", "-id")
     )
     found: dict[UUID, list[AgentFixIssueJob]] = {}
     for job in jobs:
-        issue = job.evidence_import.source_issue
-        for _ in range(_REDIRECT_HOPS + 1):
-            if issue is None or issue.id in ids:
-                break
-            issue = issue.redirect_to
-        if issue is not None and issue.id in ids:
-            found.setdefault(issue.id, []).append(job)
+        source_issue_id = job.evidence_import.source_issue_id
+        if source_issue_id is None:
+            continue
+        issue = reaches[source_issue_id]
+        found.setdefault(issue, []).append(job)
     return found
 
 
@@ -479,7 +503,7 @@ def jobs_of_epochs(
 ) -> dict[UUID, AgentFixIssueJob]:
     """The job each epoch came from: the job that launched it, or the job of the epoch
     it retries."""
-    roots = {run.id: fix_lineage(run)[-1] for run in fix_runs}
+    roots = {run_id: lineage[-1] for run_id, lineage in fix_lineages(fix_runs).items()}
     if not roots:
         return {}
     jobs = {
@@ -565,6 +589,7 @@ def _epoch_view(epoch: AgentFixRun) -> dict[str, Any]:
         else epoch.step or None,
         "failure_code": (epoch.failure or {}).get("code"),
         "retryable": is_retryable(epoch),
+        "continuable": is_continuable(epoch),
         "limited_validation": limited_validation(epoch),
         "pull_request_url": (winner.pull_request_url or None) if winner else None,
     }

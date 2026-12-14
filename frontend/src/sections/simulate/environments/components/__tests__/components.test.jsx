@@ -56,9 +56,10 @@ describe("StatusChip", () => {
     expect(container.querySelector(`.${PULSING_DOT_CLASS}`)).toBeNull();
   });
 
-  it("falls back to Queued for an unknown status", () => {
-    const { container } = render(<StatusChip status="mystery" />);
-    expect(screen.getByText("Queued")).toBeInTheDocument();
+  it("shows an unknown status by its own name, not as Queued", () => {
+    const { container } = render(<StatusChip status="timed_out_somewhere" />);
+    expect(screen.getByText("Timed out somewhere")).toBeInTheDocument();
+    expect(screen.queryByText("Queued")).not.toBeInTheDocument();
     expect(container.querySelector(`.${PULSING_DOT_CLASS}`)).toBeNull();
   });
 });

@@ -22,12 +22,15 @@ func Reply(w http.ResponseWriter, provider string, forced bool) {
 	}
 	emit := func(event, data string) {
 		if provider == "bedrock" || provider == "converse" {
-			// InvokeModel wraps Anthropic payloads in chunk events; Converse
-			// uses its own messageStart/contentBlockDelta event names.
+			// InvokeModel wraps each Anthropic event, base64-encoded, in the
+			// "bytes" field of a chunk event, as AWS sends it; Converse uses
+			// its own messageStart/contentBlockDelta event names.
+			payload := []byte(data)
 			if provider == "bedrock" {
 				event = "chunk"
+				payload, _ = json.Marshal(map[string][]byte{"bytes": payload})
 			}
-			_, _ = w.Write(frame(event, []byte(data)))
+			_, _ = w.Write(frame(event, payload))
 		} else {
 			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data)
 		}

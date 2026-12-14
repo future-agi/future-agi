@@ -11,6 +11,7 @@ from django.db.migrations.executor import MigrationExecutor
 from django.db.models.deletion import Collector
 from django.utils import timezone
 
+from tfc.tests.app_rollback import detach_apps, migrate_from_state, unapply_app_from
 from tracer.models.derived_metric import (
     DerivedMetric,
     DerivedMetricRun,
@@ -130,12 +131,12 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
     # Historical assertions below deliberately stop at 0127. Cleanup must restore
     # every current leaf, including later CHECK constraints used by other tests.
     restore_targets = executor.loader.graph.leaf_nodes()
-    previous = [("tracer", "0125_merge_metrics_and_dev_tracer_leaf")]
     base = [("tracer", "0126_derived_metric_refresh")]
     target = [("tracer", "0127_metric_lifecycle_safety")]
+    state = None
     try:
-        executor.migrate(previous)
-        old = executor.loader.project_state(previous).apps
+        state = unapply_app_from(executor, base[0])
+        old = state.apps
         Organization = old.get_model("accounts", "Organization")
         User = old.get_model("accounts", "User")
         Workspace = old.get_model("accounts", "Workspace")
@@ -159,8 +160,10 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
             trace_type="observe",
         )
         executor.loader.build_graph()
-        executor.migrate(base)
-        historical = executor.loader.project_state(base).apps
+        step_state, state = state, None
+        state = migrate_from_state(executor, base, step_state)
+        base_state = state.clone()
+        historical = state.apps
         Metric = historical.get_model("tracer", "DerivedMetric")
         Version = historical.get_model("tracer", "DerivedMetricVersion")
         Attempt = historical.get_model("tracer", "MetricRefreshAttempt")
@@ -254,8 +257,9 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
         )
 
         executor.loader.build_graph()
-        executor.migrate(target)
-        current = executor.loader.project_state(target).apps
+        step_state, state = state, None
+        state = migrate_from_state(executor, target, step_state)
+        current = state.apps
         NewErasure = current.get_model("tracer", "MetricErasureRequest")
         NewAttempt = current.get_model("tracer", "MetricRefreshAttempt")
         NewManifest = current.get_model("tracer", "MetricReadManifest")
@@ -279,7 +283,12 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
         assert NewPin.objects.get(manifest_id=manifest2.id).remap_revision == 77
 
         executor.loader.build_graph()
-        executor.migrate(base)
+        state = None
+        state = detach_apps(
+            executor.unapply_migration(
+                base_state.clone(), executor.loader.get_migration(*target[0])
+            )
+        )
         assert (
             historical.get_model("tracer", "MetricErasureRequest")
             .objects.filter(
@@ -289,15 +298,16 @@ def test_migration_0126_roundtrip_preserves_existing_intent_runs_manifests_and_p
             .exists()
         )
         executor.loader.build_graph()
-        executor.migrate(target)
-        NewErasure = executor.loader.project_state(target).apps.get_model(
+        step_state, state = state, None
+        state = migrate_from_state(executor, target, step_state)
+        NewErasure = state.apps.get_model(
             "tracer",
             "MetricErasureRequest",
         )
         assert NewErasure.objects.get(scope_kind="project").project_key == project.id
     finally:
         executor.loader.build_graph()
-        executor.migrate(restore_targets)
+        migrate_from_state(executor, restore_targets, state)
 
 
 @pytest.mark.django_db(transaction=True)

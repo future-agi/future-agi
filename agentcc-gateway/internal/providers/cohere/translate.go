@@ -22,6 +22,7 @@ type cohereRequest struct {
 	StopSequences  []string          `json:"stop_sequences,omitempty"`
 	Stream         bool              `json:"stream,omitempty"`
 	Tools          []cohereTool      `json:"tools,omitempty"`
+	StrictTools    bool              `json:"strict_tools,omitempty"`
 	ToolChoice     string            `json:"tool_choice,omitempty"`
 	ResponseFormat *cohereRespFormat `json:"response_format,omitempty"`
 }
@@ -141,11 +142,15 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 
 	// Translate tools.
 	if len(req.Tools) > 0 {
+		strictCount := 0
 		for _, t := range req.Tools {
 			// A named declaration without "type" is a function too
 			// (models.Tool.IsFunction), as tool_choice validation counts it.
 			if !t.IsFunction() {
 				continue
+			}
+			if t.Function.Strict != nil && *t.Function.Strict {
+				strictCount++
 			}
 			cr.Tools = append(cr.Tools, cohereTool{
 				Type: "function",
@@ -156,6 +161,7 @@ func translateRequest(req *models.ChatCompletionRequest) *cohereRequest {
 				},
 			})
 		}
+		cr.StrictTools = strictCount > 0 && strictCount == len(cr.Tools)
 	}
 
 	// Cohere v2 tool_choice is "REQUIRED" or "NONE"; omitting it means auto.

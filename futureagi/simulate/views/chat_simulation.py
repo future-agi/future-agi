@@ -824,6 +824,7 @@ class ChatSendMessageView(APIView):
                 workspace=request.workspace,
                 messages=chat_request.messages,
                 metrics=chat_request.metrics,
+                final_turn=bool(chat_request.final_turn),
             )
             if response is None:
                 return self.gm.bad_request("Failed to send message")

@@ -660,6 +660,16 @@ describe("the example questions", () => {
   });
 });
 
+describe("Session Replay", () => {
+  it("records the Ask page as a blocked box", async () => {
+    renderAt(askLink(PROJECT, { unit: "sessions" }));
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    expect(
+      screen.getByTestId("ask-actions").closest("[data-sentry-block]"),
+    ).not.toBeNull();
+  });
+});
+
 describe("the composer's layout", () => {
   it("keeps Ask Jev in a row pinned below the questions as they grow", async () => {
     renderAt(askLink(PROJECT, { unit: "sessions" }));

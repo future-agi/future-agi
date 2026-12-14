@@ -10,9 +10,9 @@ rows are isolated; the test ClickHouse is ephemeral so no cleanup is needed
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 
@@ -24,10 +24,10 @@ from tracer.services.clickhouse.v2.query_builders.monitor_metrics import (
 )
 from tracer.utils.monitor import _get_historical_stats, _get_metric_value
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("ch_eval_logger_table")]
 
 # Whole-second, tz-naive: CH DateTime64 and the builder's _parse_dt both want naive.
-NOW = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+NOW = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
 WINDOW_START = NOW - timedelta(minutes=30)
 WINDOW_END = NOW + timedelta(minutes=1)
 
@@ -59,35 +59,35 @@ def project_id() -> str:
     return str(uuid.uuid4())
 
 
-def _span(project_id: str, **kw: Any) -> Dict[str, Any]:
-    row = dict(
-        id=str(uuid.uuid4()),
-        trace_id=str(uuid.uuid4()),
-        project_id=project_id,
-        name="s",
-        observation_type="llm",
-        status="OK",
-        start_time=NOW,
-        created_at=NOW,
-        total_tokens=0,
-        latency_ms=0,
-        is_deleted=0,
-        trace_session_id=None,
-        provider="",
-        attrs_string={},
-    )
+def _span(project_id: str, **kw: Any) -> dict[str, Any]:
+    row = {
+        "id": str(uuid.uuid4()),
+        "trace_id": str(uuid.uuid4()),
+        "project_id": project_id,
+        "name": "s",
+        "observation_type": "llm",
+        "status": "OK",
+        "start_time": NOW,
+        "created_at": NOW,
+        "total_tokens": 0,
+        "latency_ms": 0,
+        "is_deleted": 0,
+        "trace_session_id": None,
+        "provider": "",
+        "attrs_string": {},
+    }
     row.update(kw)
     return row
 
 
-def _seed_spans(ch, rows: List[Dict[str, Any]]) -> None:
+def _seed_spans(ch, rows: list[dict[str, Any]]) -> None:
     ch.execute(
-        "INSERT INTO spans (%s) VALUES" % ",".join(_SPAN_COLS),
+        "INSERT INTO spans ({}) VALUES".format(",".join(_SPAN_COLS)),
         [{c: r[c] for c in _SPAN_COLS} for r in rows],
     )
 
 
-def _seed_evals(ch, config_id: str, evals: List[Dict[str, Any]]) -> None:
+def _seed_evals(ch, config_id: str, evals: list[dict[str, Any]]) -> None:
     table, _ = eval_logger_source()
     # id is part of the ReplacingMergeTree sort key — must be unique per row or
     # FINAL collapses distinct evals of the same config.
@@ -116,24 +116,24 @@ def _seed_evals(ch, config_id: str, evals: List[Dict[str, Any]]) -> None:
                 "created_at": ev.get("created_at", NOW),
             }
         )
-    ch.execute("INSERT INTO %s (%s) VALUES" % (table, ",".join(cols)), rows)
+    ch.execute("INSERT INTO {} ({}) VALUES".format(table, ",".join(cols)), rows)
 
 
 def _monitor(project_id: str, metric_type: str, **kw: Any) -> SimpleNamespace:
-    base = dict(
-        id=uuid.uuid4(),
-        metric_type=metric_type,
-        project_id=project_id,
-        filters=None,
-        metric=None,
-        threshold_metric_value=None,
-        alert_frequency=60,
-    )
+    base = {
+        "id": uuid.uuid4(),
+        "metric_type": metric_type,
+        "project_id": project_id,
+        "filters": None,
+        "metric": None,
+        "threshold_metric_value": None,
+        "alert_frequency": 60,
+    }
     base.update(kw)
     return SimpleNamespace(**base)
 
 
-def _value(project_id: str, metric_type: str, **kw: Any) -> Optional[float]:
+def _value(project_id: str, metric_type: str, **kw: Any) -> float | None:
     return _get_metric_value(
         _monitor(project_id, metric_type, **kw), WINDOW_START, WINDOW_END
     )

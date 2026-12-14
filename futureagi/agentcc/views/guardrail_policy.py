@@ -16,7 +16,11 @@ from agentcc.services.config_push import (
     push_org_config,
     validate_org_config,
 )
-from agentcc.services.guardrail_sync import sync_guardrail_policies
+from agentcc.services.guardrail_sync import (
+    ActiveVersionConflictError,
+    push_active_org_config,
+    sync_guardrail_policies,
+)
 from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.outbound_settings import Lookups
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
@@ -64,7 +68,19 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
                 sync_guardrail_policies(org, push=False)
                 config.refresh_from_db()
             validate_org_config(config)
-        return policy, push_org_config(str(org.id), config)
+        try:
+            # Deliver the active version as read under its lock, so a newer
+            # version committed after this save is what the gateway keeps.
+            synced, pushed = push_active_org_config(org, push_org_config)
+        except ActiveVersionConflictError:
+            # The save is committed. A newer version replaced it before
+            # delivery, and that version's own save delivers it.
+            synced = False
+        else:
+            # A newer version delivered in this save's place is reported as
+            # not synced; that version's own save reports its delivery.
+            synced = synced and pushed == config.version
+        return policy, synced
 
     def _serializer_context(self, request, org):
         # Every outbound address check of one save shares one deadline and
@@ -197,6 +213,20 @@ class AgentccGuardrailPolicyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewS
             else:
                 if not isinstance(project_ids, list):
                     return self._gm.bad_request({"project_ids": ["Must be a list"]})
+                # Project assignment clears the key list. Validate that transition
+                # exactly as a partial update before replacing either list.
+                if instance.applied_keys:
+                    transition = AgentccGuardrailPolicySerializer(
+                        instance,
+                        data={
+                            "scope": AgentccGuardrailPolicy.SCOPE_PROJECT,
+                            "applied_keys": [],
+                        },
+                        partial=True,
+                        context=self._serializer_context(request, org),
+                    )
+                    if not transition.is_valid():
+                        return self._gm.bad_request(transition.errors)
                 from agentcc.models.project import AgentccProject
 
                 valid_projects = {

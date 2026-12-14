@@ -35,6 +35,10 @@ from simulate.serializers.run_test import (
     RunTestSerializer,
     harness_run_tests_context,
 )
+from simulate.services.eval_config_edit import (
+    resolve_eval_groups,
+    visible_eval_template_query,
+)
 from simulate.services.test_executor import TestExecutor
 from simulate.utils.scenario_completeness import check_scenarios_incomplete
 from simulate.views.run_test import (
@@ -219,6 +223,39 @@ class PromptSimulationListCreateView(APIView):
                 deleted=False,
             )
 
+            # Evaluation templates come only from those the caller can use:
+            # the request's organization and current workspace (a prompt
+            # template saved without a workspace adds none), plus the
+            # built-in templates. Any other id answers 404 before anything is
+            # created.
+            eval_templates = {}
+            visible_templates = EvalTemplate.no_workspace_objects.filter(
+                visible_eval_template_query(
+                    user_organization,
+                    getattr(request, "workspace", None) or prompt_template.workspace,
+                ),
+                deleted=False,
+            )
+            for eval_config_data in validated_data.get("evaluations_config", []):
+                template_id = eval_config_data.get("template_id")
+                if not template_id:
+                    continue
+                eval_template = visible_templates.filter(id=template_id).first()
+                if eval_template is None:
+                    return self.gm.not_found("Evaluation template not found.")
+                eval_templates[str(template_id)] = eval_template
+
+            # Evaluation groups come only from the request's organization and
+            # current workspace, plus the sample groups. Any other id answers
+            # 404 before anything is created.
+            eval_groups = resolve_eval_groups(
+                validated_data.get("evaluations_config", []),
+                user_organization,
+                getattr(request, "workspace", None),
+            )
+            if eval_groups is None:
+                return self.gm.not_found("Evaluation group not found.")
+
             # Create the simulation run
             with transaction.atomic():
                 # Get workspace from prompt template if available
@@ -254,12 +291,12 @@ class PromptSimulationListCreateView(APIView):
                 if evaluations_config:
                     for eval_config_data in evaluations_config:
                         template_id = eval_config_data.get("template_id")
+                        group_id = eval_config_data.get("eval_group")
+                        eval_group = eval_groups[str(group_id)] if group_id else None
 
                         if template_id:
                             try:
-                                eval_template = EvalTemplate.no_workspace_objects.get(
-                                    id=template_id
-                                )
+                                eval_template = eval_templates[str(template_id)]
 
                                 SimulateEvalConfig.objects.create(
                                     eval_template=eval_template,
@@ -274,9 +311,7 @@ class PromptSimulationListCreateView(APIView):
                                         "error_localizer", False
                                     ),
                                     model=eval_config_data.get("model", None),
-                                    eval_group_id=eval_config_data.get(
-                                        "eval_group", None
-                                    ),
+                                    eval_group=eval_group,
                                 )
                             except EvalTemplate.DoesNotExist:
                                 continue
