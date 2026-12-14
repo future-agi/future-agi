@@ -29,6 +29,11 @@ logger = structlog.get_logger(__name__)
 CACHE_TTL = 300  # 5 min
 CACHE_MISS = object()
 
+# Plan marker of the per-org rows usage migration 0044 writes so organizations
+# that existed before the pricing change keep what they had. Any other per-org
+# row for the same feature is a later, explicit choice and wins over it.
+GRANDFATHERED_PLAN = "grandfathered"
+
 
 def _cache_get(key: str) -> Any:
     """Best-effort Redis read.
@@ -94,7 +99,9 @@ class Entitlements:
             except (ValueError, TypeError):
                 pass
 
-        # 2. DB org override
+        # 2. DB org override (an explicit row beats a grandfathered one)
+        from django.db.models import Q
+
         from ee.usage.models.usage import PlanEntitlement
 
         # Privacy-sensitive uncached lookups must not observe replica lag.
@@ -104,10 +111,26 @@ class Entitlements:
             else PlanEntitlement.objects.using("default")
         )
         override = (
-            rows.filter(feature=feature, organization_id=org_id, deleted=False)
+            rows.filter(
+                ~Q(plan=GRANDFATHERED_PLAN),
+                feature=feature,
+                organization_id=org_id,
+                deleted=False,
+            )
             .values("value_int", "value_bool")
             .first()
         )
+        if not override:
+            override = (
+                rows.filter(
+                    feature=feature,
+                    organization_id=org_id,
+                    deleted=False,
+                    plan=GRANDFATHERED_PLAN,
+                )
+                .values("value_int", "value_bool")
+                .first()
+            )
         if override:
             val = (
                 override["value_int"]
