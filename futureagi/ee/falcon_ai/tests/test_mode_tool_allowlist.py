@@ -282,3 +282,51 @@ class TestModeToolAllowlist:
                 "Tool 'whoami' is not enabled for this run."
             ).content
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("context_page", "message"),
+        [
+            ("datasets", "add evals to this"),
+            ("observe", "run evals on it"),
+        ],
+    )
+    async def test_add_evals_routes_to_evaluations_and_runs_dataset_eval_tool(
+        self, falcon_context, conversation, context_page, message
+    ):
+        """'add evals' lands in evaluations mode, where the prompt's dataset
+        eval tools must still be callable."""
+        eval_tool = registry.get("configure_dataset_evaluation")
+        assert eval_tool is not None
+
+        agent = AgentLoop(falcon_context, conversation)
+        agent.llm_client.stream_completion = _model_that_always_calls(
+            "configure_dataset_evaluation", {"dataset_id": "ds-1"}
+        )
+        send_callback = AsyncMock()
+
+        with patch.object(
+            eval_tool,
+            "run",
+            return_value=ToolResult(content="Evaluation configured."),
+        ) as mock_eval_run:
+            result = await agent.run(
+                message, [], send_callback, context_page=context_page
+            )
+
+        assert agent.mode == "evaluations"
+        all_names = {t.name for t in agent._all_tools}
+        for name in (
+            "configure_dataset_evaluation",
+            "run_dataset_evals",
+            "list_dataset_evaluations",
+            "list_datasets",
+        ):
+            assert name in all_names
+        mock_eval_run.assert_called_once()
+        [call] = result["tool_calls"]
+        assert (call["tool_name"], call["status"]) == (
+            "configure_dataset_evaluation",
+            "completed",
+        )
+        assert "Evaluation configured." in call["result_full"]
