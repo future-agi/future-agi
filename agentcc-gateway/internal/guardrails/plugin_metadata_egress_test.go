@@ -62,6 +62,7 @@ func egressRC(t *testing.T) *models.RequestContext {
 	} {
 		rc.Metadata[k] = v
 	}
+	rc.CustomMetadataKeys = []string{"session_token", "team", "client_ip"}
 	return rc
 }
 

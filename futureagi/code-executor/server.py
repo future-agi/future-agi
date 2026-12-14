@@ -291,12 +291,26 @@ def _cgroupv2_pids_flags() -> list[str]:
     ]
 
 
+def _allow_network_setting() -> bool:
+    """Whether nsjail runs may share the pod network (-N).
+
+    Disabled by default so user eval code runs inside an isolated network
+    namespace (CLONE_NEWNET, loopback only) and has no network path to
+    internal datastores, DB proxies, or cloud metadata endpoints.
+    """
+    raw = (os.environ.get("CODE_EXECUTOR_ALLOW_NETWORK") or "").strip().lower()
+    if raw:
+        return raw in {"1", "true", "yes", "on"}
+    return bool(CODE_EXECUTOR_ALLOW_NETWORK)
+
+
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
     flags, `argv` the interpreter command run inside the jail."""
     # Map inside:outside explicitly to a real non-root uid/gid so the kernel
     # enforces RLIMIT_NPROC (skipped for kernel uid 0) and chowned run_dir
     # files remain readable inside the jail.
+    network_flags = ["-N"] if _allow_network_setting() else []
     return [
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
@@ -307,7 +321,7 @@ def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
         f"{NSJAIL_RUN_GID}:{NSJAIL_RUN_GID}",
         *_cgroupv2_pids_flags(),
         *limits,
-        *(["-N"] if CODE_EXECUTOR_ALLOW_NETWORK else []),
+        *network_flags,
         "-R",
         "/",  # Bind-mount root read-only
         "-T",
@@ -703,13 +717,6 @@ if __name__ == "__main__":
 def _build_js_script(code: str, input_data: dict) -> str:
     """Build JS eval script."""
     input_json = json.dumps(input_data, default=str)
-    escaped = (
-        code.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
-
     return f"""'use strict';
 const inputData = {input_json};
 
@@ -787,6 +794,7 @@ class HealthResource:
             "node": NODE_PATH,
             # null: runs can connect to every port.
             "egress_ports": _egress_ports(),
+            "network_isolated": NSJAIL_AVAILABLE and not _allow_network_setting(),
         }
 
 

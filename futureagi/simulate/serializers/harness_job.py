@@ -57,6 +57,11 @@ from simulate.services.harness_credentials import (
     agent_version_secret_ref,
     infer_credential_purpose,
 )
+from simulate.services.phone_telephony import (
+    E164_PATTERN,
+    PHONE_DESTINATION_NOT_ALLOWED,
+    dial_destination_error,
+)
 from simulate.services.url_gym import (
     validate_website_auth_secret_ref,
     validate_website_source,
@@ -484,7 +489,6 @@ def names_agent_version(agent, metadata) -> bool:
 
 
 # Mirrors the SDK's own E.164 rule so a malformed number is refused at admission.
-E164_PATTERN = re.compile(r"^\+[1-9]\d{6,14}$")
 _E164 = E164_PATTERN
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 
@@ -515,7 +519,12 @@ class HarnessAgentConfigChangeSerializer(StrictInputSerializer):
         error = phone_number_error(value)
         if error:
             raise serializers.ValidationError(error)
-        return value.strip()
+        cleaned = value.strip()
+        if destination_error := dial_destination_error(cleaned):
+            raise serializers.ValidationError(
+                destination_error, code=PHONE_DESTINATION_NOT_ALLOWED
+            )
+        return cleaned
 
 
 def _declared_tools(value: Any) -> bool:

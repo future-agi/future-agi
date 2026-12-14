@@ -35,6 +35,7 @@ func TestWebhook_SendsNoCredentialFromItsInput(t *testing.T) {
 			"auth_key_id":   "key_1",
 			"client_ip":     "203.0.113.7",
 		},
+		CallerMetadataKeys: []string{"api_token", "client_ip"},
 	})
 
 	if !res.Pass {

@@ -478,10 +478,16 @@ func (w *Worker) processJob(jobID string) {
 
 	var result *Execution
 	var err error
-	if exec == nil {
-		err = models.ErrInternal("async job has no executor")
-	} else {
+	if exec != nil {
 		result, err = exec(ctx)
+	} else if w.providerFn != nil {
+		resp, respMeta, callErr := w.providerFn(ctx, job.Request, job.Metadata)
+		err = callErr
+		if err == nil && resp != nil {
+			result = &Execution{Response: resp, Metadata: respMeta}
+		}
+	} else {
+		err = models.ErrInternal("async job has no executor")
 	}
 	if err == nil && (result == nil || result.Response == nil) {
 		err = models.ErrInternal("no response from provider")
