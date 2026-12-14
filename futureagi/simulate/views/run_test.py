@@ -3221,16 +3221,32 @@ class TestExecutionDetailView(APIView):
                 .prefetch_related("transcripts", "snapshots", "chat_messages")
             ).order_by("created_at")
 
+            run_organization_id = test_execution.run_test.organization_id
             # ``all_objects``: an eval removed from the environment keeps its
             # stored verdicts and its column on this surface, marked rather
             # than hidden. ``select_related`` covers the template reads in
             # ``build_eval_column`` and in the row serializer's
-            # ``template_type`` lookup.
-            all_eval_configs = list(
+            # ``template_type`` lookup. Bindings to another organization's
+            # template are excluded regardless of soft-delete state so their
+            # template config is never exposed by the run grid.
+            from simulate.utils.test_execution_utils import (
+                eval_template_visible_to_organization,
+            )
+
+            raw_eval_configs = list(
                 SimulateEvalConfig.all_objects.filter(
                     run_test=test_execution.run_test
                 ).select_related("eval_template")
             )
+            all_eval_configs: list[SimulateEvalConfig] = []
+            hidden_eval_ids: set[str] = set()
+            for config in raw_eval_configs:
+                if eval_template_visible_to_organization(
+                    config.eval_template, run_organization_id
+                ):
+                    all_eval_configs.append(config)
+                else:
+                    hidden_eval_ids.add(str(config.id))
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
@@ -3258,6 +3274,12 @@ class TestExecutionDetailView(APIView):
             evaluated_eval_ids, harness_eval_outputs = collect_execution_eval_outputs(
                 test_execution
             )
+            if hidden_eval_ids:
+                harness_eval_outputs = {
+                    k: v
+                    for k, v in harness_eval_outputs.items()
+                    if str(k) not in hidden_eval_ids
+                }
 
             # Repair column_order in memory (never writes on GET)
             repair_execution_column_order(
@@ -3268,6 +3290,7 @@ class TestExecutionDetailView(APIView):
                 agent_type=agent_type,
                 evaluated_eval_ids=evaluated_eval_ids,
                 harness_eval_outputs=harness_eval_outputs,
+                organization_id=run_organization_id,
             )
             column_order = test_execution.execution_metadata.get("column_order") or []
 

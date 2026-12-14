@@ -150,7 +150,7 @@ def _build_eval_setup(
     safe_config = (
         without_call_context_urls(config) if isinstance(config, dict) else config
     )
-    call_type = safe_config.get("call_type", None) if isinstance(safe_config, dict) else None
+    call_type = config.get("call_type", None)
     protect = False
     is_only_eval = True
     if call_type:
