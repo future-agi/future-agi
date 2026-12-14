@@ -1370,8 +1370,7 @@ export interface LoginRequestApi {
 }
 
 export interface TokenRefreshRequestApi {
-  /** @minLength 1 */
-  refresh: string;
+  refresh?: string;
   recaptcha_response?: string;
   localhost_bypass?: boolean;
 }

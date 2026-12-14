@@ -1675,7 +1675,7 @@ export const AccountsTokenCreateResponse = zod.object({
 export const accountsTokenRefreshCreateBodyLocalhostBypassDefault = false;
 
 export const AccountsTokenRefreshCreateBody = zod.object({
-  refresh: zod.string().min(1),
+  refresh: zod.string().optional(),
   recaptcha_response: zod.string().optional(),
   localhost_bypass: zod
     .boolean()
