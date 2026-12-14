@@ -3,6 +3,7 @@ import uuid
 import structlog
 from django.db import models, transaction
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from tfc.utils.base_model import BaseModel
 
@@ -259,6 +260,17 @@ class FalconMemory(BaseModel):
     @transaction.atomic
     def save_value(cls, *, organization, workspace, key, value, source, user):
         fields = {"value": value, "created_by": user, "source": source}
+        # The key is unique per workspace. A legacy row owned by another
+        # organization is a client error, and nothing of it is revealed.
+        owner_id = (
+            cls.all_objects.filter(workspace=workspace, key=key)
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+        if owner_id is not None and owner_id != organization.pk:
+            raise ValidationError(
+                {"key": ["This memory key cannot be saved in this workspace."]}
+            )
         memory, created = cls.all_objects.select_for_update().get_or_create(
             organization=organization, workspace=workspace, key=key, defaults=fields
         )

@@ -314,6 +314,9 @@ def load_tools_for_mode(mode, active_skill=None):
     if active_skill and hasattr(active_skill, "tool_names"):
         skill_tool_names = active_skill.tool_names or []
         for name in skill_tool_names:
+            # The widget canvas is only offered in Imagine mode.
+            if name == "render_widget" and mode != "imagine":
+                continue
             tool = tool_registry.get(name)
             if tool and name not in seen:
                 tools.append(tool)

@@ -107,6 +107,18 @@ def test_skill_tool_names_are_loaded():
     assert {"evaluate_with_agent", "get_dashboard"} <= names
 
 
+def test_skill_render_widget_is_offered_only_in_imagine_mode():
+    class Skill:
+        tool_names = ["render_widget", "get_dashboard"]
+
+    general = _names(load_tools_for_mode("general", active_skill=Skill()))
+    imagine = _names(load_tools_for_mode("imagine", active_skill=Skill()))
+
+    assert "render_widget" not in general
+    assert "get_dashboard" in general
+    assert "render_widget" in imagine
+
+
 def test_simulation_can_actually_be_executed():
     """The environment flow is reachable end to end in the modes that serve it.
 

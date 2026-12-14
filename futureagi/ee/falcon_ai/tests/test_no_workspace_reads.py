@@ -32,6 +32,7 @@ from ee.falcon_ai.views import (
 )
 from ee.falcon_ai.views_memory import MemoryDeleteView, MemoryListView
 from ee.falcon_ai.views_skills import SkillDetailView, SkillListView
+from ee.falcon_ai.workspace_scope import scoped_workspace
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -489,6 +490,31 @@ def foreign_workspace(scope):
         name=f"Synthetic other organization {uuid.uuid4().hex[:8]}"
     )
     return _workspace(other, scope.admin, "foreign")
+
+
+class TestScopedWorkspace:
+    def test_workspace_of_the_organization_is_returned(self, scope):
+        context = SimpleNamespace(organization=scope.org, workspace=scope.a)
+
+        assert scoped_workspace(context) == scope.a
+
+    def test_workspace_of_another_organization_is_refused(
+        self, scope, foreign_workspace
+    ):
+        context = SimpleNamespace(organization=scope.org, workspace=foreign_workspace)
+
+        assert scoped_workspace(context) is None
+
+    def test_missing_organization_or_workspace_is_refused(self, scope):
+        assert (
+            scoped_workspace(SimpleNamespace(organization=None, workspace=scope.a))
+            is None
+        )
+        assert (
+            scoped_workspace(SimpleNamespace(organization=scope.org, workspace=None))
+            is None
+        )
+        assert scoped_workspace(SimpleNamespace()) is None
 
 
 class TestWorkspaceOfAnotherOrganization:
