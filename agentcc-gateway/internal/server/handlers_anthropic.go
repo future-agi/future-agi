@@ -549,6 +549,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	flusher.Flush()
 
 	reportError := func(err error) {
+		markClientCancelled(ctx, rc)
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			writeAnthropicStreamError(w, flusher, rc, apiErr)
 		}
@@ -939,6 +940,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	for {
 		select {
 		case <-ctx.Done():
+			markClientCancelled(ctx, rc)
 			if apiErr := streamEndError(ctx, ctx.Err()); apiErr != nil {
 				writeAnthropicStreamError(w, flusher, rc, apiErr)
 			}

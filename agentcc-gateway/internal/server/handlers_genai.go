@@ -452,6 +452,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	}
 
 	reportError := func(err error) {
+		markClientCancelled(ctx, rc)
 		if holder != nil {
 			writeAndFlush(w, flusher, holder.flush(nil))
 		}
@@ -864,6 +865,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		select {
 		case <-ctx.Done():
 			release()
+			markClientCancelled(ctx, rc)
 			if apiErr := streamEndError(ctx, ctx.Err()); apiErr != nil {
 				writeGenAIStreamError(w, flusher, rc, apiErr)
 			}

@@ -157,8 +157,6 @@ const EvalsWrapper = ({ currentTab, children, containerSx = {} }) => {
                 label={tab.label}
                 value={tab.value}
                 sx={{
-                  paddingLeft: "24px",
-                  paddingRight: "24px",
                   ["&:not(:last-of-type)"]: {
                     marginRight: "4px",
                   },

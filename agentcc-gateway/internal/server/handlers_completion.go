@@ -493,6 +493,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				lease.Complete(ctx, outcome.err)
 				h.recordProviderOutcome(ctx, provider, firstChunkLatency, outcome.err)
 				if outcome.err != nil {
+					markClientCancelled(ctx, rc)
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
 						rc.AddError(apiErr)
@@ -555,6 +556,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		case <-ctx.Done():
 			outcome := closedStreamOutcome(ctx, errCh)
 			lease.Complete(ctx, outcome.err)
+			markClientCancelled(ctx, rc)
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. Drain the channel and run post-plugins.
 			if apiErr := outcome.apiError(ctx); apiErr != nil {

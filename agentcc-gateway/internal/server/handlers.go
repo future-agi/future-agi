@@ -1784,6 +1784,9 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 		// candidate does not refuse the job. A key that is gone, changed or
 		// inactive refuses the job. This check passes every candidate of an
 		// ordinary request.
+		if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+			return nil, "", refusal
+		}
 		for _, fbModel := range effectiveFallbacks.GetChain(model) {
 			// The key's own model and provider limits are checked here. The
 			// pre-plugins have not run yet, so Engine.Process applies their
@@ -1798,7 +1801,7 @@ func (h *Handlers) resolveProviderForOrg(ctx context.Context, rc *models.Request
 				if !ok || excluded[id] {
 					break
 				}
-				refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id, h.scheduledGroupsFor(fbModel))
+				refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, upstream, id)
 				if stop {
 					return nil, "", refusal
 				}
@@ -2058,12 +2061,16 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
 	openStream := func(callCtx context.Context, callProvider providers.Provider, routed bool) error {
+		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
+			return routing.RejectDispatch(refusal)
+		}
 		if err := h.reAdmitChangedInspection(callCtx, rc); err != nil {
 			return routing.RejectDispatch(err)
 		}
 		attemptCtx, attemptCancel := context.WithCancel(ctx)
 		start := time.Now()
 		noteRouteDrops(w, rc, callProvider, rc.Request)
+		markScheduledDispatch(callCtx)
 		candidateChunks, candidateErrCh := callProvider.StreamChatCompletion(attemptCtx, rc.Request)
 		if candidateChunks == nil {
 			attemptCancel()
@@ -2121,6 +2128,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		originalModel := rc.Request.Model
+		originalOverride := rc.Flags.UpstreamOverride
 		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		tryModelFallbacks := func(firstErr error) error {
 			return h.callModelFallbacks(ctx, rc, orgCfg, originalModel, firstErr, effectiveFailover != nil && effectiveFailover.ShouldFailover(firstErr) && !isGatewayToolRequestError(firstErr), func(p providers.Provider) error {
@@ -2140,9 +2148,11 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				rc.Provider = id
 				if modelOverride != "" {
 					rc.Request.Model = modelOverride
+					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: modelOverride}
 					rc.Flags.FallbackAccessGroupModel = ""
 				} else {
 					rc.Request.Model = originalModel
+					rc.Flags.UpstreamOverride = originalOverride
 					rc.Flags.FallbackAccessGroupModel = originalGroupModel
 				}
 				return openStream(callCtx, p, true)
@@ -2294,6 +2304,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 				outcome := closedStreamOutcome(ctx, errCh)
 				finish(outcome.err)
 				if outcome.err != nil {
+					markClientCancelled(ctx, rc)
 					apiErr := outcome.apiError(ctx)
 					if apiErr != nil {
 						rc.AddError(apiErr)
@@ -2392,6 +2403,7 @@ func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *
 		case <-ctx.Done():
 			outcome := closedStreamOutcome(ctx, errCh)
 			finish(outcome.err)
+			markClientCancelled(ctx, rc)
 			// The client left, or the request reached its deadline; only the
 			// second has anyone to tell. streamCancel() in defer stops the
 			// guardrail goroutines. Drain remaining chunks to unblock the
