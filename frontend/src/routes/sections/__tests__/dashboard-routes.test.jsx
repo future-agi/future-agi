@@ -445,8 +445,10 @@ describe("Metrics routes in Observe", () => {
     expect(route.path).toBe(path);
     if (!path) expect(route.index).toBe(true);
     const router = renderMetricsRoute(url);
+    // The first case loads the Metrics page chunk cold, which can take longer
+    // than the default one-second wait on a busy shard.
     expect(
-      await screen.findByRole("heading", { name: heading }),
+      await screen.findByRole("heading", { name: heading }, { timeout: 10000 }),
     ).toBeInTheDocument();
     expect(router.state.matches.at(-1).params.metricId).toBe(metricId);
     expect(router.state.location.pathname + router.state.location.search).toBe(
