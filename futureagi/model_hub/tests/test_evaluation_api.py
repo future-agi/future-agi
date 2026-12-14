@@ -3161,7 +3161,7 @@ class TestExperimentScopedEvalLookup:
 
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_a_malformed_experiment_id_is_not_found_rather_than_an_error(
+    def test_a_malformed_experiment_id_is_rejected_rather_than_an_error(
         self, auth_client, experiment_eval_scope
     ):
         scope = experiment_eval_scope
@@ -3173,7 +3173,13 @@ class TestExperimentScopedEvalLookup:
             format="json",
         )
 
-        assert response.status_code == status.HTTP_404_NOT_FOUND
+        # The typed request contract validates experiment_id as a UUID, so a
+        # malformed id is a 400 validation error, never a server error, and
+        # the eval is left in place.
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "experiment_id" in str(response.data)
+        metric.refresh_from_db()
+        assert metric.deleted is False
 
     def test_stopping_an_experiment_eval_finds_it(
         self, auth_client, experiment_eval_scope

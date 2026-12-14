@@ -29,13 +29,14 @@ vi.mock("src/components/image", () => ({
   default: () => null,
 }));
 
-// The card renders a "key configured" check icon styled with palette.green,
-// which the bare test theme does not define.
+// The card renders a "key configured" check icon styled with
+// palette.status.success.fg, which the bare test theme does not define.
 const theme = createTheme({
   palette: {
     mode: "light",
     primary: { main: "#1976d2" },
     green: { 400: "#22c55e" },
+    status: { success: { fg: "#22c55e" } },
   },
 });
 

@@ -330,6 +330,8 @@ describe("useFalconSocket attachment notices", () => {
 
   beforeEach(async () => {
     lastWsInstance = null;
+    // The signed-in tab knows its account, so its socket opens at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "mock-user");
     const storeMod = await import("../store/useFalconStore");
     useFalconStore = storeMod.default;
     useFalconStore.getState().resetAll();
@@ -347,6 +349,7 @@ describe("useFalconSocket attachment notices", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
   });
 
   const sendNotices = (conversationId, files) =>
