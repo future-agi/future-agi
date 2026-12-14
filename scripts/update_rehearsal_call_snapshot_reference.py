@@ -1,23 +1,30 @@
 """Synthetic call rerun history for the update rehearsal's source PostgreSQL.
 
 A dedicated run and scenario link real TestExecution and CallExecution parents
-(one execution per 100 trials) to one historical snapshot per call. Only the
-snapshot is supported for registry dispatch; neither parent is a standalone
-reference workload. Physical row and byte measurement remains independent.
+(one execution per 100 trials) to one historical snapshot per call. The snapshot
+and its CallExecution parent are supported for registry dispatch: the family
+writes one call per requested snapshot, so both tables reach the requested rows
+from one fixture. The TestExecution parent is not a reference workload; it has
+its own fixture. Physical row and byte measurement remains independent.
 """
 from __future__ import annotations
 
 import time
 
 
-CALL_SNAPSHOT_REFERENCE_MODELS = {('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot'}
+CALL_SNAPSHOT_REFERENCE_MODELS = {
+    ('simulate', 'CallExecution'): 'simulate_call_execution',
+    ('simulate', 'CallExecutionSnapshot'): 'simulate_call_execution_snapshot',
+}
 CHUNK_ROWS = 2500
 TRIALS = 100
 # Reviewed snapshot inventory on the latest-stable source, including BaseModel
 # fields and deprecated fields still mapped by Django. No target-only fields.
+# The customer cost fields (simulate 0129) ship in every release since v1.61.0;
+# the fixture leaves them empty, as released rerun snapshots do.
 SNAPSHOT_FIELDS = '''id created_at updated_at deleted deleted_at call_execution snapshot_timestamp rerun_type
     service_provider_call_id status started_at completed_at ended_at duration_seconds recording_url stereo_recording_url
-    cost_cents stt_cost_cents llm_cost_cents tts_cost_cents vapi_cost_cents call_summary ended_reason overall_score
+    cost_cents customer_cost_cents customer_cost_breakdown stt_cost_cents llm_cost_cents tts_cost_cents vapi_cost_cents call_summary ended_reason overall_score
     response_time_ms assistant_id customer_number call_type message_count transcript_available recording_available
     analysis_data evaluation_data eval_outputs tool_outputs provider_call_data monitor_call_data avg_agent_latency_ms
     user_interruption_count user_interruption_rate user_wpm bot_wpm talk_ratio ai_interruption_count ai_interruption_rate
@@ -289,5 +296,6 @@ def seed_call_snapshot_reference(driver, rows, *, prefix, producer):
         driver.corpus.setdefault('reference_seed_operations', []).append(dict(
             table=CALL_SNAPSHOT_REFERENCE_MODELS[('simulate', 'CallExecutionSnapshot')],
             operation='call_snapshot_reference_fixture', version=1, requested_rows=rows, chunks=len(chunk_seconds),
-            chunk_seconds=chunk_seconds, counts={'simulate_call_execution_snapshot': rows}, cohorts=cohorts))
+            chunk_seconds=chunk_seconds, counts={'simulate_call_execution': rows, 'simulate_call_execution_snapshot': rows},
+            cohorts=cohorts))
     driver._call_snapshot_reference = arguments
