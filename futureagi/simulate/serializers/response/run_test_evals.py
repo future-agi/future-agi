@@ -47,13 +47,38 @@ class DeleteEvalConfigResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
 
 
-class EvalTemplateSummarySerializer(serializers.Serializer):
-    """Single evaluation template summary entry within EvalSummaryResponseSerializer."""
+class EvalBindingSummarySerializer(serializers.Serializer):
+    """One evaluation binding's figures within a template summary entry.
 
-    name = serializers.CharField()
+    ``name`` is the binding's name as its config stores it, which may be null
+    or blank. ``total_cells`` counts the cells the family grades (or, for
+    choices, labels). ``avg_score`` is null when nothing is graded.
+    """
+
+    name = serializers.CharField(allow_blank=True, allow_null=True)
     id = serializers.CharField()
     total_cells = serializers.IntegerField()
     output = serializers.JSONField()
+    avg_score = serializers.FloatField(required=False, allow_null=True)
+
+
+class EvalTemplateSummarySerializer(serializers.Serializer):
+    """Single evaluation template summary entry within EvalSummaryResponseSerializer.
+
+    ``output_type`` is the family every binding in ``result`` reports. Only the
+    total for that family is present, and it is null when nothing is graded or
+    labelled.
+    """
+
+    name = serializers.CharField()
+    id = serializers.CharField()
+    output_type = serializers.CharField()
+    result = EvalBindingSummarySerializer(many=True)
+    total_pass_rate = serializers.FloatField(required=False, allow_null=True)
+    total_avg = serializers.FloatField(required=False, allow_null=True)
+    total_choices_avg = serializers.DictField(
+        child=serializers.FloatField(), required=False, allow_null=True
+    )
 
 
 class EvalSummaryResponseSerializer(serializers.Serializer):
@@ -120,6 +145,9 @@ class RunNewEvalsResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
     run_test_id = serializers.UUIDField()
     call_execution_count = serializers.IntegerField()
+    # False when the grading job could not be queued and the calls were put
+    # back as they were; the run can be graded again.
+    dispatched = serializers.BooleanField()
 
 
 class EvalErrorResponseSerializer(ApiTextErrorResponseSerializer):

@@ -46,7 +46,7 @@ import pandas as pd
 from agentic_eval.core.utils.model_config import ModelConfigs
 
 # Default model configuration using ModelConfigs
-DEFAULT_SDA_MODEL_CONFIG = ModelConfigs.VERTEX_GEMINI_2_5_PRO
+DEFAULT_SDA_MODEL_CONFIG = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
 import json
 import os
 import copy
@@ -91,19 +91,39 @@ DATA_GEN_RETRY_RANGES = [
 ]
 
 
+def _resolve_default_sda_model_config():
+    """Return the default model config for SyntheticDataAgent, falling back to
+    configured OpenAI or Anthropic credentials when Vertex AI is not configured."""
+    if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") and os.environ.get(
+        "GOOGLE_CLOUD_PROJECT"
+    ):
+        return DEFAULT_SDA_MODEL_CONFIG
+    if os.environ.get("OPENAI_API_KEY"):
+        return ModelConfigs.OPENAI_GPT_5_1
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return ModelConfigs.CLAUDE_3_5_SONNET
+    return DEFAULT_SDA_MODEL_CONFIG
+
+
 class SyntheticDataAgent:
     def __init__(
         self,
-        model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
-        temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
-        max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
-        provider=DEFAULT_SDA_MODEL_CONFIG.provider,
+        model_name=None,
+        temperature=None,
+        max_tokens=None,
+        provider=None,
         quality_thresholds=None,
         dataset_id=None,
         request_uuid=None,
         simulation_mode="voice",
         max_workers=DEFAULT_SDA_MAX_WORKERS,
+        org_id: str | None = None,
     ):
+        resolved = _resolve_default_sda_model_config()
+        model_name = resolved.model_name if model_name is None else model_name
+        temperature = resolved.temperature if temperature is None else temperature
+        max_tokens = resolved.max_tokens if max_tokens is None else max_tokens
+        provider = resolved.provider if provider is None else provider
         embedding_manager = EmbeddingManager()
 
         self.embedding_model = embedding_manager.get_syn_embedding()
@@ -115,6 +135,7 @@ class SyntheticDataAgent:
             temperature=temperature,
             max_tokens=max_tokens,
             provider=provider,
+            org_id=org_id,
         )
         self.quality_thresholds = (
             quality_thresholds or self._default_quality_thresholds()
@@ -477,7 +498,7 @@ class SyntheticDataAgent:
                 "generation_type" in payload and payload["generation_type"] == "prompt"
             )
             if prompt_type:
-                _cfg = ModelConfigs.VERTEX_GEMINI_2_5_FLASH_LITE
+                _cfg = ModelConfigs.VERTEX_GEMINI_3_1_FLASH_LITE
                 self.llm = LLM(
                     model_name=_cfg.model_name,
                     temperature=_cfg.temperature,
@@ -3135,11 +3156,15 @@ INSTRUCTION: """ + str(ins_subset[i])
                         min_length = field_constraint.get("min_length", None)
                         max_length = field_constraint.get("max_length", None)
                         try:
-                            if min_length and len(field_value) < int(re.sub(r"[^\d]", "", str(min_length)) or 0):
+                            if min_length and len(field_value) < int(
+                                re.sub(r"[^\d]", "", str(min_length)) or 0
+                            ):
                                 issues.append(
                                     f"Record {record_id}, Field {field_name}: Length {len(field_value)} below minimum {min_length}"
                                 )
-                            if max_length and len(field_value) > int(re.sub(r"[^\d]", "", str(max_length)) or 0):
+                            if max_length and len(field_value) > int(
+                                re.sub(r"[^\d]", "", str(max_length)) or 0
+                            ):
                                 issues.append(
                                     f"Record {record_id}, Field {field_name}: Length {len(field_value)} above maximum {max_length}"
                                 )

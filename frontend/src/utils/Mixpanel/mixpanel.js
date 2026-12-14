@@ -1,32 +1,17 @@
-import mixpanel from "mixpanel-browser";
 import { matchPath } from "react-router";
 
 import logger from "../logger";
 
 import { Events } from "./EventNames";
-import { MIXPANEL_HOST } from "src/config-global";
+import { trackPostHogEvent } from "src/utils/PostHog/posthog";
+import { scrubAnalyticsProperties } from "src/utils/analytics-scrub";
+import { analyticsUrl, pageViewPath } from "src/utils/analytics-url";
 
-// Mixpanel is opt-in: skip init entirely on OSS builds where no token
-// is set. mixpanel-browser's init(undefined, ...) silently produces a
-// half-broken object that throws on every track() — flooding the console
-// with "Cannot read properties of undefined (reading 'disable_all_events')".
-const MIXPANEL_TOKEN = import.meta.env.VITE_MIXPANEL_TOKEN;
-const MIXPANEL_ENABLED = Boolean(MIXPANEL_TOKEN);
+export { pageViewPath };
 
-if (MIXPANEL_ENABLED) {
-  try {
-    mixpanel.init(MIXPANEL_TOKEN, {
-      debug: true,
-      persistence: "localStorage",
-      ignore_dnt: true,
-      record_sessions_percent: 100,
-      record_mask_text_class: ".sensitive",
-      ...(MIXPANEL_HOST && { api_host: MIXPANEL_HOST }),
-    });
-  } catch (error) {
-    logger.error("Failed to initialize Mixpanel:", error);
-  }
-}
+// Product events are sent to PostHog. This module keeps the event names and
+// helpers the app already imports; PostHog itself is started in main.jsx and
+// these calls do nothing when it is not configured.
 
 export const PropertyName = {
   method: "method",
@@ -96,82 +81,49 @@ export const PropertyName = {
   goals: "goals",
 };
 
+const CUSTOM_MODEL_PROVIDERS = new Set([
+  "azure",
+  "openai",
+  "vertex_ai",
+  "custom",
+  "bedrock",
+  "sagemaker",
+]);
+
+// Custom-model events use a fixed property set: the provider (or "other") and
+// whether it was a create or an edit.
+const customModelEventProperties = (properties) => ({
+  model_provider: CUSTOM_MODEL_PROVIDERS.has(properties?.model_provider)
+    ? properties.model_provider
+    : "other",
+  operation: properties?.operation === "edit" ? "edit" : "create",
+});
+
 export const trackEvent = (eventName, properties) => {
-  if (!MIXPANEL_ENABLED) return;
   try {
-    mixpanel.track(eventName, properties);
+    trackPostHogEvent(
+      eventName,
+      eventName === Events.customModelAdded
+        ? customModelEventProperties(properties)
+        : scrubAnalyticsProperties(properties),
+    );
   } catch (error) {
     logger.error("Failed to track event:", error);
   }
 };
 
 export const trackError = (properties, where) => {
-  if (!MIXPANEL_ENABLED) return;
   try {
-    mixpanel.track(
-      `Client Error : ${where || window.location.pathname}`,
-      properties,
+    trackPostHogEvent(
+      `Client Error : ${
+        where
+          ? analyticsUrl(String(where))
+          : pageViewPath(window.location.pathname)
+      }`,
+      scrubAnalyticsProperties(properties),
     );
   } catch (error) {
     logger.error("Failed to track error:", error);
-  }
-};
-
-export const identifyUser = (userData = {}) => {
-  const { id, email } = userData;
-  logger.debug("identifyUser userData", userData);
-  if (!id) {
-    logger.error("User ID is required for identification");
-    return;
-  }
-  if (!MIXPANEL_ENABLED) return;
-
-  try {
-    // Mixpanel identification
-    mixpanel.identify(id);
-    mixpanel.people.set_once("id", id);
-    mixpanel.people.set_once("$email", email);
-    mixpanel.people.set_once("$name", userData?.name);
-    mixpanel.people.set_once("Org Id", userData?.organization?.id);
-    mixpanel.people.set_once("Org Name", userData?.organization?.name);
-    mixpanel.people.set_once("Workspace Id", userData?.default_workspace_id);
-
-    //set group
-    mixpanel.set_group("org_id", userData?.organization?.id);
-
-    mixpanel.get_group("org_id", userData?.organization?.id).set_once({
-      "Organization Name": userData?.organization?.name,
-    });
-
-    // Appcues identification
-    if (window.Appcues) {
-      window.Appcues.identify(id, {
-        email: email,
-      });
-    }
-  } catch (error) {
-    logger.error("Failed to identify user:", error);
-    trackError({
-      error: error.message,
-      userId: id,
-      email: email,
-      context: "identifyUser",
-    });
-  }
-};
-
-export const resetUser = () => {
-  if (!MIXPANEL_ENABLED) {
-    if (window.Appcues) window.Appcues.reset();
-    return;
-  }
-  try {
-    mixpanel.reset();
-    if (window.Appcues) {
-      window.Appcues.reset();
-    }
-  } catch (error) {
-    logger.error("Failed to reset user:", error);
   }
 };
 

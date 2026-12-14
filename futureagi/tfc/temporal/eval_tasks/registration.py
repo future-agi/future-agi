@@ -18,6 +18,32 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tfc.temporal.eval_tasks.search_attributes import SEARCH_ATTRIBUTE_NAMES
 
+_KEYWORD = IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD
+
+
+async def _missing_keywords(client, namespace: str) -> list[str]:
+    existing = await client.operator_service.list_search_attributes(
+        ListSearchAttributesRequest(namespace=namespace)
+    )
+    missing = []
+    for name in SEARCH_ATTRIBUTE_NAMES:
+        actual = existing.custom_attributes.get(name)
+        if actual is None:
+            missing.append(name)
+        elif actual != _KEYWORD:
+            try:
+                type_name = (
+                    IndexedValueType.Name(actual)
+                    .removeprefix("INDEXED_VALUE_TYPE_")
+                    .title()
+                )
+            except ValueError:  # A newer server may return an unknown enum number.
+                type_name = str(actual)
+            raise RuntimeError(
+                f"Search attribute {name} in namespace {namespace} has type {type_name}; expected Keyword."
+            )
+    return missing
+
 
 async def register_search_attributes(client, namespace: str) -> bool:
     """Register the eval-task keyword Search Attributes on ``namespace``.
@@ -25,31 +51,28 @@ async def register_search_attributes(client, namespace: str) -> bool:
     Idempotent: only attributes missing from the namespace are added —
     AddSearchAttributes rejects the whole batch with ALREADY_EXISTS if any
     single name exists, so a partial prior registration would otherwise never
-    complete. Returns True if it added any, False if all already existed.
+    complete. Returns False if all already existed as Keyword, True if an
+    add was needed and the resulting registration was verified.
     """
-    existing = await client.operator_service.list_search_attributes(
-        ListSearchAttributesRequest(namespace=namespace)
-    )
-    missing = [
-        name
-        for name in SEARCH_ATTRIBUTE_NAMES
-        if name not in existing.custom_attributes
-    ]
+    missing = await _missing_keywords(client, namespace)
     if not missing:
         return False
 
     request = AddSearchAttributesRequest(
         namespace=namespace,
-        search_attributes=dict.fromkeys(
-            missing, IndexedValueType.INDEXED_VALUE_TYPE_KEYWORD
-        ),
+        search_attributes=dict.fromkeys(missing, _KEYWORD),
     )
     try:
         await client.operator_service.add_search_attributes(request)
     except RPCError as e:
-        # Lost a race with a concurrent registration — the attributes exist.
+        # A concurrent registration may have added only part of the batch.
         if e.status != RPCStatusCode.ALREADY_EXISTS:
             raise
+    remaining = await _missing_keywords(client, namespace)
+    if remaining:
+        raise RuntimeError(
+            f"Missing Keyword search attributes in namespace {namespace} after registration: {', '.join(remaining)}"
+        )
     return True
 
 

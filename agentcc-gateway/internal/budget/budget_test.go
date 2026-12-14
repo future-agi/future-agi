@@ -46,6 +46,21 @@ func testConfig() config.BudgetsConfig {
 	}
 }
 
+func TestSeedSpendAtUsesSnapshotWindow(t *testing.T) {
+	tracker := NewTracker(testConfig())
+	jan := time.Date(2020, 1, 31, 23, 59, 59, 0, time.UTC)
+	feb := jan.Add(time.Second)
+	tracker.SeedSpendAt("org", "", "monthly", jan, 20, nil)
+	if got, _, _ := tracker.spend(tracker.org, "org", "", jan); got != 20 {
+		t.Fatalf("January spend = %v, want 20", got)
+	}
+	tracker.recordLevel(tracker.org, "org", "", "model", 3, feb)
+	tracker.SeedSpendAt("org", "", "monthly", jan, 20, nil)
+	if got, _, _ := tracker.spend(tracker.org, "org", "", feb); got != 3 {
+		t.Errorf("February spend after January restore = %v, want 3", got)
+	}
+}
+
 // --- PeriodStart ---
 
 func TestPeriodStart_Daily(t *testing.T) {
@@ -99,6 +114,40 @@ func TestPeriodStart_Unknown(t *testing.T) {
 	expected := time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC) // defaults to monthly
 	if !start.Equal(expected) {
 		t.Errorf("unknown period start = %v, want %v", start, expected)
+	}
+}
+
+func TestCanonicalPeriod(t *testing.T) {
+	for in, want := range map[string]string{
+		"daily":       "daily",
+		"weekly":      "weekly",
+		"monthly":     "monthly",
+		"total":       "total",
+		"":            "monthly",
+		"fortnightly": "monthly",
+		"Daily":       "monthly",
+	} {
+		if got := CanonicalPeriod(in); got != want {
+			t.Errorf("CanonicalPeriod(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestNoteUnknownPeriod_Observer(t *testing.T) {
+	var levels []string
+	SetUnknownPeriodObserver(func(level string) { levels = append(levels, level) })
+	t.Cleanup(func() { SetUnknownPeriodObserver(nil) })
+
+	for _, p := range []string{"daily", "weekly", "monthly", "total", ""} {
+		NoteUnknownPeriod(p, "org")
+	}
+	if len(levels) != 0 {
+		t.Fatalf("recognised and empty periods reported as unknown: %v", levels)
+	}
+	NoteUnknownPeriod("quarterly", "team")
+	NoteUnknownPeriod("quarterly", "key")
+	if len(levels) != 2 || levels[0] != "team" || levels[1] != "key" {
+		t.Errorf("observer levels = %v, want [team key]", levels)
 	}
 }
 

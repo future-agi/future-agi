@@ -1,6 +1,8 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Typography } from "@mui/material";
+import { Box, Button, Typography, useTheme } from "@mui/material";
+import { statusColors } from "src/utils/runStatus";
+import { isAllowedImageSrc } from "src/utils/safe-markdown";
 
 /**
  * Screenshot with click position overlays.
@@ -17,12 +19,12 @@ import { Box, Typography } from "@mui/material";
  *   - clicksFromSpans: { xPath, yPath, labelPath?, actionPath? }
  */
 
-const STATUS_COLORS = {
-  OK: "#16a34a",
-  ERROR: "#dc2626",
-  ok: "#16a34a",
-  error: "#dc2626",
-  default: "#7B56DB",
+// Marker status -> role in the one status map; no status stays brand.
+const STATUS_ROLE = {
+  OK: "success",
+  ERROR: "danger",
+  ok: "success",
+  error: "danger",
 };
 
 function ClickMarker({
@@ -42,7 +44,10 @@ function ClickMarker({
   const scaleY = imageHeight ? containerHeight / imageHeight : 1;
   const cx = x * scaleX;
   const cy = y * scaleY;
-  const color = STATUS_COLORS[status] || STATUS_COLORS.default;
+  const theme = useTheme();
+  const color = STATUS_ROLE[status]
+    ? statusColors(theme, STATUS_ROLE[status]).solid
+    : theme.palette.primary.main;
 
   const [hovered, setHovered] = useState(false);
 
@@ -60,7 +65,7 @@ function ClickMarker({
         cy={cy}
         r={10}
         fill={color}
-        stroke="#fff"
+        stroke={theme.palette.common.white}
         strokeWidth={2}
       />
       {/* Step number */}
@@ -69,9 +74,9 @@ function ClickMarker({
         y={cy + 1}
         textAnchor="middle"
         dominantBaseline="middle"
-        fill="#fff"
-        fontSize={9}
-        fontWeight={700}
+        fill={theme.palette.common.white}
+        fontSize={11}
+        fontWeight={600}
         fontFamily="Inter, sans-serif"
       >
         {step ?? "•"}
@@ -91,7 +96,7 @@ function ClickMarker({
           <text
             x={cx + 20}
             y={cy - 4}
-            fill="#fff"
+            fill={theme.palette.common.white}
             fontSize={11}
             fontFamily="Inter, sans-serif"
           >
@@ -100,12 +105,12 @@ function ClickMarker({
           <text
             x={cx + 20}
             y={cy + 10}
-            fill="#aaa"
-            fontSize={9}
+            fill={theme.palette.grey[400]}
+            fontSize={11}
             fontFamily="Inter, sans-serif"
           >
             Step {step} · ({Math.round(x)}, {Math.round(y)})
-            {status === "ERROR" ? " · FAILED" : ""}
+            {status === "ERROR" ? " · Failed" : ""}
           </text>
         </g>
       )}
@@ -126,11 +131,41 @@ ClickMarker.propTypes = {
   imageHeight: PropTypes.number,
 };
 
+const WEB_PROTOCOLS = new Set(["http:", "https:"]);
+
+function classifyScreenshotUrl(src) {
+  if (typeof src !== "string") return { kind: "none" };
+  const trimmed = src.trim();
+  if (!trimmed) return { kind: "none" };
+  if (isAllowedImageSrc(trimmed)) {
+    return { kind: "immediate", src: trimmed };
+  }
+  const baseHref =
+    typeof window !== "undefined" && window.location
+      ? window.location.href
+      : undefined;
+  try {
+    const parsed = new URL(trimmed, baseHref);
+    if (WEB_PROTOCOLS.has(parsed.protocol)) {
+      return { kind: "external", src: parsed.href, host: parsed.host };
+    }
+  } catch {
+    return { kind: "blocked" };
+  }
+  return { kind: "blocked" };
+}
+
 export default function WidgetScreenshot({ config }) {
   const { screenshotUrl, clicks = [], imageWidth, imageHeight } = config;
 
   const containerRef = React.useRef(null);
   const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+  const [approvedExternalSrc, setApprovedExternalSrc] = useState(null);
+  const imageState = classifyScreenshotUrl(screenshotUrl);
+  const externalApproved =
+    imageState.kind === "external" && approvedExternalSrc === imageState.src;
+  const shouldRenderImage =
+    imageState.kind === "immediate" || externalApproved;
 
   // Track container size for coordinate scaling
   React.useEffect(() => {
@@ -171,11 +206,12 @@ export default function WidgetScreenshot({ config }) {
       }}
     >
       {/* Screenshot image */}
-      {screenshotUrl && (
+      {shouldRenderImage && (
         <Box
           component="img"
-          src={screenshotUrl}
+          src={imageState.src}
           alt="Agent screenshot"
+          referrerPolicy="no-referrer"
           sx={{
             width: "100%",
             height: "100%",
@@ -183,6 +219,52 @@ export default function WidgetScreenshot({ config }) {
             display: "block",
           }}
         />
+      )}
+      {imageState.kind === "external" && !externalApproved && (
+        <Box
+          sx={{
+            position: "relative",
+            zIndex: 1,
+            height: "100%",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: 1.5,
+            px: 2,
+            textAlign: "center",
+          }}
+        >
+          <Typography variant="body2" color="grey.300">
+            Screenshot hosted on {imageState.host}
+          </Typography>
+          <Button
+            type="button"
+            variant="outlined"
+            size="small"
+            color="inherit"
+            sx={{ color: "common.white", borderColor: "grey.600" }}
+            onClick={() => setApprovedExternalSrc(imageState.src)}
+          >
+            Load screenshot
+          </Button>
+        </Box>
+      )}
+      {imageState.kind === "blocked" && (
+        <Box
+          sx={{
+            height: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            px: 2,
+            textAlign: "center",
+          }}
+        >
+          <Typography variant="body2" color="grey.400">
+            Unsupported screenshot URL
+          </Typography>
+        </Box>
       )}
 
       {/* Click overlay */}
@@ -245,7 +327,7 @@ export default function WidgetScreenshot({ config }) {
             top: 8,
             right: 8,
             bgcolor: "rgba(0,0,0,0.7)",
-            color: "#fff",
+            color: "common.white",
             px: 1,
             py: 0.25,
             borderRadius: "4px",
@@ -255,7 +337,10 @@ export default function WidgetScreenshot({ config }) {
         >
           {clicks.length} click{clicks.length !== 1 ? "s" : ""}
           {clicks.some((c) => c.status === "ERROR") && (
-            <Box component="span" sx={{ color: "#ef4444", ml: 0.5 }}>
+            <Box
+              component="span"
+              sx={{ color: (t) => statusColors(t, "danger").fg, ml: 0.5 }}
+            >
               · {clicks.filter((c) => c.status === "ERROR").length} failed
             </Box>
           )}

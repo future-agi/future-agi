@@ -15,6 +15,8 @@ import { getActionButtonConfig, getActionTitle } from "../common";
 import { LoadingButton } from "@mui/lab";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useAlertStore } from "../store/useAlertStore";
+import { useAlertFilterShallow } from "../store/useAlertFilterStore";
+import { buildBulkSelectionFilters } from "../store/alertFilterState";
 
 const RowItem = ({ name, onRemove, disabled }) => {
   return (
@@ -25,7 +27,7 @@ const RowItem = ({ name, onRemove, disabled }) => {
       sx={{
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: 0.5,
+        borderRadius: "4px",
         padding: 1.5,
       }}
     >
@@ -69,7 +71,11 @@ export default function ConfirmAlertsDialog() {
     selectedAll,
     excludingIds,
     totalRows,
+    searchQuery,
+    mainPage,
+    selectedProject,
   } = useAlertStore();
+  const { activeFilters } = useAlertFilterShallow();
 
   const { cancel, action } = getActionButtonConfig(
     actionModal.type,
@@ -86,21 +92,23 @@ export default function ConfirmAlertsDialog() {
 
   const handleAction = () => {
     if (selectedAll) {
+      // Carry the list's filters so the action covers only the listed rows.
+      const selection = {
+        select_all: true,
+        exclude_ids: Array.from(excludingIds ?? []),
+        ...buildBulkSelectionFilters({
+          searchText: searchQuery,
+          activeFilters,
+          scopedProjectId: mainPage ? null : selectedProject,
+        }),
+      };
       if (actionModal.type === "delete") {
-        deleteAlerts({ select_all: true, exclude_ids: excludingIds });
+        deleteAlerts(selection);
       } else if (actionModal.type === "mute") {
-        muteAlerts({
-          select_all: true,
-          exclude_ids: excludingIds,
-          is_mute: true,
-        });
+        muteAlerts({ ...selection, is_mute: true });
         trackMuteEvent([], "Mute");
       } else if (actionModal.type === "unmute") {
-        muteAlerts({
-          select_all: true,
-          exclude_ids: excludingIds,
-          is_mute: false,
-        });
+        muteAlerts({ ...selection, is_mute: false });
         trackMuteEvent([], "Unmute");
       }
     } else if (selectedRows?.length > 0) {
@@ -139,8 +147,8 @@ export default function ConfirmAlertsDialog() {
       PaperProps={{
         sx: {
           p: 2,
-          maxWidth: "540px",
-          minWidth: "540px",
+          maxWidth: "560px",
+          minWidth: "560px",
         },
       }}
       open={actionModal.state}
@@ -159,7 +167,7 @@ export default function ConfirmAlertsDialog() {
         <Typography
           variant="m3"
           color={"text.primary"}
-          fontWeight={"fontWeightBold"}
+          fontWeight={"fontWeightSemiBold"}
         >
           {actionTitle}
         </Typography>

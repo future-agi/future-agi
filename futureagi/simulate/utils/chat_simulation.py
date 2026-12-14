@@ -1,58 +1,30 @@
-import json
-import uuid
-from datetime import datetime, timedelta
-from typing import Any, List, Optional, Tuple, Union
-
 import structlog
-from django.db import connection, transaction
-from django.db.models import Avg, Count, Q
-from django.utils import timezone
-
-from accounts.models.organization import Organization
-from accounts.models.workspace import Workspace
-
-from tfc.ee_stub import _ee_stub
+from django.db import connection
 
 try:
     from ee.agenthub.traceerroragent.token_utils import estimate_tokens_text
 except ImportError:
+
     def estimate_tokens_text(text) -> int:
         return 0
 
-try:
-    from ee.evals.futureagi.eval_deterministic.evaluator import DeterministicEvaluator
-except ImportError:
-    DeterministicEvaluator = _ee_stub("DeterministicEvaluator")
+
+from evaluations.engine.refusals import input_too_large_refusal
 from simulate.constants.csat_score_prompt import CSAT_SCORE_PROMPT
 from simulate.models import (  # SimulatorAgent
-    AgentDefinition,
     CallExecution,
-    TestExecution,
 )
 from simulate.models.chat_message import ChatMessageModel
-from simulate.models.simulator_agent import SimulatorAgent
-from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.pydantic_schemas.chat import (
     ChatMessage,
     ChatRole,
-    ChatSessionResponse,
-    ChatSessionSendMessageResponse,
-    SendChatRequest,
-    SimulationCallType,
-)
-from simulate.services.chat_initial_message import get_chat_initial_message
-from simulate.services.test_executor import (
-    TestExecutor,
-    _run_simulate_evaluations_task,
 )
 from simulate.utils.sql_query import get_chat_metrics_aggregation_query
-from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
 
 logger = structlog.get_logger(__name__)
-from tfc.temporal.drop_in import temporal_activity
 
 
-def _calculate_tokens_from_messages(messages: List[str], content: List[dict]) -> int:
+def _calculate_tokens_from_messages(messages: list[str], content: list[dict]) -> int:
     """
     Calculate total tokens from message content.
 
@@ -90,7 +62,7 @@ def _calculate_tokens_from_messages(messages: List[str], content: List[dict]) ->
     return total_tokens
 
 
-def _build_chat_transcript(chat_messages: List[ChatMessageModel]) -> str:
+def _build_chat_transcript(chat_messages: list[ChatMessageModel]) -> str:
     """
     Build a transcript string from chat messages for evaluation purposes.
     Format: "User: <message>\nAssistant: <message>\n..."
@@ -136,48 +108,46 @@ def _build_chat_transcript(chat_messages: List[ChatMessageModel]) -> str:
     return "\n".join(transcript_lines)
 
 
-def _calculate_csat_score(transcript: str) -> Optional[float]:
+def _calculate_csat_score(transcript: str) -> float | None:
     """
-    Calculate CSAT score from chat transcript using DeterministicEvaluator.
-    Returns a float between 1-10 or None if calculation fails.
+    Calculate CSAT score from chat transcript using AgentEvaluator.
+
+    Uses the same evaluator (turing_large, agent mode, choices 1–10) and rule
+    prompt as the native voice CSAT path
+    (``ee.voice.temporal.activities.voice_xl.calculate_voice_csat_score``) so
+    scoring is consistent across chat and voice. Returns a float 1-10 or None
+    if calculation fails. The evaluator's refusal of a transcript too large to
+    grade is raised, so the caller can record it as its own reason.
     """
     try:
         if not transcript or not transcript.strip():
             logger.warning("empty_transcript_for_csat")
             return None
 
-        csat_config = CSAT_SCORE_PROMPT
+        from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
 
-        evaluator = DeterministicEvaluator(
-            multi_choice=csat_config["multi_choice"],
-            choices=csat_config["choices"],
-            rule_prompt=csat_config["criteria"],
-            input=[transcript],
-            input_type=["text"],
+        evaluator = AgentEvaluator(
+            rule_prompt=(
+                CSAT_SCORE_PROMPT["criteria"]
+                + "\n\n## Inputs\n\n<output>{{output}}</output>"
+            ),
+            model="turing_large",
+            output_type="choices",
+            choices=list(CSAT_SCORE_PROMPT["choices"]),
+            agent_mode="agent",
         )
-        result = evaluator._evaluate()
-
-        try:
-            csat_score = result.get("data", [])
-            if csat_score and len(csat_score) > 0:
-                score_value = float(csat_score[0])
-                logger.info(
-                    "csat_evaluation_result",
-                    csat_score=score_value,
-                )
-                return score_value
-        except (ValueError, TypeError, IndexError) as e:
-            logger.warning(
-                "csat_evaluation_parse_failed",
-                error=str(e),
-            )
-            return None
+        batch_result = evaluator.run(output=transcript, required_keys=["output"])
+        score_value = float(batch_result.eval_results[0]["data"]["result"])
+        logger.info("csat_evaluation_result", csat_score=score_value)
+        return score_value
 
     except Exception as e:
-        logger.exception(
-            "error_calculating_csat",
-            error=str(e),
-        )
+        if input_too_large_refusal(e) is not None:
+            raise
+        if isinstance(e, (ValueError, TypeError, IndexError, KeyError)):
+            logger.warning("csat_evaluation_parse_failed", error=str(e))
+        else:
+            logger.exception("error_calculating_csat", error=str(e))
         return None
 
 
@@ -213,7 +183,14 @@ def _aggregate_chat_metrics(call_execution: CallExecution):
 
         # Build transcript and calculate CSAT
         transcript = _build_chat_transcript(chat_messages)
-        csat_score = _calculate_csat_score(transcript)
+        csat_refused = False
+        try:
+            csat_score = _calculate_csat_score(transcript)
+        except Exception as e:
+            if input_too_large_refusal(e) is None:
+                raise
+            csat_score = None
+            csat_refused = True
 
         # For chat agents, overall_score is the CSAT score
         if csat_score is not None:
@@ -228,6 +205,8 @@ def _aggregate_chat_metrics(call_execution: CallExecution):
             "turn_count": turn_count,
             "csat_score": csat_score,
         }
+        if csat_refused:
+            _record_csat_input_too_large(call_execution)
 
         logger.info(
             "chat_metrics_aggregated",
@@ -246,6 +225,30 @@ def _aggregate_chat_metrics(call_execution: CallExecution):
             call_execution_id=str(call_execution.id),
             error=str(e),
         )
+
+
+def _record_csat_input_too_large(call_execution: CallExecution) -> None:
+    """Record that CSAT was not scored because the transcript is too large.
+
+    Written under a row lock and put on the caller's copy, so the caller's
+    later whole-column save keeps it.
+    """
+    from simulate.services.scoring_status import (
+        REASON_CSAT_INPUT_TOO_LARGE,
+        locked_call_metadata_update,
+    )
+
+    def _mark(metadata: dict) -> None:
+        metadata["csat_status"] = "skipped"
+        metadata["csat_error"] = REASON_CSAT_INPUT_TOO_LARGE
+
+    written = locked_call_metadata_update(call_execution.id, _mark)
+    if written is not None:
+        call_execution.call_metadata = written
+    logger.info(
+        "chat_csat_skipped_input_too_large",
+        call_execution_id=str(call_execution.id),
+    )
 
 
 # Normalize roles inside `content` to match our DB/dashboard convention.
@@ -272,7 +275,7 @@ def _swap_user_assistant_roles(items: list[dict]) -> list[dict]:
 
 
 def extract_message_from_chatmessages(
-    messages: List[Union[ChatMessage, dict]], role: ChatRole
+    messages: list[ChatMessage | dict], role: ChatRole
 ) -> list[str]:
     try:
         all_message_content = []

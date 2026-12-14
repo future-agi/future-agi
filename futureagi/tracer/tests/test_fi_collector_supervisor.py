@@ -4,6 +4,7 @@ We test the supervisor against a stub binary (a shell script that
 sleeps for a configurable duration) so the tests are hermetic — no
 network, no real CH, no real fi-collector binary required.
 """
+
 from __future__ import annotations
 
 import os
@@ -76,6 +77,26 @@ def test_stop_is_idempotent(stub_binary, tmp_path, monkeypatch):
     while time.time() < deadline and sup.is_running():
         time.sleep(0.05)
     assert not sup.is_running()
+
+
+def test_child_receives_only_the_id_redaction_key(tmp_path, monkeypatch):
+    from threading import Event
+
+    attempted = Event()
+    observed = []
+
+    def launch(*args, env, **kwargs):
+        observed.append(("SECRET_KEY" in env, env.get("ID_TOKEN_SECRET")))
+        attempted.set()
+        raise FileNotFoundError
+
+    monkeypatch.setenv("SECRET_KEY", "synthetic-django")
+    monkeypatch.setenv("ID_TOKEN_SECRET", "synthetic-redaction")
+    monkeypatch.setattr(sup.subprocess, "Popen", launch)
+    sup.start(binary_path="collector", ch_url="", dead_letter_dir=str(tmp_path))
+    assert attempted.wait(2)
+    assert observed == [(False, "synthetic-redaction")]
+    assert os.environ["SECRET_KEY"] == "synthetic-django"
 
 
 def test_missing_binary_does_not_loop(tmp_path):

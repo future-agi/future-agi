@@ -6,18 +6,29 @@
 // needed for inbound translation.
 package gemini
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"fmt"
+	"sync"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+)
 
 // ── Inbound request types ───────────────────────────────────────────────────
 
 type geminiRequest struct {
-	Contents          []geminiContent          `json:"contents"`
-	SystemInstruction *geminiContent           `json:"systemInstruction,omitempty"`
-	GenerationConfig  *geminiGenerationConfig  `json:"generationConfig,omitempty"`
-	Tools             []geminiToolDeclarations `json:"tools,omitempty"`
-	ToolConfig        *geminiToolConfig        `json:"toolConfig,omitempty"`
-	SafetySettings    []json.RawMessage        `json:"safetySettings,omitempty"`
-	CachedContent     string                   `json:"cachedContent,omitempty"`
+	Contents               []geminiContent              `json:"contents"`
+	SystemInstruction      *geminiContent               `json:"systemInstruction,omitempty"`
+	ProtoSystemInstruction *geminiContent               `json:"system_instruction,omitempty"`
+	GenerationConfig       *geminiGenerationConfig      `json:"generationConfig,omitempty"`
+	ProtoGenerationConfig  *geminiGenerationConfig      `json:"generation_config,omitempty"`
+	Tools                  []map[string]json.RawMessage `json:"tools,omitempty"`
+	ToolConfig             *geminiToolConfig            `json:"toolConfig,omitempty"`
+	ProtoToolConfig        *geminiToolConfig            `json:"tool_config,omitempty"`
+	SafetySettings         []json.RawMessage            `json:"safetySettings,omitempty"`
+	ProtoSafetySettings    []json.RawMessage            `json:"safety_settings,omitempty"`
+	CachedContent          string                       `json:"cachedContent,omitempty"`
+	ProtoCachedContent     string                       `json:"cached_content,omitempty"`
 }
 
 type geminiContent struct {
@@ -25,22 +36,34 @@ type geminiContent struct {
 	Parts []geminiPart `json:"parts"`
 }
 
+// The Proto* fields are read from requests only; responses never set them.
 type geminiPart struct {
-	Text             string              `json:"text,omitempty"`
-	InlineData       *geminiInlineData   `json:"inlineData,omitempty"`
-	FileData         *geminiFileData     `json:"fileData,omitempty"`
-	FunctionCall     *geminiFunctionCall `json:"functionCall,omitempty"`
-	FunctionResponse *geminiFuncResponse `json:"functionResponse,omitempty"`
+	Text                     string                     `json:"text,omitempty"`
+	InlineData               *geminiInlineData          `json:"inlineData,omitempty"`
+	ProtoInlineData          *geminiInlineData          `json:"inline_data,omitempty"`
+	FileData                 *geminiFileData            `json:"fileData,omitempty"`
+	ProtoFileData            *geminiFileData            `json:"file_data,omitempty"`
+	FunctionCall             *geminiFunctionCall        `json:"functionCall,omitempty"`
+	ProtoFunctionCall        *geminiFunctionCall        `json:"function_call,omitempty"`
+	FunctionResponse         *geminiFuncResponse        `json:"functionResponse,omitempty"`
+	ProtoFunctionResponse    *geminiFuncResponse        `json:"function_response,omitempty"`
+	ExecutableCode           *geminiExecutableCode      `json:"executableCode,omitempty"`
+	ProtoExecutableCode      *geminiExecutableCode      `json:"executable_code,omitempty"`
+	CodeExecutionResult      *geminiCodeExecutionResult `json:"codeExecutionResult,omitempty"`
+	ProtoCodeExecutionResult *geminiCodeExecutionResult `json:"code_execution_result,omitempty"`
 }
 
 type geminiInlineData struct {
-	MimeType string `json:"mimeType"`
-	Data     string `json:"data"`
+	MimeType      string `json:"mimeType"`
+	ProtoMimeType string `json:"mime_type,omitempty"`
+	Data          string `json:"data"`
 }
 
 type geminiFileData struct {
-	MimeType string `json:"mimeType"`
-	FileURI  string `json:"fileUri"`
+	MimeType      string `json:"mimeType"`
+	ProtoMimeType string `json:"mime_type,omitempty"`
+	FileURI       string `json:"fileUri"`
+	ProtoFileURI  string `json:"file_uri,omitempty"`
 }
 
 type geminiFunctionCall struct {
@@ -51,37 +74,265 @@ type geminiFunctionCall struct {
 type geminiFuncResponse struct {
 	Name     string          `json:"name"`
 	Response json.RawMessage `json:"response"`
+	Parts    []geminiPart    `json:"parts,omitempty"`
+}
+
+// protoEnumValue accepts a ProtoJSON enum encoded as either a string name or
+// an integer number (or null).
+type protoEnumValue string
+
+func (v *protoEnumValue) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || string(data) == "null" {
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*v = protoEnumValue(s)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(data, &n); err == nil {
+		*v = protoEnumValue(n.String())
+		return nil
+	}
+	return fmt.Errorf("gemini inbound: enum value must be a string or number")
+}
+
+type geminiExecutableCode struct {
+	Language protoEnumValue `json:"language,omitempty"`
+	Code     string         `json:"code,omitempty"`
+}
+
+type geminiCodeExecutionResult struct {
+	Outcome protoEnumValue `json:"outcome,omitempty"`
+	Output  string         `json:"output,omitempty"`
 }
 
 type geminiGenerationConfig struct {
-	Temperature        *float64        `json:"temperature,omitempty"`
-	TopP               *float64        `json:"topP,omitempty"`
-	TopK               *float64        `json:"topK,omitempty"`
-	MaxOutputTokens    *int            `json:"maxOutputTokens,omitempty"`
-	CandidateCount     *int            `json:"candidateCount,omitempty"`
-	StopSequences      []string        `json:"stopSequences,omitempty"`
-	ResponseMimeType   string          `json:"responseMimeType,omitempty"`
-	ResponseSchema     json.RawMessage `json:"responseSchema,omitempty"`
-	ResponseModalities []string        `json:"responseModalities,omitempty"`
-}
-
-type geminiToolDeclarations struct {
-	FunctionDeclarations []geminiFuncDecl `json:"functionDeclarations,omitempty"`
+	Temperature             *float64        `json:"temperature,omitempty"`
+	TopP                    *float64        `json:"topP,omitempty"`
+	TopK                    *float64        `json:"topK,omitempty"`
+	MaxOutputTokens         *int            `json:"maxOutputTokens,omitempty"`
+	CandidateCount          *int            `json:"candidateCount,omitempty"`
+	StopSequences           []string        `json:"stopSequences,omitempty"`
+	ProtoStopSequences      []string        `json:"stop_sequences,omitempty"`
+	ResponseMimeType        string          `json:"responseMimeType,omitempty"`
+	ProtoResponseMimeType   string          `json:"response_mime_type,omitempty"`
+	ResponseSchema          json.RawMessage `json:"responseSchema,omitempty"`
+	ProtoResponseSchema     json.RawMessage `json:"response_schema,omitempty"`
+	ResponseJSONSchema      json.RawMessage `json:"responseJsonSchema,omitempty"`
+	ProtoResponseJSONSchema json.RawMessage `json:"response_json_schema,omitempty"`
+	ResponseModalities      []string        `json:"responseModalities,omitempty"`
 }
 
 type geminiFuncDecl struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
+	Name                      string          `json:"name"`
+	Description               string          `json:"description,omitempty"`
+	Parameters                json.RawMessage `json:"parameters,omitempty"`
+	ParametersJSONSchema      json.RawMessage `json:"parametersJsonSchema,omitempty"`
+	ProtoParametersJSONSchema json.RawMessage `json:"parameters_json_schema,omitempty"`
 }
 
 type geminiToolConfig struct {
-	FunctionCallingConfig *geminiFunctionCallingConfig `json:"functionCallingConfig,omitempty"`
+	FunctionCallingConfig      *geminiFunctionCallingConfig `json:"functionCallingConfig,omitempty"`
+	ProtoFunctionCallingConfig *geminiFunctionCallingConfig `json:"function_calling_config,omitempty"`
 }
 
 type geminiFunctionCallingConfig struct {
-	Mode                 string   `json:"mode"`
-	AllowedFunctionNames []string `json:"allowedFunctionNames,omitempty"`
+	Mode                      string   `json:"mode"`
+	AllowedFunctionNames      []string `json:"allowedFunctionNames,omitempty"`
+	ProtoAllowedFunctionNames []string `json:"allowed_function_names,omitempty"`
+}
+
+// ProtoJSON accepts either field-name spelling, but not both for one field.
+func (r *geminiRequest) functionCallingConfig() (*geminiFunctionCallingConfig, error) {
+	cfg := r.ToolConfig
+	if r.ProtoToolConfig != nil {
+		if cfg != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate toolConfig")
+		}
+		cfg = r.ProtoToolConfig
+	}
+	if cfg == nil {
+		return nil, nil
+	}
+	fc := cfg.FunctionCallingConfig
+	if cfg.ProtoFunctionCallingConfig != nil {
+		if fc != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate functionCallingConfig")
+		}
+		fc = cfg.ProtoFunctionCallingConfig
+	}
+	if fc != nil && fc.ProtoAllowedFunctionNames != nil {
+		if fc.AllowedFunctionNames != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate allowedFunctionNames")
+		}
+		fc.AllowedFunctionNames = fc.ProtoAllowedFunctionNames
+	}
+	return fc, nil
+}
+
+// systemInstruction is read under either spelling, and refused under both.
+func (r *geminiRequest) systemInstruction() (*geminiContent, error) {
+	if r.ProtoSystemInstruction != nil {
+		if r.SystemInstruction != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate systemInstruction")
+		}
+		return r.ProtoSystemInstruction, nil
+	}
+	return r.SystemInstruction, nil
+}
+
+// generationConfig is read under either spelling, and refused under both.
+func (r *geminiRequest) generationConfig() (*geminiGenerationConfig, error) {
+	cfg := r.GenerationConfig
+	if r.ProtoGenerationConfig != nil {
+		if cfg != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate generationConfig")
+		}
+		cfg = r.ProtoGenerationConfig
+		r.GenerationConfig, r.ProtoGenerationConfig = cfg, nil
+	}
+	if cfg == nil {
+		return nil, nil
+	}
+	if cfg.ProtoStopSequences != nil {
+		if cfg.StopSequences != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate stopSequences")
+		}
+		cfg.StopSequences, cfg.ProtoStopSequences = cfg.ProtoStopSequences, nil
+	}
+	if cfg.ProtoResponseMimeType != "" {
+		if cfg.ResponseMimeType != "" {
+			return nil, fmt.Errorf("gemini inbound: duplicate responseMimeType")
+		}
+		cfg.ResponseMimeType, cfg.ProtoResponseMimeType = cfg.ProtoResponseMimeType, ""
+	}
+	if len(cfg.ProtoResponseSchema) > 0 {
+		if len(cfg.ResponseSchema) > 0 {
+			return nil, fmt.Errorf("gemini inbound: duplicate responseSchema")
+		}
+		cfg.ResponseSchema, cfg.ProtoResponseSchema = cfg.ProtoResponseSchema, nil
+	}
+	if len(cfg.ProtoResponseJSONSchema) > 0 {
+		if len(cfg.ResponseJSONSchema) > 0 {
+			return nil, fmt.Errorf("gemini inbound: duplicate responseJsonSchema")
+		}
+		cfg.ResponseJSONSchema, cfg.ProtoResponseJSONSchema = cfg.ProtoResponseJSONSchema, nil
+	}
+	return cfg, nil
+}
+
+// safetySettings is read under either spelling, and refused under both.
+func (r *geminiRequest) safetySettings() ([]json.RawMessage, error) {
+	if r.ProtoSafetySettings != nil {
+		if r.SafetySettings != nil {
+			return nil, fmt.Errorf("gemini inbound: duplicate safetySettings")
+		}
+		return r.ProtoSafetySettings, nil
+	}
+	return r.SafetySettings, nil
+}
+
+// cachedContent is read under either spelling, and refused under both.
+func (r *geminiRequest) cachedContent() (string, error) {
+	if r.ProtoCachedContent != "" {
+		if r.CachedContent != "" {
+			return "", fmt.Errorf("gemini inbound: duplicate cachedContent")
+		}
+		return r.ProtoCachedContent, nil
+	}
+	return r.CachedContent, nil
+}
+
+const maxPartNestingDepth = 32
+
+// foldProtoParts moves each part's fields read under protobuf names onto the
+// JSON-name fields the conversion reads, across contents, systemInstruction,
+// and nested functionResponse parts.
+func (r *geminiRequest) foldProtoParts(system *geminiContent) error {
+	if system != nil {
+		if err := foldParts(system.Parts, 0); err != nil {
+			return err
+		}
+	}
+	for i := range r.Contents {
+		if err := foldParts(r.Contents[i].Parts, 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func foldParts(parts []geminiPart, depth int) error {
+	if depth > maxPartNestingDepth {
+		return fmt.Errorf("gemini inbound: nested parts exceed maximum depth")
+	}
+	for i := range parts {
+		p := &parts[i]
+		if p.ProtoInlineData != nil {
+			if p.InlineData != nil {
+				return fmt.Errorf("gemini inbound: duplicate inlineData")
+			}
+			p.InlineData, p.ProtoInlineData = p.ProtoInlineData, nil
+		}
+		if p.InlineData != nil && p.InlineData.ProtoMimeType != "" {
+			if p.InlineData.MimeType != "" {
+				return fmt.Errorf("gemini inbound: duplicate mimeType")
+			}
+			p.InlineData.MimeType, p.InlineData.ProtoMimeType = p.InlineData.ProtoMimeType, ""
+		}
+		if p.ProtoFileData != nil {
+			if p.FileData != nil {
+				return fmt.Errorf("gemini inbound: duplicate fileData")
+			}
+			p.FileData, p.ProtoFileData = p.ProtoFileData, nil
+		}
+		if p.FileData != nil {
+			if p.FileData.ProtoMimeType != "" {
+				if p.FileData.MimeType != "" {
+					return fmt.Errorf("gemini inbound: duplicate mimeType")
+				}
+				p.FileData.MimeType, p.FileData.ProtoMimeType = p.FileData.ProtoMimeType, ""
+			}
+			if p.FileData.ProtoFileURI != "" {
+				if p.FileData.FileURI != "" {
+					return fmt.Errorf("gemini inbound: duplicate fileUri")
+				}
+				p.FileData.FileURI, p.FileData.ProtoFileURI = p.FileData.ProtoFileURI, ""
+			}
+		}
+		if p.ProtoFunctionCall != nil {
+			if p.FunctionCall != nil {
+				return fmt.Errorf("gemini inbound: duplicate functionCall")
+			}
+			p.FunctionCall, p.ProtoFunctionCall = p.ProtoFunctionCall, nil
+		}
+		if p.ProtoFunctionResponse != nil {
+			if p.FunctionResponse != nil {
+				return fmt.Errorf("gemini inbound: duplicate functionResponse")
+			}
+			p.FunctionResponse, p.ProtoFunctionResponse = p.ProtoFunctionResponse, nil
+		}
+		if p.FunctionResponse != nil && len(p.FunctionResponse.Parts) > 0 {
+			if err := foldParts(p.FunctionResponse.Parts, depth+1); err != nil {
+				return err
+			}
+		}
+		if p.ProtoExecutableCode != nil {
+			if p.ExecutableCode != nil {
+				return fmt.Errorf("gemini inbound: duplicate executableCode")
+			}
+			p.ExecutableCode, p.ProtoExecutableCode = p.ProtoExecutableCode, nil
+		}
+		if p.ProtoCodeExecutionResult != nil {
+			if p.CodeExecutionResult != nil {
+				return fmt.Errorf("gemini inbound: duplicate codeExecutionResult")
+			}
+			p.CodeExecutionResult, p.ProtoCodeExecutionResult = p.ProtoCodeExecutionResult, nil
+		}
+	}
+	return nil
 }
 
 // ── Outbound response types ─────────────────────────────────────────────────
@@ -112,3 +363,10 @@ type geminiErrorDetail struct {
 	Message string `json:"message"`
 	Status  string `json:"status"`
 }
+
+// KnownRequestFields returns the JSON keys a generateContent body defines, so a
+// caller's own additions can be told apart from the spec's fields. Derived from
+// geminiRequest, so it cannot drift from it.
+var KnownRequestFields = sync.OnceValue(func() map[string]struct{} {
+	return models.JSONFieldNames(geminiRequest{})
+})

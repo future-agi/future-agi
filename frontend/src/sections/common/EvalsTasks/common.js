@@ -1,4 +1,6 @@
 import { endOfToday, sub } from "date-fns";
+import { tokenToPreset } from "src/sections/projects/timeWindowPresets";
+import { inferPresetForLegacy } from "src/sections/projects/legacyPresetInference";
 import EvalsAndTasksCustomTooltip from "./Renderers/EvalsAndTasksCustomToolTip";
 import FilterChipsRenderer from "./Renderers/FilterChipsRenderer";
 import RunningStatusRenderer from "./Renderers/RunningStatusRenderer";
@@ -9,6 +11,9 @@ import axios, { endpoints } from "src/utils/axios";
 import { formatDate } from "src/utils/report-utils";
 import { canonicalEntries } from "src/utils/utils";
 import { NULL_OPERATORS } from "src/components/ComplexFilter/common";
+import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
+import { ID_ONLY_FIELDS } from "src/sections/projects/LLMTracing/idFields";
+import { readEvalTaskDetail } from "./task_detail_read";
 
 // Operator categories shared by the task filter wire builders (validation.js,
 // TaskLivePreview) and TaskFilterBar.
@@ -47,12 +52,11 @@ export const getEvalsTaskColumnConfig = (observeId) => {
           );
         }
 
-        // Canonical key is `filters`; `span_attributes_filters` is the
-        // legacy form still present on un-migrated rows.
-        const spanAttributes =
-          params?.data?.filters_applied?.filters ??
-          params?.data?.filters_applied?.span_attributes_filters ??
-          [];
+        const scope = params?.data?.filters_applied;
+        const spanAttributes = [
+          ...(scope?.filters || []),
+          ...(scope?.span_attributes_filters || []),
+        ];
 
         if (spanAttributes.length > 0) {
           const customAttributeString = `Custom attribute is ${spanAttributes
@@ -198,9 +202,8 @@ export const FIELD_CATEGORY_TO_COL_TYPE = {
   annotation: "ANNOTATION",
 };
 
-// Column ids the BE always routes through its annotation handler regardless
-// of col_type. Pin them to ANNOTATION on the wire so the dispatcher doesn't
-// also feed them to SPAN_ATTRIBUTE / SYSTEM_METRIC handlers.
+// Legacy annotation controls without an explicit source use these column ids.
+// A customer attribute may share either name; explicit source identity wins.
 export const ANNOTATION_COLUMN_IDS = new Set(["annotator", "my_annotations"]);
 
 // Reserved metadata keys on the saved BE filters dict — every other key
@@ -208,6 +211,7 @@ export const ANNOTATION_COLUMN_IDS = new Set(["annotator", "my_annotations"]);
 const RESERVED_FILTER_KEYS = new Set([
   "project_id",
   "date_range",
+  "date_preset",
   "start_date",
   "end_date",
   "filters",
@@ -219,28 +223,45 @@ const FILTER_KEY_ALIAS = {
   observation_type: "span_kind",
 };
 
-export const formatTaskFilters = (filters_applied) => {
+export const formatTaskFilters = (
+  filters_applied,
+  preserveEnvelope = false,
+) => {
   if (!filters_applied) return [];
 
-  // Attribute filters are stored on the wire as {column_id, filter_config}
-  // (snake_case — see extractAttributeFilters). Prefer the canonical `filters`
-  // key; fall back to legacy `span_attributes_filters`. `col_type` round-trips
-  // as `apiColType` so the panel picks the right chip.
-  const span_attributes_filters = (
-    filters_applied.filters ||
-    filters_applied.span_attributes_filters ||
-    []
-  ).map((i) => ({
-    property: "attributes",
-    propertyId: i?.column_id,
-    apiColType: i?.filter_config?.col_type,
-    filterConfig: {
-      filterType: i?.filter_config?.filter_type,
-      filterOp: i?.filter_config?.filter_op,
-      filterValue: i?.filter_config?.filter_value,
-      colType: i?.filter_config?.col_type,
-    },
-  }));
+  // The backend ANDs these lists; neither is an alias for the other.
+  const span_attributes_filters = [
+    "filters",
+    "span_attributes_filters",
+  ].flatMap((list) =>
+    (Array.isArray(filters_applied[list]) ? filters_applied[list] : []).flatMap(
+      (raw, index) =>
+        hydrateStoredFilterList([raw]).map((i) => ({
+          ...(preserveEnvelope
+            ? { storedFilterList: list, storedFilterIndex: index }
+            : {}),
+          property: "attributes",
+          propertyId: i?.column_id,
+          ...(i?.property_id ? { registryId: i.property_id } : {}),
+          // Hydration's generic attributes sentinel must not retype legacy controls.
+          apiColType:
+            i?.filter_config?.col_type ||
+            (ANNOTATION_COLUMN_IDS.has(i?.column_id)
+              ? "ANNOTATION"
+              : ID_ONLY_FIELDS.has(i?.column_id) ||
+                  i?.column_id === "session_id"
+                ? "SYSTEM_METRIC"
+                : undefined),
+          filterConfig: {
+            filterType: i?.filter_config?.filter_type,
+            filterOp: i?.filter_config?.filter_op,
+            filterValue: i?.filter_config?.filter_value,
+            colType: i?.filter_config?.col_type,
+            attributeValueTypes: i?.filter_config?.attribute_value_types,
+          },
+        })),
+    ),
+  );
 
   // Every other top-level key → one generic system-filter row per value.
   // canonicalEntries skips the camelCase aliases the axios interceptor adds
@@ -271,9 +292,16 @@ export const getDefaultTaskValues = (data, observeId) => {
     const values = {
       name: data?.name,
       project: data?.project_id,
-      filters: formatTaskFilters(data?.filters_applied || {}),
+      filters: formatTaskFilters(
+        data.filters_applied,
+        Boolean(data.sampling_policy),
+      ),
+      ...(data.sampling_policy && {
+        storedFilterEnvelope: data.filters_applied || {},
+      }),
       spansLimit: Number(data?.spans_limit),
       samplingRate: Number(data?.sampling_rate),
+      samplingPolicy: data?.sampling_policy ?? null,
       evalsDetails: data?.evals_applied,
       runType: data?.run_type,
       rowType: data?.row_type ?? "spans",
@@ -301,6 +329,11 @@ export const getDefaultTaskValues = (data, observeId) => {
       }
     }
 
+    // Without a stored key the task predates the field, so infer.
+    const storedPreset = tokenToPreset(data?.filters_applied?.date_preset);
+    values.datePreset =
+      storedPreset || inferPresetForLegacy(values.startDate, values.endDate);
+
     return values;
   } else {
     return {
@@ -317,21 +350,36 @@ export const getDefaultTaskValues = (data, observeId) => {
         }),
       ),
       endDate: formatDate(endOfToday()),
+      datePreset: "6M",
       runType: "",
     };
   }
 };
 
 export const useGetTaskData = (taskId, options) => {
+  const configuredRefetchInterval = options?.refetchInterval;
+
   return useQuery({
     ...options,
     queryKey: ["taskDetails", taskId],
-    queryFn: () => axios.get(endpoints.project.getEvalTaskDetails(taskId)),
+    queryFn: ({ signal }) =>
+      readEvalTaskDetail(
+        ({ signal: requestSignal, timeout }) =>
+          axios.get(endpoints.project.getEvalTaskDetails(taskId), {
+            signal: requestSignal,
+            timeout,
+          }),
+        signal,
+      ),
     select: (d) => d?.data?.result,
-    retry: (failureCount, error) => {
-      const status = error?.statusCode || error?.response?.status;
-      if (status === 400 || status === 404) return false;
-      return failureCount < 1;
-    },
+    retry: false,
+    refetchInterval: configuredRefetchInterval
+      ? (query) => {
+          if (query?.state?.status === "error") return false;
+          return typeof configuredRefetchInterval === "function"
+            ? configuredRefetchInterval(query)
+            : configuredRefetchInterval;
+        }
+      : false,
   });
 };

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { emptyRequestBody } from "src/auth/passkey-requests";
 import PropTypes from "prop-types";
 import {
   Box,
@@ -19,6 +20,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import RecoveryCodesDialog from "./RecoveryCodesDialog";
 
 const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
@@ -37,7 +40,10 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
   // Fetch setup data when dialog opens
   const { mutate: fetchSetup, isPending: isSettingUp } = useMutation({
     mutationFn: async () => {
-      const response = await axios.post(endpoints.twoFactor.totp.setup);
+      const response = await axios.post(
+        endpoints.twoFactor.totp.setup,
+        emptyRequestBody(),
+      );
       return response.data;
     },
     onSuccess: (data) => {
@@ -124,7 +130,8 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
       <Dialog
         open={open && !recoveryDialogOpen}
         onClose={handleDialogClose}
-        maxWidth="sm"
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 720 } }}
         fullWidth
       >
         <DialogTitle>
@@ -163,6 +170,7 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
 
               {/* QR Code */}
               <Box
+                {...replayBlockProps()}
                 sx={{
                   display: "flex",
                   justifyContent: "center",
@@ -170,6 +178,7 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
                 }}
               >
                 <img
+                  {...replayBlockProps()}
                   src={setupData.qr_code}
                   alt="TOTP QR Code"
                   style={{ width: 200, height: 200 }}
@@ -189,6 +198,7 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
                   Or enter this code manually:
                 </Typography>
                 <Box
+                  {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
                   sx={{
                     display: "flex",
                     alignItems: "center",
@@ -200,6 +210,7 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
                 >
                   <Typography
                     variant="s2"
+                    {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
                     sx={{
                       fontFamily: "monospace",
                       color: "text.primary",
@@ -213,7 +224,11 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
                   <Tooltip title={secretCopied ? "Copied!" : "Copy secret"}>
                     <IconButton size="small" onClick={handleCopySecret}>
                       <Iconify
-                        icon={secretCopied ? "mdi:check" : "mdi:content-copy"}
+                        icon={
+                          secretCopied
+                            ? "solar:check-linear"
+                            : "solar:copy-linear"
+                        }
                         sx={{ width: "18px", height: "18px" }}
                       />
                     </IconButton>
@@ -227,12 +242,17 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
                 fullWidth
                 label="Verification code"
                 placeholder="000000"
+                {...replayBlockProps()}
                 value={verifyCode}
                 onChange={(e) => {
                   const val = e.target.value.replace(/\D/g, "").slice(0, 6);
                   setVerifyCode(val);
                 }}
-                inputProps={{ maxLength: 6, inputMode: "numeric" }}
+                inputProps={{
+                  maxLength: 6,
+                  inputMode: "numeric",
+                  ...replayBlockProps(),
+                }}
                 size="small"
               />
             </Box>
