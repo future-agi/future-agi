@@ -76,9 +76,7 @@ WORKSPACE_LIMIT_RESOURCE = "workspaces"
 PLANS_UPGRADE_URL = "/dashboard/settings/pricing"
 
 
-def _workspace_plan_limit(
-    organization, current_count: int
-) -> tuple[int | None, bool]:
+def _workspace_plan_limit(organization, current_count: int) -> tuple[int | None, bool]:
     """Return ``(limit, refused)`` for the org's next workspace.
 
     ``limit`` is the effective workspace limit, or None when uncapped.

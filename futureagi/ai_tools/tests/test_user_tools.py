@@ -4623,4 +4623,6 @@ def test_create_workspace_tool_refuses_past_the_workspace_plan_limit(
     assert "Upgrade your plan" in result.content
     assert result.data["limit"] == 1
     assert Workspace.objects.filter(organization=org).count() == before
-    assert not Workspace.objects.filter(organization=org, name="over-the-limit").exists()
+    assert not Workspace.objects.filter(
+        organization=org, name="over-the-limit"
+    ).exists()
