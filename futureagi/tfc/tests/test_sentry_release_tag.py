@@ -19,14 +19,20 @@ def test_resolve_sentry_release_falls_back_to_service_version(monkeypatch):
 
 
 def test_resolve_sentry_release_precedence_and_empty_fallthrough(monkeypatch):
-    """Precedence is APP_VERSION -> GIT_SHA -> SERVICE_VERSION -> 'unknown', ignoring blanks."""
+    """APP_VERSION beats SERVICE_VERSION, which beats GIT_SHA; blanks fall through.
+
+    The full order (SENTRY_RELEASE first) is pinned in test_sentry_release.py.
+    """
+    monkeypatch.delenv("SENTRY_RELEASE", raising=False)
+    monkeypatch.delenv("FUTURE_AGI_VERSION", raising=False)
     monkeypatch.setenv("APP_VERSION", "   ")
     monkeypatch.setenv("GIT_SHA", "")
     monkeypatch.setenv("SERVICE_VERSION", "1.64.2")
     assert sentry_mod._resolve_sentry_release() == "1.64.2"
 
+    # An image version is a release; a bare commit SHA is only the fallback.
     monkeypatch.setenv("GIT_SHA", "abc1234")
-    assert sentry_mod._resolve_sentry_release() == "abc1234"
+    assert sentry_mod._resolve_sentry_release() == "1.64.2"
 
     monkeypatch.setenv("APP_VERSION", "2.0.0")
     assert sentry_mod._resolve_sentry_release() == "2.0.0"
