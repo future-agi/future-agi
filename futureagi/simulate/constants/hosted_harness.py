@@ -1,5 +1,9 @@
 """Keys and codes the hosted harness's ingestion and the worker record share."""
 
+# When the runner's case-started ping moved a voice call to ONGOING; bounds the internal runner's billed duration.
+ALK_ONGOING_AT_KEY = "alk_ongoing_at"
+# The duration a result reported when it differs from the one billed: the audit trail for a billing dispute.
+ALK_REPORTED_DURATION_KEY = "alk_reported_duration_seconds"
 # Where a call keeps what changed in the world during its trial, per participant, and what each actor decided.
 TRIAL_STATE_KEY = "harness_trial_state"
 # The authored scenario key of the case a call ran, on the call's metadata. A receipt's `scenario_key` names the trial's
