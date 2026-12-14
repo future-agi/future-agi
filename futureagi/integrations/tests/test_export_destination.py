@@ -301,14 +301,14 @@ class TestEditTheDestination:
         response = self._patch(
             auth_client, connection, {"host_url": "https://eu.i.posthog.com"}, service
         )
-        assert response.status_code == http_status.HTTP_200_OK, response.json()
-        service.validate_credentials.assert_called_once_with(
-            host_url="https://eu.i.posthog.com",
-            credentials={"api_key": "phc_key"},
-            ca_certificate=None,
+        assert response.status_code == http_status.HTTP_400_BAD_REQUEST, response.json()
+        assert (
+            "Reconnect this integration to change its host URL."
+            in json.dumps(response.json())
         )
+        service.validate_credentials.assert_not_called()
         connection.refresh_from_db()
-        assert connection.host_url == "https://eu.i.posthog.com"
+        assert connection.host_url == "https://posthog.acme.test"
 
     def test_a_posthog_host_the_check_refuses_is_not_saved(
         self, auth_client, organization, workspace, user
@@ -326,7 +326,10 @@ class TestEditTheDestination:
             service,
         )
         assert response.status_code == http_status.HTTP_400_BAD_REQUEST
-        assert "PostHog rejected the project API key." in json.dumps(response.json())
+        assert (
+            "Reconnect this integration to change its host URL."
+            in json.dumps(response.json())
+        )
         connection.refresh_from_db()
         assert (connection.host_url, connection.display_name) == (
             "https://posthog.acme.test",

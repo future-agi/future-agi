@@ -5907,19 +5907,39 @@ class ExperimentRerunV2View(APIView):
 
             from tfc.temporal.experiments import start_experiment_v2_workflow
 
+            run_ids_by_exp: dict[str, str] = {}
             for experiment in experiments:
+                exp_id_str = str(experiment.id)
                 try:
-                    start_experiment_v2_workflow(
-                        experiment_id=str(experiment.id),
+                    started_id = start_experiment_v2_workflow(
+                        experiment_id=exp_id_str,
                         max_concurrent_rows=max_concurrent_rows,
+                    )
+                    run_ids_by_exp[exp_id_str] = (
+                        started_id
+                        if isinstance(started_id, str) and started_id
+                        else exp_id_str
                     )
                     logger.info(f"Started V2 workflow for experiment {experiment.id}")
                 except Exception as e:
+                    run_ids_by_exp[exp_id_str] = exp_id_str
                     logger.exception(
                         f"Failed V2 workflow for experiment {experiment.id}: {e}"
                     )
 
-            return self._gm.success_response("Re-Run has started for the experiments.")
+            ordered_run_ids = [
+                run_ids_by_exp.get(exp_id, exp_id) for exp_id in experiment_ids
+            ]
+            return self._gm.success_response(
+                {
+                    "experiment_id": experiment_ids[0] if experiment_ids else None,
+                    "run_id": ordered_run_ids[0] if ordered_run_ids else None,
+                    "experiment_ids": experiment_ids,
+                    "run_ids": ordered_run_ids,
+                    "status": StatusType.QUEUED.value,
+                    "message": "Re-Run has started for the experiments.",
+                }
+            )
 
         except Exception as e:
             logger.exception(f"Error in re-run experiment: {str(e)}")

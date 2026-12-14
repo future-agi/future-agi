@@ -556,7 +556,7 @@ def retrieve_trace_detail_ch(
         span_count=len(detail_read.spans),
         authorized_project_count=len(authorized_project_ids),
         project_pinned=project_pinned,
-        has_unserved_span_rows=detail_read.has_unserved_span_rows,
+        has_unserved_span_rows=getattr(detail_read, "has_unserved_span_rows", False),
     )
     project_id = detail_read.project_id
     span_rows = list(detail_read.spans)

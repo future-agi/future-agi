@@ -659,12 +659,49 @@ def create_synthetic_dataset(
             ).update(status=StatusType.FAILED.value)
             Cell.objects.filter(
                 dataset=dataset, status=CellStatus.RUNNING.value
-            ).update(status=CellStatus.ERROR.value)
+            ).update(
+                status=CellStatus.ERROR.value,
+                value_infos={"reason": user_error[:1000]},
+            )
         except Exception:
             logger.exception(
                 "synthetic_dataset_status_update_failed", dataset_id=str(dataset_id)
             )
         raise e
+
+
+def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
+    """Mark running synthetic columns/cells as failed and record the error on dataset_config."""
+    reason = str(error_message or "Synthetic dataset generation failed")
+    try:
+        Column.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(status=StatusType.FAILED.value)
+        Cell.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=CellStatus.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value_infos={"reason": reason},
+        )
+        dataset = Dataset.no_workspace_objects.filter(id=dataset_id).first()
+        if dataset is not None:
+            config = (
+                dict(dataset.dataset_config)
+                if isinstance(dataset.dataset_config, dict)
+                else {}
+            )
+            config["synthetic_generation_error"] = reason
+            dataset.dataset_config = config
+            dataset.save(update_fields=["dataset_config", "updated_at"])
+    except Exception:
+        logger.exception(
+            "synthetic_dataset_failure_state_update_failed",
+            dataset_id=str(dataset_id),
+        )
 
 
 def _file_metadata_with_error(metadata, error):

@@ -816,7 +816,7 @@ def test_protect_runtime_context_is_not_shared_with_nested_evaluation(call_type)
     with patch("agentic_eval.core.llm.llm.LLM") as llm:
         completion = llm.return_value._try_gateway_completion
 
-        def reply(payload):
+        def reply(payload, **_kwargs):
             if completion.call_count == 1:
                 with pytest.raises(GradingError) as exc:
                     evaluator.run(**inputs)

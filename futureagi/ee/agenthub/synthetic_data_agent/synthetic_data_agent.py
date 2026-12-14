@@ -91,13 +91,27 @@ DATA_GEN_RETRY_RANGES = [
 ]
 
 
+def _resolve_default_sda_model_config():
+    """Return the default model config for SyntheticDataAgent, falling back to
+    configured OpenAI or Anthropic credentials when Vertex AI is not configured."""
+    if os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") and os.environ.get(
+        "GOOGLE_CLOUD_PROJECT"
+    ):
+        return DEFAULT_SDA_MODEL_CONFIG
+    if os.environ.get("OPENAI_API_KEY"):
+        return ModelConfigs.OPENAI_GPT_5_1
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return ModelConfigs.CLAUDE_3_5_SONNET
+    return DEFAULT_SDA_MODEL_CONFIG
+
+
 class SyntheticDataAgent:
     def __init__(
         self,
-        model_name=DEFAULT_SDA_MODEL_CONFIG.model_name,
-        temperature=DEFAULT_SDA_MODEL_CONFIG.temperature,
-        max_tokens=DEFAULT_SDA_MODEL_CONFIG.max_tokens,
-        provider=DEFAULT_SDA_MODEL_CONFIG.provider,
+        model_name=None,
+        temperature=None,
+        max_tokens=None,
+        provider=None,
         quality_thresholds=None,
         dataset_id=None,
         request_uuid=None,
@@ -111,6 +125,12 @@ class SyntheticDataAgent:
         from ee.agenthub.synthetic_data_agent.provider_resolver import (
             resolve_synthetic_llm_config,
         )
+
+        default_cfg = _resolve_default_sda_model_config()
+        model_name = default_cfg.model_name if model_name is None else model_name
+        temperature = default_cfg.temperature if temperature is None else temperature
+        max_tokens = default_cfg.max_tokens if max_tokens is None else max_tokens
+        provider = default_cfg.provider if provider is None else provider
 
         embedding_manager = EmbeddingManager()
 
