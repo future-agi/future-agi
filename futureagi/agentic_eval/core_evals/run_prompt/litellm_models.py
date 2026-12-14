@@ -2,6 +2,7 @@ import os
 from typing import Any
 
 import structlog
+from django.db.models import Q
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -589,24 +590,53 @@ class LiteLLMModelManager:
         if not organization_id:
             return None
 
+        key_order = ("-updated_at", "-created_at", "-id")
         fallback_keys = ApiKey.objects.all()
         if workspace_id:
             workspace = get_current_workspace()
-            if workspace is not None and (
-                str(workspace.pk) != str(workspace_id)
-                or str(workspace.organization_id) != str(organization_id)
-            ):
+            workspace_in_org = (
+                workspace is not None
+                and str(workspace.pk) == str(workspace_id)
+                and str(workspace.organization_id) == str(organization_id)
+            )
+            if workspace is not None and not workspace_in_org:
+                if not Workspace.no_workspace_objects.filter(
+                    id=workspace_id, organization_id=organization_id
+                ).exists():
+                    logger.warning(
+                        "provider_key_workspace_outside_organization",
+                        organization_id=str(organization_id),
+                        workspace_id=str(workspace_id),
+                        provider=provider,
+                    )
                 return None
-            entry = ApiKey.objects.filter(
-                organization_id=organization_id,
-                workspace_id=workspace_id,
-                workspace__organization_id=organization_id,
-                workspace__is_active=True,
-                workspace__deleted=False,
-                provider=provider,
-            ).first()
+            entry = (
+                ApiKey.objects.filter(
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                    workspace__organization_id=organization_id,
+                    workspace__is_active=True,
+                    workspace__deleted=False,
+                    provider=provider,
+                )
+                .order_by(*key_order)
+                .first()
+            )
             if entry is not None:
                 return entry
+            if (
+                not workspace_in_org
+                and not Workspace.no_workspace_objects.filter(
+                    id=workspace_id, organization_id=organization_id
+                ).exists()
+            ):
+                logger.warning(
+                    "provider_key_workspace_outside_organization",
+                    organization_id=str(organization_id),
+                    workspace_id=str(workspace_id),
+                    provider=provider,
+                )
+                return None
 
             # Only an active workspace of this organization inherits its key.
             fallback_keys = ApiKey.no_workspace_objects.filter(
@@ -615,11 +645,15 @@ class LiteLLMModelManager:
                 organization__workspaces__deleted=False,
             )
 
-        return fallback_keys.filter(
-            organization_id=organization_id,
-            workspace_id__isnull=True,
-            provider=provider,
-        ).first()
+        return (
+            fallback_keys.filter(
+                organization_id=organization_id,
+                workspace_id__isnull=True,
+                provider=provider,
+            )
+            .order_by(*key_order)
+            .first()
+        )
 
     def get_provider(self, model_name, organization_id=None, workspace_id=None):
         resolved = self.resolve_model_alias(
@@ -633,15 +667,30 @@ class LiteLLMModelManager:
             return provider
 
         try:
+            scope = (
+                Q(workspace=workspace_id) | Q(workspace__isnull=True)
+                if workspace_id is not None
+                else Q(workspace__isnull=True)
+            )
             custom_models = CustomAIModel.objects.get(
+                scope,
                 organization=organization_id,
-                workspace=workspace_id,
                 user_model_id=model_name,
+                deleted=False,
             )
 
             return custom_models.provider
 
         except CustomAIModel.MultipleObjectsReturned:
+            if workspace_id is not None:
+                workspace_model = CustomAIModel.objects.filter(
+                    organization=organization_id,
+                    workspace=workspace_id,
+                    user_model_id=model_name,
+                    deleted=False,
+                ).first()
+                if workspace_model is not None:
+                    return workspace_model.provider
             raise ValueError(
                 f"Multiple custom models found for {model_name} for organization {organization_id} and workspace {workspace_id}"
             ) from None

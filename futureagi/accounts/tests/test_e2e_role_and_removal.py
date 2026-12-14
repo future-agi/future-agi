@@ -4553,6 +4553,11 @@ def _invitee(organization, email):
     OrganizationMembership._base_manager.filter(
         user=target, organization=organization
     ).update(is_active=False)
+    # An existing account of another organization, invited here: its own
+    # organization is elsewhere, so the turned-off row here is a waiting one.
+    home = Organization.objects.create(name=f"Home of {email}")
+    User.objects.filter(pk=target.pk).update(organization=home)
+    target.refresh_from_db()
     return target
 
 

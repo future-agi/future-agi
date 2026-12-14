@@ -1490,6 +1490,8 @@ import type {
   ResumeRequestApi,
   RetentionPolicyUpdateRequestApi,
   ReviewItemRequestApi,
+  RlAccessErrorApi,
+  RlAccessResponseApi,
   RlEvaluationApi,
   RlEvaluationRequestApi,
   RlRunApi,

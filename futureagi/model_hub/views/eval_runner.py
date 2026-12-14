@@ -105,6 +105,27 @@ from tfc.utils.safe_traceback import sanitized_exception_traceback
 logger = structlog.get_logger(__name__)
 
 
+def _resolve_column_completion_status(column, dataset):
+    """Return ``(column_status, total, passed, error)`` from non-deleted cells."""
+    from django.db.models import Count, Q
+
+    counts = Cell.objects.filter(
+        column=column, dataset=dataset, deleted=False
+    ).aggregate(
+        total=Count("id"),
+        passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
+        error=Count("id", filter=Q(status=CellStatus.ERROR.value)),
+    )
+    total = counts["total"] or 0
+    passed = counts["passed"] or 0
+    error = counts["error"] or 0
+    if total > 0 and error == total:
+        return StatusType.FAILED.value, total, passed, error
+    if total > 0 and error > 0:
+        return StatusType.PARTIAL_COMPLETED.value, total, passed, error
+    return StatusType.COMPLETED.value, total, passed, error
+
+
 def _failed_row_reason(error):
     """The reason a failed run records for its cells, never the judge's text.
 
@@ -3613,6 +3634,16 @@ class EvaluationRunner:
                                         or "No reasoning available. Please rerun the evaluation."
                                     )
                                 )
+
+                                refusal = input_too_large_refusal(e)
+                                if refusal is not None:
+                                    reason_text = str(refusal)
+                                elif (
+                                    error_msg and error_msg != EVALUATION_FAILED_REASON
+                                ):
+                                    reason_text = error_msg
+                                else:
+                                    reason_text = "No reasoning available. Please rerun the evaluation."
                                 self._create_reason_cell(
                                     dataset,
                                     reason_column,
@@ -3651,7 +3682,10 @@ class EvaluationRunner:
             )
             track_mixpanel_event(MixpanelEvents.EVAL_RUN_COMPLETED.value, properties)
 
-            column.status = StatusType.COMPLETED.value
+            col_status, total_cells, passed_cells, error_cells = (
+                _resolve_column_completion_status(column, dataset)
+            )
+            column.status = col_status
             column.save(update_fields=["status"])
             # True when the usage limiter declined every row of the run.
             declined = len(self._usage_declined_row_ids)
@@ -3808,7 +3842,12 @@ class EvaluationRunner:
                     and counts["error"] == total_cells
                     and self._all_eval_cells_declined(dataset)
                 )
-                column.status = StatusType.COMPLETED.value
+                if total_cells > 0 and counts["error"] == total_cells:
+                    column.status = StatusType.FAILED.value
+                elif total_cells > 0 and counts["error"] > 0:
+                    column.status = StatusType.PARTIAL_COMPLETED.value
+                else:
+                    column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
                 # FIX: Trigger experiment status cascade when eval column completes.

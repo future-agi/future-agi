@@ -21971,6 +21971,13 @@
                             "created_at",
                             "-created_at"
                         ]
+                    },
+                    {
+                        "name": "page_size",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
                     }
                 ],
                 "responses": {

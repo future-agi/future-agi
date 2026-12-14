@@ -168,6 +168,7 @@ from model_hub.utils.websocket_manager import (
     get_websocket_manager,
 )
 from model_hub.utils.workspace_scope import (
+    request_organization,
     request_workspace_filter,
     scoped_column_queryset,
     scoped_dataset_queryset,
@@ -1512,6 +1513,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 prompt_name = f"Untitled-{next_number}"
                 if prompt_base_template:
                     prompt_name = f"{prompt_name}-{prompt_base_template.name}"
+            elif PromptTemplate.no_workspace_objects.filter(
+                request_workspace_filter(request),
+                name=prompt_name,
+                organization=request_organization(request),
+                deleted=False,
+            ).exists():
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    get_error_message("TEMPLATE_ALREADY_EXIST"),
+                    code="TEMPLATE_ALREADY_EXIST",
+                )
 
             # Create the draft template with the next available number
             draft_template = PromptTemplate.objects.create(

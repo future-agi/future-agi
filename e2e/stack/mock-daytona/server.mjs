@@ -8,6 +8,9 @@ import { join } from 'node:path';
 const PORT = Number(process.env.PORT || 8080);
 const TOOLBOX = process.env.TOOLBOX_URL || `http://mock-daytona:${PORT}/toolbox`;
 const READING_DIR = '/work/reading';
+// Only the agent-reading session (plus pinned benchmark / uploaded-bundle sessions below)
+// is served here; other harness launch sessions intentionally 404 for SIM-E2E-067 parity.
+const READING_SESSION = 'agent-reading';
 
 const SCAN = {
   schema_version: 'futureagi.agent-scan.v1',
@@ -237,10 +240,13 @@ const server = http.createServer(async (req, res) => {
       command: body.command, sequence: journal.length,
     });
     if (route === '/process/session' && req.method === 'POST') {
-      if (!bundleSandboxes.has(sandboxId) && !box?.action) return reply(res, 404, { message: 'process sessions are not mocked' });
-      const body = JSON.parse((await readBody(req)).toString());
+      const body = JSON.parse((await readBody(req)).toString() || '{}');
+      const isReading = body.sessionId === READING_SESSION;
+      if (!isReading && !bundleSandboxes.has(sandboxId) && !box?.action) {
+        return reply(res, 404, { message: 'process sessions are not mocked' });
+      }
       // The pinned benchmark job gets only its entrypoint session.
-      if (!bundleSandboxes.has(sandboxId) && body.sessionId !== SESSION) {
+      if (!isReading && !bundleSandboxes.has(sandboxId) && body.sessionId !== SESSION) {
         return reply(res, 404, { message: 'process sessions are not mocked' });
       }
       sessions.set(`${sandboxId}:${body.sessionId}`, []);
@@ -255,15 +261,20 @@ const server = http.createServer(async (req, res) => {
         const body = JSON.parse((await readBody(req)).toString());
         record(body);
         const cmdId = randomUUID();
-        sessions.get(key).push({ id: cmdId, command: body.command });
-        // No guest runs in this mock: leave the command pending, never invent certification success.
+        const isReading = sessionId === READING_SESSION;
+        sessions.get(key).push(
+          isReading
+            ? { id: cmdId, command: body.command, exitCode: 0 }
+            : { id: cmdId, command: body.command }
+        );
+        // No guest runs in this mock: leave non-reading commands pending, never invent certification success.
         // Only the pinned benchmark job's entrypoint ends, with its constant fixture output (command/ below).
         if (box?.action && sessionId === SESSION
             && body.command?.includes('python -m fi.alk.bench.hosted_benchmark_entrypoint ')) box.cmdId = cmdId;
-        return reply(res, 200, { cmdId, output: '' });
+        return reply(res, 200, { cmdId, output: '', stdout: '', stderr: '' });
       }
       if (req.method === 'GET') {
-        if (action?.endsWith('/logs')) return reply(res, 200, { output: '' });
+        if (action?.endsWith('/logs')) return reply(res, 200, { output: '', stdout: '', stderr: '' });
         if (action?.startsWith('command/')) {
           const command = sessions.get(key).find((one) => one.id === action.split('/')[1]);
           if (command && box?.cmdId && command.id === box.cmdId) {

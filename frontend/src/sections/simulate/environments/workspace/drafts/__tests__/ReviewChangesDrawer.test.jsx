@@ -123,7 +123,7 @@ describe("ReviewChangesDrawer", () => {
     for (const file of files)
       expect(screen.queryByText(file.summary)).toBeNull();
     expect(screen.getByText("Change refund")).toBeVisible();
-    expect(screen.getByText("0 of 2 decided")).toBeVisible();
+    expect(screen.getByText(/^2 of 2 included/)).toBeVisible();
     await userEvent.click(
       screen.getByRole("button", { name: "Accept source changes" }),
     );
@@ -155,57 +155,144 @@ describe("ReviewChangesDrawer", () => {
     expect(onOpenTab).toHaveBeenCalledWith("actors", undefined);
   });
 
-  it("sends each decision with the revisions the person saw", async () => {
+  it("rejects a change, with the revisions the person saw, when its box is unticked", async () => {
     const user = userEvent.setup();
     setFlow([change()]);
     renderDrawer();
-    await user.click(screen.getByRole("button", { name: "Accept" }));
+    const box = screen.getByRole("checkbox", { name: "Include Change refund" });
+    expect(box).toBeChecked();
+    await user.click(box);
     expect(decide.mock.lastCall[0]).toEqual({
       expectedRevisions: { environment: 3 },
-      decisions: [{ id: "tool:refund", decision: "accepted" }],
+      decisions: [{ id: "tool:refund", decision: "rejected" }],
     });
-    await user.click(screen.getByRole("button", { name: "Reject" }));
-    expect(decide.mock.lastCall[0].decisions).toEqual([
-      { id: "tool:refund", decision: "rejected" },
-    ]);
   });
 
-  it("keeps a rejected change listed, to restore until the save", async () => {
+  it("keeps a rejected change listed, unticked, to tick again until the save", async () => {
     const user = userEvent.setup();
     setFlow([change({ decision: "rejected" })]);
     renderDrawer();
-    await user.click(screen.getByRole("button", { name: "Restore" }));
-    // The server only takes accepted or rejected, so Restore accepts it.
+    const box = screen.getByRole("checkbox", { name: "Include Change refund" });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    // The server only takes accepted or rejected, so ticking it again accepts it.
     expect(decide.mock.lastCall[0].decisions).toEqual([
       { id: "tool:refund", decision: "accepted" },
     ]);
   });
 
-  it("lets an accepted change be rejected instead", async () => {
-    const user = userEvent.setup();
-    setFlow([change({ decision: "accepted" })]);
+  it("treats a change nobody decided as included", () => {
+    setFlow([
+      change({ decision: null }),
+      change({ id: "tool:b", decision: "accepted" }),
+    ]);
     renderDrawer();
-    await user.click(screen.getByRole("button", { name: "Reject instead" }));
+    screen
+      .getAllByRole("checkbox", { name: /^Include Change refund/ })
+      .forEach((box) => expect(box).toBeChecked());
+  });
+
+  it("unticks a whole group in one request from its heading", async () => {
+    const user = userEvent.setup();
+    setFlow([
+      change({ id: "tool:a", summary: "Change a" }),
+      change({ id: "tool:b", summary: "Change b" }),
+    ]);
+    renderDrawer();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Include all Tools" }),
+    );
+    expect(decide.mock.calls.at(-1)[0]).toEqual({
+      expectedRevisions: { environment: 3 },
+      decisions: [
+        { id: "tool:a", decision: "rejected" },
+        { id: "tool:b", decision: "rejected" },
+      ],
+    });
+  });
+
+  it("ticks a group again from its heading, and shows a mixed group as such", async () => {
+    const user = userEvent.setup();
+    setFlow([
+      change({ id: "tool:a", summary: "Change a", decision: "rejected" }),
+      change({ id: "tool:b", summary: "Change b" }),
+    ]);
+    renderDrawer();
+    const group = screen.getByRole("checkbox", { name: "Include all Tools" });
+    expect(group).toHaveAttribute("data-indeterminate", "true");
+    await user.click(group);
     expect(decide.mock.lastCall[0].decisions).toEqual([
-      { id: "tool:refund", decision: "rejected" },
+      { id: "tool:a", decision: "accepted" },
     ]);
   });
 
-  it("holds Validate until every change is decided and one is accepted", async () => {
+  it("keeps in a group's untick a change a kept one still needs", async () => {
+    const user = userEvent.setup();
+    setFlow([
+      change({ id: "actor:a", kind: "actor", summary: "Added a" }),
+      change({
+        id: "scenario:s",
+        kind: "scenario",
+        summary: "Change s",
+        depends_on: ["actor:a"],
+      }),
+    ]);
+    renderDrawer();
+    await user.click(
+      screen.getByRole("checkbox", { name: "Include all Actors" }),
+    );
+    expect(decide).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "1 stays in: another change needs it.",
+      { variant: "info" },
+    );
+  });
+
+  it("keeps Discard all in the header menu, behind a confirm", async () => {
+    const user = userEvent.setup();
+    setFlow([change({ decision: "accepted" })]);
+    renderDrawer();
+    expect(screen.queryByRole("button", { name: "Discard all" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(
+      screen.getByRole("menuitem", { name: "Discard all changes…" }),
+    );
+    expect(flow.onDiscard).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(flow.onDiscard).toHaveBeenCalled();
+  });
+
+  it("takes the yes for what's still waiting when Validate is pressed", async () => {
     const user = userEvent.setup();
     setFlow([
       change({ id: "tool:a", decision: "accepted" }),
       change({ id: "tool:b" }),
     ]);
-    renderDrawer();
-    const validate = screen.getByRole("button", { name: /^Validate/ });
-    expect(validate).toHaveAttribute("aria-disabled", "true");
-    await user.click(
-      screen.getByRole("button", { name: "Accept all remaining" }),
-    );
+    const { rerender } = renderDrawer();
+    expect(
+      screen.getByRole("button", { name: /^Validate/ }),
+    ).not.toHaveAttribute("aria-disabled");
+    await user.click(screen.getByRole("button", { name: /^Validate/ }));
     expect(decide.mock.lastCall[0].decisions).toEqual([
       { remaining: true, decision: "accepted" },
     ]);
+    expect(flow.onValidate).not.toHaveBeenCalled();
+    // Once the server has them, Validate runs on the review it now holds.
+    setFlow([
+      change({ id: "tool:a", decision: "accepted" }),
+      change({ id: "tool:b", decision: "accepted" }),
+    ]);
+    rerender();
+    expect(flow.onValidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds Validate when every change is rejected", () => {
+    setFlow([change({ decision: "rejected" })]);
+    renderDrawer();
+    expect(screen.getByRole("button", { name: /^Validate/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
   });
 
   it("validates the decided changes before offering Save", async () => {
@@ -214,9 +301,9 @@ describe("ReviewChangesDrawer", () => {
     renderDrawer();
     expect(screen.queryByLabelText(/Name this version/)).toBeNull();
     expect(
-      screen.getByText("Validate the 1 scenario affected before you save."),
+      screen.getByText("Checks the changes before you save."),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Validate" }));
+    await user.click(screen.getByRole("button", { name: /^Validate/ }));
     expect(flow.onValidate).toHaveBeenCalled();
   });
 
@@ -291,7 +378,9 @@ describe("ReviewChangesDrawer", () => {
     const user = userEvent.setup();
     setFlow([change()], { error: "Refused" });
     renderDrawer();
-    await user.click(screen.getByRole("button", { name: "Accept" }));
+    await user.click(
+      screen.getByRole("checkbox", { name: "Include Change refund" }),
+    );
     expect(flow.clearRefusals).toHaveBeenCalled();
   });
 
@@ -302,7 +391,7 @@ describe("ReviewChangesDrawer", () => {
       { needsValidate: false },
     );
     renderDrawer();
-    expect(screen.queryByRole("button", { name: "Validate" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Validate/ })).toBeNull();
     expect(screen.getByLabelText(/Name this version/)).toHaveValue(
       "Refund window to 14 days",
     );
@@ -334,7 +423,7 @@ describe("ReviewChangesDrawer", () => {
       });
       renderDrawer();
       expect(
-        screen.getByRole("button", { name: "Validate" }),
+        screen.getByRole("button", { name: /^Validate/ }),
       ).not.toHaveAttribute("aria-disabled");
     },
   );
@@ -420,7 +509,8 @@ describe("ReviewChangesDrawer", () => {
     expect(flow.reviewQuery.refetch).toHaveBeenCalled();
   });
 
-  it("holds Reject while a kept change needs this one", () => {
+  it("holds a change's box while a kept change needs it", async () => {
+    const user = userEvent.setup();
     setFlow([
       change({ id: "actor:a", kind: "actor", summary: "Added a" }),
       change({
@@ -431,9 +521,48 @@ describe("ReviewChangesDrawer", () => {
       }),
     ]);
     renderDrawer();
-    const [needed, free] = screen.getAllByRole("button", { name: /^Reject/ });
+    const needed = screen.getByRole("checkbox", { name: "Include Added a" });
     expect(needed).toHaveAttribute("aria-disabled", "true");
-    expect(free).not.toHaveAttribute("aria-disabled");
+    await user.click(needed);
+    expect(decide).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("checkbox", { name: "Include Change s" }),
+    ).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("says a shared source once, on the group heading", () => {
+    const at = "2026-12-11T09:23:00Z";
+    const sources = [{ origin: "chat", at }];
+    setFlow([
+      change({ id: "tool:a", summary: "Change a", sources }),
+      change({ id: "tool:b", summary: "Change b", sources }),
+    ]);
+    renderDrawer();
+    expect(screen.getAllByText(/^From the builder chat/)).toHaveLength(1);
+  });
+
+  it("lists every change in a long group, with no fold", () => {
+    setFlow(
+      Array.from({ length: 7 }, (_, i) =>
+        change({ id: `tool:t${i}`, summary: `Change t${i}` }),
+      ),
+    );
+    renderDrawer();
+    expect(screen.getAllByTestId(/^change-/)).toHaveLength(7);
+  });
+
+  it("drops the verb and kind a group already says from a row's title", () => {
+    setFlow([
+      change({
+        id: "scenario:s",
+        kind: "scenario",
+        action: "added",
+        summary: "Add scenario refund_late",
+      }),
+    ]);
+    renderDrawer();
+    expect(screen.getByText("refund_late")).toBeVisible();
+    expect(screen.queryByText("Add scenario refund_late")).toBeNull();
   });
 
   it.each([
@@ -464,14 +593,17 @@ describe("ReviewChangesDrawer", () => {
     expect(screen.getByRole("button", { name: link })).toBeInTheDocument();
   });
 
-  it("holds Validate and Discard while the builder is working", () => {
+  it("holds Validate and Discard while the builder is working", async () => {
     setFlow([change({ decision: "accepted" })]);
     renderDrawer({ busy: true });
     expect(screen.getByRole("button", { name: /^Validate/ })).toHaveAttribute(
       "aria-disabled",
       "true",
     );
-    expect(screen.getByRole("button", { name: "Discard all" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(
+      screen.getByRole("menuitem", { name: "Discard all changes…" }),
+    ).toHaveAttribute("aria-disabled", "true");
   });
 
   it("shows validation warnings for kept_as_written and dropped scenarios before saving", () => {
