@@ -169,3 +169,32 @@ class CustomEvalConfigListQuerySerializer(StrictInputSerializer):
     # what to create next (the Ask page reuses an evaluator or picks a unique
     # name), so a config it created moments ago must be in it.
     fresh = serializers.BooleanField(required=False, default=False)
+
+
+class CustomEvalTagCheckSerializer(serializers.Serializer):
+    custom_eval_name = serializers.CharField(required=True)
+    eval_name = serializers.CharField(required=True)
+    mapping = serializers.DictField(required=False, default=dict)
+
+
+class CustomEvalConfigCheckExistsRequestSerializer(serializers.Serializer):
+    project_name = serializers.CharField(required=True)
+    project_type = serializers.CharField(required=False, default="experiment")
+    eval_tags = CustomEvalTagCheckSerializer(
+        many=True, required=True, allow_empty=False
+    )
+
+
+class CustomEvalConfigCheckExistsResultSerializer(serializers.Serializer):
+    exists = serializers.BooleanField()
+    message = serializers.CharField()
+
+
+class CustomEvalConfigCheckExistsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = CustomEvalConfigCheckExistsResultSerializer()
+
+
+class CustomEvalConfigListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = CustomEvalConfigSerializer(many=True)

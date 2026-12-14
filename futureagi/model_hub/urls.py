@@ -907,6 +907,11 @@ urlpatterns = [
         name="get-eval-structure",
     ),
     path(
+        "develops/<uuid:dataset_id>/column-runs/status/",
+        DatasetColumnRunsStatusView.as_view(),  # noqa: F405
+        name="dataset-column-runs-status",
+    ),
+    path(
         "develops/<uuid:dataset_id>/get_evals_list/",
         GetEvalsListView.as_view(),  # noqa: F405
         name="get-evals-list",

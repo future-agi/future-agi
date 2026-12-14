@@ -209,6 +209,8 @@ from model_hub.serializers.develop_dataset_contracts import (
     CompareDatasetStatsResponseSerializer,
     CompareEvalListResponseSerializer,
     DatasetCellDataResponseSerializer,
+    DatasetColumnRunsStatusQuerySerializer,
+    DatasetColumnRunsStatusResponseSerializer,
     DatasetColumnsMutationResponseSerializer,
     DatasetCopyResponseSerializer,
     DatasetListQuerySerializer,
@@ -217,6 +219,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowDataResponseSerializer,
     DatasetSdkRowsResponseSerializer,
     DatasetTableResponseSerializer,
+    DeleteUserEvalRequestSerializer,
     DevelopDatasetMessageResponseSerializer,
     DuplicateDatasetResponseSerializer,
     DuplicateRowsResponseSerializer,
@@ -5124,6 +5127,12 @@ class DeleteColumnView(APIView):
     permission_classes = [IsAuthenticated]
     # parser_classes = (MultiPartParser, FormParser, JSONParser)
 
+    @swagger_auto_schema(
+        responses={
+            200: DevelopDatasetMessageResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        }
+    )
     def delete(self, request, dataset_id, column_id, *args, **kwargs):
         try:
             now = timezone.now()
@@ -8666,10 +8675,17 @@ class DeleteEvalsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @validated_request(
+        request_serializer=DeleteUserEvalRequestSerializer,
+        responses={
+            200: DevelopDatasetMessageResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
     def delete(self, request, dataset_id, eval_id, *args, **kwargs):
         try:
-            delete_column = request.data.get("delete_column", False)
-            experiment_id = request.data.get("experiment_id")
+            delete_column = request.validated_data.get("delete_column", False)
+            experiment_id = request.validated_data.get("experiment_id")
             organization = _request_organization(request)
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if not dataset:
@@ -9289,12 +9305,32 @@ class AddUserEvalView(CreateAPIView):
         if not dataset:
             return self._gm.not_found("Dataset not found")
 
+        experiment_id = request_data.get("experiment_id")
+        target_experiment = None
+        if experiment_id:
+            target_experiment = (
+                ExperimentsTable.objects.select_related("dataset", "snapshot_dataset")
+                .filter(
+                    id=experiment_id,
+                    dataset=dataset,
+                    dataset__organization=organization,
+                    deleted=False,
+                )
+                .first()
+            )
+            if not target_experiment:
+                return self._gm.not_found("Experiment not found")
+
         serializer = UserEvalSerializer(data=request_data)
         run = request_data.get("run", False)
         save_as_template = request_data.get("save_as_template", False)
         if serializer.is_valid():
             validated_data = serializer.validated_data
-            id1 = dataset_id
+            id1 = (
+                target_experiment.snapshot_dataset_id or target_experiment.dataset_id
+                if target_experiment is not None
+                else dataset_id
+            )
 
             template_id = validated_data.get("template_id")
             # The knowledge base is checked before the template copy below, so
@@ -9460,7 +9496,16 @@ class AddUserEvalView(CreateAPIView):
                 template_id=template_id,
                 config=validated_data.get("config"),
                 status=(
-                    StatusType.NOT_STARTED.value if run else StatusType.INACTIVE.value
+                    StatusType.EXPERIMENT_EVALUATION.value
+                    if target_experiment is not None
+                    else (
+                        StatusType.NOT_STARTED.value
+                        if run
+                        else StatusType.INACTIVE.value
+                    )
+                ),
+                source_id=(
+                    str(target_experiment.id) if target_experiment is not None else ""
                 ),
                 error_localizer=error_localizer,
                 kb_id=kb_id,
@@ -9470,7 +9515,43 @@ class AddUserEvalView(CreateAPIView):
                     "composite_weight_overrides"
                 ),
             )
-            if run:
+            if target_experiment is not None:
+                target_experiment.user_eval_template_ids.add(user_eval_metric)
+                if run:
+                    from model_hub.views.experiment_runner import ExperimentRunner
+                    from model_hub.views.experiments import (
+                        _build_and_save_v2_column_order,
+                    )
+
+                    target_experiment.status = StatusType.RUNNING.value
+                    target_experiment.save(update_fields=["status"])
+                    experiment_runner = ExperimentRunner(
+                        experiment_id=target_experiment.id
+                    )
+                    experiment_runner.load_experiment()
+                    experiment_runner.empty_or_create_evals_column(
+                        eval_template_ids=[str(user_eval_metric.id)]
+                    )
+                    if target_experiment.snapshot_dataset_id:
+                        _build_and_save_v2_column_order(
+                            target_experiment, target_experiment.snapshot_dataset
+                        )
+                    try:
+                        from tfc.temporal.experiments import (
+                            start_experiment_v2_workflow,
+                        )
+
+                        start_experiment_v2_workflow(
+                            experiment_id=str(target_experiment.id),
+                            rerun_eval_template_ids=[str(user_eval_metric.id)],
+                        )
+                    except Exception as wf_err:  # noqa: BLE001 — best-effort Temporal dispatch boundary
+                        logger.exception(
+                            "Failed to start eval workflow for add_user_eval with experiment_id",
+                            experiment_id=str(target_experiment.id),
+                            error=str(wf_err),
+                        )
+            elif run:
                 with transaction.atomic():
                     # Use no_workspace_objects manager to avoid the outer join issue with select_for_update
                     dataset = Dataset.no_workspace_objects.select_for_update().get(
@@ -9503,6 +9584,228 @@ class AddUserEvalView(CreateAPIView):
 
             return self._gm.success_response("success")
         return self._gm.bad_request(parse_serialized_errors(serializer))
+
+
+class DatasetColumnRunsStatusView(APIView):
+    """Lightweight status route for dataset column runs (prompt, eval, dynamic).
+
+    Allows SDK/CLI clients to wait for column runs without paging dataset rows.
+    Uses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).
+    """
+
+    _gm = GeneralMethods()
+    permission_classes = [IsAuthenticated]
+
+    MAX_COLUMN_IDS = 100
+    MAX_RETURNED_COLUMNS = 200
+
+    PROMPT_SOURCES = (SourceChoices.RUN_PROMPT.value,)
+    EVAL_SOURCES = (
+        SourceChoices.EVALUATION.value,
+        SourceChoices.EXPERIMENT_EVALUATION.value,
+    )
+    DYNAMIC_SOURCES = (
+        SourceChoices.EXTRACTED_JSON.value,
+        SourceChoices.CLASSIFICATION.value,
+        SourceChoices.EXTRACTED_ENTITIES.value,
+        SourceChoices.API_CALL.value,
+        SourceChoices.PYTHON_CODE.value,
+        SourceChoices.VECTOR_DB.value,
+        SourceChoices.CONDITIONAL.value,
+    )
+
+    RUNNING_STATUSES = {
+        StatusType.RUNNING.value,
+        StatusType.QUEUED.value,
+        StatusType.PROCESSING.value,
+        StatusType.NOT_STARTED.value,
+        StatusType.EXPERIMENT_EVALUATION.value,
+        StatusType.OPTIMIZATION_EVALUATION.value,
+    }
+    FAILED_STATUSES = {
+        StatusType.FAILED.value,
+        StatusType.ERROR.value,
+        StatusType.CANCELLED.value,
+    }
+
+    @validated_request(
+        query_serializer=DatasetColumnRunsStatusQuerySerializer,
+        responses={
+            200: DatasetColumnRunsStatusResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def get(self, request, dataset_id, *args, **kwargs):
+        dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+        if not dataset:
+            return self._gm.not_found("Dataset not found")
+
+        query_data = request.validated_query_data
+        source_filter = query_data.get("source", "all")
+        raw_column_ids = (query_data.get("column_ids") or "").strip()
+
+        requested_column_ids: list[uuid.UUID] = []
+        if raw_column_ids:
+            parts = [part.strip() for part in raw_column_ids.split(",") if part.strip()]
+            if len(parts) > self.MAX_COLUMN_IDS:
+                return self._gm.bad_request(
+                    f"At most {self.MAX_COLUMN_IDS} column_ids may be requested at once."
+                )
+            for part in parts:
+                try:
+                    requested_column_ids.append(uuid.UUID(part))
+                except ValueError:
+                    return self._gm.bad_request(f"Invalid column_id: {part}")
+
+        allowed_sources: tuple[str, ...]
+        if source_filter == "prompt":
+            allowed_sources = self.PROMPT_SOURCES
+        elif source_filter == "eval":
+            allowed_sources = self.EVAL_SOURCES
+        elif source_filter == "dynamic":
+            allowed_sources = self.DYNAMIC_SOURCES
+        else:
+            allowed_sources = (
+                self.PROMPT_SOURCES + self.EVAL_SOURCES + self.DYNAMIC_SOURCES
+            )
+
+        columns_qs = Column.objects.filter(
+            dataset=dataset,
+            deleted=False,
+            source__in=allowed_sources,
+        ).only("id", "name", "source", "source_id", "status")
+        if requested_column_ids:
+            columns_qs = columns_qs.filter(id__in=requested_column_ids)
+
+        columns = list(
+            columns_qs.order_by("created_at", "id")[: self.MAX_RETURNED_COLUMNS]
+        )
+        col_ids = [col.id for col in columns]
+
+        prompt_source_uuids: list[uuid.UUID] = []
+        eval_source_uuids: list[uuid.UUID] = []
+        for col in columns:
+            if not col.source_id:
+                continue
+            try:
+                parsed_source_id = uuid.UUID(str(col.source_id))
+            except ValueError:
+                continue
+            if col.source in self.PROMPT_SOURCES:
+                prompt_source_uuids.append(parsed_source_id)
+            elif col.source in self.EVAL_SOURCES:
+                eval_source_uuids.append(parsed_source_id)
+
+        prompt_statuses: dict[str, str] = {}
+        if prompt_source_uuids:
+            for row in RunPrompter.objects.filter(
+                id__in=prompt_source_uuids, deleted=False
+            ).values("id", "status"):
+                prompt_statuses[str(row["id"])] = str(row["status"] or "")
+
+        eval_statuses: dict[str, str] = {}
+        if eval_source_uuids:
+            for row in UserEvalMetric.objects.filter(
+                id__in=eval_source_uuids, deleted=False
+            ).values("id", "status"):
+                eval_statuses[str(row["id"])] = str(row["status"] or "")
+
+        cell_counts: dict[uuid.UUID, dict[str, int]] = defaultdict(
+            lambda: {
+                "total": 0,
+                "completed": 0,
+                "running": 0,
+                "failed": 0,
+                "pending": 0,
+            }
+        )
+        if col_ids:
+            for agg in (
+                Cell.objects.filter(column_id__in=col_ids, deleted=False)
+                .values("column_id", "status")
+                .annotate(count=Count("id"))
+            ):
+                bucket = cell_counts[agg["column_id"]]
+                cnt = int(agg["count"])
+                bucket["total"] += cnt
+                cell_status = agg["status"]
+                if cell_status == CellStatus.PASS.value:
+                    bucket["completed"] += cnt
+                elif cell_status == CellStatus.RUNNING.value:
+                    bucket["running"] += cnt
+                elif cell_status == CellStatus.ERROR.value:
+                    bucket["failed"] += cnt
+                else:
+                    bucket["pending"] += cnt
+
+        column_items: list[dict[str, Any]] = []
+        running_columns = 0
+        completed_columns = 0
+        failed_columns = 0
+
+        for col in columns:
+            source_id_str = str(col.source_id) if col.source_id else None
+            effective_status = str(col.status or "")
+            if col.source in self.PROMPT_SOURCES and source_id_str in prompt_statuses:
+                effective_status = prompt_statuses[source_id_str]
+            elif col.source in self.EVAL_SOURCES and source_id_str in eval_statuses:
+                effective_status = eval_statuses[source_id_str]
+
+            counts = cell_counts[col.id]
+            if not effective_status:
+                if counts["running"] > 0 or counts["pending"] > 0:
+                    effective_status = StatusType.RUNNING.value
+                elif counts["failed"] > 0 and counts["completed"] == 0:
+                    effective_status = StatusType.FAILED.value
+                elif counts["total"] > 0:
+                    effective_status = StatusType.COMPLETED.value
+                else:
+                    effective_status = StatusType.NOT_STARTED.value
+
+            if effective_status in self.RUNNING_STATUSES or counts["running"] > 0:
+                running_columns += 1
+            elif effective_status in self.FAILED_STATUSES:
+                failed_columns += 1
+            else:
+                completed_columns += 1
+
+            column_items.append(
+                {
+                    "column_id": str(col.id),
+                    "name": col.name,
+                    "source": col.source,
+                    "source_id": source_id_str,
+                    "status": effective_status,
+                    "total_cells": counts["total"],
+                    "completed_cells": counts["completed"],
+                    "running_cells": counts["running"],
+                    "failed_cells": counts["failed"],
+                    "pending_cells": counts["pending"],
+                }
+            )
+
+        if not column_items:
+            overall_status = StatusType.NOT_STARTED.value
+        elif running_columns > 0:
+            overall_status = StatusType.RUNNING.value
+        elif failed_columns > 0 and completed_columns == 0:
+            overall_status = StatusType.FAILED.value
+        elif failed_columns > 0:
+            overall_status = StatusType.PARTIAL_COMPLETED.value
+        else:
+            overall_status = StatusType.COMPLETED.value
+
+        return self._gm.success_response(
+            {
+                "dataset_id": str(dataset.id),
+                "status": overall_status,
+                "total_columns": len(column_items),
+                "running_columns": running_columns,
+                "completed_columns": completed_columns,
+                "failed_columns": failed_columns,
+                "columns": column_items,
+            }
+        )
 
 
 class StopUserEvalView(APIView):

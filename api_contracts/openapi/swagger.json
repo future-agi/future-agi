@@ -19257,8 +19257,41 @@
                 "description": "``BaseModel.delete()`` flips ``deleted=True`` instead of removing\nthe row. Attached automation rules go dormant (the scheduler\nfilters ``queue__deleted=False``), items stay invisible but\nrecoverable, label bindings preserved.\n\nFor truly destructive removal, use the ``hard-delete`` action\nbelow.",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueArchiveResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -30268,14 +30301,134 @@
                 }
             ]
         },
+        "/model-hub/develops/{dataset_id}/column-runs/status/": {
+            "get": {
+                "operationId": "model-hub_develops_column-runs_status_list",
+                "summary": "Lightweight status route for dataset column runs (prompt, eval, dynamic).",
+                "description": "Allows SDK/CLI clients to wait for column runs without paging dataset rows.\nUses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).",
+                "parameters": [
+                    {
+                        "name": "column_ids",
+                        "in": "query",
+                        "description": "Optional comma-separated list of column UUIDs to inspect (max 100).",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "source",
+                        "in": "query",
+                        "description": "Filter by column run category: all, prompt, eval, or dynamic.",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "all",
+                            "prompt",
+                            "eval",
+                            "dynamic"
+                        ],
+                        "default": "all"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DatasetColumnRunsStatusResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/develops/{dataset_id}/delete_column/{column_id}/": {
             "delete": {
                 "operationId": "model-hub_develops_delete_column_delete",
                 "description": "",
                 "parameters": [],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DevelopDatasetMessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -30371,10 +30524,52 @@
             "delete": {
                 "operationId": "model-hub_develops_delete_user_eval_delete",
                 "description": "",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DeleteUserEvalRequest"
+                        }
+                    }
+                ],
                 "responses": {
-                    "204": {
-                        "description": ""
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DevelopDatasetMessageResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -30385,7 +30580,9 @@
                 },
                 "tags": [
                     "model-hub"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -34609,7 +34806,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentStringResultResponse"
+                            "$ref": "#/definitions/ExperimentRunStartResponse"
                         }
                     },
                     "400": {
@@ -34860,7 +35057,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentStringResultResponse"
+                            "$ref": "#/definitions/ExperimentRerunStartResponse"
                         }
                     },
                     "400": {
@@ -34926,7 +35123,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentStringResultResponse"
+                            "$ref": "#/definitions/ExperimentRunStartResponse"
                         }
                     },
                     "400": {
@@ -35115,7 +35312,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentStringResultResponse"
+                            "$ref": "#/definitions/ExperimentRerunStartResponse"
                         }
                     },
                     "400": {
@@ -46216,16 +46413,17 @@
                     {
                         "name": "page",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "minimum": 1
                     },
                     {
                         "name": "limit",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "integer",
+                        "maximum": 1000,
+                        "minimum": 1
                     },
                     {
                         "name": "source_type",
@@ -94658,15 +94856,15 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/CustomEvalConfig"
+                            "$ref": "#/definitions/CustomEvalConfigCheckExistsRequest"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/CustomEvalConfig"
+                            "$ref": "#/definitions/CustomEvalConfigCheckExistsResponse"
                         }
                     },
                     "default": {
@@ -94678,7 +94876,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -94722,50 +94922,32 @@
                 "description": "List CustomEvalConfigs filtered by canonical query parameters.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "project_id",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "uuid"
                     },
                     {
-                        "name": "limit",
+                        "name": "task_id",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    {
+                        "name": "fresh",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/CustomEvalConfig"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/CustomEvalConfigListResponse"
                         }
                     },
                     "default": {
@@ -94777,7 +94959,9 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": []
         },
@@ -144461,6 +144645,45 @@
                 }
             }
         },
+        "QueueArchiveResult": {
+            "required": [
+                "deleted",
+                "archived",
+                "queue_id"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted": {
+                    "title": "Deleted",
+                    "type": "boolean"
+                },
+                "archived": {
+                    "title": "Archived",
+                    "type": "boolean"
+                },
+                "queue_id": {
+                    "title": "Queue id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "QueueArchiveResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueArchiveResult"
+                }
+            }
+        },
         "QueueLabelRequest": {
             "required": [
                 "label_id"
@@ -145869,6 +146092,16 @@
                     "title": "Source id",
                     "type": "string",
                     "minLength": 1
+                },
+                "metadata": {
+                    "title": "Metadata",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {},
+                    "x-nullable": true
                 }
             }
         },
@@ -149488,6 +149721,7 @@
                     "x-nullable": true
                 },
                 "user_eval_template_ids": {
+                    "description": "Dataset UserEvalMetric UUIDs to optimize against (metric IDs on the dataset, not EvalTemplate IDs).",
                     "type": "array",
                     "items": {
                         "type": "string",
@@ -153911,6 +154145,146 @@
                 "composite_weight_overrides": {
                     "title": "Composite weight overrides",
                     "type": "object",
+                    "x-nullable": true
+                }
+            }
+        },
+        "DatasetColumnRunItem": {
+            "required": [
+                "column_id",
+                "name",
+                "source",
+                "source_id",
+                "status",
+                "total_cells",
+                "completed_cells",
+                "running_cells",
+                "failed_cells",
+                "pending_cells"
+            ],
+            "type": "object",
+            "properties": {
+                "column_id": {
+                    "title": "Column id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "total_cells": {
+                    "title": "Total cells",
+                    "type": "integer"
+                },
+                "completed_cells": {
+                    "title": "Completed cells",
+                    "type": "integer"
+                },
+                "running_cells": {
+                    "title": "Running cells",
+                    "type": "integer"
+                },
+                "failed_cells": {
+                    "title": "Failed cells",
+                    "type": "integer"
+                },
+                "pending_cells": {
+                    "title": "Pending cells",
+                    "type": "integer"
+                }
+            }
+        },
+        "DatasetColumnRunsStatusResult": {
+            "required": [
+                "dataset_id",
+                "status",
+                "total_columns",
+                "running_columns",
+                "completed_columns",
+                "failed_columns",
+                "columns"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "total_columns": {
+                    "title": "Total columns",
+                    "type": "integer"
+                },
+                "running_columns": {
+                    "title": "Running columns",
+                    "type": "integer"
+                },
+                "completed_columns": {
+                    "title": "Completed columns",
+                    "type": "integer"
+                },
+                "failed_columns": {
+                    "title": "Failed columns",
+                    "type": "integer"
+                },
+                "columns": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DatasetColumnRunItem"
+                    }
+                }
+            }
+        },
+        "DatasetColumnRunsStatusResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/DatasetColumnRunsStatusResult"
+                }
+            }
+        },
+        "DeleteUserEvalRequest": {
+            "type": "object",
+            "properties": {
+                "delete_column": {
+                    "title": "Delete column",
+                    "type": "boolean",
+                    "default": false
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
                     "x-nullable": true
                 }
             }
@@ -158882,7 +159256,38 @@
                 }
             }
         },
-        "ExperimentStringResultResponse": {
+        "ExperimentRunStartResult": {
+            "required": [
+                "experiment_id",
+                "run_id",
+                "status",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ExperimentRunStartResponse": {
             "required": [
                 "status",
                 "result"
@@ -158894,9 +159299,7 @@
                     "type": "boolean"
                 },
                 "result": {
-                    "title": "Result",
-                    "type": "string",
-                    "minLength": 1
+                    "$ref": "#/definitions/ExperimentRunStartResult"
                 }
             }
         },
@@ -158946,6 +159349,24 @@
                     "title": "Column id",
                     "type": "string",
                     "format": "uuid"
+                }
+            }
+        },
+        "ExperimentStringResultResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "title": "Result",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -159036,6 +159457,69 @@
                     "title": "Max concurrent rows",
                     "type": "integer",
                     "minimum": 1
+                }
+            }
+        },
+        "ExperimentRerunStartResult": {
+            "required": [
+                "experiment_ids",
+                "run_ids",
+                "status",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "experiment_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "run_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ExperimentRerunStartResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ExperimentRerunStartResult"
                 }
             }
         },
@@ -165017,7 +165501,8 @@
                 },
                 "is_sample": {
                     "title": "Is sample",
-                    "type": "boolean"
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "prompt_folder_name": {
                     "title": "Prompt folder name",
@@ -240108,6 +240593,7 @@
             "properties": {
                 "num_rows": {
                     "title": "Num rows",
+                    "description": "Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
                     "type": "integer",
                     "maximum": 20000,
                     "minimum": 10
@@ -251046,6 +251532,113 @@
                     "title": "Eval group",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "CustomEvalTagCheck": {
+            "required": [
+                "custom_eval_name",
+                "eval_name"
+            ],
+            "type": "object",
+            "properties": {
+                "custom_eval_name": {
+                    "title": "Custom eval name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval_name": {
+                    "title": "Eval name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    },
+                    "default": {}
+                }
+            }
+        },
+        "CustomEvalConfigCheckExistsRequest": {
+            "required": [
+                "project_name",
+                "eval_tags"
+            ],
+            "type": "object",
+            "properties": {
+                "project_name": {
+                    "title": "Project name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "project_type": {
+                    "title": "Project type",
+                    "type": "string",
+                    "default": "experiment",
+                    "minLength": 1
+                },
+                "eval_tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CustomEvalTagCheck"
+                    }
+                }
+            }
+        },
+        "CustomEvalConfigCheckExistsResult": {
+            "required": [
+                "exists",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "exists": {
+                    "title": "Exists",
+                    "type": "boolean"
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "CustomEvalConfigCheckExistsResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/CustomEvalConfigCheckExistsResult"
+                }
+            }
+        },
+        "CustomEvalConfigListResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/CustomEvalConfig"
+                    }
                 }
             }
         },

@@ -640,7 +640,7 @@ lz4==4.4.5
     # via
     #   clickhouse-connect
     #   core-backend
-mako==1.3.10
+mako==1.4.3
     # via alembic
 markdown-it-py==4.0.0
     # via rich
@@ -758,7 +758,7 @@ nvidia-nvshmem-cu13==3.4.5 ; sys_platform == 'linux'
     # via torch
 nvidia-nvtx==13.0.85 ; sys_platform == 'linux'
     # via cuda-toolkit
-oauthlib==3.3.1
+oauthlib==4.0.1
     # via
     #   kubernetes
     #   requests-oauthlib

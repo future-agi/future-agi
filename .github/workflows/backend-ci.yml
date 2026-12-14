@@ -1705,6 +1705,12 @@ jobs:
               drift=1
             fi
           done
+          for locked_file in requirements.txt ee/requirements.txt uv.lock; do
+            if grep -iEq '(^|name = ")python-jose([^a-z0-9_-]|$)' "$locked_file"; then
+              echo "::error file=futureagi/${locked_file}::banned package python-jose found in ${locked_file}"
+              drift=1
+            fi
+          done
           if [ "$drift" -ne 0 ]; then
             echo "Regenerate from futureagi/:"
             echo "  uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt"
