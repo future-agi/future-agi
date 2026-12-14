@@ -175,6 +175,13 @@ def clear_user_redis_cache(user_id):
         # Deactivate all tokens in database
         user_tokens.update(is_active=False)
 
+        # Once this commits, every open socket of the user rechecks its token,
+        # whichever organization it is bound to, and one opened with a retired
+        # token closes.
+        from sockets.membership import revalidate_user_sockets
+
+        revalidate_user_sockets(user_id)
+
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
 
@@ -620,18 +627,37 @@ class WorkspaceInviteAPIView(APIView):
                     )
 
                 except User.DoesNotExist:
-                    # User doesn't exist in organization
-                    # Check if user exists in another organization
+                    # User doesn't exist in organization.
+                    first_workspace = workspaces.first()
+                    if not first_workspace:
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": "No valid workspace found for invitation",
+                            }
+                        )
+                        continue
+
+                    # Answer identically whether the address belongs to another
+                    # organization or is unknown, without modifying the other
+                    # organization's account.
                     user_in_other_org = (
-                        User.objects.filter(email=email, is_active=True)
+                        User.objects.filter(email__iexact=email)
                         .exclude(organization=organization)
-                        .first()
+                        .exists()
                     )
 
                     if user_in_other_org:
-                        return self._gm.bad_request(
-                            "User already exists in another organization"
+                        results.append(
+                            {
+                                "email": email,
+                                "status": "invited",
+                                "workspaces": [str(w.id) for w in workspaces],
+                                "select_all": select_all,
+                                "total_workspaces": workspaces.count(),
+                            }
                         )
+                        continue
                     else:
                         # Create new user for this organization
                         try:
@@ -644,17 +670,6 @@ class WorkspaceInviteAPIView(APIView):
                             # Temporary password for the new user, mailed in
                             # the invite email below
                             password = generate_password()
-
-                            # Use first workspace as default workspace for user config
-                            first_workspace = workspaces.first()
-                            if not first_workspace:
-                                errors.append(
-                                    {
-                                        "email": email,
-                                        "error": "No valid workspace found for invitation",
-                                    }
-                                )
-                                continue
 
                             # Determine organization role
                             if role in organization_level_roles:
@@ -2175,6 +2190,18 @@ class ManageTeamView(APIView):
             ).values("user_id")
             team_members_qs = team_members_qs.filter(
                 Q(id__in=in_workspace) | Q(id__in=org_admins)
+            )
+        if is_active:
+            # Leave out members whose membership here was removed or
+            # deactivated. Kept: accounts with an active row and accounts with
+            # no row at all (legacy). Invitees who have not joined yet are
+            # inactive accounts, listed with is_active=false.
+            org_rows = OrganizationMembership._base_manager.filter(
+                user_id=OuterRef("pk"), organization=organization
+            )
+            live_rows = org_rows.filter(deleted=False)
+            team_members_qs = team_members_qs.filter(
+                ~Q(Exists(org_rows)) | Q(Exists(live_rows.filter(is_active=True)))
             )
         if search_query:
             team_members_qs = team_members_qs.filter(

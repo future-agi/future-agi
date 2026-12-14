@@ -22,6 +22,12 @@ func awaitCanonicalStreamStart(ctx context.Context, chunks <-chan models.StreamC
 	}
 	readChunk := func(chunk models.StreamChunk, ok bool) (*models.StreamChunk, <-chan error, error) {
 		if ok {
+			if queued := pendingStreamOutcome(errs); queued != nil {
+				tail := make(chan error, 1)
+				tail <- queued
+				close(tail)
+				return &chunk, tail, nil
+			}
 			return &chunk, errs, nil
 		}
 		select {

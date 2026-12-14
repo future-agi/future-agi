@@ -24,9 +24,13 @@ vi.mock("src/sections/develop-detail/DataTab/common", () => ({
 vi.mock("src/utils/utils", () => ({
   interpolateColorBasedOnScore: vi.fn(() => "transparent"),
 }));
-vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ getQueriesData: () => [] }),
-}));
+vi.mock("@tanstack/react-query", () => {
+  const queryClient = {
+    getQueriesData: () => [],
+    getQueryCache: () => ({ subscribe: () => () => {} }),
+  };
+  return { useQueryClient: () => queryClient };
+});
 vi.mock("src/sections/develop-detail/Common/SingleImageViewer/SingleImageContext", () => ({
   useSingleImageViewContext: () => ({ setImageUrl: vi.fn() }),
 }));

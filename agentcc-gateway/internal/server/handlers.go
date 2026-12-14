@@ -1655,6 +1655,39 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
 }
 
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
+}
+
 // resolveProvider resolves the provider for a model under the stored config
 // of the request's org: resolveProviderFor for the handlers that do not run
 // call-order step 4.
@@ -1987,6 +2020,72 @@ func allowsResolutionFallback(rc *models.RequestContext) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// waitForFirstStreamChunkWithErrCh waits for the first chunk or a startup error.
+// If an error is observed while a chunk is already buffered on chunks, the
+// stream has produced output: it returns that chunk, an error channel still
+// carrying any saved terminal error, and a nil startup error so the caller
+// forwards and accounts for the queued output before reporting the error.
+func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, <-chan error, error) {
+	isEmptyAck := func(c models.StreamChunk) bool {
+		return c.Acknowledgement && len(c.Choices) == 0 && c.Usage == nil
+	}
+	// Handle a queued failure exactly like one selected while waiting. A
+	// provider queues its output before its terminal error, while an empty
+	// acknowledgement carries no payload and must not suppress startup fallback.
+	onError := func(err error) (*models.StreamChunk, <-chan error, error) {
+		for {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					return nil, errCh, err
+				}
+				if isEmptyAck(chunk) {
+					continue
+				}
+				saved := make(chan error, 1)
+				saved <- err
+				close(saved)
+				return &chunk, saved, nil
+			default:
+				return nil, errCh, err
+			}
+		}
+	}
+	if err := pendingStreamOutcome(errCh); err != nil {
+		return onError(err)
+	}
+
+	for {
+		select {
+		case chunk, ok := <-chunks:
+			if !ok {
+				// A provider sends its error before it closes chunks, and
+				// sends none once ctx is done; see closedStreamError.
+				if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil {
+					return nil, errCh, outcome.err
+				}
+				return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+			}
+			if isEmptyAck(chunk) {
+				if err := pendingStreamOutcome(errCh); err != nil {
+					return onError(err)
+				}
+			}
+			return &chunk, errCh, nil
+		case err, ok := <-errCh:
+			if !ok {
+				errCh = nil
+				continue
+			}
+			if err != nil {
+				return onError(err)
+			}
+		case <-ctx.Done():
+			return nil, errCh, closedStreamOutcome(ctx, errCh).err
+		}
 	}
 }
 

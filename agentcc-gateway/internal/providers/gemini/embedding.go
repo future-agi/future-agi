@@ -145,7 +145,7 @@ func (p *Provider) doSingleEmbed(ctx context.Context, model string, text string,
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, "gemini: embed request failed: "+withoutURL(err))
+		return nil, models.ErrUpstreamProvider(0, "gemini: embed request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 
@@ -208,7 +208,7 @@ func (p *Provider) doBatchEmbed(ctx context.Context, model string, texts []strin
 		if ctx.Err() != nil {
 			return nil, models.ErrGatewayTimeout("gemini: batch embed request timed out")
 		}
-		return nil, models.ErrUpstreamProvider(0, "gemini: batch embed request failed: "+withoutURL(err))
+		return nil, models.ErrUpstreamProvider(0, "gemini: batch embed request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 

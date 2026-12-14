@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_settings import without_client_policy_refs
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -234,7 +235,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             for section in MASKED_SECTIONS:
                 refuse_control_characters(section, data.get(section))
 
-            guardrails = data.get("guardrails", {})
+            # Route guardrail credentials through AgentccGuardrailPolicy for encryption.
+            # Keep only the policy links the active config already holds.
+            active = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .values_list("guardrails", flat=True)
+                .first()
+            )
+            guardrails = without_client_policy_refs(data.get("guardrails", {}), active)
+            if guardrails:
+                data["guardrails"] = guardrails
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}

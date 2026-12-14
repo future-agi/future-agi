@@ -1,0 +1,32 @@
+# Optional per-container memory limits for the Standalone stack on an 8 GB host.
+# Not part of the default stack: nothing changes unless you opt in.
+#
+# Opt in by copying this file to docker-compose.override.yml in the checkout root
+# (Compose loads that file on its own, and ./bin/install carries it along), or by
+# merging these services into the override you already have. If your .env sets
+# COMPOSE_FILE, Compose does not load docker-compose.override.yml: add this file
+# to that list instead, for example
+# COMPOSE_FILE=docker-compose.yml:deploy/docker-compose.memory-limits.standalone.yml
+# (on native Windows, separate the files with ";"). Then run ./bin/install or `docker compose up -d` again.
+#
+# Tested with these values on an 8 GB, 2 vCPU Linux host: a fresh install, its
+# first boot and migrations, then 15 minutes of steady trace ingestion and trace
+# list reads. The install came up healthy, the kernel log showed no process killed
+# for memory, no container restarted, at least 1.3 GB of host memory stayed free
+# and no swap was used. The
+# app's peak was about 1.6 GB. ClickHouse sizes its own memory budget to three
+# quarters of its limit. Heavier query loads and large data volumes were not
+# measured. If a process is killed for memory, raise that container's limit:
+# `docker compose exec app cat /sys/fs/cgroup/memory.events` (and the same for
+# postgres and clickhouse) shows an oom_kill count above 0. The app container
+# restarts a killed process inside it, so `docker compose ps` alone can miss it.
+#
+# The optional `ml` (serving) and `sandbox` (code-executor) profiles are not
+# covered here; code-executor already has its own 1 GB limit.
+services:
+  app:
+    mem_limit: 2560m
+  postgres:
+    mem_limit: 1g
+  clickhouse:
+    mem_limit: 4g

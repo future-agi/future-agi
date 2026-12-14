@@ -66,6 +66,11 @@ describe('runtime response mapping', () => {
 
   it.each([
     [{ response: { status: 403, data: { code: 'project_not_readable' } } }, 'denied'],
+    // src/utils/axios rejects with the response body and its `statusCode`.
+    [{ statusCode: 403 }, 'denied'],
+    [{ statusCode: 401 }, 'denied'],
+    [{ code: 'runtime_read_unavailable', statusCode: 503 }, 'unavailable'],
+    [{ statusCode: 400 }, 'invalid'],
     [{ response: { status: 503, data: { code: 'runtime_read_budget_exceeded' } } }, 'slow'],
     [{ response: { status: 503, data: { code: 'runtime_read_unavailable' } } }, 'unavailable'],
     [{ code: 'runtime_route_pending' }, 'unavailable'],
