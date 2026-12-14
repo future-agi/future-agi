@@ -31,13 +31,6 @@ from mcp_server.oauth_provider import (
 from mcp_server.oauth_utils import generate_oauth_token
 
 
-@pytest.fixture(autouse=True)
-def _keep_test_connection(monkeypatch):
-    from mcp_server import oauth_provider
-
-    monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
-
-
 def _token(user, organization, workspace=None, expires_in=3600):
     token, _ = generate_oauth_token(
         user_id=user.id,

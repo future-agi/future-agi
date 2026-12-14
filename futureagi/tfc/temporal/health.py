@@ -209,23 +209,15 @@ def send_health_alert(message: str) -> bool:
     try:
         if not cache.add(key, True, timeout=ALERT_REPEAT_SECONDS):
             return True
-    except Exception as exc:
-        logger.warning(
-            "sentinel_alert_cache_failed",
-            error_type=type(exc).__name__,
-            exc_info=True,
-        )
+    except Exception as exc:  # noqa: BLE001 - the alert still sends without the cache
+        logger.warning("sentinel_alert_cache_failed", error_type=type(exc).__name__)
 
     sent = send_critical_slack_notification(message)
     if not sent:
         try:
             cache.delete(key)
-        except Exception as exc:
-            logger.warning(
-                "sentinel_alert_cache_failed",
-                error_type=type(exc).__name__,
-                exc_info=True,
-            )
+        except Exception as exc:  # noqa: BLE001 - a stale key only delays the next alert
+            logger.warning("sentinel_alert_cache_failed", error_type=type(exc).__name__)
     return sent
 
 

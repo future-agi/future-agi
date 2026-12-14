@@ -433,14 +433,13 @@ def ensure_database(args, *, replicated: bool, cluster: str | None) -> int:
     try:
         bootstrap.command(f"CREATE DATABASE IF NOT EXISTS `{db}`{on_cluster}")
         log.info("database_ensured", database=db, replicated=replicated)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - the real connection below fails loudly
         # e.g. no CREATE DATABASE grant on a pre-provisioned database. The
         # real connection below fails loudly if it is genuinely missing.
         log.warning(
             "database_ensure_failed",
             database=db,
             error_type=type(exc).__name__,
-            exc_info=True,
         )
     finally:
         bootstrap.close()
