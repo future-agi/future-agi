@@ -20,8 +20,7 @@ function MenuEntry({ item, onDone }) {
   const link = item.to && !item.disabled ? { component: RouterLink, to: item.to } : {};
   return (
     <MenuItem disabled={item.disabled} {...link} onClick={() => { if (item.disabled) return; onDone(); if (!item.to) item.onClick?.(); }}>
-      <ListItemText primary={item.label} secondary={item.disabled ? item.reason : undefined}
-        primaryTypographyProps={item.danger ? { color: 'error' } : undefined} />
+      <ListItemText primary={item.label} secondary={item.disabled ? item.reason : undefined} />
     </MenuItem>
   );
 }

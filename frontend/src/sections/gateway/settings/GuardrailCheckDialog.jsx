@@ -222,11 +222,6 @@ const GuardrailCheckDialog = ({
       confidence_threshold: form.confidence_threshold,
     };
 
-    // Add provider field
-    if (providerMeta?.provider) {
-      data.provider = providerMeta.provider;
-    }
-
     if (editPolicyKeyword) {
       let config = keywordConfig;
       if (keywordJson !== null) {

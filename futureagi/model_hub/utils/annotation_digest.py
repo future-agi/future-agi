@@ -1,7 +1,7 @@
 """Annotation queue digest emails — two cadences:
 
 - **Realtime (every 15min cron, throttled to max 1/hour/user/track):**
-  fires when new items have been assigned (annotator) or completed-pending-
+  fires when new items have been assigned (annotator) or submitted for
   review (reviewer/manager) since the user's ``last_realtime_digest_at``.
 
 - **Daily (hourly cron, fires per user-local 9am):** current-state snapshot
@@ -143,9 +143,15 @@ def _queues_user_can_annotate(user, queue_ids) -> set:
 def _reviewer_pending_by_queue(user, since: datetime | None = None) -> dict[str, dict]:
     """Return ``{queue_id: {queue, count, oldest}}`` for review work."""
     # Queues where the user can review: explicit reviewers and managers who
-    # are still active members of the queue's organization and workspace.
+    # are still active members of the queue's organization and workspace,
+    # scoped to queues that actually require review.
     review_queue_ids = list(
-        AnnotationQueueAnnotator.objects.filter(user=user, deleted=False)
+        AnnotationQueueAnnotator.objects.filter(
+            user=user,
+            deleted=False,
+            queue__deleted=False,
+            queue__requires_review=True,
+        )
         .filter(annotation_queues_in_user_scope_q(user, "queue"))
         .filter(
             annotation_queue_role_q(
@@ -159,19 +165,27 @@ def _reviewer_pending_by_queue(user, since: datetime | None = None) -> dict[str,
     if not review_queue_ids:
         return {}
 
-    # "Pending review" = items completed but not yet reviewed.
+    # "Pending review" = items awaiting review in requires_review queues.
+    # Completing an item in a Requires Review queue sets status=IN_PROGRESS
+    # and review_status="pending_review" (and preserves reviewed_at from any
+    # prior rejection on rework re-submissions).
     qs = QueueItem.objects.filter(
         deleted=False,
         queue__deleted=False,
+        queue__requires_review=True,
         queue_id__in=review_queue_ids,
-        status=QueueItemStatus.COMPLETED.value,
-        reviewed_at__isnull=True,
+        review_status="pending_review",
+    ).exclude(
+        status__in=[
+            QueueItemStatus.COMPLETED.value,
+            QueueItemStatus.SKIPPED.value,
+        ]
     )
 
     if since is not None:
-        # Use updated_at as a proxy for "moved into completed state" — when
-        # an annotator finishes an item the row updates. Slightly imprecise
-        # but avoids a join to the activity log.
+        # Use updated_at as a proxy for when the item entered pending_review —
+        # completing an item saves status, review_status and updated_at
+        # together.
         qs = qs.filter(updated_at__gt=since)
 
     aggregated = (

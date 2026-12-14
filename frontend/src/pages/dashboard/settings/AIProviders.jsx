@@ -20,6 +20,7 @@ import {
   buttonStyles,
   getFilterOptions,
   filterAndSortProviders,
+  isVisibleProvider,
   normalizeProviderStatus,
   emptyStateContent,
   DIRECT_PROVIDER_CALL_NOTICE,
@@ -94,7 +95,9 @@ const ConfigureProviders = () => {
     queryKey: ["api-key-status"],
     queryFn: () => axios.get(endpoints.develop.apiKey.status),
     select: (d) =>
-      (d.data?.result?.providers || []).map(normalizeProviderStatus),
+      (d.data?.result?.providers || [])
+        .map(normalizeProviderStatus)
+        .filter(isVisibleProvider),
   });
 
   const searchDebounce = useDebounce(searchQuery.trim(), 300);

@@ -57,7 +57,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	resolved := make(map[string]providers.Provider)
 	registry := fo.CircuitBreakers()
 	overrides := h.targetOverrides(ctx, rc, rc.Metadata["org_id"], orgCfg)
-	scoped := fo.WithIndependentHealth(overrides.healthException()).WithAdmission(func(callCtx context.Context, id string) (*routing.ProbeLease, error) {
+	scoped := fo.WithIndependentHealth(overrides.healthException()).WithTargetAdmission(func(callCtx context.Context, id, modelOverride string) (*routing.ProbeLease, error) {
 		if err := callCtx.Err(); err != nil {
 			return nil, err
 		}
@@ -78,7 +78,7 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 		// actually sent. If no target is granted, the job is refused. A key
 		// that is gone, changed or inactive stops the traversal: nothing more
 		// is sent.
-		if err := scheduledTargetAdmission(callCtx, rc.Model, id); err != nil {
+		if err := scheduledTargetAdmission(callCtx, rc.Model, id, modelOverride); err != nil {
 			return nil, err
 		}
 		// A target the key's provider list or the role's provider
