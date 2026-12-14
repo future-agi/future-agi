@@ -404,6 +404,7 @@ func isToolRefusal(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.IsToolRefusal()
 }
 
+// Missing metadata is deterministic; replaying the same request cannot repair it.
 func isMetadataRefusal(err error) bool {
 	var apiErr *models.APIError
 	return errors.As(err, &apiErr) && apiErr.Status == http.StatusBadRequest && apiErr.Code == "metadata_required"

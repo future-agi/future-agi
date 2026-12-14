@@ -2635,7 +2635,34 @@ class NginxSecurityHeaders(unittest.TestCase):
                 "Referrer-Policy",
                 "Permissions-Policy",
                 "Content-Security-Policy",
+                "Content-Security-Policy-Report-Only",
             ],
+        )
+        csp_directives = [
+            line for line in directives if "Content-Security-Policy-Report-Only" in line
+        ]
+        self.assertEqual(len(csp_directives), 1)
+        for token in (
+            "default-src 'self'",
+            "script-src 'self'",
+            "object-src 'none'",
+            "base-uri 'self'",
+            "frame-ancestors 'none'",
+            "connect-src ",
+        ):
+            self.assertIn(token, csp_directives[0])
+        helm_copy = (
+            ROOT
+            / "deploy"
+            / "helm"
+            / "futureagi"
+            / "files"
+            / "frontend"
+            / "security-headers.conf"
+        )
+        self.assertEqual(
+            SECURITY_HEADERS.read_text(encoding="utf-8"),
+            helm_copy.read_text(encoding="utf-8"),
         )
 
     def test_content_security_policy_directives(self):

@@ -77,12 +77,17 @@ func (responsesOutputRefusal) ProcessResponse(context.Context, *models.RequestCo
 
 func createCommittedResponse(t *testing.T, h *Handlers, provider *responsesCommitProvider) *httptest.ResponseRecorder {
 	t.Helper()
+	return createCommittedResponseFor(t, h, provider, `{"model":"gpt-5.5","input":"synthetic question"}`)
+}
+
+func createCommittedResponseFor(t *testing.T, h *Handlers, provider *responsesCommitProvider, request string) *httptest.ResponseRecorder {
+	t.Helper()
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
 	rc.EndpointType = "responses"
 	w := httptest.NewRecorder()
 	h.handleResponseNonStream(context.Background(), w, rc, provider,
-		toolview.Responses([]byte(`{"model":"gpt-5.5","input":"synthetic question"}`)),
+		toolview.Responses([]byte(request)),
 		commitResponseOrg, false, nil, false)
 	return w
 }
@@ -116,13 +121,15 @@ func TestResponsesStoredBeforeObserversExport(t *testing.T) {
 	}
 }
 
-// A response with store set to false is delivered and not kept.
+// A response whose caller set store to false is delivered and not kept. An
+// upstream's own store:false echo is no opt-out
+// (TestResponses_StoresEvenWhenUpstreamEchoesStoreFalseAndRespectsCallerOptOut).
 func TestResponsesStoreFalseIsDeliveredNotKept(t *testing.T) {
 	store := responses.NewStore(time.Minute)
 	provider := &responsesCommitProvider{body: committedResponseBody("false")}
 	h := &Handlers{engine: pipeline.NewEngine(), responsesStore: store}
 
-	w := createCommittedResponse(t, h, provider)
+	w := createCommittedResponseFor(t, h, provider, `{"model":"gpt-5.5","input":"synthetic question","store":false}`)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "synthetic answer") {
 		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
 	}

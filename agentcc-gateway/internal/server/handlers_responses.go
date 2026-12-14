@@ -492,8 +492,10 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// A failed response's error is the upstream's text, and a 200 body
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
+		// The caller's store:false opt-out is honoured (continuation.store);
+		// an upstream that echoes store:false on its own does not opt out.
 		respBody = redactResponsesBody(respBody)
-		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, true) == nil
+		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
 			respBody = markResponseNotStored(respBody)
 		}

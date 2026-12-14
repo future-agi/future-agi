@@ -88,6 +88,7 @@ func validateConfig(cfg map[string]interface{}) error {
 			return fmt.Errorf("secret-detection types contains an unsupported detector name")
 		}
 	}
+	// An empty list intentionally keeps the constructor's default detector set.
 	return nil
 }
 
