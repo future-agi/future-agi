@@ -522,7 +522,9 @@ def reduce_results(
                 "expected_cases": len(cases),
                 "delta_percentage_points": (
                     None
-                    if diagnostic or not values
+                    if diagnostic
+                    or not values
+                    or (baseline == "base" and len(values) != len(cases))
                     else 100 * sum(values) / len(values)
                 ),
             }

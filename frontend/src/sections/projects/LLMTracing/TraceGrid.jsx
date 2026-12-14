@@ -93,14 +93,13 @@ import {
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
 import { getRandomId } from "src/utils/utils";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
 import {
   formatTraceTimestampParts,
   getDisplayTimeZone,
 } from "src/utils/format-time";
 import { formatLatency } from "./formatters";
-import { useSkillTracesEnabled } from "src/sections/skills/runtime/skillTracesFlag";
-import useObserveListScope from "./useObserveListScope";
-import SkillFilterPausedState from "./SkillFilterPausedState";
 import { SKILLS_COLUMN_ID, SKILL_AGENT_COLUMN_ID } from "./defaultColumns";
 import {
   skillsColumnDef,

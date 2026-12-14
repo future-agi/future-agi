@@ -267,11 +267,21 @@ def check_job_running(job: HubSkillJob) -> None:
             check_snapshot_distribution,
         )
 
-        snapshot = (
+        row = (
             HubSkillTestRun.objects.filter(job=job)
-            .values_list("snapshot", flat=True)
+            .values_list("snapshot", "assist_proposal_id")
             .first()
         )
+        snapshot, proposal_id = row if row else (None, None)
+        # A proposal check is assistance spend: the assistance switch stops it too.
+        proposal_check = proposal_id or (snapshot or {}).get("assist_proposal_id")
+        if proposal_check and (
+            not settings.SKILLS_TESTING_ENABLED
+            or not getattr(settings, "SKILLS_ASSIST_ENABLED", False)
+        ):
+            raise SkillsHubError(
+                "skills_unavailable", "Paid assistance is not enabled.", status=503
+            )
         if snapshot is not None:
             scope = SkillScope(job.organization_id, job.workspace_id)
             if snapshot.get("harness") == "contexts-text-v1.2":
@@ -467,6 +477,7 @@ def settle_call(
     generation: int,
     result: CompletionResult | None,
     error: dict | None,
+    expired_before_send: bool = False,
 ) -> None:
     parent = HubSkillModelCall.objects.select_related("job").get(id=call_id)
     with transaction.atomic():
@@ -484,16 +495,18 @@ def settle_call(
             ).exists()
         scope = SkillScope(job.organization_id, job.workspace_id)
         reservation_id = spend_policy.text_call_reservation_id(call=call)
+        unsent = call.started_at is None or (expired_before_send and result is None)
         if call.started_at is not None:
+            actual_usd = (
+                result.estimated_cost_usd
+                if result is not None and result.usage is not None
+                else None
+            )
             spend_policy.settle_paid_call(
                 scope=scope,
                 reservation_id=reservation_id,
                 generation=generation,
-                actual_usd=(
-                    result.estimated_cost_usd
-                    if result is not None and result.usage is not None
-                    else None
-                ),
+                actual_usd=Decimal(0) if unsent else actual_usd,
                 sender_stopped=True,
             )
         else:
@@ -502,13 +515,7 @@ def settle_call(
             )
         # Local transport has settled. Unknown usage still retains its entire spend reservation.
         call.finished_at = timezone.now()
-        call.state = (
-            "completed"
-            if result
-            else "unknown"
-            if call.started_at is not None
-            else "failed"
-        )
+        call.state = "completed" if result else "failed" if unsent else "unknown"
         if result:
             call.provider_request_id, call.returned_model = (
                 result.provider_request_id,
@@ -538,7 +545,7 @@ def settle_call(
             job.known_input_tokens += result.usage["input_tokens"]
             job.known_output_tokens += result.usage["output_tokens"]
             job.known_estimate_usd += result.estimated_cost_usd
-        elif call.started_at is None:
+        elif unsent:
             job.reserved_tokens = max(0, job.reserved_tokens - call.reserved_tokens)
             job.reserved_estimate_usd = max(
                 Decimal(0), job.reserved_estimate_usd - call.reserved_estimate_usd
@@ -888,6 +895,7 @@ def finish_job(
                     )
                 elif job.kind == "assist":
                     from model_hub.models.skills_hub_v11 import HubSkillAssistProposal
+                    from model_hub.services.skills_hub.v11.revise import capped_expiry
 
                     proposal = HubSkillAssistProposal.objects.get(job=job)
                     days = (
@@ -895,9 +903,16 @@ def finish_job(
                         if proposal.input
                         else retention_days()
                     )
+                    resolved = (proposal.input or {}).get("resolved") or {}
+                    expires_at = capped_expiry(
+                        job.finished_at + timedelta(days=days),
+                        resolved.get("source_payload_expires_at"),
+                    )
                     HubSkillAssistProposal.objects.filter(
-                        job=job, payload_expires_at__isnull=True
-                    ).update(payload_expires_at=job.finished_at + timedelta(days=days))
+                        Q(payload_expires_at__isnull=True)
+                        | Q(payload_expires_at__gt=expires_at),
+                        job=job,
+                    ).update(payload_expires_at=expires_at)
         if job.status in TERMINAL_JOB_STATUSES:
             from model_hub.models.skills_hub_r3 import HubSkillSpendReservation
 

@@ -357,7 +357,8 @@ test('only the PostHog cohort gets a key, a same-origin /ingest/ route and the m
 
   // The cohort runs on the Distributed stack, in the Skills job, whose env
   // leaves VITE_INSIGHTS_HUB unset (PostHog decides insightsHub there) and sets
-  // VITE_SKILL_TRACES=on (which wins over the skillTraces flag).
+  // VITE_SKILL_TRACES=on (skill traces stay on unless an organization's
+  // skillTraces flag is false).
   const runner = read('../../bin/e2e');
   assert.equal(runner.match(/^POSTHOG_COHORT=(\S+)$/m)?.[1], COHORT);
   const manifest = JSON.parse(read('./skills-coverage.json'));
