@@ -30,14 +30,15 @@ from simulate.services.harness_versioning.read import locked_version_ref
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import (
     AUTHORING_FAILED,
+    BUNDLE_SOURCE_STALE,
     RUNTIME_VALIDATION_FAILED,
     UNKNOWN_FAILURE_CAUSE,
+    FailureCause,
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
 from simulate.services.run_compare import (
-    failed_by_required_eval,
-    trial_passed,
+    trial_verdict,
     wilson_interval,
 )
 
@@ -211,39 +212,45 @@ START_TIMEOUT_LINE = (
 _FAILURE_LABELS = {
     "authoring_runtime_validation_failed": RUNTIME_VALIDATION_FAILED,
     "authoring_failed": AUTHORING_FAILED,
+    "bundle_source_mismatch": BUNDLE_SOURCE_STALE,
     START_TIMEOUT_CODE: START_TIMEOUT_LINE,
 }
 # What each cause means and what to do next, in plain words; the stable code stays beside it.
 CAUSE_WORDS = {
-    "agent_exited_before_ready": (
+    FailureCause.AGENT_EXITED_BEFORE_READY: (
         "Didn't start — the agent exited before it was ready. "
         "Fix the crash on startup, then push a new agent version."
     ),
-    "agent_not_ready_in_time": (
+    FailureCause.AGENT_NOT_READY_IN_TIME: (
         "Didn't start in time — the agent wasn't ready within the limit. "
         "Run it again; if it repeats, make it start or listen sooner."
     ),
-    "dependency_not_ready_in_time": (
+    FailureCause.DEPENDENCY_NOT_READY_IN_TIME: (
         "Didn't start in time — a service this run needs wasn't ready within the limit. "
         "Run it again."
     ),
-    "chat_target_timeout": (
+    FailureCause.CHAT_TARGET_TIMEOUT: (
         "Stopped — the agent didn't reply to a message in time. "
         "Run it again. If it repeats, make the agent reply faster."
     ),
-    "chat_target_refused": (
+    FailureCause.CHAT_TARGET_REFUSED: (
         "Stopped — the agent refused the connection. "
         "Check that it listens on the port it was given, then push a new agent version."
     ),
-    "chat_target_failed": (
+    FailureCause.CHAT_TARGET_FAILED: (
         "Stopped: your agent started but returned no reply to the test message. "
         "Verify your entrypoint reads input and outputs a response locally, then retry."
     ),
+    FailureCause.CHAT_INGRESS_UNSUPPORTED: (
+        "Unsupported chat interface — the agent runs as an interactive console or has no "
+        "noninteractive chat entrypoint. Expose an HTTP endpoint, callable, or noninteractive "
+        "CLI command, then push a new agent version."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
-    "unknown": (
-        "We couldn't run this agent version in its environment, and the run recorded no cause. "
-        "Run it again; if it repeats, start the agent on your own machine and check that it "
-        "comes up."
+    UNKNOWN_FAILURE_CAUSE: (
+        "We couldn't run this agent version in its environment. "
+        "Run it again; if it repeats, start the agent on your own machine and check "
+        "that it comes up."
     ),
 }
 
@@ -431,15 +438,15 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         receipt = graded_call_receipt(call_metadata)
         if not isinstance(receipt, Mapping):
             continue
-        verdict = trial_passed(
+        verdict = trial_verdict(
             receipt.get("sub_goals"),
             receipt.get("status"),
             receipt.get("failure"),
-            required_eval_failed=judged_by_required
-            and failed_by_required_eval(
-                call_metadata.get("harness_outcome_status"),
-                call_outcome(call, configs, specs),
-            ),
+            harness_status=call_metadata.get("harness_outcome_status"),
+            call_outcome=call_outcome(call, configs, specs)
+            if judged_by_required
+            else None,
+            judged=judged_by_required,
         )
         passed += verdict is True
         failed += verdict is False

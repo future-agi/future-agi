@@ -87,6 +87,7 @@ export default function RunDialog({
   onTrialsChange,
   onScenarioIdsChange,
   evaluations,
+  suggestedEvaluations,
   onViewWorkers,
   initialPicks,
   initialSeed = null,
@@ -438,11 +439,14 @@ export default function RunDialog({
         : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
+  const hasNextStep = Boolean(
+    selection?.next && READY_TO_RUN_COPY.nextVerdict[selection.next],
+  );
   if (
     !blocked &&
     selection?.held_back?.count > 0 &&
     selection.running === 0 &&
-    !selection.next
+    !hasNextStep
   )
     blocked = COPY.allHeld;
 
@@ -508,7 +512,13 @@ export default function RunDialog({
     (!needsMembers || suiteTotal !== 0);
 
   // With readiness, the button says how many run; held ones are never sent, so nothing reads "anyway".
-  let runLabel = warnings.length ? COPY.runAnyway : COPY.run;
+  // Never offer "Run anyway" when blocked (e.g. 0 scenarios selected) or running 0 scenarios.
+  const hasRunnableWarnings =
+    warnings.length > 0 &&
+    !blocked &&
+    pickedCount !== 0 &&
+    selection?.running !== 0;
+  let runLabel = hasRunnableWarnings ? COPY.runAnyway : COPY.run;
   if (selection?.running > 0) runLabel = COPY.runCount(selection.running);
   // Run waits on a read or a check in flight; it says so instead of greying out unexplained.
   const waiting =
@@ -611,7 +621,7 @@ export default function RunDialog({
       : !runAll && runIds
         ? runIds.length
         : runSplit && (splitKeys?.length ?? lockedVersion?.[runSplit])
-          ? (splitKeys?.length ?? lockedVersion[runSplit])
+          ? splitKeys?.length ?? lockedVersion[runSplit]
           : listed?.length || null;
   const totalCalls =
     effectiveScenarioCount != null && effectiveScenarioCount > 0
@@ -766,7 +776,10 @@ export default function RunDialog({
               nothingPicked={pickedCount === 0}
               focus={focus}
               notes={heldNotes}
-              runHeld={Boolean(readyView?.holdsRun) || selection?.running === 0}
+              runHeld={
+                Boolean(readyView?.holdsRun) ||
+                (selection?.running === 0 && !hasNextStep)
+              }
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&
@@ -797,6 +810,7 @@ export default function RunDialog({
           <PlanFactRows
             env={env}
             evaluations={evaluations}
+            suggestedEvaluations={suggestedEvaluations}
             onViewWorkers={onViewWorkers}
             seed={{
               seed,
@@ -835,7 +849,13 @@ export default function RunDialog({
                   ? Math.min(selection.running, pickedCount ?? Infinity)
                   : pickedCount
             }
-            asked={pickedCount || suiteTotal}
+            asked={
+              runSplit
+                ? pickedCount ?? listedTotal
+                : suiteTotal > 0
+                  ? suiteTotal
+                  : pickedCount
+            }
             allState={
               (runAll && "all") ||
               (current.keys.size || current.all ? "some" : "none")
@@ -1127,6 +1147,10 @@ RunDialog.propTypes = {
   onViewWorkers: PropTypes.func,
   // The environment's selected evaluations, shown as tags; more can be added.
   evaluations: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string })),
+  // The environment's suggested evaluations not added yet, offered as dashed tags to add.
+  suggestedEvaluations: PropTypes.arrayOf(
+    PropTypes.shape({ name: PropTypes.string }),
+  ),
   // {agent, environment, suite} → version id and the split ("train" or "test"), pre-selected (a re-run's).
   initialPicks: PropTypes.objectOf(PropTypes.string),
   initialSeed: PropTypes.string,

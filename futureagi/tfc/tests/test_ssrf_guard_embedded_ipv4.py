@@ -51,9 +51,14 @@ def test_embedded_ipv4_is_classified_as_the_ipv4_address(address, expected):
     [
         # Metadata services over IPv6 inside fc00::/7 (AWS, GCE).
         ("fd00:ec2::254", IPClass.NEVER),
+        ("fd00:ec2::23", IPClass.NEVER),
+        ("fd00:ec2:ffff::1", IPClass.NEVER),
+        ("fd00:c1::a9fe:a9fe", IPClass.NEVER),
         ("fd20:ce::254", IPClass.NEVER),
         # Their neighbours stay private.
         ("fd20:ce::253", IPClass.PRIVATE),
+        ("fd00:ec3::1", IPClass.PRIVATE),
+        ("fd00:c1::a9fe:a9fd", IPClass.PRIVATE),
     ],
 )
 def test_ipv6_metadata_addresses_are_never_reachable(address, expected):
@@ -132,3 +137,14 @@ def test_pinned_httpx_client_refuses_embedded_forms_without_connecting(
     with pinned_client() as client, pytest.raises(SsrfBlocked):
         client.get(url)
     assert connected == []
+
+
+@pytest.mark.parametrize(
+    "address", ["fd00:ec2::254", "fd00:ec2::23", "fd00:c1::a9fe:a9fe"]
+)
+def test_ipv6_metadata_addresses_stay_refused_when_private_is_allowed(address):
+    from tfc.utils.ssrf_guard import SsrfBlocked, _reject_unsafe_ip
+
+    for allow_private in (False, True):
+        with pytest.raises(SsrfBlocked):
+            _reject_unsafe_ip(address, "host", allow_private)

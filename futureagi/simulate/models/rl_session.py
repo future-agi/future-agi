@@ -100,6 +100,16 @@ class RlSession(BaseModel):
     # Why a session that never finished stopped: closed, expired, key_revoked, unlocked,
     # sandbox_lost, boot_failed.
     cancel_reason = models.CharField(max_length=32, blank=True, default="")
+    # Set only on a session a blind test evaluation opened for one of its trials. Such a
+    # session plays a test task, so every trainer-facing reader leaves it out. CASCADE, never
+    # SET_NULL: a null here would turn it into a session those readers show.
+    test_evaluation = models.ForeignKey(
+        "simulate.RlEvaluation",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="test_sessions",
+    )
 
     @property
     def outcome(self) -> str:

@@ -30,6 +30,13 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
 )
 from simulate.services.provider_profile import _safe, profile_digest
+from simulate.tests.test_harness_agent_creation import _job, _post, _vapi
+from simulate.tests.test_harness_agent_creation import (
+    client as client,  # noqa: F401 - fixture
+)
+from simulate.tests.test_harness_agent_creation import (
+    gates as gates,  # noqa: F401 - fixture
+)
 from simulate.tests.test_harness_design_review import CONTRACT
 from simulate.tests.test_harness_design_review_reading import _received
 from simulate.tests.test_harness_provider import _v1_payload
@@ -273,6 +280,38 @@ class TestRefreshBeforeReview:
         read.assert_not_called()
         assert _versions(agent) == [1]
         assert stored_review(job)["agent_version_id"] == str(_first(agent).id)
+
+    def test_a_refreshed_provider_build_moves_to_the_refreshed_version(
+        self, agent, client, workspace, gates, settings
+    ):
+        settings.HARNESS_PROVIDER = "hosted"
+        pinned = _pin(agent)
+        runtime = _runtime_of(pinned)
+        # Reached as the Agents page connects an assistant: no prompt of its own.
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
+            agent_payload={**(runtime.agent_payload or {}), "mode": "connect_only"}
+        )
+
+        # A build naming no agent reuses the assistant's agent; before its design is
+        # reviewed, the agent is read from the provider and has changed.
+        with (
+            patch(READ, return_value=_safe(copy.deepcopy(_live()))),
+            patch(STORED, return_value=None),
+            patch(SCHEDULE),
+            patch(PREFLIGHT),
+        ):
+            job = _job(_post(client, workspace, _vapi("asst-1")))
+
+        assert _versions(agent) == [1, 2]
+        current = AgentVersion.no_workspace_objects.get(
+            agent_definition=agent, version_number=2
+        )
+        assert _runtime_of(current).preflight_status == (
+            HarnessAgentVersionRuntime.PreflightStatus.PENDING
+        )
+        assert job.payload["metadata"]["agent_definition_owner"] == "connected"
+        assert job.agent_version_id == current.id
+        assert job.payload["metadata"][BUILD_PIN_KEY] == str(current.id)
 
 
 @pytest.mark.django_db(transaction=True)

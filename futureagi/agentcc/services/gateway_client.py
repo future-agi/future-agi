@@ -42,6 +42,7 @@ AGENTCC_GATEWAY_URL = resolve_gateway_public_url()
 # Internal URL for container-to-container communication (e.g. http://agentcc-gateway:8080)
 AGENTCC_GATEWAY_INTERNAL_URL = resolve_gateway_internal_url()
 AGENTCC_ADMIN_TOKEN = os.environ.get("AGENTCC_ADMIN_TOKEN", "")
+AGENTCC_ADMIN_TOKEN_PREVIOUS = os.environ.get("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
 
 
 def _note_missing_admin_token(token):

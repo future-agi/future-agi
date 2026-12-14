@@ -32,7 +32,6 @@ import { BTN_SX, OUTLINED_BTN_SX, T12, T14 } from "../buildDrawer/drawerStyles";
 import AddOpenEnvironmentDialog from "./AddOpenEnvironmentDialog";
 import CatalogueCard from "./CatalogueCard";
 import CatalogueEntryDrawer from "./CatalogueEntryDrawer";
-import ImportBenchmarkDialog from "./ImportBenchmarkDialog";
 import {
   CATALOGUE_FILTER_SPECS,
   CATALOGUE_SORT_OPTIONS,
@@ -63,7 +62,7 @@ const SELECT_SX = {
 /**
  * Full T29 Environment Catalogue view: searchable, 7-facet filterable + sortable gallery
  * backed by `/simulate/api/harness-releases/catalogue/` with lossless URL state,
- * removable filter chips, OpenReward/GitHub link submission, benchmark import,
+ * removable filter chips, OpenReward/GitHub link submission,
  * demand tracking, and ready-environment detail drawer.
  */
 export default function EnvironmentCatalogueView({
@@ -71,7 +70,6 @@ export default function EnvironmentCatalogueView({
   backLabel = "Back to environments",
   onClose,
   inDrawer = false,
-  onImportBenchmark,
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const { canEdit } = useSimulationAccess();
@@ -88,7 +86,6 @@ export default function EnvironmentCatalogueView({
   const [requestingKey, setRequestingKey] = useState(null);
   const [drawerState, setDrawerState] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
   const [highlightedKey, setHighlightedKey] = useState(null);
   const [addedBanner, setAddedBanner] = useState(null);
   const cardRefs = useRef(new Map());
@@ -209,19 +206,6 @@ export default function EnvironmentCatalogueView({
     [setSearchParams, handleOpenEntry],
   );
 
-  const handleViewAllBenchmarks = useCallback(() => {
-    setSearchInput("");
-    setHighlightedKey(null);
-    setAddedBanner(null);
-    setSearchParams(
-      (current) =>
-        writeCatalogueParams(clearCatalogueFilters(current), {
-          source: "public_benchmark",
-        }),
-      { replace: true },
-    );
-  }, [setSearchParams]);
-
   const selectedEntry = useMemo(() => {
     if (!drawerState) return null;
     return (
@@ -335,16 +319,6 @@ export default function EnvironmentCatalogueView({
                 Add open environment
               </Button>
             </ViewerLock>
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              startIcon={<Iconify icon="solar:import-linear" width={14} />}
-              onClick={() => setImportOpen(true)}
-              sx={{ ...OUTLINED_BTN_SX, borderColor: "divider" }}
-            >
-              Import benchmark
-            </Button>
           </Stack>
         </Stack>
 
@@ -666,17 +640,6 @@ export default function EnvironmentCatalogueView({
         onClose={() => setAddOpen(false)}
         onAdded={handleOpenEnvAdded}
       />
-
-      <ImportBenchmarkDialog
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onUseEntry={handleOpenEntry}
-        onRequestInterest={handleRequestInterest}
-        onViewAllBenchmarks={handleViewAllBenchmarks}
-        onImportBenchmark={onImportBenchmark}
-        requestingKey={requestingKey}
-        canEdit={canEdit}
-      />
     </Box>
   );
 }
@@ -686,5 +649,4 @@ EnvironmentCatalogueView.propTypes = {
   backLabel: PropTypes.string,
   onClose: PropTypes.func,
   inDrawer: PropTypes.bool,
-  onImportBenchmark: PropTypes.func,
 };

@@ -191,6 +191,45 @@ def test_subfolder_refuses_an_unsafe_path(settings, subfolder):
     assert "subfolder" in _source_errors({**_GITHUB, "subfolder": subfolder})
 
 
+@pytest.mark.parametrize("missing", ["bundle_artifact_id", "archive_artifact_id"])
+def test_bundle_source_requires_bundle_and_archive_ids(missing):
+    from uuid import uuid4
+
+    from simulate.serializers.harness_job import HarnessSourceSerializer
+
+    source = {
+        "kind": "bundle",
+        "bundle_artifact_id": str(uuid4()),
+        "archive_artifact_id": str(uuid4()),
+    }
+    source.pop(missing)
+    serializer = HarnessSourceSerializer(data=source)
+    assert not serializer.is_valid()
+    assert missing in serializer.errors
+
+
+def test_bundle_source_accepted():
+    from uuid import uuid4
+
+    from simulate.serializers.harness_job import HarnessSourceSerializer
+
+    serializer = HarnessSourceSerializer(
+        data={
+            "kind": "bundle",
+            "bundle_artifact_id": str(uuid4()),
+            "archive_artifact_id": str(uuid4()),
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.parametrize(
+    "key", ["authoring_object_key", "simulation_only", "provided_bundle"]
+)
+def test_user_metadata_cannot_set_authoring_object_key(key):
+    assert RESERVED_MESSAGE in str(_errors({key: True}).get("metadata", ""))
+
+
 def test_release_adaptation_reuses_write_only_hosted_credentials():
     organization = SimpleNamespace(id=uuid4())
     world = SimpleNamespace(

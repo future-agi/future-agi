@@ -34,14 +34,22 @@ type MessagesRequest struct {
 	// Extended thinking config.
 	Thinking *ThinkingConfig `json:"thinking,omitempty"`
 
+	// Output configuration (e.g., effort level).
+	OutputConfig *OutputConfig `json:"output_config,omitempty"`
+
 	// Metadata.
 	Metadata *RequestMetadata `json:"metadata,omitempty"`
 }
 
 // ThinkingConfig controls extended thinking.
 type ThinkingConfig struct {
-	Type         string `json:"type"`          // "enabled" or "disabled"
+	Type         string `json:"type"`          // "enabled", "disabled", or "adaptive"
 	BudgetTokens int    `json:"budget_tokens"` // ignored when type == "disabled"
+}
+
+// OutputConfig controls optional output settings on /v1/messages.
+type OutputConfig struct {
+	Effort string `json:"effort,omitempty"` // "minimal", "low", "medium", "high", "max"
 }
 
 // RequestMetadata holds optional user-id / request metadata.
@@ -110,6 +118,7 @@ type AnthropicTool struct {
 	Description    string          `json:"description,omitempty"`
 	InputSchema    json.RawMessage `json:"input_schema"`
 	AllowedCallers []string        `json:"allowed_callers,omitempty"`
+	Strict         *bool           `json:"strict,omitempty"`
 
 	// cache_control is supported at the tool level.
 	CacheControl *CacheControl `json:"cache_control,omitempty"`
@@ -136,7 +145,9 @@ type ResponseUsage struct {
 	// Tokens read from the provider's prompt cache. Anthropic counts them
 	// apart from input_tokens; the two add up to the prompt count. Left out
 	// when nothing is cached, except where a stream must restate a zero.
-	CacheReadInputTokens *int `json:"cache_read_input_tokens,omitempty"`
+	CacheReadInputTokens     *int                  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int                   `json:"cache_creation_input_tokens,omitempty"`
+	CacheCreation            *models.CacheCreation `json:"cache_creation,omitempty"`
 }
 
 // ─── Stream event types ───────────────────────────────────────────────────────

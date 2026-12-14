@@ -1980,3 +1980,76 @@ class TestMaybePinNewVersion:
         assert mapped["order_json"] == '{"order_id": 10}'
         assert mapped["required_keys"] == ["json", "order_json"]
         assert mapped["optional_keys"] == ["json", "order_json"]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestVersionListSnapshotNullability:
+    def test_list_preserves_null_error_localizer_enabled(
+        self, auth_client, user_template, user, organization
+    ):
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V1 legacy",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=None,
+        )
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V2 enabled",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=True,
+        )
+        v3 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V3 disabled",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=False,
+        )
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{user_template.id}/versions/"
+        )
+        assert response.status_code == 200
+        by_id = {v["id"]: v for v in response.data["result"]["versions"]}
+        assert by_id[str(v1.id)]["error_localizer_enabled"] is None
+        assert by_id[str(v2.id)]["error_localizer_enabled"] is True
+        assert by_id[str(v3.id)]["error_localizer_enabled"] is False
+
+    def test_list_preserves_null_multi_choice(
+        self, auth_client, user_template, user, organization
+    ):
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V1 legacy",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=None,
+        )
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V2 multi",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=True,
+        )
+        v3 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V3 single",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=False,
+        )
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{user_template.id}/versions/"
+        )
+        assert response.status_code == 200
+        by_id = {v["id"]: v for v in response.data["result"]["versions"]}
+        assert by_id[str(v1.id)]["multi_choice"] is None
+        assert by_id[str(v2.id)]["multi_choice"] is True
+        assert by_id[str(v3.id)]["multi_choice"] is False

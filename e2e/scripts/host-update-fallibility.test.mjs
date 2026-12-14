@@ -1316,7 +1316,15 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   assert.match(validation.run, /exit 1/);
   // lock-wheels: the run's verified URL-pinned wheels for the backend build.
   // queue-forks: a merge group's fork answer for the read-only cache login.
-  assert.deepEqual(workflow.jobs.e2e.needs, ["changes", "lock-wheels", "queue-forks"]);
+  // e2e-images: the images built once for the run (a leg builds without them);
+  // e2e-images-frontend: the single shared frontend image this leg runs.
+  assert.deepEqual(workflow.jobs.e2e.needs, [
+    "changes",
+    "lock-wheels",
+    "queue-forks",
+    "e2e-images",
+    "e2e-images-frontend",
+  ]);
   const steps = workflow.jobs.e2e.steps;
   const normal = steps.findIndex((step) => step.name === "Run E2E suite");
   const proof = steps[normal + 1];
@@ -1392,16 +1400,23 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
     actions: "read",
     issues: "read",
   });
+  // The e2e-images job (.github/scripts/e2e_images.py) reads the build cache
+  // as the legs do and writes nothing but its artifact.
   assert.deepEqual(workflow.jobs.e2e.permissions, {
     contents: "read",
     packages: "read",
   });
+  for (const id of ["e2e-images", "e2e-images-frontend"])
+    assert.deepEqual(workflow.jobs[id].permissions, {
+      contents: "read",
+      packages: "read",
+    });
   assert.deepEqual(workflow.jobs.report.permissions, {
     contents: "read",
     actions: "read",
   });
   // The Skills cohorts read the same build cache as the ordinary legs; the registered
-  // journeys run on Blacksmith runners with read-only source access and no cloud identity.
+  // journeys run on their own runners with read-only source access and no cloud identity.
   for (const id of ["skills", "campaign-executor"]) {
     assert.deepEqual(workflow.jobs[id].permissions, {
       contents: "read",
@@ -1434,7 +1449,10 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
       "campaign-executor",
       "changes",
       "e2e",
+      "e2e-images",
+      "e2e-images-frontend",
       "error-feed",
+      "error-feed-db-control",
       "queue-forks",
       "queue-pool",
       "report",
@@ -1528,6 +1546,6 @@ test("workflow opt-in is dispatch-only, validates before builds, follows the unc
   }
   assert.equal(
     steps.find((step) => step.name === "Save Playwright browser cache").if,
-    "github.event_name == 'push' && steps.pw-cache.outputs.cache-hit != 'true'",
+    "(github.event_name == 'push' || github.event_name == 'schedule') && steps.pw-cache.outputs.cache-hit != 'true'",
   );
 });

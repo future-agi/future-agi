@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import React, { useRef, useState } from "react";
 import { Box, Button, LinearProgress, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { fData } from "src/utils/format-number";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   prepareSourceFolder,
@@ -12,10 +11,18 @@ import {
   uploadSourceFolder,
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
+import {
+  FOLDER_KIND,
+  ZIP_KIND,
+  kindOf,
+  uploadDetailsOf,
+  uploadIconOf,
+} from "./uploadKind";
 
 /**
- * Pick a folder and upload it as one archive. Reports the stored upload, or
- * that one is on its way so the caller can hold its own actions.
+ * Pick a folder or a ZIP and upload it as one archive. Reports the stored
+ * upload with its kind, or that one is on its way so the caller can hold its
+ * own actions.
  */
 export default function FolderUploadField({
   folder,
@@ -31,9 +38,11 @@ export default function FolderUploadField({
   const [error, setError] = useState("");
   const [picked, setPicked] = useState(null);
   const shown = picked || folder;
+  const shownKind = shown ? kindOf(shown) : null;
 
   const pick = async (files, zip = false) => {
     setError("");
+    const kind = zip ? ZIP_KIND : FOLDER_KIND;
     let prepared;
     try {
       prepared = zip ? prepareSourceZip(files[0]) : prepareSourceFolder(files);
@@ -42,13 +51,14 @@ export default function FolderUploadField({
       return;
     }
     const summary = {
+      kind,
       name: prepared.name,
       files: prepared.files?.length,
       bytes: prepared.totalBytes,
     };
     setPicked(summary);
     setUploading(true);
-    onUploading?.(true);
+    onUploading?.(true, kind);
     setProgress(0);
     try {
       const uploaded = await uploadSourceFolder(prepared, setProgress);
@@ -65,11 +75,13 @@ export default function FolderUploadField({
       setError(zip ? errorMessage(e) : uploadErrorText(e, errorMessage));
     } finally {
       setUploading(false);
-      onUploading?.(false);
+      onUploading?.(false, kind);
     }
   };
 
   const busy = disabled || uploading;
+  const openFolder = () => inputRef.current?.querySelector("input")?.click();
+  const openZip = () => zipRef.current?.click();
   return (
     <Stack
       spacing={1}
@@ -94,7 +106,7 @@ export default function FolderUploadField({
         component="button"
         type="button"
         data-testid={testId}
-        onClick={() => inputRef.current?.querySelector("input")?.click()}
+        onClick={shownKind === ZIP_KIND ? openZip : openFolder}
         disabled={busy}
         sx={{
           width: "100%",
@@ -113,7 +125,7 @@ export default function FolderUploadField({
       >
         <Stack direction="row" alignItems="center" spacing={1.25}>
           <Iconify
-            icon="solar:folder-with-files-linear"
+            icon={uploadIconOf(shown)}
             width={20}
             sx={{ color: "text.secondary" }}
           />
@@ -122,11 +134,9 @@ export default function FolderUploadField({
               {shown ? shown.name : "Choose a folder"}
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              {shown && shown.files == null
-                ? fData(shown.bytes)
-                : shown
-                  ? `${shown.files} file${shown.files === 1 ? "" : "s"} · ${fData(shown.bytes)}`
-                  : ".env files and dependency folders are excluded from the source package."}
+              {shown
+                ? uploadDetailsOf(shown)
+                : ".env files and dependency folders are excluded from the source package."}
             </Typography>
           </Box>
           {shown && !busy && (
@@ -139,13 +149,15 @@ export default function FolderUploadField({
       <Box ref={inputRef} component="span" sx={{ display: "none" }}>
         <FolderInput onPick={pick} />
       </Box>
-      <Button
-        disabled={busy}
-        onClick={() => zipRef.current?.click()}
-        sx={{ alignSelf: "flex-start" }}
-      >
-        Choose a ZIP
-      </Button>
+      {!shown && (
+        <Button
+          disabled={busy}
+          onClick={openZip}
+          sx={{ alignSelf: "flex-start" }}
+        >
+          Choose a ZIP
+        </Button>
+      )}
       <Box
         component="input"
         hidden
@@ -173,6 +185,7 @@ export default function FolderUploadField({
 
 FolderUploadField.propTypes = {
   folder: PropTypes.shape({
+    kind: PropTypes.oneOf([FOLDER_KIND, ZIP_KIND]),
     name: PropTypes.string,
     files: PropTypes.number,
     bytes: PropTypes.number,

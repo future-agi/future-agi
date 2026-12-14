@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import random
 import shlex
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator, Sequence
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
@@ -15,17 +19,89 @@ from .base import (
     SandboxCommandStep,
     SandboxExecResult,
     SandboxFileNotFoundError,
+    SandboxIsolationUnavailable,
     SandboxLaunchSpec,
     SandboxNotFoundError,
     SandboxPreview,
     SandboxProviderConfigurationError,
     SandboxProviderError,
+    SandboxProviderRetryableError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
 )
 from .command_env import hosted_command_env
+from .guest_files import capped_file_head
 
 logger = structlog.get_logger(__name__)
+
+# The guest sizes this log. Stay above hosted_harness_diagnostics' 2 MiB and
+# 512 KiB cuts.
+_COMMAND_LOG_CEILING_BYTES = 16 * 1024 * 1024
+# Time to move a whole ceiling's base64 out of the guest; a caller may allow more.
+_COMMAND_LOG_READ_TIMEOUT_SECONDS = 60
+_COMMAND_LOG_OVER_CEILING = (
+    f"[command log exceeded the {_COMMAND_LOG_CEILING_BYTES >> 20} MiB read ceiling]"
+)
+# An exit status is a few digits.
+_EXIT_FILE_CAP_BYTES = 32
+
+
+_ACTIVE_SANDBOX_LOCK = threading.Lock()
+_ACTIVE_SANDBOX_SLOTS: set[str] = set()
+
+
+def _platform_concurrency_cap() -> int:
+    raw = getattr(settings, "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", 0)
+    try:
+        return max(0, int(raw or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _reserve_platform_slot(slot_id: str) -> bool:
+    cap = _platform_concurrency_cap()
+    if cap <= 0:
+        return False
+    with _ACTIVE_SANDBOX_LOCK:
+        if len(_ACTIVE_SANDBOX_SLOTS) >= cap:
+            raise SandboxProviderRetryableError(
+                f"E2B platform concurrency cap reached ({cap})",
+                status_code=429,
+            )
+        _ACTIVE_SANDBOX_SLOTS.add(slot_id)
+    return True
+
+
+def _rekey_platform_slot(old_id: str, new_id: str) -> None:
+    if not new_id or old_id == new_id:
+        return
+    with _ACTIVE_SANDBOX_LOCK:
+        if old_id in _ACTIVE_SANDBOX_SLOTS:
+            _ACTIVE_SANDBOX_SLOTS.discard(old_id)
+            _ACTIVE_SANDBOX_SLOTS.add(new_id)
+
+
+def _release_platform_slot(slot_id: str) -> None:
+    if not slot_id:
+        return
+    with _ACTIVE_SANDBOX_LOCK:
+        _ACTIVE_SANDBOX_SLOTS.discard(slot_id)
+
+
+def _extract_retry_after(exc: Exception) -> float | None:
+    raw = getattr(exc, "retry_after", None)
+    if raw is None:
+        resp = getattr(exc, "response", None)
+        headers = getattr(resp, "headers", None)
+        if headers and hasattr(headers, "get"):
+            raw = headers.get("retry-after") or headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 def _translate_error(exc: Exception) -> SandboxProviderError | None:
@@ -36,19 +112,57 @@ def _translate_error(exc: Exception) -> SandboxProviderError | None:
         return SandboxNotFoundError(str(exc), status_code=status_code)
     if isinstance(exc, FileNotFoundException):
         return SandboxFileNotFoundError(str(exc), status_code=status_code)
+    is_rate_limited = type(exc).__name__ == "RateLimitException" or status_code == 429
+    is_server_error = isinstance(status_code, int) and 500 <= status_code < 600
+    if is_rate_limited or is_server_error:
+        return SandboxProviderRetryableError(
+            str(exc),
+            status_code=status_code if isinstance(status_code, int) else 429,
+            retry_after=_extract_retry_after(exc),
+        )
     if isinstance(exc, SandboxException):
         return SandboxProviderError(str(exc), status_code=status_code)
     return None
 
 
+def _retry_delay_seconds(attempt: int, retry_after: float | None) -> float:
+    base = float(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS", 0.5))
+    cap = float(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_MAX_SECONDS", 15.0))
+    if retry_after is not None:
+        return min(cap, max(0.0, retry_after))
+    if base <= 0:
+        return 0.0
+    backoff = min(cap, base * (2.0**attempt))
+    return float(backoff * random.uniform(0.5, 1.5))
+
+
 def _call(operation: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    try:
-        return operation(*args, **kwargs)
-    except Exception as exc:
-        translated = _translate_error(exc)
-        if translated is None:
-            raise
-        raise translated from exc
+    attempts = max(
+        1, int(getattr(settings, "ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS", 4) or 1)
+    )
+    for attempt in range(attempts):
+        try:
+            return operation(*args, **kwargs)
+        except Exception as exc:
+            translated = _translate_error(exc)
+            if translated is None:
+                raise
+            if (
+                isinstance(translated, SandboxProviderRetryableError)
+                and attempt + 1 < attempts
+            ):
+                delay = _retry_delay_seconds(attempt, translated.retry_after)
+                logger.warning(
+                    "e2b.retryable_error",
+                    attempt=attempt + 1,
+                    max_attempts=attempts,
+                    status_code=translated.status_code,
+                    delay_seconds=round(delay, 3),
+                )
+                if delay > 0:
+                    time.sleep(delay)
+                continue
+            raise translated from exc
 
 
 class E2BFilesystem:
@@ -98,6 +212,56 @@ class E2BProcess:
     _ISOLATION_MARKER = "/opt/alk/process-isolation"
     # What that harness holds: start a declared user, then stop and remove what it owns.
     _ISOLATION_CAPABILITIES = "+chown,+dac_override,+fowner,+kill,+setgid,+setuid"
+    # Atomic no-follow exit-file writer: walks parent directories with O_NOFOLLOW,
+    # creates a fresh 0600 file, transfers ownership on the open fd, then replaces
+    # the exit path via renameat so a guest-planted link is never followed.
+    _WRITE_EXIT_FILE_SCRIPT = "\n".join(
+        (
+            "import os, pwd, secrets, sys",
+            "path, code, user = sys.argv[1], sys.argv[2], sys.argv[3]",
+            'parts = [p for p in path.split("/") if p]',
+            'if not path.startswith("/") or not parts:',
+            '    raise ValueError("invalid exit path")',
+            'if any(p in (".", "..") for p in parts):',
+            '    raise ValueError("invalid exit path")',
+            "name = parts.pop()",
+            "dflags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW",
+            'dfd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)',
+            "try:",
+            "    for p in parts:",
+            "        nxt = os.open(p, dflags, dir_fd=dfd)",
+            "        os.close(dfd)",
+            "        dfd = nxt",
+            '    tmp = f".{name}.{secrets.token_hex(8)}.tmp"',
+            "    fflags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW",
+            "    fd = os.open(tmp, fflags, 0o600, dir_fd=dfd)",
+            "    replaced = False",
+            "    try:",
+            "        try:",
+            "            os.fchmod(fd, 0o600)",
+            "            data = code.encode()",
+            "            while data:",
+            "                written = os.write(fd, data)",
+            "                if written <= 0:",
+            '                    raise OSError("short write")',
+            "                data = data[written:]",
+            "            if os.geteuid() == 0:",
+            "                pw = pwd.getpwnam(user)",
+            "                os.fchown(fd, pw.pw_uid, pw.pw_gid)",
+            "        finally:",
+            "            os.close(fd)",
+            "        os.replace(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)",
+            "        replaced = True",
+            "    finally:",
+            "        if not replaced:",
+            "            try:",
+            "                os.unlink(tmp, dir_fd=dfd)",
+            "            except OSError:",
+            "                pass",
+            "finally:",
+            "    os.close(dfd)",
+        )
+    )
 
     def __init__(self, sandbox: Any, os_user: str) -> None:
         self._sandbox = sandbox
@@ -149,6 +313,10 @@ class E2BProcess:
         self, _session_id: str, request: SandboxCommandRequest
     ) -> SandboxCommand:
         if not request.run_async:
+            if request.require_isolation:
+                raise SandboxIsolationUnavailable(
+                    "synchronous session commands cannot isolate"
+                )
             result = self.exec(request.command, env=request.env)
             return SandboxCommand(
                 cmd_id=uuid.uuid4().hex,
@@ -162,6 +330,8 @@ class E2BProcess:
         if request.steps:
             isolate = self.exec(f"test -f {self._ISOLATION_MARKER}").exit_code == 0
             if not isolate:
+                if request.require_isolation:
+                    raise SandboxIsolationUnavailable("isolation marker missing")
                 # An image the platform expects to isolate: one without the marker is a pin moved back.
                 logger.warning(
                     "hosted_isolation_marker_missing",
@@ -189,13 +359,21 @@ class E2BProcess:
         )
         return SandboxCommand(cmd_id=f"{handle.pid}:{command_token}", status="running")
 
+    @classmethod
+    def _write_exit_file_command(cls, exit_path: str, os_user: str) -> str:
+        return (
+            f"python3 -I -c {shlex.quote(cls._WRITE_EXIT_FILE_SCRIPT)} "
+            f'{shlex.quote(exit_path)} "$_futureagi_code" {shlex.quote(os_user)}'
+        )
+
     def _isolated_command(
         self, steps: Sequence[SandboxCommandStep], log_path: str, exit_path: str
     ) -> str:
-        """The root shell of an isolated session. It only wraps each step: every step runs as the
-        sandbox user, and only a harness step holds the capabilities and asks for isolation. Root
-        locks /work down first, since it can hold files a declared user owns, and writes the exit
-        file, so a step that could not even start still ends with its code."""
+        """The root shell of an isolated session. It only wraps each step: every step
+        runs as the sandbox user, and only a harness step holds the capabilities and
+        asks for isolation. Root locks /work down first, since it can hold files a
+        declared user owns, and writes the exit file without following links, so a
+        step that could not even start still ends with its code."""
         name = self._os_user
         user = shlex.quote(name)
         caps = self._ISOLATION_CAPABILITIES
@@ -214,14 +392,14 @@ class E2BProcess:
             )
 
         chain = " && ".join(drop(step) for step in steps)
-        log, exit_file = shlex.quote(log_path), shlex.quote(exit_path)
+        log = shlex.quote(log_path)
+        write_exit = self._write_exit_file_command(exit_path, name)
         return (
             f"install -d -m 0700 -o {user} -g {user} {shlex.quote(self._COMMAND_DIR)} && "
             f"install -m 0600 -o {user} -g {user} /dev/null {log}; set +e; "
             f"( chmod -R go-rwx /work && chmod 0711 /work && {chain} ) >> {log} 2>&1; "
             "_futureagi_code=$?; "
-            f"printf '%s' \"$_futureagi_code\" > {exit_file}; "
-            f"chown {user}:{user} {exit_file}; "
+            f"{write_exit}; "
             'exit "$_futureagi_code"'
         )
 
@@ -241,23 +419,23 @@ class E2BProcess:
         pid, token = self._command_parts(command_id)
         exit_path = f"{self._COMMAND_DIR}/{token}.exit"
         try:
-            value = self._sandbox.files.read(
+            # Capped, as the guest can write it; through this adapter's exec, so the
+            # read runs as the sandbox user, in the caller's time or exec's 60 s.
+            body = capped_file_head(
+                SimpleNamespace(process=self),
                 exit_path,
-                request_timeout=request_timeout,
-                user=self._os_user,
+                request_timeout or 60,
+                _EXIT_FILE_CAP_BYTES,
             )
-        except Exception as exc:
-            if _is_file_not_found(exc):
-                pass
-            else:
-                translated = _translate_error(exc)
-                if translated is None:
-                    raise
-                raise translated from exc
+        except SandboxFileNotFoundError:
+            pass
         else:
+            if body is None:
+                # No exit status is this long: it fails as a malformed marker does.
+                raise ValueError(f"E2B command {command_id!r} exit marker is too long")
             return SandboxCommand(
                 cmd_id=command_id,
-                exit_code=int(str(value).strip()),
+                exit_code=int(body.decode("utf-8", errors="replace").strip()),
                 status="finished",
             )
         processes = _call(self._sandbox.commands.list, request_timeout=request_timeout)
@@ -281,20 +459,20 @@ class E2BProcess:
         _, token = self._command_parts(command_id)
         log_path = f"{self._COMMAND_DIR}/{token}.log"
         try:
-            output = self._sandbox.files.read(
+            # Through this adapter's exec, so the read runs as the sandbox user.
+            body = capped_file_head(
+                SimpleNamespace(process=self),
                 log_path,
-                request_timeout=request_timeout,
-                user=self._os_user,
+                max(request_timeout or 0, _COMMAND_LOG_READ_TIMEOUT_SECONDS),
+                _COMMAND_LOG_CEILING_BYTES,
             )
-        except Exception as exc:
-            if _is_file_not_found(exc):
-                output = ""
-            else:
-                translated = _translate_error(exc)
-                if translated is None:
-                    raise
-                raise translated from exc
-        return SandboxCommandLogs(output=str(output or ""))
+        except SandboxFileNotFoundError:
+            body = b""
+        if body is None:
+            # Nothing of it: a cut could end inside a secret redaction then misses.
+            return SandboxCommandLogs(output=_COMMAND_LOG_OVER_CEILING)
+        # UTF-8 with invalid bytes replaced, as E2B's text read gave a UTF-8 file.
+        return SandboxCommandLogs(output=body.decode("utf-8", errors="replace"))
 
 
 class E2BSandbox:
@@ -347,6 +525,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 "ALK_E2B_TEMPLATE_REFERENCE must pin ALK_E2B_TEMPLATE_BUILD_ID"
             )
         self.template_reference = self.runtime_name
+        self.desktop_template_reference = (
+            str(getattr(settings, "ALK_E2B_DESKTOP_TEMPLATE_REFERENCE", "") or "")
+            or self.template_reference
+        )
         (
             self.template_cpu_units,
             self.template_memory_mb,
@@ -394,6 +576,22 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                 f"runtime, but the job requires a {ttl_seconds}-second sandbox lifetime"
             )
 
+    def template_reference_for_needs(
+        self, environment_needs: list[str] | tuple[str, ...] | set[str] | str | None
+    ) -> str:
+        """Select the E2B desktop template when ``desktop`` is requested (P1-7)."""
+        if isinstance(environment_needs, str):
+            needs = {
+                part.strip().lower()
+                for part in environment_needs.split(",")
+                if part.strip()
+            }
+        else:
+            needs = {str(n).strip().lower() for n in (environment_needs or ())}
+        if "desktop" in needs:
+            return self.desktop_template_reference
+        return self.template_reference
+
     def create(self, spec: SandboxLaunchSpec, *, timeout: int) -> E2BSandbox:
         from e2b import Sandbox
 
@@ -409,17 +607,35 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
             network["deny_out"] = ["0.0.0.0/0"]
             if allow_out:
                 network["allow_out"] = allow_out
-        sandbox = _call(
-            Sandbox.create,
-            template=spec.runtime_name or self.template_reference,
-            timeout=spec.ttl_seconds,
-            secure=True,
-            allow_internet_access=True,
-            network=network,
-            metadata=spec.labels,
-            api_key=self.api_key,
-            request_timeout=timeout,
+        needs_template = self.template_reference_for_needs(
+            (spec.labels or {}).get("environment_needs")
         )
+        template = (
+            spec.runtime_name
+            if spec.runtime_name and spec.runtime_name != self.template_reference
+            else needs_template
+        )
+        pending_slot = f"pending-{uuid.uuid4().hex}"
+        reserved = _reserve_platform_slot(pending_slot)
+        try:
+            sandbox = _call(
+                Sandbox.create,
+                template=template,
+                timeout=spec.ttl_seconds,
+                secure=True,
+                allow_internet_access=True,
+                network=network,
+                metadata=spec.labels,
+                api_key=self.api_key,
+                request_timeout=timeout,
+            )
+        except Exception:
+            if reserved:
+                _release_platform_slot(pending_slot)
+            raise
+        sandbox_id = str(getattr(sandbox, "sandbox_id", "") or "")
+        if reserved:
+            _rekey_platform_slot(pending_slot, sandbox_id)
         try:
             initialized = _call(
                 sandbox.commands.run,
@@ -444,6 +660,8 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
                     status_code=502,
                 )
         except Exception:
+            if reserved:
+                _release_platform_slot(sandbox_id or pending_slot)
             try:
                 _call(sandbox.kill)
             except Exception:
@@ -467,7 +685,10 @@ class E2BSandboxRuntimeProvider(SandboxRuntimeProvider):
 
     def delete(self, sandbox: E2BSandbox, *, timeout: int, wait: bool) -> bool:
         del timeout, wait
-        return bool(_call(sandbox._sandbox.kill))
+        try:
+            return bool(_call(sandbox._sandbox.kill))
+        finally:
+            _release_platform_slot(str(getattr(sandbox, "id", "") or ""))
 
     def create_preview_url(
         self, sandbox: E2BSandbox, port: int, *, expires_in_seconds: int
