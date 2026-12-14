@@ -5063,8 +5063,27 @@ export const AgentccApiKeysCreateBody = zod.object({
 Returns all active keys with their hashes so the gateway can restore
 its in-memory KeyStore on restart.
 
+A successful response carries ``complete: true`` when ``result`` is every
+key the control plane holds, so an empty list means it holds none. While a
+live key has no stored hash (the gateway cannot load it, so it is not in
+``result``) the marker is left out; an error response never carries it.
+The payload and completeness marker use the same primary-database rows.
+
 Authenticated by admin token (not user JWT).
  */
+export const AgentccApiKeysBulkListQueryParams = zod.object({
+  limit: zod
+    .number()
+    .optional()
+    .describe("Optional page size (1 to 5000) for keyset pagination."),
+  after_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Optional UUID cursor returning keys with id strictly greater than after_id.",
+    ),
+});
 
 export const agentccApiKeysBulkListResponseResultItemMetadataEnforcementDefault = `off`;
 
@@ -5088,6 +5107,19 @@ export const AgentccApiKeysBulkListResponse = zod.object({
       expires_at: zod.string().datetime({ offset: true }).nullable(),
     }),
   ),
+  complete: zod
+    .boolean()
+    .optional()
+    .describe(
+      "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+    ),
+  next_after_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+    ),
 });
 
 export const agentccApiKeysSyncBodyNameMax = 255;
@@ -56663,9 +56695,14 @@ export const Saml2AuthIdpUploadsDeleteResponse = zod.object({
   result: zod.string().min(1),
 });
 
+export const saml2AuthLoginListQuerySelectAccountDefault = false;
+
 export const Saml2AuthLoginListQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod
+    .boolean()
+    .default(saml2AuthLoginListQuerySelectAccountDefault),
 });
 
 export const Saml2AuthLoginListResponse = zod.object({
@@ -56679,9 +56716,12 @@ export const Saml2AuthReadParams = zod.object({
   format: zod.string(),
 });
 
+export const saml2AuthReadQuerySelectAccountDefault = false;
+
 export const Saml2AuthReadQueryParams = zod.object({
   provider: zod.enum(["google", "github", "microsoft"]),
   onboarding_token: zod.string().optional(),
+  select_account: zod.boolean().default(saml2AuthReadQuerySelectAccountDefault),
 });
 
 export const Saml2AuthReadResponse = zod.object({
@@ -81209,6 +81249,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
             measured_pass_rate: zod.number(),
           })
           .optional(),
+        has_step_trajectories: zod.boolean().optional(),
       }),
       status_counts: zod.object({
         queued: zod.number(),
@@ -117070,6 +117111,7 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     .describe(
       "Names of the required evaluations this call failed; any one fails the call.",
     ),
+  outcome_reason: zod.string().min(1).optional(),
   cost_breakdown_cents: zod.object({
     stt: zod.number(),
     llm: zod.number(),
@@ -118412,6 +118454,19 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     "skipped",
   ]),
   csat_reason: zod.string().min(1),
+  failure_domain: zod.enum([
+    "agent",
+    "simulator",
+    "environment",
+    "connectivity",
+    "infrastructure",
+    "grading",
+    "platform_sync",
+    "artifact",
+    "policy",
+    "trainer",
+  ]),
+  failure_code: zod.string().min(1),
 });
 
 /**
@@ -121531,6 +121586,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
         measured_pass_rate: zod.number(),
       })
       .optional(),
+    has_step_trajectories: zod.boolean().optional(),
   }),
   rows: zod.enum(["calls", "scenarios"]),
   count: zod.number().describe("Calls, or scenarios with rows=scenarios."),

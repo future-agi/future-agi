@@ -53,7 +53,8 @@ def _parse_bool(value):
     """Parse a string boolean query param."""
     if value is None:
         return None
-    return value.lower() in ("true", "1")
+    # Same spellings the query serializer's BooleanField accepts as true.
+    return str(value).strip().lower() in ("true", "t", "1", "yes", "y", "on")
 
 
 def _parse_int(value, default=None):

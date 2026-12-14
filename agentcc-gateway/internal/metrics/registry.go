@@ -17,6 +17,7 @@ type Registry struct {
 	counters   sync.Map // name → *CounterVec
 	histograms sync.Map // name → *Histogram
 	gauges     sync.Map // name -> *gauge
+	gaugeVecs  sync.Map // name -> *GaugeVec
 
 	collectorsMu sync.Mutex
 	collectors   map[string]Collector
@@ -136,6 +137,7 @@ func (r *Registry) Render() string {
 
 	r.renderCollected(&b)
 	r.renderGauges(&b)
+	r.renderGaugeVecs(&b)
 	return b.String()
 }
 
@@ -181,6 +183,88 @@ func formatValue(v float64) string {
 		return strconv.FormatInt(int64(v), 10)
 	}
 	return strconv.FormatFloat(v, 'g', -1, 64)
+}
+
+// GaugeSet sets a labelled integer gauge to value.
+func (r *Registry) GaugeSet(name, help string, labels map[string]string, value int64) {
+	raw, _ := r.gaugeVecs.LoadOrStore(name, &GaugeVec{help: help})
+	gv := raw.(*GaugeVec)
+	key := labelsKey(labels)
+	copied := make(map[string]string, len(labels))
+	for k, v := range labels {
+		copied[k] = v
+	}
+	rawVal, _ := gv.values.LoadOrStore(key, &counterEntry{labels: copied})
+	entry := rawVal.(*counterEntry)
+	entry.value.Store(value)
+}
+
+// StateStoreDurabilityMetric is the Prometheus gauge exported for Redis state-store durability.
+const StateStoreDurabilityMetric = "agentcc_state_store_durable"
+
+// RecordStateStoreDurability publishes agentcc_state_store_durable{store,reason}
+// (1 for durable, 0 otherwise) for each dependent state store.
+func (r *Registry) RecordStateStoreDurability(stores []string, reason string, durable bool) {
+	const help = "Whether the shared Redis state store is configured with noeviction and AOF persistence (1=durable, 0=not durable)"
+	gv := &GaugeVec{help: help}
+	var val int64
+	if durable {
+		val = 1
+	}
+	if reason == "" {
+		reason = "unknown"
+	}
+	for _, store := range stores {
+		if store == "" {
+			continue
+		}
+		labels := map[string]string{"store": store, "reason": reason}
+		e := &counterEntry{labels: labels}
+		e.value.Store(val)
+		gv.values.Store(labelsKey(labels), e)
+	}
+	r.gaugeVecs.Store(StateStoreDurabilityMetric, gv)
+}
+
+// GaugeVec is a gauge with label dimensions.
+type GaugeVec struct {
+	help   string
+	values sync.Map // labelsKey -> *counterEntry
+}
+
+func (gv *GaugeVec) sortedEntries() []*counterEntry {
+	var entries []*counterEntry
+	gv.values.Range(func(_, val any) bool {
+		entries = append(entries, val.(*counterEntry))
+		return true
+	})
+	sort.Slice(entries, func(i, j int) bool {
+		return labelsKey(entries[i].labels) < labelsKey(entries[j].labels)
+	})
+	return entries
+}
+
+func (r *Registry) renderGaugeVecs(b *strings.Builder) {
+	var names []string
+	r.gaugeVecs.Range(func(key, _ any) bool {
+		names = append(names, key.(string))
+		return true
+	})
+	sort.Strings(names)
+	for _, name := range names {
+		raw, _ := r.gaugeVecs.Load(name)
+		gv := raw.(*GaugeVec)
+		fmt.Fprintf(b, "# HELP %s %s\n", name, gv.help)
+		fmt.Fprintf(b, "# TYPE %s gauge\n", name)
+		for _, e := range gv.sortedEntries() {
+			lbl := formatLabels(e.labels)
+			if lbl == "" {
+				fmt.Fprintf(b, "%s %d\n", name, e.value.Load())
+			} else {
+				fmt.Fprintf(b, "%s{%s} %d\n", name, lbl, e.value.Load())
+			}
+		}
+	}
 }
 
 // CounterVec is a counter with label dimensions.

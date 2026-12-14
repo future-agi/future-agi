@@ -7,7 +7,7 @@ import { apiPath } from "src/api/contracts/api-surface";
 import { enqueueSnackbar } from "notistack";
 import { normalizeTags } from "./tagUtils";
 import TagChip from "./TagChip";
-import TagInput from "./TagInput";
+import ProjectTagInput from "./ProjectTagInput";
 
 // One shared empty list: a fresh `[]` on every render would re-run the
 // reset effect below on every render while the popover is open.
@@ -19,6 +19,7 @@ const AddTagsPopover = ({
   onClose,
   traceId,
   spanId,
+  projectId,
   bulkItems,
   currentTags = EMPTY_TAGS,
   onSuccess,
@@ -157,7 +158,8 @@ const AddTagsPopover = ({
         </Stack>
       )}
 
-      <TagInput
+      <ProjectTagInput
+        projectId={projectId}
         onAdd={handleAdd}
         existingNames={tags.map((t) => t.name)}
         disabled={isPending}
@@ -178,6 +180,8 @@ AddTagsPopover.propTypes = {
   onClose: PropTypes.func.isRequired,
   traceId: PropTypes.string,
   spanId: PropTypes.string,
+  // Project whose existing tags are suggested while typing.
+  projectId: PropTypes.string,
   bulkItems: PropTypes.arrayOf(
     PropTypes.shape({
       id: PropTypes.string.isRequired,

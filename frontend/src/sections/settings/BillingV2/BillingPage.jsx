@@ -38,6 +38,7 @@ import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
 import { fCurrency } from "src/utils/format-number";
 import AutoReloadSettingsCard from "./AutoReloadSettingsCard";
+import { replayBlockProps } from "src/utils/replay-block";
 import BudgetManager from "./BudgetManager";
 import CustomContractAndCreditsCard from "./CustomContractAndCreditsCard";
 import DataRetentionSection from "./DataRetentionSection";
@@ -294,9 +295,11 @@ function InvoiceRow({ inv }) {
           />
         </TableCell>
         <TableCell sx={{ fontVariantNumeric: "tabular-nums" }} align="right">
+          {/* The link holds the invoice's own address, so replay records it
+              as a blocked box. */}
           {inv.stripe_pdf_url && (
             <IconButton
-              className="row-hover-action"
+              {...replayBlockProps("row-hover-action")}
               size="small"
               href={inv.stripe_pdf_url}
               target="_blank"

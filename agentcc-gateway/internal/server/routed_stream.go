@@ -56,7 +56,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// callCtx bounds an attempt only until its first chunk. The stream itself
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
-	openStream := func(callCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error) error {
+	openStream := func(callCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error, routed bool) error {
 		beginCtx, finish, refusal := h.startAttempt(callCtx, rc, kind, h.attemptReason(prev), providerID, rc.Request.Model, credentialType(rc), callProvider)
 		if refusal != "" { // I3: an attempt past the deadline is never dispatched
 			return routing.SkipHop(prev, refusal)
@@ -96,6 +96,21 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 
 		chunk, prefixes, err := waitForManagedStreamStart(beginCtx, candidateChunks, candidateErrCh, credentialType(rc) == models.CredentialManaged)
+		// Only routed failover attempts can switch providers before headers.
+		// On a direct stream, consume any queued terminal error into a saved
+		// channel so buffered output is relayed before the error.
+		if err == nil {
+			if queued := pendingStreamOutcome(candidateErrCh); queued != nil {
+				if routed {
+					err = queued
+				} else {
+					saved := make(chan error, 1)
+					saved <- queued
+					close(saved)
+					candidateErrCh = saved
+				}
+			}
+		}
 		stampProvider(err, providerID)
 		var usage *models.Usage
 		if chunk != nil {
@@ -187,7 +202,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						break
 					}
 					err := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
-						return openStream(ctx, fbProvider, fbProviderID, kind, previous)
+						return openStream(ctx, fbProvider, fbProviderID, kind, previous, false)
 					})
 					if err == nil {
 						servingLease = fbLease
@@ -229,7 +244,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				if of != nil {
 					started = time.Now()
 				}
-				err := openStream(callCtx, p, providerID, kind, hops.lastErr)
+				err := openStream(callCtx, p, providerID, kind, hops.lastErr, true)
 				hops.lastErr = err
 				if of != nil {
 					of.record(callCtx, targetID, started, err)
@@ -291,7 +306,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return tryModelFallbacks(admitErr)
 		}
 		if err := h.retryRoutedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
-			return openStream(ctx, provider, rc.Provider, kind, previous)
+			return openStream(ctx, provider, rc.Provider, kind, previous, false)
 		}); err != nil {
 			directLease.Complete(ctx, err)
 			return tryModelFallbacks(err)

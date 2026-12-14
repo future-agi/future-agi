@@ -185,6 +185,19 @@ describe("Replay after the committed frame", () => {
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
       maskAllText: true,
       blockAllMedia: true,
+      maskAttributes: [
+        "title",
+        "placeholder",
+        "aria-label",
+        "href",
+        "src",
+        "action",
+        "formaction",
+        "cite",
+        "longdesc",
+        "poster",
+        "ping",
+      ],
       block: ["[data-sentry-block]"],
       beforeAddRecordingEvent: expect.any(Function),
     });

@@ -163,7 +163,7 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		if common.TimedOut(ctx, err) {
 			return models.ErrGatewayTimeout("gemini: image request timed out")
 		}
-		return models.ErrUpstreamProvider(0, "gemini: image request failed: "+withoutURL(err))
+		return models.ErrUpstreamProvider(0, "gemini: image request failed: "+transportFailure(err))
 	}
 	defer resp.Body.Close()
 
@@ -181,6 +181,17 @@ func (p *Provider) postImage(ctx context.Context, endpoint string, body, out any
 		return models.ErrUpstreamProvider(resp.StatusCode, fmt.Sprintf("gemini: parsing image response: %v", err))
 	}
 	return nil
+}
+
+// transportFailure classifies an upstream HTTP transport error without echoing
+// the request URL, host, or credentials, while retaining the HTTP method op
+// (e.g., "Post: connection refused") so callers know which operation failed.
+func transportFailure(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Op != "" {
+		return ue.Op + ": " + common.TransportCause(ue.Err)
+	}
+	return common.TransportCause(err)
 }
 
 // withoutURL is err's text without the request URL it names. The API key
