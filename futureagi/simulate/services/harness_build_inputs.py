@@ -23,7 +23,10 @@ import structlog
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
-from simulate.credential_validation import check_credential_values
+from simulate.credential_validation import (
+    check_credential_values,
+    is_sensitive_environment_name,
+)
 from simulate.models import HarnessCredentialFile, HostedHarnessJob
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
@@ -63,71 +66,6 @@ _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 _MAX_CHAT_CALL_TIMEOUT_SECONDS = 3300
 
-_SENSITIVE_EXACT = frozenset(
-    {
-        "secret",
-        "secrets",
-        "secretkey",
-        "token",
-        "password",
-        "passwords",
-        "pass",
-        "passwd",
-        "passphrase",
-        "pwd",
-        "apikey",
-        "api_key",
-        "private_key",
-        "authorization",
-        "auth_header",
-        "bearer",
-        "dsn",
-        "cookie",
-        "cookies",
-        "credential",
-        "credentials",
-        "connection_string",
-        "conn_str",
-        "connstr",
-    }
-)
-_SENSITIVE_KEY_RE = re.compile(
-    r"(?:^|_)(?:"
-    r"secrets?|secretkey"
-    r"|passwords?|passwd|passphrases?"
-    r"|credentials?"
-    r"|cookies?"
-    r"|authorization|auth_header|bearer"
-    r"|connection_?string|conn_?str"
-    r"|service_role"
-    r"|apikey"
-    r"|(?:api|access|secret|private|priv|auth|signing|encryption|master|client|session|webhook|hmac|ssh|tls|ssl|pem)_?keys?"
-    r"|(?:api|auth|access|bearer|refresh|bot|session|oauth|signing|webhook|csrf|xsrf|id|client|app|user|service)_tokens?"
-    r"|token_(?:secret|value|key)"
-    r")(?:$|_)"
-    r"|(?:^|_)(?:pass|pwd|dsn|sk)$",
-    re.IGNORECASE,
-)
-_TOKEN_SUFFIX_RE = re.compile(r"_token$", re.IGNORECASE)
-_NON_SECRET_TOKEN_PREFIXES = frozenset(
-    {
-        "max",
-        "min",
-        "num",
-        "total",
-        "prompt",
-        "input",
-        "output",
-        "completion",
-        "context",
-        "avg",
-        "mean",
-        "target",
-        "budget",
-        "limit",
-        "count",
-    }
-)
 _SENSITIVE_FIELD_ERROR = "This value is sensitive; submit it as a secret value."
 _AGENT_VERIFICATION_FIELD_ERROR = (
     "Update and verify this field on the Agents page before rebuilding."
@@ -191,15 +129,7 @@ def _validate_env_name(name: str) -> str | None:
 
 def _is_sensitive_key(name: str) -> bool:
     """Whether a field/config name denotes secret material that must never enter plaintext."""
-    cleaned = re.sub(r"[-\s]+", "_", str(name or "").strip()).lower()
-    if not cleaned:
-        return False
-    if cleaned in _SENSITIVE_EXACT or _SENSITIVE_KEY_RE.search(cleaned):
-        return True
-    if _TOKEN_SUFFIX_RE.search(cleaned):
-        prefix = cleaned[: -len("_token")].rsplit("_", 1)[-1]
-        return prefix not in _NON_SECRET_TOKEN_PREFIXES
-    return False
+    return is_sensitive_environment_name(name)
 
 
 def _requested_fields(job: HostedHarnessJob) -> dict[str, Mapping[str, Any]]:

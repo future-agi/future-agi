@@ -1842,10 +1842,7 @@ def _connector_credential_readiness(
     detected = [name for name in detected_connectors if name in CONNECTOR_ALIASES]
     missing = [] if remote else missing_provider_credentials(agent, detected)
     present = present_provider_aliases(agent)
-    provided = present | {
-        str(name).upper()
-        for name in (payload["source"].get("environment_values") or {})
-    }
+    provided = present
     from simulate.services.harness_credential_probes import (
         MODEL_PROVIDER_API_KEYS,
         VALIDATED_API_KEYS,
@@ -2161,9 +2158,8 @@ def _required_files_for(
     if TARGET_GOOGLE_ADC_ALIAS not in files:
         return files
     vault_secrets = stored_secrets() if callable(stored_secrets) else stored_secrets
-    # Precedence matches launch/version preflight: source.environment_values < vault < request credential_values.
+    # Precedence matches launch/version preflight: vault < request credential_values.
     configured_secrets = {
-        **(payload.get("source", {}).get("environment_values") or {}),
         **(vault_secrets or {}),
         **(payload.get("credential_values") or {} if values is None else values),
     }
@@ -2220,10 +2216,7 @@ def _validate_required_credential_files(
         str(alias).upper()
         for alias in (*(payload["agent"].get("secret_refs") or {}), *available_names)
     }
-    carried = present | {
-        str(name).upper()
-        for name in (payload["source"].get("environment_values") or {})
-    }
+    carried = present
     scan_required, scan_choices = _scan_required_env_spec(
         organization, payload, workspace_id=workspace_id
     )

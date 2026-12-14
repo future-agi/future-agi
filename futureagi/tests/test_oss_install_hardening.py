@@ -7858,13 +7858,15 @@ INSPECT_ENVIRONMENTS = {
 }
 
 
+@pytest.mark.parametrize("opted_in", [False, True], ids=["unset", "opted-in"])
 @pytest.mark.parametrize("shell", ["bash", "pwsh", "pwsh-without-helper"])
 def test_the_inspect_template_selects_only_the_telemetry_entries(
-    tmp_path: Path, shell: str
+    tmp_path: Path, shell: str, opted_in: bool
 ) -> None:
     """Docker's templates take split, json and backquoted strings; each
     reader returns the records above, and no unselected value reaches the
-    output or the trace."""
+    output or the trace. Telemetry is opt-in, so every sender reads off until
+    one container sets FUTURE_AGI_ANALYTICS."""
     _require_shell(shell)
     _require_docker_daemon()
     image = _empty_image()
@@ -7872,13 +7874,20 @@ def test_the_inspect_template_selects_only_the_telemetry_entries(
     created: list[str] = []
     directory = tmp_path / "inventory"
     directory.mkdir()
+    environments = dict(INSPECT_ENVIRONMENTS)
+    if opted_in:
+        environments["worker-default"] = [
+            *environments["worker-default"],
+            "FUTURE_AGI_ANALYTICS=true",
+        ]
+    analytics = "set" if opted_in else "absent"
     try:
-        _create_containers(project, image, INSPECT_ENVIRONMENTS, created)
+        _create_containers(project, image, environments, created)
         expected = sorted(
             [
                 f"S backend {image} 0 0 absent absent off {project}-backend-1",
                 f"S worker {image} 0 0 absent absent set {project}-worker-1",
-                f"S worker-default {image} 0 0 absent absent absent {project}-worker-default-1",
+                f"S worker-default {image} 0 0 absent {analytics} absent {project}-worker-default-1",
                 f"S worker-tasks-s {image} 0 0 absent absent absent {project}-worker-tasks-s-1",
             ]
         )
@@ -7897,7 +7906,18 @@ def test_the_inspect_template_selects_only_the_telemetry_entries(
             line for line in run.stdout.splitlines() if line.startswith("S ")
         )
         assert records == expected, run.stdout
-        assert "state=on" in run.stdout
+        summary = dict(
+            line.split("=", 1)
+            for line in run.stdout.splitlines()
+            if not line.startswith("S ") and "=" in line
+        )
+        if opted_in:
+            assert summary["state"] == "on", run.stdout
+            assert summary["on"] == "worker-default", run.stdout
+        else:
+            assert summary["state"] == "off", run.stdout
+            assert summary["on"] == "", run.stdout
+            assert "FUTURE_AGI_ANALYTICS" in summary["keys"].split(), run.stdout
     finally:
         _remove_containers(created)
 
