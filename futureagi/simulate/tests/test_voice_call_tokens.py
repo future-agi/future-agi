@@ -2271,6 +2271,41 @@ def test_bridge_room_sid_is_stored_and_enforced_against_recreated_rooms():
 
 
 @pytest.mark.parametrize(
+    ("stored_bridge_sid", "status_code"),
+    [
+        pytest.param(None, 200, id="rerun-dispatch-cleared-the-sid"),
+        pytest.param("RM_first_run", 403, id="stale-sid-refuses-the-new-room"),
+    ],
+)
+def test_a_rerun_binds_its_own_sip_room_once_dispatch_clears_the_bridge_sid(
+    stored_bridge_sid, status_code
+):
+    """Rerun dispatch clears the earlier run's livekit.bridge_room_sid (with
+    egress_id and service_provider_call_id), so the rerun's worker can bind its
+    new SIP room. A SID left behind would refuse it."""
+    rerun_lk = dict(STORED_LIVEKIT)
+    if stored_bridge_sid is not None:
+        rerun_lk["bridge_room_sid"] = stored_bridge_sid
+    binding = _stored(livekit=rerun_lk, service_provider_call_id="")
+    with patch(
+        "simulate.views.livekit_api._bridge_room_sid_for",
+        new_callable=AsyncMock,
+        return_value="RM_rerun",
+    ):
+        response, repo = _patch_call(
+            {"service_provider_call_id": SIP_ROOM_A},
+            binding=binding,
+            own_sip_room=lambda call_id, room: True,
+        )
+    assert response.status_code == status_code
+    if status_code == 200:
+        kwargs = repo.update_lifecycle.await_args.kwargs
+        assert kwargs["provider_call_data"]["livekit"]["bridge_room_sid"] == "RM_rerun"
+    else:
+        repo.update_lifecycle.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
     "bad_usage",
     [
         pytest.param({"stt": 5}, id="stt-scalar"),

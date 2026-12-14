@@ -154,7 +154,11 @@ class TestInitiateInboundCall:
         self, livekit_service, mock_lkapi, stored_call
     ):
         stored_call.provider_call_data = {
-            PROVIDER_KEY: {"egress_id": "EG_old", "room_name": "sip__old"},
+            PROVIDER_KEY: {
+                "egress_id": "EG_old",
+                "room_name": "sip__old",
+                "bridge_room_sid": "RM_first_run",
+            },
             "analysis_data": {"score": 1},
         }
         stored_call.service_provider_call_id = "sip__old"
@@ -170,6 +174,7 @@ class TestInitiateInboundCall:
 
         stored = stored_call.provider_call_data[PROVIDER_KEY]
         assert "egress_id" not in stored
+        assert "bridge_room_sid" not in stored
         assert stored["room_name"] == "call_exec-rerun"
         assert stored_call.service_provider_call_id is None
         assert stored_call.provider_call_data["analysis_data"] == {"score": 1}
@@ -392,7 +397,11 @@ class TestInitiateOutboundCall:
     ):
         mock_call = MagicMock()
         mock_call.provider_call_data = {
-            PROVIDER_KEY: {"egress_id": "EG_old", "room_name": "sip__old"},
+            PROVIDER_KEY: {
+                "egress_id": "EG_old",
+                "room_name": "sip__old",
+                "bridge_room_sid": "RM_first_run",
+            },
         }
         mock_call.service_provider_call_id = "sip__old"
         mock_call.asave = AsyncMock(return_value=None)
@@ -415,6 +424,7 @@ class TestInitiateOutboundCall:
 
         stored = mock_call.provider_call_data[PROVIDER_KEY]
         assert "egress_id" not in stored
+        assert "bridge_room_sid" not in stored
         assert stored["room_name"] == "call_exec-rerun"
         assert mock_call.service_provider_call_id is None
         mock_call.asave.assert_awaited_once_with(

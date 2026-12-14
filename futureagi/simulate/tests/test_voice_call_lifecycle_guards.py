@@ -230,6 +230,8 @@ def test_alk_result_ingestion_preserves_bound_livekit_workflow_id(organization):
     """ALK result ingestion cannot overwrite an existing bound
     livekit.workflow_id or introduce a new workflow_id."""
     call = _make_voice_call_execution(organization, workflow_id="wf-bound-original")
+    call.provider_call_data[ProviderChoices.LIVEKIT]["bridge_room_sid"] = "RM_bound"
+    call.save(update_fields=["provider_call_data"])
 
     payload = {
         "status": "completed",
@@ -239,6 +241,7 @@ def test_alk_result_ingestion_preserves_bound_livekit_workflow_id(organization):
         "provider_call_data": {
             "livekit": {
                 "workflow_id": "wf-caller-supplied",
+                "bridge_room_sid": "RM_caller_supplied",
                 "room_name": f"call_{call.id}",
             }
         },
@@ -251,6 +254,7 @@ def test_alk_result_ingestion_preserves_bound_livekit_workflow_id(organization):
 
     call.refresh_from_db()
     assert call.provider_call_data["livekit"]["workflow_id"] == "wf-bound-original"
+    assert call.provider_call_data["livekit"]["bridge_room_sid"] == "RM_bound"
 
 
 @pytest.mark.django_db(transaction=True)

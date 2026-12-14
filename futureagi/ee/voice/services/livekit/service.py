@@ -245,8 +245,9 @@ class LivekitService(VoiceServiceBlueprint):
             # find it. The stored room is the call's room from dispatch on.
             # The worker signals only the workflow its dispatch metadata names,
             # this same value, so a call stored without one has none to signal.
-            # A rerun reuses the call: an earlier run's egress and provider
-            # call id are cleared so this run's worker records and binds its own.
+            # A rerun reuses the call: an earlier run's egress, provider call id
+            # and bridge room SID are cleared so this run's worker records and
+            # binds its own.
             # The stored workflow is this dispatch's, which the worker's call
             # token names, so a token from an earlier dispatch stops working.
             from simulate.models.test_execution import CallExecution
@@ -257,6 +258,7 @@ class LivekitService(VoiceServiceBlueprint):
             lk = pd.setdefault(PROVIDER_KEY, {})
             lk["room_name"] = room_name
             lk.pop("egress_id", None)
+            lk.pop("bridge_room_sid", None)
             if workflow_id:
                 lk["workflow_id"] = workflow_id
             else:
@@ -401,8 +403,9 @@ class LivekitService(VoiceServiceBlueprint):
             room = await create_room(lkapi, room_name, metadata=room_metadata)
 
             # 3. Store workflow_id and outbound flag in DB. A rerun reuses the
-            #    call: an earlier run's egress and provider call id (its SIP
-            #    room) are cleared so this run's worker records and binds its own.
+            #    call: an earlier run's egress, provider call id (its SIP room)
+            #    and bridge room SID are cleared so this run's worker records
+            #    and binds its own.
             #    The stored workflow is this dispatch's, which the worker's call
             #    token names, so a token from an earlier dispatch stops working.
             workflow_id = (input.metadata or {}).get("workflow_id", "")
@@ -415,6 +418,7 @@ class LivekitService(VoiceServiceBlueprint):
             lk_meta["backend_url"] = self.config.backend_callback_url
             lk_meta["room_name"] = room_name
             lk_meta.pop("egress_id", None)
+            lk_meta.pop("bridge_room_sid", None)
             if workflow_id:
                 lk_meta["workflow_id"] = workflow_id
             else:
