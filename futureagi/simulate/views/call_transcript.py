@@ -23,7 +23,10 @@ from simulate.serializers.test_execution import (
     CallTranscriptSerializer,
     TestExecutionTranscriptsResponseSerializer,
 )
-from simulate.services.branch_deviation_analyzer import BranchDeviationAnalyzer
+from simulate.services.branch_deviation_analyzer import (
+    BranchDeviationAnalyzer,
+    serialize_branch_analysis,
+)
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
@@ -39,21 +42,6 @@ def _branch_analysis_backoff_key(
     call_execution_id: Any, fingerprint: str | None
 ) -> str:
     return f"simulate:branch_analysis:fail:{call_execution_id}:{fingerprint or 'none'}"
-
-
-def _serialize_branch_analysis(
-    analysis: Any, input_fingerprint: str | None = None
-) -> dict[str, Any]:
-    data: dict[str, Any] = {
-        "new_nodes": analysis.new_nodes,
-        "new_edges": analysis.new_edges,
-        "current_path": analysis.current_path,
-        "expected_path": analysis.expected_path,
-        "analysis_summary": analysis.analysis_summary,
-    }
-    if input_fingerprint:
-        data["input_fingerprint"] = input_fingerprint
-    return data
 
 
 class CallTranscriptView(APIView):
@@ -275,6 +263,9 @@ class CallBranchAnalysisView(APIView):
                 call_execution, input_fingerprint
             )
             if cached is not None:
+                analyzer.backfill_input_fingerprint(
+                    call_execution, cached, input_fingerprint
+                )
                 analysis_data = cached
             else:
                 backoff_key = _branch_analysis_backoff_key(
@@ -286,7 +277,7 @@ class CallBranchAnalysisView(APIView):
                 else:
                     # Perform branch analysis
                     analysis = analyzer.analyze_call_execution_branch(call_execution)
-                    analysis_data = _serialize_branch_analysis(
+                    analysis_data = serialize_branch_analysis(
                         analysis, input_fingerprint
                     )
                     # An unavailable analysis has no path; do not store it in
@@ -367,6 +358,9 @@ class CallBranchAnalysisView(APIView):
                 call_execution, input_fingerprint
             )
             if cached is not None:
+                analyzer.backfill_input_fingerprint(
+                    call_execution, cached, input_fingerprint
+                )
                 analysis = analyzer.analysis_from_cached_dict(cached)
             else:
                 analysis = analyzer.analyze_call_execution_branch(call_execution)
@@ -374,7 +368,7 @@ class CallBranchAnalysisView(APIView):
                     if not call_execution.analysis_data:
                         call_execution.analysis_data = {}
                     call_execution.analysis_data["branch_analysis"] = (
-                        _serialize_branch_analysis(analysis, input_fingerprint)
+                        serialize_branch_analysis(analysis, input_fingerprint)
                     )
                     call_execution.save(update_fields=["analysis_data"])
                     cache.delete(

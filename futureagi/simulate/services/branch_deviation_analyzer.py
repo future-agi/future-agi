@@ -63,6 +63,21 @@ class BranchAnalysis:
     analysis_summary: str
 
 
+def serialize_branch_analysis(
+    analysis: Any, input_fingerprint: str | None = None
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "new_nodes": analysis.new_nodes,
+        "new_edges": analysis.new_edges,
+        "current_path": analysis.current_path,
+        "expected_path": analysis.expected_path,
+        "analysis_summary": analysis.analysis_summary,
+    }
+    if input_fingerprint:
+        data["input_fingerprint"] = input_fingerprint
+    return data
+
+
 class BranchDeviationAnalyzer:
     """Service to analyze CallExecution transcripts against graph branches using LLM"""
 
@@ -115,22 +130,55 @@ class BranchDeviationAnalyzer:
         if not usage_check.allowed:
             raise UsageLimitExceeded(usage_check)
 
-    @staticmethod
-    def _record_ai_credit_usage(org_id: str | None) -> None:
+    def _llm_total_cost(self) -> float:
+        llm = getattr(self._sda, "llm", None) if self._sda is not None else None
+        cost = getattr(llm, "cost", None)
+        if not isinstance(cost, dict):
+            return 0.0
+        try:
+            return float(cost.get("total_cost", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _record_ai_credit_usage(
+        self,
+        org_id: str | None,
+        call_execution: CallExecution,
+        cost_before: float,
+    ) -> None:
         if not org_id:
             return
         try:
             from ee.usage.schemas.event_types import BillingEventType
             from ee.usage.schemas.events import UsageEvent
+            from ee.usage.services.config import BillingConfig
             from ee.usage.services.emitter import emit
+        except ImportError:
+            return
+        try:
+            from ee.usage.utils.event_properties import llm_usage_properties
+        except ImportError:
 
+            def llm_usage_properties(obj: Any) -> dict[str, int]:
+                return {}
+
+        try:
+            actual_cost = max(0.0, self._llm_total_cost() - cost_before)
+            credits = BillingConfig.get().calculate_ai_credits(actual_cost)
             emit(
                 UsageEvent(
                     org_id=org_id,
                     event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
+                    amount=credits,
+                    properties={
+                        "source": "simulate_branch_analysis",
+                        "source_id": str(getattr(call_execution, "id", "")),
+                        "raw_cost_usd": str(actual_cost),
+                        **llm_usage_properties(self._sda),
+                    },
                 )
             )
-        except (ImportError, RuntimeError, ValueError, OSError) as exc:
+        except Exception as exc:  # noqa: BLE001 - metering must not discard a paid analysis
             logger.warning(
                 "branch_analysis_usage_emit_failed",
                 org_id=org_id,
@@ -177,6 +225,29 @@ class BranchDeviationAnalyzer:
         if stored_fp and input_fingerprint and stored_fp != input_fingerprint:
             return None
         return cached
+
+    @staticmethod
+    def backfill_input_fingerprint(
+        call_execution: CallExecution,
+        cached: dict[str, Any],
+        input_fingerprint: str | None,
+    ) -> None:
+        """Stamp a stored analysis that predates fingerprints with the current one.
+
+        Rows written before fingerprints existed are served once as-is and then
+        carry the current fingerprint, so a later graph or transcript edit is
+        detected and recomputed.
+        """
+        analysis_data = call_execution.analysis_data
+        if (
+            not input_fingerprint
+            or cached.get("input_fingerprint")
+            or not isinstance(analysis_data, dict)
+        ):
+            return
+        cached["input_fingerprint"] = input_fingerprint
+        analysis_data["branch_analysis"] = cached
+        call_execution.save(update_fields=["analysis_data"])
 
     @staticmethod
     def analysis_from_cached_dict(cached: dict[str, Any]) -> BranchAnalysis:
@@ -901,11 +972,13 @@ class BranchDeviationAnalyzer:
                 self._org_id = org_id
             self._check_ai_credit_usage(org_id)
 
-            # Get LLM response
-            response = self.sda.llm._get_completion_content(
+            # Get LLM response; usage is billed on the cost of this call only.
+            llm = self.sda.llm
+            cost_before = self._llm_total_cost()
+            response = llm._get_completion_content(
                 messages=[{"role": "user", "content": prompt}]
             )
-            self._record_ai_credit_usage(org_id)
+            self._record_ai_credit_usage(org_id, call_execution, cost_before)
 
             # Parse LLM response
             analysis_result = self._parse_llm_response(response, branches)

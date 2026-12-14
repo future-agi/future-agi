@@ -11,6 +11,7 @@ from django.core.cache import cache
 from accounts.tests.test_rbac_regressions import _viewer_client
 from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.events import CheckResult
+from ee.usage.services.config import BillingConfig
 from model_hub.models.choices import StatusType
 from simulate.models import (
     AgentDefinition,
@@ -124,6 +125,49 @@ def _fake_llm_reply() -> str:
     )
 
 
+_CALL_COST_USD = 0.02
+
+
+def _fake_sda_factory(completions: list[str], captured_org_ids: list):
+    """SyntheticDataAgent stand-in whose LLM adds _CALL_COST_USD per completion."""
+
+    class _FakeSDA:
+        def __init__(self, org_id=None, **kwargs):
+            captured_org_ids.append(org_id)
+            llm = MagicMock()
+            llm.org_id = org_id
+            llm.cost = {"total_cost": 0.0}
+            llm.token_usage = {"prompt_tokens": 10, "completion_tokens": 5}
+
+            def _complete(messages):
+                completions.append(messages[0]["content"])
+                llm.cost["total_cost"] += _CALL_COST_USD
+                return _fake_llm_reply()
+
+            llm._get_completion_content = _complete
+            self.llm = llm
+
+    return _FakeSDA
+
+
+def _metering_patches(fake_sda):
+    return (
+        patch(
+            "simulate.services.branch_deviation_analyzer.BranchDeviationAnalyzer._get_graph_branches",
+            return_value=[{"path": ["start", "verify", "resolve"]}],
+        ),
+        patch(
+            "simulate.services.branch_deviation_analyzer.SyntheticDataAgent",
+            fake_sda,
+        ),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=CheckResult(allowed=True, dimension="ai_credits"),
+        ),
+        patch("ee.usage.services.emitter.emit"),
+    )
+
+
 @pytest.mark.integration
 class TestCallBranchAnalysisCacheAndBudget:
     def test_workspace_viewer_receives_403_on_post(
@@ -211,36 +255,18 @@ class TestCallBranchAnalysisCacheAndBudget:
     ):
         url = f"/simulate/call-executions/{branch_analysis_call.id}/branch-analysis/"
         captured_org_ids: list[str | None] = []
-        mock_completion = MagicMock(return_value=_fake_llm_reply())
+        completions: list[str] = []
+        graph_p, sda_p, check_p, emit_p = _metering_patches(
+            _fake_sda_factory(completions, captured_org_ids)
+        )
 
-        class _FakeSDA:
-            def __init__(self, org_id=None, **kwargs):
-                captured_org_ids.append(org_id)
-                self.llm = MagicMock()
-                self.llm.org_id = org_id
-                self.llm._get_completion_content = mock_completion
-
-        with (
-            patch(
-                "simulate.services.branch_deviation_analyzer.BranchDeviationAnalyzer._get_graph_branches",
-                return_value=[{"path": ["start", "verify", "resolve"]}],
-            ),
-            patch(
-                "simulate.services.branch_deviation_analyzer.SyntheticDataAgent",
-                _FakeSDA,
-            ),
-            patch(
-                "ee.usage.services.metering.check_usage",
-                return_value=CheckResult(allowed=True, dimension="ai_credits"),
-            ) as mock_check,
-            patch("ee.usage.services.emitter.emit") as mock_emit,
-        ):
+        with graph_p, sda_p, check_p as mock_check, emit_p as mock_emit:
             first = auth_client.post(url, {}, format="json")
             second = auth_client.post(url, {}, format="json")
 
         assert first.status_code == 200
         assert second.status_code == 200
-        assert mock_completion.call_count == 1
+        assert len(completions) == 1
         assert captured_org_ids == [str(organization.id)]
         mock_check.assert_called_once_with(
             str(organization.id), BillingEventType.SYNTHETIC_DATA_GENERATION.value
@@ -249,6 +275,126 @@ class TestCallBranchAnalysisCacheAndBudget:
         emitted_event = mock_emit.call_args.args[0]
         assert emitted_event.org_id == str(organization.id)
         assert emitted_event.event_type == BillingEventType.SYNTHETIC_DATA_GENERATION
+        # Cost-based amount for this call, not the flat default of 1 credit.
+        assert emitted_event.amount == pytest.approx(
+            BillingConfig.get().calculate_ai_credits(_CALL_COST_USD)
+        )
+        assert emitted_event.properties["source"] == "simulate_branch_analysis"
+        assert emitted_event.properties["source_id"] == str(branch_analysis_call.id)
+        assert float(emitted_event.properties["raw_cost_usd"]) == pytest.approx(
+            _CALL_COST_USD
+        )
+        assert emitted_event.properties["prompt_tokens"] == 10
+
+    def test_branch_analysis_get_then_two_posts_charges_once(
+        self, auth_client, branch_analysis_call
+    ):
+        url = f"/simulate/call-executions/{branch_analysis_call.id}/branch-analysis/"
+        completions: list[str] = []
+        graph_p, sda_p, check_p, emit_p = _metering_patches(
+            _fake_sda_factory(completions, [])
+        )
+
+        with graph_p, sda_p, check_p as mock_check, emit_p as mock_emit:
+            responses = [
+                auth_client.get(url),
+                auth_client.post(url, {}, format="json"),
+                auth_client.post(url, {}, format="json"),
+            ]
+            assert [r.status_code for r in responses] == [200, 200, 200]
+            assert len(completions) == 1
+            assert mock_check.call_count == 1
+            assert mock_emit.call_count == 1
+
+            # Editing one transcript turn changes the inputs, so the next GET
+            # recomputes and bills once more.
+            turn = CallTranscript.objects.filter(
+                call_execution=branch_analysis_call,
+                speaker_role=CallTranscript.SpeakerRole.USER,
+            ).first()
+            turn.content = "Actually, please close my account."
+            turn.save(update_fields=["content"])
+
+            edited = auth_client.get(url)
+
+        assert edited.status_code == 200
+        assert len(completions) == 2
+        assert "close my account" in completions[-1]
+        assert mock_check.call_count == 2
+        assert mock_emit.call_count == 2
+
+    def test_legacy_analysis_without_fingerprint_is_stamped_then_recomputed_on_edit(
+        self, auth_client, branch_analysis_call
+    ):
+        url = f"/simulate/call-executions/{branch_analysis_call.id}/branch-analysis/"
+        branch_analysis_call.analysis_data = {
+            "branch_analysis": {
+                "new_nodes": [],
+                "new_edges": [],
+                "current_path": ["start"],
+                "expected_path": ["start", "verify", "resolve"],
+                "analysis_summary": "Stored before fingerprints existed.",
+            }
+        }
+        branch_analysis_call.save(update_fields=["analysis_data"])
+        completions: list[str] = []
+        graph_p, sda_p, check_p, emit_p = _metering_patches(
+            _fake_sda_factory(completions, [])
+        )
+
+        with graph_p, sda_p, check_p, emit_p as mock_emit:
+            served = auth_client.get(url)
+            assert served.status_code == 200
+            assert served.data["analysis"]["current_path"] == ["start"]
+            assert completions == []
+            branch_analysis_call.refresh_from_db()
+            assert branch_analysis_call.analysis_data["branch_analysis"][
+                "input_fingerprint"
+            ]
+
+            _change_graph(branch_analysis_call)
+            recomputed = auth_client.get(url)
+
+        assert recomputed.status_code == 200
+        assert recomputed.data["analysis"]["current_path"] == ["start", "verify"]
+        assert len(completions) == 1
+        assert mock_emit.call_count == 1
+
+    def test_post_call_analysis_stores_fingerprint_and_graph_change_recomputes(
+        self, auth_client, branch_analysis_call
+    ):
+        url = f"/simulate/call-executions/{branch_analysis_call.id}/branch-analysis/"
+        completions: list[str] = []
+        graph_p, sda_p, check_p, emit_p = _metering_patches(
+            _fake_sda_factory(completions, [])
+        )
+
+        with graph_p, sda_p, check_p, emit_p as mock_emit:
+            _post_call_executor()._fetch_and_store_transcript(
+                str(branch_analysis_call.id)
+            )
+            assert len(completions) == 1
+            branch_analysis_call.refresh_from_db()
+            stored = branch_analysis_call.analysis_data["branch_analysis"]
+            assert stored["current_path"] == ["start", "verify"]
+            assert stored["input_fingerprint"]
+
+            # Unchanged inputs: the post-call result is reused.
+            reused = auth_client.post(url, {}, format="json")
+            assert reused.status_code == 200
+            assert len(completions) == 1
+
+            _change_graph(branch_analysis_call)
+            recomputed = auth_client.post(url, {}, format="json")
+
+        assert recomputed.status_code == 200
+        assert len(completions) == 2
+        assert mock_emit.call_count == 2
+        branch_analysis_call.refresh_from_db()
+        assert (
+            branch_analysis_call.analysis_data["branch_analysis"]["input_fingerprint"]
+            != stored["input_fingerprint"]
+        )
 
     def test_get_backs_off_after_unavailable_analysis_without_recomputing(
         self, auth_client, branch_analysis_call
@@ -275,6 +421,42 @@ class TestCallBranchAnalysisCacheAndBudget:
         assert mock_analyze.call_count == 1
         branch_analysis_call.refresh_from_db()
         assert "branch_analysis" not in (branch_analysis_call.analysis_data or {})
+
+
+def _change_graph(call_execution) -> None:
+    graph = ScenarioGraph.objects.get(scenario=call_execution.scenario, is_active=True)
+    graph.graph_config["graph_data"]["nodes"].append(
+        {"name": "escalate", "type": "conversation"}
+    )
+    graph.save(update_fields=["graph_config"])
+
+
+def _post_call_executor():
+    from simulate.services.test_executor import TestExecutor
+
+    # Skip __init__ so no real voice provider client is built.
+    executor = TestExecutor.__new__(TestExecutor)
+    executor.system_voice_provider = "vapi"
+    executor.voice_service_manager = MagicMock()
+    executor.voice_service_manager.get_call.return_value.transcript = {
+        "vapi": {
+            "transcripts": [
+                {
+                    "speaker_role": "bot",
+                    "content": "Hello, how can I help you today?",
+                    "start_time_ms": 0,
+                    "end_time_ms": 500,
+                },
+                {
+                    "speaker_role": "user",
+                    "content": "Please check my account status.",
+                    "start_time_ms": 600,
+                    "end_time_ms": 1200,
+                },
+            ]
+        }
+    }
+    return executor
 
 
 def test_branch_deviation_analyzer_passes_org_id_to_synthetic_data_agent():
