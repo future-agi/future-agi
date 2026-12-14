@@ -38,6 +38,7 @@ from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _refuse_peer_workspace_admin_rows,
 )
+from accounts.services.workspace_members import seats_still_in_organization
 from accounts.services.workspace_membership import (
     ORGANIZATION_ROLE_VALUES,
     UnknownWorkspaceRole,
@@ -58,7 +59,11 @@ from tfc.permissions.rbac import (
     _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
-from tfc.permissions.utils import can_invite_at_level, get_org_membership
+from tfc.permissions.utils import (
+    can_invite_at_level,
+    get_effective_workspace_level,
+    get_org_membership,
+)
 from tfc.settings import settings
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.email import email_helper
@@ -824,30 +829,31 @@ class WorkspaceMembershipView(APIView):
 
         has_workspace_permission = False
         if not has_org_permission:
-            try:
-                workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                    workspace=workspace, user=user, is_active=True
-                )
-                has_workspace_permission = (
-                    workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-                )
-            except WorkspaceMembership.DoesNotExist:
-                pass
+            # A workspace_admin seat counts only while its holder is still in
+            # the organization: a seat granted after removal links to no membership.
+            ws_level = get_effective_workspace_level(
+                user, workspace.id, organization=organization
+            )
+            has_workspace_permission = (
+                ws_level is not None and ws_level >= Level.WORKSPACE_ADMIN
+            )
 
         if not (has_org_permission or has_workspace_permission):
             return self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
 
-        # Get workspace members
+        # Get workspace members. A seat left behind by someone no longer in the
+        # organization is neither listed nor found, as in the other member list.
         memberships = WorkspaceMembership.no_workspace_objects.filter(
             workspace=workspace, is_active=True
-        ).select_related("user")
+        ).select_related("user", "organization_membership")
         if member_id:
             memberships = memberships.filter(user_id=member_id)
-            if not memberships.exists():
-                return self._gm.not_found("User not found in workspace")
+        seats = seats_still_in_organization(memberships, organization)
+        if member_id and not seats:
+            return self._gm.not_found("User not found in workspace")
 
         members_data = []
-        for membership in memberships:
+        for membership in seats:
             members_data.append(
                 {
                     "user_id": str(membership.user.id),
