@@ -581,6 +581,7 @@ def detect_input_type(input_item: Any) -> dict:
             # check for URLs first
             if isinstance(item, str) and (
                 item.startswith(("http://", "https://"))
+                or item.lower().startswith("file:")
                 or (urlparse(item).scheme and urlparse(item).netloc)
             ):
                 logger.info(" ----- HANDLING URL First Condition----- ")
@@ -718,52 +719,19 @@ def detect_input_type(input_item: Any) -> dict:
                     logger.info(
                         " ----- HANDLING PLAIN STRINGS AS BASE64 6th Condition ----- "
                     )
-                    # First try to handle as URL
-                    with requests.get(item, timeout=100) as response:
-                        logger.info(
-                            f" ----- RESPONSE downloaded :{response.status_code} {response.content[:100]}----- "
-                        )
-                        if response.status_code == 200:
-                            content = response.content
-                            kind = filetype.guess(content)
-                            if kind is not None:
-                                if kind.mime.startswith("audio/"):
-                                    return "audio"
-                                elif kind.mime.startswith("image/"):
-                                    return "image"
-                                elif kind.mime.startswith("application/pdf"):
-                                    return "pdf"
-                                else:
-                                    return "file"
-                            # FIX: If filetype detection fails but URL looks like audio/image/file, infer from URL
-                            elif "/audio" in item.lower() or item.lower().endswith(
-                                (".mp3", ".wav", ".ogg", ".flac", ".m4a", ".aac")
-                            ):
-                                logger.info(
-                                    " ----- URL INFERRED AS AUDIO FROM PATH ----- "
-                                )
-                                return "audio"
-                            elif "/image" in item.lower() or item.lower().endswith(
-                                (".png", ".jpg", ".jpeg", ".gif", ".webp")
-                            ):
-                                logger.info(
-                                    " ----- URL INFERRED AS IMAGE FROM PATH ----- "
-                                )
-                                return "image"
-                        logger.info(" ----- DID NOT WORK AS URL ----- ")
-                        # Try to handle as base64 encoded data
-                        candidate_bytes = base64.b64decode(item, validate=True)
-                        kind = filetype.guess(candidate_bytes)
-                        if kind is not None:
-                            if kind.mime.startswith("audio/"):
-                                return "audio"
-                            elif kind.mime.startswith("image/"):
-                                return "image"
-                            elif kind.mime.startswith("application/pdf"):
-                                return "pdf"
-                            return "file"
-                        else:
-                            return "text"
+                    # Try to handle as base64 encoded data
+                    candidate_bytes = base64.b64decode(item, validate=True)
+                    kind = filetype.guess(candidate_bytes)
+                    if kind is not None:
+                        if kind.mime.startswith("audio/"):
+                            return "audio"
+                        elif kind.mime.startswith("image/"):
+                            return "image"
+                        elif kind.mime.startswith("application/pdf"):
+                            return "pdf"
+                        return "file"
+                    else:
+                        return "text"
                 except Exception:
                     pass
 

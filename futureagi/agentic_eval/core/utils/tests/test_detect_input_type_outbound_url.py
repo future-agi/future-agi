@@ -21,10 +21,14 @@ from agentic_eval.core.utils.functions import detect_input_type
     ],
 )
 def test_detect_input_type_refuses_disallowed_urls_without_network(blocked_url):
-    with patch("tfc.utils.ssrf_httpx.pinned_client") as mock_client:
+    with (
+        patch("tfc.utils.ssrf_httpx.pinned_client") as mock_client,
+        patch("agentic_eval.core.utils.functions.requests.get") as mock_requests_get,
+    ):
         result = detect_input_type(blocked_url)
     assert result == {"type": "text"}
     mock_client.assert_not_called()
+    mock_requests_get.assert_not_called()
 
 
 def test_detect_input_type_sniffs_allowed_public_url():
@@ -44,10 +48,12 @@ def test_detect_input_type_sniffs_allowed_public_url():
     with (
         patch("tfc.utils.ssrf_httpx.check_outbound_url") as mock_check,
         patch("tfc.utils.ssrf_httpx.pinned_client", return_value=client),
+        patch("agentic_eval.core.utils.functions.requests.get") as mock_requests_get,
     ):
         result = detect_input_type("https://cdn.example.com/asset.bin")
 
     mock_check.assert_called_once_with(
         "https://cdn.example.com/asset.bin", allow_private=False
     )
+    mock_requests_get.assert_not_called()
     assert result == {"type": "image"}
