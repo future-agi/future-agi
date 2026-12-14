@@ -102,7 +102,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0175_chatmessage_receipt_ordinal"),
+        ("simulate", "0176_chatmessage_receipt_ordinal"),
     ]
 
     operations = [

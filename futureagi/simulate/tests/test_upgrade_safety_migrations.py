@@ -1,10 +1,10 @@
 """Live Postgres upgrade-safety migration tests for simulate (OME-2326).
 
 Covers:
-- #4668: Non-atomic 500-row keyset scrub of legacy user_api_key metadata (0174)
-- #5235: Nullable ChatMessageModel.receipt_ordinal + deterministic tie-breaking (0175)
+- #4668: Non-atomic 500-row keyset scrub of legacy user_api_key metadata (0175)
+- #5235: Nullable ChatMessageModel.receipt_ordinal + deterministic tie-breaking (0176)
 - #5706: Mixed legacy {"livekit": {"twilio": ...}} and flat {"twilio": ...} provider reads
-- #7952: Monotonic credentials_revoked_through column, trigger, and 500-row keyset backfill (0176)
+- #7952: Monotonic credentials_revoked_through column, trigger, and 500-row keyset backfill (0177)
 """
 
 from __future__ import annotations
@@ -58,13 +58,13 @@ def _make_org_workspace_run(prefix: str):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_0174_scrubs_user_api_key_in_500_row_batches_and_is_idempotent():
-    """#4668: 0174 scrubs >500 rows per table without mutating updated_at or other keys."""
+def test_0175_scrubs_user_api_key_in_500_row_batches_and_is_idempotent():
+    """#4668: 0175 scrubs >500 rows per table without mutating updated_at or other keys."""
     from simulate.models import CallExecution
     from simulate.serializers.test_execution import CallExecutionSerializer
 
-    mig0174 = importlib.import_module(
-        "simulate.migrations.0174_scrub_user_api_key_from_call_metadata"
+    mig0175 = importlib.import_module(
+        "simulate.migrations.0175_scrub_user_api_key_from_call_metadata"
     )
     _org, _ws, _run, execution, scenario = _make_org_workspace_run("upg4668")
 
@@ -73,7 +73,7 @@ def test_0174_scrubs_user_api_key_in_500_row_batches_and_is_idempotent():
     assert not executor.loader.detect_conflicts()
 
     state = unapply_app_from(
-        executor, ("simulate", "0174_scrub_user_api_key_from_call_metadata")
+        executor, ("simulate", "0175_scrub_user_api_key_from_call_metadata")
     )
     try:
         old_apps = state.apps
@@ -156,7 +156,7 @@ def test_0174_scrubs_user_api_key_in_500_row_batches_and_is_idempotent():
         executor.loader.build_graph()
         state = migrate_from_state(
             executor,
-            [("simulate", "0174_scrub_user_api_key_from_call_metadata")],
+            [("simulate", "0175_scrub_user_api_key_from_call_metadata")],
             state,
         )
         new_apps = state.apps
@@ -195,11 +195,11 @@ def test_0174_scrubs_user_api_key_in_500_row_batches_and_is_idempotent():
         assert ctrl_row.call_metadata == {"harness_scenario_key": "ctrl-0"}
 
         assert (
-            mig0174._scrub_json_key_keyset(NewCall, "call_metadata", connection.alias)
+            mig0175._scrub_json_key_keyset(NewCall, "call_metadata", connection.alias)
             == 0
         )
         assert (
-            mig0174._scrub_json_key_keyset(NewCreateCall, "metadata", connection.alias)
+            mig0175._scrub_json_key_keyset(NewCreateCall, "metadata", connection.alias)
             == 0
         )
     finally:
@@ -214,8 +214,8 @@ def test_0174_scrubs_user_api_key_in_500_row_batches_and_is_idempotent():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_0175_chat_message_receipt_ordinal_and_deterministic_ordering():
-    """#5235: 0175 adds nullable receipt_ordinal; legacy NULLs & tied timestamps sort deterministically."""
+def test_0176_chat_message_receipt_ordinal_and_deterministic_ordering():
+    """#5235: 0176 adds nullable receipt_ordinal; legacy NULLs & tied timestamps sort deterministically."""
     from simulate.models import CallExecution, ChatMessageModel
     from simulate.services.call_evidence import RunKind, _Read
     from simulate.services.sandbox_logs import _agent_turn_windows
@@ -228,7 +228,7 @@ def test_0175_chat_message_receipt_ordinal_and_deterministic_ordering():
 
     executor = MigrationExecutor(connection)
     latest = executor.loader.graph.leaf_nodes()
-    state = unapply_app_from(executor, ("simulate", "0175_chatmessage_receipt_ordinal"))
+    state = unapply_app_from(executor, ("simulate", "0176_chatmessage_receipt_ordinal"))
     try:
         OldChat = state.apps.get_model("simulate", "ChatMessageModel")
         legacy_msg = OldChat._base_manager.create(
@@ -242,7 +242,7 @@ def test_0175_chat_message_receipt_ordinal_and_deterministic_ordering():
 
         executor.loader.build_graph()
         state = migrate_from_state(
-            executor, [("simulate", "0175_chatmessage_receipt_ordinal")], state
+            executor, [("simulate", "0176_chatmessage_receipt_ordinal")], state
         )
         NewChat = state.apps.get_model("simulate", "ChatMessageModel")
         migrated = NewChat._base_manager.get(pk=legacy_msg.pk)
@@ -352,12 +352,12 @@ def test_5706_mixed_legacy_and_flat_twilio_provider_shapes():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_0176_hosted_harness_credential_cutoff_backfill_trigger_and_default():
-    """#7952: 0176 adds column+default+monotonic trigger and backfills >500 rows via keyset."""
+def test_0177_hosted_harness_credential_cutoff_backfill_trigger_and_default():
+    """#7952: 0177 adds column+default+monotonic trigger and backfills >500 rows via keyset."""
     from simulate.models import HostedHarnessJob
 
-    mig0176 = importlib.import_module(
-        "simulate.migrations.0176_hosted_harness_job_credential_cutoff"
+    mig0177 = importlib.import_module(
+        "simulate.migrations.0177_hosted_harness_job_credential_cutoff"
     )
     org, ws, _run, _execution, _scenario = _make_org_workspace_run("upg7952")
     deadline = timezone.now() + timedelta(hours=1)
@@ -365,7 +365,7 @@ def test_0176_hosted_harness_credential_cutoff_backfill_trigger_and_default():
     executor = MigrationExecutor(connection)
     latest = executor.loader.graph.leaf_nodes()
     state = unapply_app_from(
-        executor, ("simulate", "0176_hosted_harness_job_credential_cutoff")
+        executor, ("simulate", "0177_hosted_harness_job_credential_cutoff")
     )
     try:
         OldJob = state.apps.get_model("simulate", "HostedHarnessJob")
@@ -414,7 +414,7 @@ def test_0176_hosted_harness_credential_cutoff_backfill_trigger_and_default():
         executor.loader.build_graph()
         state = migrate_from_state(
             executor,
-            [("simulate", "0176_hosted_harness_job_credential_cutoff")],
+            [("simulate", "0177_hosted_harness_job_credential_cutoff")],
             state,
         )
         NewJob = state.apps.get_model("simulate", "HostedHarnessJob")
@@ -430,7 +430,7 @@ def test_0176_hosted_harness_credential_cutoff_backfill_trigger_and_default():
         assert actual[id_attempt_zero] == 0
 
         with connection.schema_editor() as editor:
-            mig0176.backfill_harness_credential_cutoffs(state.apps, editor)
+            mig0177.backfill_harness_credential_cutoffs(state.apps, editor)
         after_rerun = dict(
             NewJob._base_manager.filter(pk__in=list(expected_cutoffs)).values_list(
                 "pk", "credentials_revoked_through"
