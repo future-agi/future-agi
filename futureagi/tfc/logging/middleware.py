@@ -39,7 +39,9 @@ class CallbackRequestMiddleware(RequestMiddleware):
         path = recorded_path(request)
         if path == request.path:
             path = request.get_full_path()
-            if any(pattern.match(request.path_info) for pattern in _QUERY_DROPPED_PATHS):
+            if any(
+                pattern.match(request.path_info) for pattern in _QUERY_DROPPED_PATHS
+            ):
                 path = path.partition("?")[0]
         return f"{request.method} {redact_token_path(path)}"
 
