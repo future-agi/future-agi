@@ -468,6 +468,7 @@ def test_run_reading_falls_back_to_sync_exec_for_minimal_process_stubs(
     assert events[0].output == "sync output\n"
 
 
+@pytest.mark.django_db
 def test_e2b_async_reading_preserves_handler_isolation_and_unbuffered_python(
     monkeypatch: pytest.MonkeyPatch,
 ):
