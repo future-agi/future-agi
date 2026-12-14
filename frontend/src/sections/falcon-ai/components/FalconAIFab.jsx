@@ -32,6 +32,7 @@ export function useOpenFalconAI() {
 
 export default function FalconAIFab() {
   const { pathname } = useLocation();
+  const { allowed: falconAllowed } = useFeatureAllowed("falcon_ai");
   const skillsRoot = paths.dashboard.skills.root;
   const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
@@ -40,8 +41,14 @@ export default function FalconAIFab() {
 
   // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows)
   useEffect(() => {
+    if (!falconAllowed) return undefined;
     const handleKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "k"
+      ) {
         e.preventDefault();
         e.stopPropagation();
         openFalconAI();
@@ -50,7 +57,9 @@ export default function FalconAIFab() {
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [openFalconAI]);
+  }, [falconAllowed, openFalconAI]);
+
+  if (!falconAllowed) return null;
 
   // Hide FAB on Falcon AI full-page view
   if (pathname.startsWith("/dashboard/falcon-ai")) return null;
@@ -66,7 +75,9 @@ export default function FalconAIFab() {
   return (
     <CustomTooltip title="Chat (⌘K)" show={true} placement="left" arrow>
       <Fab
+        data-testid="falcon-ai-fab"
         onClick={openFalconAI}
+        aria-label="Chat (⌘K)"
         size="medium"
         sx={{
           display: { xs: "none", sm: "inline-flex" },

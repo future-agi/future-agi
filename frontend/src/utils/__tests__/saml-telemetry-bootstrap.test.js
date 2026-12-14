@@ -169,7 +169,7 @@ describe("Sentry callback URL configuration", () => {
       }),
     ).toEqual({
       op: "ui.webvital.lcp",
-      attributes: { transaction: "/auth/jwt/verify/[redacted]/[redacted]" },
+      attributes: { transaction: "/auth/jwt/verify/[redacted]/auth-secret-redacted" },
     });
     expect(
       options.beforeSendSpan({
@@ -203,7 +203,7 @@ describe("Sentry callback URL configuration", () => {
         },
       ],
     });
-    expect(transaction.spans[0].data.transaction).toBe("/shared/[redacted]");
+    expect(transaction.spans[0].data.transaction).toBe("/shared/auth-secret-redacted");
   });
 
   it.each([
