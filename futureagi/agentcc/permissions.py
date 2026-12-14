@@ -9,6 +9,7 @@ from agentcc.services.gateway_client import (
 )
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
+from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
 
 if TYPE_CHECKING:
     from rest_framework.views import APIView as _PermissionMixinBase
@@ -52,6 +53,7 @@ def _organization_level(request):
 class IsOrganizationMemberOrAbove(BasePermission):
     """The user is a Member, Admin or Owner of the request's organization."""
 
+    code = VIEWER_READ_ONLY_CODE
     message = (
         "Changing gateway settings needs the Member role or above in the organization."
     )
@@ -64,6 +66,7 @@ class IsOrganizationMemberOrAbove(BasePermission):
 class IsOrganizationAdminOrAbove(BasePermission):
     """The user is an Admin or Owner of the request's organization."""
 
+    code = VIEWER_READ_ONLY_CODE
     message = (
         "Changing gateway settings needs the Admin role or above in the organization."
     )
@@ -82,13 +85,68 @@ GATEWAY_SETTINGS_WRITE_PERMISSION = IsOrganizationMemberOrAbove
 
 
 class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
-    """Reads keep the viewset's own permissions; every other method needs
+    """Reads keep the viewset's own permissions; every other method also needs
     GATEWAY_SETTINGS_WRITE_PERMISSION, read from this module on each request.
 
     List it first in the viewset's bases.
     """
 
     def get_permissions(self):
+        permissions = list(super().get_permissions())
         if getattr(self.request, "method", "") in SAFE_METHODS:
-            return super().get_permissions()
-        return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION()]
+            return permissions
+        other = [p for p in permissions if not isinstance(p, IsAuthenticated)]
+        return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION(), *other]
+
+
+class CanManageGatewayAPIKeys(BasePermission):
+    """Require an active organization writer role on gateway API key writes.
+
+    Gateway API keys provisioned through the viewset and organization-wide key
+    syncs apply at organization scope, so write methods require an active
+    organization Member (or above) role in the resolved request organization
+    in addition to workspace write permission when a workspace is selected.
+    Read-only methods remain open to authenticated callers.
+    """
+
+    code = VIEWER_READ_ONLY_CODE
+    message = viewer_denied_message(
+        "manage gateway API keys",
+        advice="Ask an organization admin for the Member role.",
+    )
+
+    def has_permission(self, request, view):
+        if getattr(request, "method", None) in SAFE_METHODS:
+            return True
+
+        user = getattr(request, "user", None)
+        if not user or not getattr(user, "is_authenticated", False):
+            return False
+
+        organization = getattr(request, "organization", None)
+        if organization is None:
+            return False
+
+        if getattr(request, "org_api_key", None) is not None:
+            get_membership = getattr(user, "get_membership", None)
+            if get_membership is None:
+                return False
+            membership = get_membership(organization)
+            org_level = membership.level_or_legacy if membership is not None else None
+        else:
+            get_membership_level = getattr(user, "get_membership_level", None)
+            if get_membership_level is None:
+                return False
+            org_level = get_membership_level(organization)
+        if org_level is None or org_level < Level.MEMBER:
+            return False
+
+        workspace = getattr(request, "workspace", None)
+        if workspace is not None:
+            if getattr(workspace, "organization_id", None) != organization.id:
+                return False
+            can_write = getattr(user, "can_write_to_workspace", None)
+            if can_write is None or not can_write(workspace):
+                return False
+
+        return True
