@@ -308,14 +308,16 @@ def _authorization_address_allowed(address) -> bool:
     return scheme == "https" or (scheme == "http" and not on_future_agi_cloud())
 
 
-def build_authorization_url(connector, redirect_uri: str) -> str:
+def build_authorization_url(connector, redirect_uri: str, initiated_by=None) -> str:
     """Read fresh registration, perform HTTP unlocked, then generation-CAS save."""
     require_persistent_key()
     with registration_operation(connector) as current:
-        return _build_authorization_url(current, redirect_uri)
+        return _build_authorization_url(
+            current, redirect_uri, initiated_by=initiated_by
+        )
 
 
-def _build_authorization_url(connector, redirect_uri: str) -> str:
+def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) -> str:
     """Prepare registration/PKCE; a superseding writer makes persistence fail."""
     needs_registration = not connector.oauth_client_id
     if connector.oauth_client_secret:
@@ -371,8 +373,15 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
     pkce = generate_pkce()
     connector.oauth_code_verifier = pkce["code_verifier"]
 
-    # Step 4: Generate state
-    state = secrets.token_urlsafe(32)
+    # Step 4: Generate state and bind initiating user
+    if initiated_by is not None:
+        connector.oauth_initiated_by = initiated_by
+    raw_state = secrets.token_urlsafe(32)
+    has_initiator = (
+        getattr(connector, "oauth_initiated_by_id", None) is not None
+        or getattr(connector, "oauth_initiated_by", None) is not None
+    )
+    state = f"u.{raw_state}" if has_initiator else raw_state
     connector.oauth_state = state
 
     # Step 5: Save connector
@@ -384,6 +393,7 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
             "oauth_client_secret",
             "oauth_code_verifier",
             "oauth_state",
+            "oauth_initiated_by",
             "updated_at",
         ]
         + (
@@ -468,9 +478,10 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     else:
         connector.oauth_token_expires_at = None
 
-    # Clear PKCE and state (single-use)
+    # Clear PKCE, state, and initiator (single-use)
     connector.oauth_code_verifier = ""
     connector.oauth_state = ""
+    connector.oauth_initiated_by = None
     connector.is_verified = True
     connector.last_error = ""
 
@@ -482,6 +493,7 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
             "oauth_token_expires_at",
             "oauth_code_verifier",
             "oauth_state",
+            "oauth_initiated_by",
             "is_verified",
             "last_error",
             "updated_at",

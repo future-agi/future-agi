@@ -51,7 +51,9 @@ from accounts.services.auth_security_rate import (
     account_attempt_keys,
     account_failure_limit,
     login_attempt_keys,
+    peer_signin_failure_count,
     record_login_failure,
+    record_peer_signin_failure,
     release_account_attempt,
     reserve_account_attempt,
 )
@@ -148,6 +150,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         # account. An email with no account is counted the same way. A
         # verified password clears this peer's count and the account count.
         failures = record_login_failure(email, client_ip)
+        record_peer_signin_failure(client_ip)
         remaining = django_settings.MAX_LOGIN_ATTEMPTS - failures
         # Only this peer's count is reported: the account count includes others.
         account_blocked = account_failures >= account_failure_limit()
@@ -286,7 +289,24 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # A verified password clears this peer's attempts and block, and the
             # account's attempts, for a two-factor challenge and a plain sign-in
             # alike.
+            prior_account_peer_failures = int(cache.get(attempts_key) or 0)
             cache.delete_many([block_key, attempts_key, account_attempts_key])
+            prior_source_failures = max(
+                prior_account_peer_failures,
+                peer_signin_failure_count(
+                    client_ip,
+                    reserved=bool(getattr(request, "_auth_admission_reserved", False)),
+                ),
+            )
+            if prior_source_failures > 0:
+                import hashlib
+
+                logger.info(
+                    "signin_verified_after_source_failures",
+                    account_ref=hashlib.sha256(str(user.id).encode()).hexdigest()[:16],
+                    prior_failures=prior_source_failures,
+                    requires_two_factor=bool(tokens.get("requires_two_factor")),
+                )
             reserved_for = None
             if tokens.get("requires_two_factor"):
                 return Response(tokens, status=status.HTTP_200_OK)
