@@ -81,6 +81,94 @@ INVITE_FAILED_MESSAGE = "Could not send the invitation."
 ADD_FAILED_MESSAGE = "Could not add this user."
 
 
+def _check_workspace_plan_limit(organization) -> dict | None:
+    """Return a 402 error payload if creating another workspace would exceed the
+    organization's plan or active contract workspace limit, or None if allowed."""
+    try:
+        from ee.usage.deployment import DeploymentMode
+
+        # Count limits are a cloud-plan concept (see Entitlements.can_create):
+        # OSS and self-hosted EE deployments are uncapped.
+        if not DeploymentMode.is_cloud():
+            return None
+    except ImportError:
+        return None
+
+    org_id = str(organization.id)
+    current_count = Workspace.objects.filter(
+        organization=organization, is_active=True
+    ).count()
+
+    # 1. Prefer Pricing V2 cloud entitlement check (honors active custom contracts
+    #    and V2 plan ladder: Developer=1, Team=3, Business=10, Enterprise=unlimited).
+    try:
+        from ee.cloud.billing import entitlements_v2 as ev2
+
+        result = ev2.check_v2_limit(
+            organization,
+            "workspaces",
+            current_or_requested=current_count,
+            increment=1,
+        )
+        if isinstance(result, dict) and not result.get("allowed", True):
+            limit_val = result.get("limit")
+            upgrade_plan = result.get("upgrade_plan") or "team"
+            return {
+                "status": False,
+                "error_code": result.get("error_code") or "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    result.get("reason")
+                    or f"Workspace limit reached ({current_count}/{limit_val}). "
+                    f"Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": upgrade_plan,
+                "upgrade_url": result.get("upgrade_url")
+                or "/dashboard/settings/pricing",
+            }
+        if isinstance(result, dict) and result.get("allowed", False):
+            return None
+    except Exception:
+        logger.debug(
+            "workspace_v2_limit_check_unavailable", org_id=org_id, exc_info=True
+        )
+
+    # 2. Fallback to Entitlements.get_entitlement("workspaces") when ee.cloud is absent.
+    try:
+        from ee.usage.services.entitlements import Entitlements
+
+        limit_val = Entitlements.get_entitlement(org_id, "workspaces")
+        if (
+            not isinstance(limit_val, bool)
+            and isinstance(limit_val, int)
+            and limit_val >= 0
+            and current_count >= limit_val
+        ):
+            return {
+                "status": False,
+                "error_code": "PLAN_LIMIT_EXCEEDED",
+                "message": (
+                    f"Workspace limit reached ({current_count}/{limit_val}). "
+                    "Upgrade your plan to create more workspaces."
+                ),
+                "resource": "workspaces",
+                "current": current_count,
+                "limit": limit_val,
+                "upgrade_plan": "team",
+                "upgrade_url": "/dashboard/settings/pricing",
+            }
+    except Exception:
+        logger.debug(
+            "workspace_entitlement_limit_check_unavailable",
+            org_id=org_id,
+            exc_info=True,
+        )
+
+    return None
+
+
 WORKSPACE_LIMIT_RESOURCE = "workspaces"
 PLANS_UPGRADE_URL = "/dashboard/settings/pricing"
 
@@ -424,7 +512,6 @@ class WorkspaceManagementView(APIView):
                     return self._gm.bad_request(
                         "Workspace with this name already exists"
                     )
-                enforce_workspace_plan_limit(organization)
                 workspace = Workspace.objects.create(
                     name=workspace_name,
                     display_name=request.validated_data.get(
@@ -702,6 +789,8 @@ class WorkspaceManagementView(APIView):
 
             return self._gm.create_response(response_data)
 
+        except FeatureUnavailable:
+            raise
         except Exception as e:
             transaction.set_rollback(True)
             logger.exception(f"Failed to create workspace: {str(e)}")
