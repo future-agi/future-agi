@@ -594,9 +594,6 @@ def create_selected_harness_run(
         request["max_credits"] = max_credits
     if persona_id is not None:
         request["persona_id"] = str(persona_id)
-    run_persona = (
-        resolve_run_persona(environment, persona_id) if persona_id is not None else None
-    )
     same_key = HostedHarnessJob.no_workspace_objects.filter(
         organization_id=environment.organization_id,
         idempotency_key=child_idempotency_key,
@@ -604,6 +601,11 @@ def create_selected_harness_run(
     existing = same_key.first()
     if existing is not None and _replayed_run(existing, environment, request):
         return existing, False
+    # Resolved after the replay check, so replaying a run whose persona was later
+    # deleted returns that run instead of persona_not_found.
+    run_persona = (
+        resolve_run_persona(environment, persona_id) if persona_id is not None else None
+    )
 
     from simulate.services.harness_usage import resolve_run_limit
 
@@ -2761,23 +2763,25 @@ def serialize_run_persona(persona: Any) -> dict[str, Any]:
     }
     if persona.description:
         data["description"] = str(persona.description).strip()
-    # gender, age_group, location and occupation are JSON lists on the model; the
-    # scenario persona reads each as one text value, so take the first entry the
-    # way Persona.to_voice_mapper_dict does.
-    for field in ("gender", "age_group", "location", "occupation"):
+    # These are JSON lists on the model, but the scenario persona types each as one
+    # text value, so take the first entry the way Persona.to_voice_mapper_dict does.
+    # languages stays a list (the scenario persona types it list[str]).
+    for field in (
+        "gender",
+        "age_group",
+        "location",
+        "occupation",
+        "personality",
+        "communication_style",
+        "accent",
+    ):
         value = _first_persona_text(getattr(persona, field, None))
         if value:
             data[field] = value
     if data.get("occupation"):
         data["profession"] = data["occupation"]
-    if persona.personality:
-        data["personality"] = list(persona.personality)
-    if persona.communication_style:
-        data["communication_style"] = list(persona.communication_style)
     if persona.languages:
         data["languages"] = list(persona.languages)
-    if persona.accent:
-        data["accent"] = list(persona.accent)
     if persona.tone:
         data["tone"] = str(persona.tone).strip()
     if persona.verbosity:

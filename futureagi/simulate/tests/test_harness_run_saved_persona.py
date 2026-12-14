@@ -47,7 +47,7 @@ def _valencia_persona(pid):
         personality=["Direct and concise"],
         communication_style=["Formal and polite"],
         languages=["Spanish"],
-        accent=[],
+        accent=["", "Castilian"],
         tone="polite",
         verbosity="concise",
         multilingual=False,
@@ -67,8 +67,9 @@ def test_serialize_run_persona_reads_real_persona_model_fields():
         "location": "Spain",
         "occupation": "Engineer",
         "profession": "Engineer",
-        "personality": ["Direct and concise"],
-        "communication_style": ["Formal and polite"],
+        "personality": "Direct and concise",
+        "communication_style": "Formal and polite",
+        "accent": "Castilian",
         "languages": ["Spanish"],
         "tone": "polite",
         "verbosity": "concise",
@@ -84,12 +85,18 @@ def test_serialize_run_persona_reads_real_persona_model_fields():
         age_group=None,
         location=["", "Canada"],
         occupation=[],
+        personality=[],
+        communication_style=[""],
+        accent=None,
     )
     sparse_data = hosted_harness.serialize_run_persona(sparse)
     assert "gender" not in sparse_data
     assert "age_group" not in sparse_data
     assert "occupation" not in sparse_data
     assert "profession" not in sparse_data
+    assert "personality" not in sparse_data
+    assert "communication_style" not in sparse_data
+    assert "accent" not in sparse_data
     assert sparse_data["location"] == "Canada"
 
 
@@ -144,7 +151,7 @@ def test_apply_run_persona_to_scenario_edits_overlays_every_key():
         "name": "V08 Valencia",
         "simulation_type": "text",
         "languages": ["Spanish"],
-        "personality": ["Friendly and cooperative"],
+        "personality": "Friendly and cooperative",
     }
     base_edits = {
         "refund": {"max_turns": 12, "persona": {"name": "Default", "location": "US"}},
@@ -157,6 +164,72 @@ def test_apply_run_persona_to_scenario_edits_overlays_every_key():
     assert merged["refund"]["persona"]["languages"] == ["Spanish"]
     assert merged["balance"]["persona"]["name"] == "V08 Valencia"
     assert merged["balance"]["persona"]["languages"] == ["Spanish"]
+
+
+# The persona fields the hosted guest lays over its sealed scenario document
+# (call_runner._EDITABLE_PERSONA_FIELDS). Its Scenario model types languages as
+# list[str] and the rest as str, and refuses the call's scenario otherwise.
+_GUEST_OVERLAID_PERSONA_FIELDS = (
+    "personality",
+    "communication_style",
+    "accent",
+    "languages",
+    "occupation",
+    "location",
+)
+
+
+def test_saved_persona_overlay_matches_guest_scenario_persona_types():
+    run_persona = hosted_harness.serialize_run_persona(_valencia_persona(uuid4()))
+    merged = hosted_harness.apply_run_persona_to_scenario_edits(
+        {"refund": {"persona": {"name": "Default"}}}, ["refund"], run_persona
+    )
+    persona = merged["refund"]["persona"]
+    overlaid = {k: persona[k] for k in _GUEST_OVERLAID_PERSONA_FIELDS if k in persona}
+    assert set(overlaid) == set(_GUEST_OVERLAID_PERSONA_FIELDS)
+    for field, value in overlaid.items():
+        if field == "languages":
+            assert isinstance(value, list)
+            assert all(isinstance(one, str) for one in value)
+        else:
+            assert isinstance(value, str), field
+
+
+def test_replayed_run_is_returned_before_its_saved_persona_is_resolved():
+    environment = SimpleNamespace(
+        id=uuid4(),
+        organization_id=uuid4(),
+        workspace_id=uuid4(),
+        environment_id=None,
+        state=hosted_harness.HostedHarnessJob.State.COMPLETED,
+        run_test=None,
+        run_test_id=uuid4(),
+        payload={"metadata": {"authoring_object_key": "envs/snapshot.tgz"}},
+    )
+    existing_run = object()
+    jobs = MagicMock()
+    jobs.filter.return_value.first.return_value = existing_run
+    with (
+        patch.object(hosted_harness.HostedHarnessJob, "no_workspace_objects", jobs),
+        patch.object(hosted_harness, "_replayed_run", return_value=True),
+        patch.object(
+            hosted_harness,
+            "resolve_run_persona",
+            side_effect=hosted_harness.HostedHarnessError(
+                "persona_not_found", "gone", status_code=404
+            ),
+        ) as resolve,
+    ):
+        run, created = hosted_harness.create_selected_harness_run(
+            environment,
+            scenario_keys=["refund"],
+            trials=1,
+            idempotency_key="replay-key",
+            persona_id=uuid4(),
+        )
+    assert run is existing_run
+    assert created is False
+    resolve.assert_not_called()
 
 
 def test_manifest_call_executions_stamp_saved_persona_metadata():
