@@ -55362,6 +55362,7 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
       version_count: zod.number().optional(),
       environment_count: zod.number().optional(),
       tested_by_environment: zod.boolean().optional(),
+      managed_by_environment: zod.boolean().optional(),
       environments: zod
         .array(
           zod.object({

@@ -765,3 +765,25 @@ def test_environment_observability_route_turning_off_an_unlinked_agent_makes_not
         organization=agent.organization
     ).exists()
     assert _snapshots(agent)[checked.version_number]["observability_enabled"] is False
+
+
+@pytest.mark.parametrize(
+    ("owner", "managed"), [("environment", True), ("connected", False), (None, False)]
+)
+def test_the_agents_list_row_says_whether_an_environment_manages_the_agent(
+    auth_client, agent, version, owner, managed
+):
+    # The Agents page and the project "Link an agent" picker read this list, so
+    # the row must carry the flag the detail route answers.
+    if owner is not None:
+        _owned_by(version, owner)
+
+    listed = auth_client.get(AGENTS)
+    detail = auth_client.get(f"{AGENTS}{agent.id}/")
+
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    rows = [row for row in listed.json()["results"] if row["id"] == str(agent.id)]
+    assert len(rows) == 1
+    assert rows[0]["managed_by_environment"] is managed
+    assert detail.status_code == status.HTTP_200_OK, detail.content
+    assert detail.json()["managed_by_environment"] is managed

@@ -255,6 +255,9 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
     tested_by_environment = serializers.BooleanField(
         source="_tested_by_environment", read_only=True
     )
+    managed_by_environment = serializers.BooleanField(
+        source="_managed_by_environment", read_only=True
+    )
     environments = serializers.SerializerMethodField()
     websocket_url = WebsocketUrlField(
         read_only=True,
@@ -298,6 +301,7 @@ class AgentDefinitionListResponseSerializer(serializers.ModelSerializer):
             "version_count",
             "environment_count",
             "tested_by_environment",
+            "managed_by_environment",
             "environments",
             "observe_project",
         ]

@@ -127482,6 +127482,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "boolean",
           readOnly: true,
         },
+        managed_by_environment: {
+          title: "Managed by environment",
+          type: "boolean",
+          readOnly: true,
+        },
         environments: {
           type: "array",
           items: {
