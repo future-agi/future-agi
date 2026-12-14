@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
-import { isContractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
 import { envStatusFor } from "src/sections/simulate/environments/helpers/harnessJobToRow";
 
@@ -108,6 +108,17 @@ export const pollWhileChecking = (query) =>
 
 export const toPolicy = (value) => (value === "pinned" ? "pinned" : "follow");
 
+const initialCheckStepOf = (versions) => {
+  const mapped = Array.isArray(versions) ? versions.map(toVersion) : [];
+  const newest = mapped.find((v) => v.check !== "discarded") ?? null;
+  const hasReady = mapped.some(
+    (v) => !["pending", "failed", "discarded"].includes(v.check),
+  );
+  return !hasReady && newest?.check === "pending"
+    ? newest.checkStep || "checking"
+    : null;
+};
+
 export const mapAgentDetail = (raw) => ({
   id: raw.id,
   name: raw.agent_name,
@@ -160,6 +171,7 @@ export const mapAgentDetail = (raw) => ({
     required: !!raw.found_check?.required,
     doneAt: raw.found_check?.done_at ?? null,
   },
+  initialCheckStep: initialCheckStepOf(raw.versions),
   sourceCheckedAt: raw.source_checked_at ?? null,
   sourceCheckIntervalSeconds: raw.source_check_interval_seconds ?? null,
   observabilityProviderId: raw.observability_provider ?? null,
@@ -542,6 +554,58 @@ export function useLinkObserveProject(agentId, { errorHandled = false } = {}) {
         queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
         queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
       ]),
+  });
+}
+
+// Scoped observability & Observe project link for an environment's own agent.
+export function useEnvironmentObservability(
+  environmentId,
+  agentId,
+  { errorHandled = false } = {},
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    ...(errorHandled ? { meta: { errorHandled: true } } : {}),
+    mutationFn: (
+      /** @type {{ enabled?: boolean, projectId?: string | null, projectName?: string, reserveProject?: boolean, confirmMove?: boolean }} */ input,
+    ) => {
+      const body = {};
+      if (typeof input.enabled === "boolean") {
+        body.observability_enabled = input.enabled;
+      }
+      if (input.reserveProject) {
+        body.reserve_project = true;
+        if (input.projectName?.trim()) {
+          body.production_project_name = input.projectName.trim();
+        }
+      } else if ("projectId" in input) {
+        body.production_project_id = input.projectId ?? null;
+        if (input.confirmMove) body.confirm_move = true;
+      }
+      return axios.put(
+        apiPath("/simulate/api/harness-environments/{id}/observability/", {
+          id: environmentId,
+        }),
+        body,
+      );
+    },
+    onSuccess: () =>
+      Promise.all(
+        [
+          agentId
+            ? queryClient.invalidateQueries({
+                queryKey: agentDetailQueryKey(agentId),
+              })
+            : null,
+          agentId
+            ? queryClient.invalidateQueries({
+                queryKey: ["agents", "build-preflight", agentId],
+              })
+            : null,
+          queryClient.invalidateQueries({ queryKey: ["agents", "connected"] }),
+          queryClient.invalidateQueries({ queryKey: ["project-list-observe"] }),
+        ].filter(Boolean),
+      ),
   });
 }
 

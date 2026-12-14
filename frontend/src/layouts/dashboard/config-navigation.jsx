@@ -295,7 +295,7 @@ export function useNavData() {
         ],
       },
       {
-        subheader: "Simulate",
+        subheader: "Environments",
         items: [
           {
             title: "Environment",

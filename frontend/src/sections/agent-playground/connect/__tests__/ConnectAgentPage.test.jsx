@@ -145,7 +145,7 @@ describe("ConnectAgentPage", () => {
       screen.getByRole("tab", { name: "Hosted platforms 2" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("tab", { name: "Other ways 3" }),
+      screen.getByRole("tab", { name: "Other ways 4" }),
     ).toBeInTheDocument();
 
     expect(screen.getByText("From a repository")).toBeInTheDocument();

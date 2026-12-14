@@ -241,6 +241,11 @@ type RequestFlags struct {
 	CacheHit           bool
 	GuardrailTriggered bool
 	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// GuardrailRefused marks a request a guardrail refused: a block, an
+	// unsupported route or stream, or a policy header it could not apply.
+	// Warn and log actions never set it. Tracing drops caller attributes from
+	// a short-circuited request that carries it.
+	GuardrailRefused bool
 	// StreamGuardrailBlocked marks a stream the streaming guardrail checker
 	// stopped; its results are already stored on the request.
 	StreamGuardrailBlocked bool

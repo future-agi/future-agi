@@ -48,6 +48,28 @@ def test_a_sub_goal_s_verdict_is_accepted_and_an_unknown_one_refused():
     assert HarnessSubGoalSerializer(data=_GOALS[3]).is_valid()
 
 
+def test_sub_goal_serializer_accepts_non_positive_cited_turn_and_truncates_reason():
+    for cited_turn in (0, -1, 1, 5, None):
+        serializer = HarnessSubGoalSerializer(
+            data={**_GOALS[0], "cited_turn": cited_turn}
+        )
+        assert serializer.is_valid(), serializer.errors
+
+    at_limit = HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 2000})
+    assert at_limit.is_valid(), at_limit.errors
+    assert at_limit.validated_data["reason"] == "r" * 2000
+
+    over_limit = HarnessSubGoalSerializer(data={**_GOALS[0], "reason": "r" * 5000})
+    assert over_limit.is_valid(), over_limit.errors
+    assert over_limit.validated_data["reason"] == "r" * 2000
+
+    padded_over_limit = HarnessSubGoalSerializer(
+        data={**_GOALS[0], "reason": "a" * 1995 + " " * 10 + "b" * 100}
+    )
+    assert padded_over_limit.is_valid(), padded_over_limit.errors
+    assert padded_over_limit.validated_data["reason"] == "a" * 1995
+
+
 @pytest.mark.parametrize(
     "goal, result",
     [
@@ -601,11 +623,34 @@ def test_a_trial_that_ended_on_our_side_never_blames_the_agent_in_verify_or_fix_
         trial_passed(off_script["sub_goals"], "errored", off_script["failure"]) is None
     )
     assert judged_sub_goals(off_script) == {}
+    # TH-12811: still inconclusive, never counted, but Fix my agent shows what failed in it.
     record = _record("case", 1, off_script, "")
-    assert (record.status, record.sub_goals) == ("error", {})
+    assert record.status == "error"
+    assert record.sub_goals == {"looked_up": False, "applied": False}
+    assert "off script" in record.error
     # The agent broke the conversation itself: that is its failure.
     agent = {**off_script, "failure": {"domain": "agent", "code": "agent_hung_up"}}
     assert trial_passed(agent["sub_goals"], "errored", agent["failure"]) is False
+
+
+def test_fix_my_agent_shows_only_the_failed_task_checks_of_an_off_script_trial():
+    from simulate.selectors.agent_fix import _record
+
+    off_script = {
+        "status": "errored",
+        "failure": {"domain": "simulator", "code": "caller_off_script"},
+        "sub_goals": [
+            {"name": "right_order", "held": False, "verdict": "fail"},
+            {"name": "confirmed", "held": True, "verdict": "pass"},
+            {"name": "worker_saved", "held": False, "subject": "worker:w1"},
+        ],
+    }
+    record = _record("case", 1, off_script, "")
+    assert (record.status, record.sub_goals) == ("error", {"right_order": False})
+
+    # Any other fault of ours still shows nothing: its checks ran on a trial that never happened.
+    ours = {**off_script, "failure": {"domain": "simulator", "code": "judge_undecided"}}
+    assert _record("case", 1, ours, "").sub_goals == {}
 
 
 def test_compare_counts_an_agent_that_stalled_as_a_failed_trial_and_our_failure_as_undecided():

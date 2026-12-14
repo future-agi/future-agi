@@ -857,14 +857,20 @@ logging:
 #   heartbeat_ttl: 15s
 #   drain_timeout: 30s
 
-# Shared state across replicas. Fallback to in-memory on Redis outage.
-# Required to run more than one replica: batches (/-/batches) are then kept in
-# Redis so any replica can read and cancel them; without it a batch exists only
-# on the replica that accepted it. The batch keys must not be evicted: a batch
-# records which items were already sent, and that record is what stops a takeover
-# sending an item twice. Run Redis with maxmemory-policy noeviction (as the video
-# store also requires); the gateway logs a warning at startup when it can see
-# that eviction is enabled.
+# Shared state across replicas (budgets, credits, rate limits, run charges,
+# batches, and optional video jobs).
+# For durable state across memory pressure and restarts, configure Redis with:
+#   maxmemory-policy noeviction
+#   appendonly yes
+#   appendfsync everysec
+# At startup the gateway runs one durability probe using INFO memory and INFO
+# persistence (with CONFIG GET fallback), logs the classification once naming
+# each dependent store, publishes agentcc_state_store_durable{store,reason},
+# and exposes the result under /readyz (state_store). RDB-only snapshots warn
+# as snapshot_only because writes since the last save can be lost on restart.
+# Set require_durable: true (or AGENTCC_REDIS_REQUIRE_DURABLE=true /
+# --require-durable-state-store) to fail closed at startup unless Redis reports
+# noeviction with AOF enabled. Default is false (warn only).
 # redis:
 #   enabled: true
 #   address: "localhost:6379"
@@ -873,6 +879,7 @@ logging:
 #   pool_size: 20
 #   timeout: 2s
 #   prefix: "agentcc:"
+#   require_durable: false
 
 # Edge / region-aware routing.
 # After upgrading the gateway, regenerate the edge worker script from

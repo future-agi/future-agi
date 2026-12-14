@@ -433,7 +433,15 @@ def hydrate_agent_rows(
 
     version_counts: dict[UUID, int] = {}
     latest_versions: dict[UUID, tuple[int, UUID]] = {}
+    managed_agent_ids: set[UUID] = set()
     if include_versions:
+        # One read for the page: which agents an environment made and manages.
+        managed_agent_ids = set(
+            HarnessAgentVersionRuntime._base_manager.filter(
+                agent_definition_id__in=agent_ids,
+                agent_payload__definition_owner="environment",
+            ).values_list("agent_definition_id", flat=True)
+        )
         for vid, aid, vnum in (
             AgentVersion.objects.filter(
                 agent_definition_id__in=agent_ids, deleted=False
@@ -513,6 +521,7 @@ def hydrate_agent_rows(
         agent_obj._tested_by_environment = bool(tested_by_owner.get(aid, False))
         if include_versions:
             latest = latest_versions.get(aid)
+            agent_obj._managed_by_environment = aid in managed_agent_ids
             agent_obj._version_count = version_counts.get(aid, 0)
             agent_obj._latest_version = latest[0] if latest else None
             agent_obj._latest_version_id = latest[1] if latest else None
@@ -521,7 +530,8 @@ def hydrate_agent_rows(
 
 
 def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
-    """Read ``(environment_owned, connected_agent, found_check_required)`` in one narrow query."""
+    """Read ``(environment_owned, connected_agent, found_check_required)``."""
+    from simulate.services.agent_connect import has_bound_environment
     from simulate.services.harness_agent_versions import CONNECTED_OWNER
 
     code_sources = (
@@ -548,6 +558,8 @@ def agent_runtime_flags(agent: AgentDefinition) -> tuple[bool, bool, bool]:
             and source_kind in code_sources
         ):
             found_req = True
+    if found_req and has_bound_environment(agent.id):
+        found_req = False
     return managed, connected, found_req
 
 

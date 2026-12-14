@@ -1,14 +1,17 @@
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.serializers.requests.agent_definition import (
+    stored_livekit_url,
+    validate_livekit_url_value,
+)
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
@@ -28,9 +31,12 @@ from simulate.serializers.response.run_test_evals import (
     EvalSummaryResponseSerializer,
 )
 from simulate.serializers.test_execution import CallExecutionSerializer
-from simulate.services.agent_definition import CredentialsNeedReentry
+from simulate.services.agent_definition import (
+    CredentialsNeedReentry,
+    validate_agent_knowledge_base,
+)
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.harness_agent_versions import connected_agent, environment_owned
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -74,9 +80,21 @@ def _error_response(message, status_code, *, code=None):
     )
 
 
+def _managed_by_environment(agent):
+    # Its environment decides which version is in use; a change here would move or
+    # rewrite the environment's checked version.
+    if not environment_owned(agent.id):
+        return None
+    return _error_response(
+        "An environment manages this agent; change it from there",
+        status.HTTP_409_CONFLICT,
+        code="managed_by_environment",
+    )
+
+
 def _agents_page_only(agent):
     if not connected_agent(agent.id):
-        return None
+        return _managed_by_environment(agent)
     return Response(
         build_error_envelope(
             "This agent's versions are managed on its agent page",
@@ -179,6 +197,29 @@ class CreateAgentVersionView(APIView):
                 if refused is not None:
                     return refused
                 validated = dict(request.validated_data)
+                if "livekit_url" in validated:
+                    cleaned_url = str(validated.get("livekit_url") or "").strip()
+                    if cleaned_url:
+                        is_unchanged = cleaned_url == stored_livekit_url(agent)
+                        try:
+                            validated["livekit_url"] = validate_livekit_url_value(
+                                cleaned_url,
+                                allow_legacy_schemes=is_unchanged,
+                            )
+                        except serializers.ValidationError as exc:
+                            messages = (
+                                [str(item) for item in exc.detail]
+                                if isinstance(exc.detail, list)
+                                else [str(exc.detail)]
+                            )
+                            return Response(
+                                build_error_envelope(
+                                    "Invalid data for agent update",
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    details={"livekit_url": messages},
+                                ),
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
                 commit_message = validated.get("commit_message", "")
                 observability_enabled = validated.get("observability_enabled")
                 source = writer_source(
@@ -218,27 +259,7 @@ class CreateAgentVersionView(APIView):
 
                 if "knowledge_base" in validated:
                     kb_id = validated["knowledge_base"]
-                    if kb_id is not None:
-                        # Validate knowledge base belongs to organization
-                        organization = (
-                            getattr(request, "organization", None)
-                            or request.user.organization
-                        )
-                        if not KnowledgeBaseFile.objects.filter(
-                            id=kb_id, organization=organization
-                        ).exists():
-                            return Response(
-                                build_error_envelope(
-                                    "Invalid data for agent update",
-                                    status_code=status.HTTP_400_BAD_REQUEST,
-                                    details={
-                                        "knowledge_base": [
-                                            "Knowledge base not found in your organization."
-                                        ]
-                                    },
-                                ),
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
+                    validate_agent_knowledge_base(kb_id, agent=agent)
                     agent.knowledge_base_id = kb_id
                     changed_fields.append("knowledge_base")
                 if changed_fields:
@@ -291,6 +312,8 @@ class CreateAgentVersionView(APIView):
             return _error_response(
                 "Agent definition not found", status.HTTP_404_NOT_FOUND
             )
+        except serializers.ValidationError as error:
+            return _error_response(error.detail, status.HTTP_400_BAD_REQUEST)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
@@ -420,6 +443,7 @@ class RestoreAgentVersionView(APIView):
             200: AgentVersionRestoreResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -432,6 +456,9 @@ class RestoreAgentVersionView(APIView):
         try:
             with transaction.atomic():
                 agent, workspace = lock_request_agent(request, agent_id)
+                refused = _managed_by_environment(agent)
+                if refused is not None:
+                    return refused
                 version = AgentVersion.objects.get(
                     id=version_id, agent_definition=agent
                 )

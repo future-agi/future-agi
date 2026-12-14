@@ -667,7 +667,7 @@ func TestIsBlockedMetadataKeyEdgeCacheFamily(t *testing.T) {
 			t.Errorf("%q is writable by callers but the server owns it", k)
 		}
 	}
-	if isBlockedMetadataKey("edge_cache_opt_in") {
-		t.Error("edge_cache_opt_in is a caller option and must not be blocked")
+	if !isBlockedMetadataKey("edge_cache_opt_in") {
+		t.Error("edge_cache_opt_in is server-managed and must not be writable by callers")
 	}
 }

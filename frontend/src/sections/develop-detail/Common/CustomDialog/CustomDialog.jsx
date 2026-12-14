@@ -3,12 +3,12 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
   IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { styled } from "@mui/system";
 import { LoadingButton } from "@mui/lab";
@@ -25,19 +25,6 @@ const StyledBox = styled(Box)(() => ({
     padding: "0",
   },
 }));
-
-const StyledIconButton = styled(IconButton)({
-  position: "absolute",
-  top: "12px",
-  right: "12px",
-});
-
-const StyleDialog = styled(Dialog)({
-  "& .MuiDialog-paper": {
-    padding: "16px",
-    maxWidth: "560px",
-  },
-});
 
 const CustomDialog = ({
   title,
@@ -80,11 +67,17 @@ const CustomDialog = ({
   );
 
   return (
-    <StyleDialog
+    <ClosableDialog
       open={open}
-      onClose={handleClose}
+      onClose={loading ? undefined : handleClose}
       fullWidth
       aria-labelledby="custom-dialog-title"
+      PaperProps={{
+        sx: {
+          padding: "16px",
+          maxWidth: "560px",
+        },
+      }}
     >
       <StyledBox>
         {preTitleIcon && (
@@ -103,10 +96,6 @@ const CustomDialog = ({
           </Typography>
         </DialogTitle>
       </StyledBox>
-
-      <StyledIconButton onClick={onClose} disabled={loading}>
-        <Iconify icon="solar:close-linear" color="text.primary" />
-      </StyledIconButton>
 
       {children}
 
@@ -135,7 +124,7 @@ const CustomDialog = ({
           </LoadingButton>
         </Box>
       </DialogActions>
-    </StyleDialog>
+    </ClosableDialog>
   );
 };
 

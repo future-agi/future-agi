@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,16 +68,17 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 	delete(jobMeta, "edge_region")
 	jobMeta["async_request"] = "true"
 	job := &async.Job{
-		ID:           async.GenerateJobID(),
-		Status:       async.StatusQueued,
-		OrgID:        orgID,
-		Principal:    caller.principal,
-		EndpointType: rc.EndpointType,
-		Request:      rc.Request,
-		Metadata:     jobMeta,
-		CreatedAt:    now,
-		TTL:          ttl,
-		ExpiresAt:    now.Add(ttl + 24*time.Hour), // extra buffer before GC
+		ID:                 async.GenerateJobID(),
+		Status:             async.StatusQueued,
+		OrgID:              orgID,
+		Principal:          caller.principal,
+		EndpointType:       rc.EndpointType,
+		Request:            rc.Request,
+		Metadata:           jobMeta,
+		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
+		CreatedAt:          now,
+		TTL:                ttl,
+		ExpiresAt:          now.Add(ttl + 24*time.Hour), // extra buffer before GC
 	}
 
 	// Capture the admission response before a worker can mutate the live job.
@@ -187,6 +189,9 @@ type asyncCallerInfo struct {
 	rawKey string
 	// identity is the non-bearer reference saved for scheduled execution.
 	identity auth.ScheduledIdentity
+	// keyHash is the non-bearer SHA-256 key digest persisted in shared stores
+	// so another replica can bind identity against its own KeyStore.
+	keyHash string
 }
 
 // asyncCaller uses the same credential precedence as KeyAuth. Org-scoped
@@ -211,7 +216,7 @@ func (h *Handlers) asyncCaller(r *http.Request) (asyncCallerInfo, bool) {
 	if key == nil {
 		return asyncCallerInfo{}, false
 	}
-	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey, identity: key.ScheduledIdentity()}
+	caller := asyncCallerInfo{orgID: key.Metadata["org_id"], rawKey: rawKey, identity: key.ScheduledIdentity(), keyHash: key.KeyHash}
 	caller.principal = storedJobPrincipal(key.ID, caller.orgID)
 	return caller, true
 }
@@ -257,6 +262,9 @@ func (h *Handlers) resultNetworkAdmission(r *http.Request, caller *asyncCallerIn
 func (h *Handlers) queuedOrgProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
 	orgID, orgCfg := h.resolveOrgConfig(rc)
 	if rc.Metadata["provider_locked"] == "true" {
+		if rc.Model == "" {
+			rc.Model = model
+		}
 		lockTarget := rc.Metadata["provider_lock_target"]
 		p, err := h.resolveLockedProvider(ctx, rc, orgID, orgCfg, lockTarget)
 		if err != nil {

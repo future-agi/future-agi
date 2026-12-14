@@ -88,9 +88,9 @@ func (e *EdgeCacheHandler) IsEligible(rc *models.RequestContext) bool {
 		return false
 	}
 
-	// Check opt-in requirement.
+	// Check opt-in requirement. Caller-supplied metadata must not satisfy opt-in.
 	if e.requireOptIn {
-		if rc.Metadata["edge_cache_opt_in"] != "true" {
+		if rc.Metadata["edge_cache_opt_in"] != "true" || isCallerMetadataKey(rc, "edge_cache_opt_in") {
 			return false
 		}
 	}
@@ -146,7 +146,7 @@ func (e *EdgeCacheHandler) SetHeaders(rc *models.RequestContext, cacheStatus str
 // entry currently stored under rc's cache key, for 304 responses.
 // Returns true if the conditional matches (caller should return 304).
 func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMatch string, entry *models.ChatCompletionResponse) bool {
-	if !e.enabled || ifNoneMatch == "" {
+	if !e.enabled || ifNoneMatch == "" || !e.IsEligible(rc) {
 		return false
 	}
 	if v, ok := rc.Metadata["edge_worker_version"]; ok && v != EdgeWorkerVersion {
@@ -167,6 +167,15 @@ func (e *EdgeCacheHandler) CheckConditional(rc *models.RequestContext, ifNoneMat
 	for _, part := range strings.Split(ifNoneMatch, ",") {
 		tag := strings.TrimSpace(part)
 		if tag == wantQuoted || tag == wantRaw {
+			return true
+		}
+	}
+	return false
+}
+
+func isCallerMetadataKey(rc *models.RequestContext, key string) bool {
+	for _, k := range rc.CustomMetadataKeys {
+		if strings.EqualFold(k, key) {
 			return true
 		}
 	}

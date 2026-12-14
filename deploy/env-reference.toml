@@ -690,7 +690,7 @@ keeps its default below, so parallelism stays off until you turn it on.
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_ARTIFACT_BYTES"]
-    default = "`1073741824` (1 GiB)"
+    default = "`5368709120` (5 GiB)"
     setups = ["S", "D", "H"]
     text = "Minimum cumulative artifact budget, in bytes, for new hosted environment jobs and simulation Runs. Applies to explicit smaller request budgets and Runs of saved environments; larger saved budgets are preserved. Existing jobs are unchanged. `0` is not an unlimited sentinel."
 
@@ -747,6 +747,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "empty: `7200`, or `ALK_E2B_MAX_TTL_SECONDS` when that limit is lower"
     setups = ["S", "D", "H"]
     text = "Lifetime of a job's sandbox."
+
+    [[part.section.row]]
+    keys = ["ALK_HOSTED_SANDBOX_MAX_CONCURRENT"]
+    default = "`80`"
+    setups = ["S", "D", "H"]
+    text = "Platform-wide limit on concurrent hosted E2B sandboxes across all API and worker pods (backed by shared Redis leases). Set `0` to disable."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS"]
@@ -866,7 +872,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PLATFORM_TELEPHONY_PAUSED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page or the API, and rerunning or resuming a run are refused with `platform_telephony_paused` (HTTP 503) before the run's rows are reset or created. Every launch of such a job is refused with that code before a sandbox is created, so runs started another way (chat, fixes, verification, releases, build retries) are made and then end failed with that code, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
+    text = "`true` pauses hosted harness phone, Vapi and Retell voice environments and their runs: creating such an environment, starting a run from the environment page, chat or the API, rerunning or resuming a run, and build retries are refused with `platform_telephony_paused` (HTTP 503) before any run row is created or reset. A fix, verification or release adaptation is still accepted, but it creates no run row and ends failed with that code. Every launch of such a job is still refused with that code, so runs started another way are covered too, with no call placed. Chat and LiveKit agents are not affected, and classic Run Test voice calls are not covered by this flag. `false` runs them as before."
 
     [[part.section.row]]
     keys = ["ALK_HOSTED_READING_TIMEOUT"]
@@ -995,8 +1001,8 @@ Distributed's `backend` read them too.
     [[part.section.row]]
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
-    setups = ["D", "H"]
-    text = "Bearer the runner uses to report results to the platform."
+    setups = ["S", "D", "H"]
+    text = "Shared secret for the platform's internal service routes. The simulation worker passes it to hosted runs, which send it when they report run results. The API accepts it from the LiveKit agent worker on the worker's call routes while `VOICE_INTERNAL_LEGACY_SECRET` is `true`, and on phone number resolution while `VOICE_PHONE_RESOLUTION_LEGACY_SECRET` is `true`. Callers send it as a Bearer token. While the API's value is empty, no request is accepted with it. Set the same value for the API, the simulation worker (Distributed's `worker-simulation-runner`) and any LiveKit agent worker that sends it. Standalone's `app` does not run the simulation worker. `VOICE_CALL_TOKEN_KEY`, `VOICE_CALL_TOKEN_KEY_FALLBACKS` and `VOICE_PHONE_RESOLUTION_SECRET` must differ from it, or the API refuses to start. Generate it once with `openssl rand -hex 32`, which gives a printable ASCII value that fits an HTTP header."
 
     [[part.section.row]]
     keys = ["VOICE_CALL_TOKEN_KEY"]
@@ -1014,7 +1020,7 @@ Distributed's `backend` read them too.
     keys = ["VOICE_INTERNAL_LEGACY_SECRET"]
     default = "`true`"
     setups = ["S", "D", "H"]
-    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. `false` needs `VOICE_CALL_TOKEN_KEY` set: without it no per-call credential exists, and the API refuses to start. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
+    text = "`true`: the LiveKit agent worker's call routes (call config, transcripts, call updates and the call-ended signal) still accept `INTERNAL_API_SECRET`. `false`: they accept only per-call credentials, so set it once every agent worker sends them. `false` needs `VOICE_CALL_TOKEN_KEY` set: without it no per-call credential exists, and every Django process (API and workers) refuses to start. Phone number resolution has its own switch, `VOICE_PHONE_RESOLUTION_LEGACY_SECRET`. This switch and that one retire `INTERNAL_API_SECRET` on the LiveKit agent worker routes only; other routes that accept it are not affected. Read by the API. Only `true`, `false`, `1`, `0`, `yes`, `no`, `on` and `off` are understood; any other value stops the API from starting."
 
     [[part.section.row]]
     keys = ["VOICE_PHONE_RESOLUTION_SECRET"]
@@ -1045,6 +1051,24 @@ Distributed's `backend` read them too.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "Fallbacks for `LIVEKIT_OUTBOUND_TRUNK_ID` and `PSTN_CALLER_NUMBER` when a phone run in a hosted sandbox dials out; those two win when set."
+
+    [[part.section.row]]
+    keys = ["PLATFORM_DIAL_ALLOWED_PREFIXES"]
+    default = "empty: allow all (logs a warning)"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated E.164 prefixes the platform may dial on the outbound SIP trunk (for example `+1,+44,+91`). Empty alongside `PLATFORM_DIAL_BLOCKED_PREFIXES` allows any valid E.164 number and logs a warning; set both in managed deployments. Carrier-side geo and premium-rate permissions on the trunk remain the primary control."
+
+    [[part.section.row]]
+    keys = ["PLATFORM_DIAL_BLOCKED_PREFIXES"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Comma-separated E.164 prefixes refused even when they fall under an allowed prefix (for example `+1900,+1976,+1876`). Longest matching prefix wins, and a block wins ties. Carrier-side geo permissions on the trunk remain the primary control."
+
+    [[part.section.row]]
+    keys = ["PLATFORM_DIAL_MAX_CALLS_PER_RUN"]
+    default = "empty: no per-run PSTN call cap"
+    setups = ["S", "D", "H"]
+    text = "Optional positive integer capping outbound PSTN calls (`scenarios * trials`) per hosted simulation job or run. Applies on self-hosted installs as well; unset or non-positive disables the cap."
 
     [[part.section.row]]
     keys = ["ALK_SIM_SLOT_LEASE_SCRIPT"]
@@ -1369,10 +1393,16 @@ matters in an image built with a PostHog key.
     text = "Hostnames, comma-separated, a reCAPTCHA token must have been issued on (the UI's host, such as `app.example.com`). Empty skips the check."
 
     [[part.section.row]]
+    keys = ["SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY"]
+    default = "`20`"
+    setups = ["S", "D", "H"]
+    text = "IP limit for public sign-up after a passing reCAPTCHA check. It uses the same 24-hour count as `SIGNUP_MAX_PER_IP_PER_DAY`. Set to `0` to disable the IP cap for verified sign-ups. The email domain cap still applies."
+
+    [[part.section.row]]
     keys = ["SIGNUP_MAX_PER_IP_PER_DAY"]
     default = "`3`"
     setups = ["S", "D", "H"]
-    text = "Most accounts public sign-up may create from one client address in a 24-hour window, which starts at the first counted sign-up; only sign-ups that create an account count, and an IPv6 client counts per /64. Past it, sign-up answers `403` with `SIGNUP_IP_RATE_LIMITED`. `0` turns the cap off. Applied only with an Enterprise license or on Future AGI Cloud, and never with `ENV_TYPE=local`. A sign-up from a loopback, link-local or private IPv4 address, or one that cannot be read, is not counted against it (the domain cap still applies), so the cap needs the real client address: behind a reverse proxy, see `AUTH_TRUSTED_PROXY_CIDRS`. With the cache unreachable, sign-up answers `503`. A value that is not a whole number stops the app at start."
+    text = "Base limit for public sign-up from one client address in a 24-hour window, which starts at the first counted sign-up; only sign-ups that create an account count, and an IPv6 client counts per /64. A sign-up that passes reCAPTCHA uses `SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY` on the same count. Past the applicable limit, sign-up answers `403` with `SIGNUP_IP_RATE_LIMITED`. `0` turns the IP cap off for all sign-ups. Applied only with an Enterprise license or on Future AGI Cloud, and never with `ENV_TYPE=local`. A sign-up from a loopback, link-local or private IPv4 address, or one that cannot be read, is not counted against it (the domain cap still applies), so the cap needs the real client address: behind a reverse proxy, see `AUTH_TRUSTED_PROXY_CIDRS`. With the cache unreachable, sign-up answers `503`. A value that is not a whole number stops the app at start."
 
     [[part.section.row]]
     keys = ["SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY"]
@@ -2186,6 +2216,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "empty"
     setups = ["S", "D"]
     text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_LISTEN_ADDR"]
+    default = { S = "`127.0.0.1:8081`", D = "`:8081`" }
+    setups = ["S", "D"]
+    text = "Listen address for the gateway's dedicated internal admin server (`/-/*`). When non-empty, admin endpoints are served only on this listener and are not mounted on the published gateway port (`AGENTCC_GATEWAY_PORT`). Set to empty (`AGENTCC_ADMIN_LISTEN_ADDR=`) together with `AGENTCC_ADMIN_URL` pointing at port `8080` to opt in to serving admin routes on the main gateway port."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_URL"]
+    default = { S = "`http://127.0.0.1:8081`", D = "`http://agentcc-gateway:8081`" }
+    setups = ["S", "D"]
+    text = "Internal base URL the backend uses for gateway admin API calls (`/-/*`). When empty, admin requests fall back to `AGENTCC_GATEWAY_INTERNAL_URL` / `AGENTCC_INTERNAL_URL`."
 
     [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]

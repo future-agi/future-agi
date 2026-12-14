@@ -1093,6 +1093,18 @@ def _row_agent(
     return None
 
 
+def resolve_environment_agent_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    """Return the AgentDefinition UUID owned or tested by ``job``, if any."""
+    jobs = [job]
+    agents = _agents_by_run_test(jobs)
+    build_agents = _agents_by_version(jobs)
+    metadata_agents = _agents_by_metadata_definition(jobs, build_agents)
+    entry = _row_agent(job, agents, build_agents, metadata_agents)
+    if not entry:
+        return None
+    return _parse_uuid(entry.get("id"))
+
+
 def version_ref(
     version: AgentVersion | HarnessEnvironmentVersion | None,
     *,
@@ -1428,17 +1440,18 @@ def _isoformat(value) -> str | None:
     return value.isoformat() if value else None
 
 
-_AUTHORING_STAGES = frozenset(
-    {
-        "acquiring_source",
-        "understanding_agent",
-        "generating_environment",
-        "building_environment",
-        "generating_data",
-        "generating_scenarios",
-        "validating_environment",
-        "validating_scenarios",
-    }
+_AUTHORING_STAGES: tuple[str, ...] = (
+    "acquiring_source",
+    "understanding_agent",
+    "capturing_site",
+    "classifying_site",
+    "compiling_replay",
+    "generating_environment",
+    "building_environment",
+    "generating_data",
+    "generating_scenarios",
+    "validating_environment",
+    "validating_scenarios",
 )
 
 _CONTRACT_FIELDS = (

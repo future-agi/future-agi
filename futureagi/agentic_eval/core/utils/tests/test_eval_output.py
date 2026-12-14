@@ -22,9 +22,41 @@ def _envelope(result_schema: dict) -> dict:
                     "explanation": {"type": "string"},
                 },
                 "required": ["result", "explanation"],
+                "additionalProperties": False,
             },
         },
     }
+
+
+def _assert_strict_structured_output(node):
+    """OpenAI strict structured outputs: every object lists all its properties
+    as required and sets ``additionalProperties: false`` (OME-2649)."""
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            assert node.get("additionalProperties") is False, node
+            assert sorted(node.get("required", [])) == sorted(node["properties"]), node
+        for value in node.values():
+            _assert_strict_structured_output(value)
+    elif isinstance(node, list):
+        for value in node:
+            _assert_strict_structured_output(value)
+
+
+@pytest.mark.parametrize(
+    "args, kwargs",
+    [
+        (("Pass/Fail",), {}),
+        (("score",), {}),
+        (("numeric",), {}),
+        (("choices", ["A", "B"]), {}),
+        (("choices", ["A", "B"]), {"multi_choice": True}),
+        (("reason",), {}),
+    ],
+)
+def test_schema_is_valid_for_strict_structured_outputs(args, kwargs):
+    fmt = response_format_schema(*args, **kwargs)
+    assert fmt["type"] == "json_schema"
+    _assert_strict_structured_output(fmt["json_schema"]["schema"])
 
 
 class TestResponseFormatSchema:

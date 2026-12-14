@@ -162,6 +162,21 @@ def production_bound(
     )
 
 
+def unservable(job: HostedHarnessJob, pair: Any) -> frozenset[str]:
+    """The keys of the pair's scenarios a trainer's sandbox will not serve, as the build's
+    sealed bundle lists them (kept as written without a reference that ran, not proved, or
+    needing a tool a trainer can't drive). A lock splits only what can be played: an
+    unserved train task can't be opened, and an unserved test task is never graded, so it
+    would hold every held-out score under its coverage floor. Empty when the bundle lists
+    none or says nothing, so such a pair locks as before."""
+    from simulate.services import rl_built
+
+    return frozenset(
+        registration_key(key)
+        for key in rl_built.pair_unserved(job, pair.environment, pair.suite)
+    )
+
+
 def scorable_tasks(
     suite_version_id: UUID,
     *,
@@ -716,10 +731,25 @@ def _plan_lock(
             status_code=409,
         )
     pins = default_run_pins(job)
+    blocked = production_bound(job, pins)
+    unserved = unservable(job, pair)
     tasks = scorable_tasks(
         pair.suite.id,
         environment_version_id=pair.environment.id,
-        blocked=production_bound(job, pins),
+        blocked=blocked | unserved,
+    )
+    # How many scenarios the sandbox leaves out, for a refusal that says why so few are left.
+    left_out = (
+        len(
+            scorable_tasks(
+                pair.suite.id,
+                environment_version_id=pair.environment.id,
+                blocked=blocked,
+            )
+        )
+        - len(tasks)
+        if unserved
+        else 0
     )
     line = ready_line(job)
     if line is None:
@@ -756,14 +786,33 @@ def _plan_lock(
     if plan.test < MIN_TEST_TASKS:
         raise HostedHarnessError(
             "lock_too_few_test",
-            f"Add scenarios to lock: a test split needs at least {MIN_TEST_TASKS}.",
+            (
+                f"A trainer's sandbox can serve only {len(tasks)} of these scenarios"
+                f" ({left_out} can't be served), which leaves {plan.test} for the test"
+                f" split, and it needs at least {MIN_TEST_TASKS}. Add scenarios, or fix"
+                " the ones that can't be served, to lock."
+                if left_out
+                else "Add scenarios to lock: a test split needs at least"
+                f" {MIN_TEST_TASKS}."
+            ),
             status_code=422,
-            details={"train": plan.train, "test": plan.test},
+            details={
+                "train": plan.train,
+                "test": plan.test,
+                "runnable": len(tasks),
+                "unservable": left_out,
+            },
         )
     if plan.train == 0:
         raise HostedHarnessError(
             "lock_too_few_train",
-            "Add scenarios to lock: the train split needs at least one.",
+            (
+                f"A trainer's sandbox can serve only {len(tasks)} of these scenarios"
+                f" ({left_out} can't be served), which leaves none to train on. Add"
+                " scenarios, or fix the ones that can't be served, to lock."
+                if left_out
+                else "Add scenarios to lock: the train split needs at least one."
+            ),
             status_code=422,
             details={"train": plan.train, "test": plan.test},
         )
@@ -1165,11 +1214,16 @@ def _board_names(suite_version_id: UUID) -> dict[UUID, str]:
     }
 
 
-def _board_tasks(job: HostedHarnessJob, pair: DefaultPair) -> list[Task]:
+def _board_tasks(
+    job: HostedHarnessJob, pair: DefaultPair, *, servable_only: bool = True
+) -> list[Task]:
+    """The tasks a lock of the pair would split. ``servable_only`` False keeps the ones a
+    trainer's sandbox can't serve: a lock made before they were left out still holds them."""
+    blocked = production_bound(job, default_run_pins(job))
     return scorable_tasks(
         pair.suite.id,
         environment_version_id=pair.environment.id,
-        blocked=production_bound(job, default_run_pins(job)),
+        blocked=blocked | unservable(job, pair) if servable_only else blocked,
     )
 
 
@@ -1182,8 +1236,9 @@ def split_board(job: HostedHarnessJob) -> SplitBoard:
     require_versioning()
     pair = _ready_pair(job, default_pair(job))
     names = _board_names(pair.suite.id)
-    tasks = _board_tasks(job, pair)
     current = _locked_version(pair.environment.id, pair.suite.id)
+    # A locked pair shows its roster as it was locked.
+    tasks = _board_tasks(job, pair, servable_only=current is None)
     if current is not None:
         members = locked_version_members(current.id)
         rows = [

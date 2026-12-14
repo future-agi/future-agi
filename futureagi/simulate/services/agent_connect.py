@@ -21,10 +21,14 @@ from simulate.models import (
     AgentVersion,
     AgentVersionSetup,
     HarnessAgentVersionRuntime,
+    HostedHarnessJob,
 )
+from simulate.serializers.harness_job import SETTLED_PROVIDER_CONNECTORS
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
+    _connector_agent_type,
     advisory_xact_lock,
+    connector_provider,
     create_agent_version,
     uploaded_fingerprint,
 )
@@ -612,14 +616,22 @@ def connect_checked_source(
     queue_check: bool = True,
     source_fingerprint: str | None = None,
     project_selection: ProductionProjectSelection | None = None,
+    found_checked: bool = False,
+    connector: str = "auto",
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
-    instead. Without ``queue_check`` the version's check is left to the caller. A
-    found agent's project selection runs after the lock block, in a transaction of
-    its own, never while the agent's row is held."""
+    instead. Without ``queue_check`` the version's check is left to the caller. With
+    ``found_checked`` a newly created agent is marked confirmed right away (used when
+    made by an environment build rather than connected on its own). A found agent's
+    project selection runs after the lock block, in a transaction of its own, never
+    while the agent's row is held."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
+    normalized = str(connector or "auto").strip().lower()
+    stored_connector = (
+        normalized if normalized in SETTLED_PROVIDER_CONNECTORS else "auto"
+    )
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
     found = None
@@ -648,9 +660,15 @@ def connect_checked_source(
                     organization=organization,
                     workspace=workspace,
                     agent_name=str(name).strip()[:255],
-                    agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                    agent_type=_connector_agent_type(stored_connector),
+                    provider=(
+                        None
+                        if stored_connector == "auto"
+                        else connector_provider(stored_connector)
+                    ),
                     inbound=True,
                     description="",
+                    found_checked_at=timezone.now() if found_checked else None,
                 )
                 version = create_agent_version(
                     definition,
@@ -658,7 +676,7 @@ def connect_checked_source(
                     env=None,
                     source=source,
                     agent_payload={
-                        "connector": "auto",
+                        "connector": stored_connector,
                         "config": {},
                         "definition_owner": CONNECTED_OWNER,
                         **({"entry": source["entry"]} if source.get("entry") else {}),
@@ -837,17 +855,30 @@ def connect_agent(
     )
 
 
+def has_bound_environment(definition_id: Any) -> bool:
+    """Whether an environment build has already been bound to any version of this
+    agent (including cancelled, failed or soft-deleted builds)."""
+    return HostedHarnessJob._base_manager.filter(
+        environment__isnull=True,
+        agent_version__agent_definition_id=definition_id,
+    ).exists()
+
+
 def found_check_required(definition: AgentDefinition) -> bool:
     """A code agent connected on its own is built or run only once someone confirmed
     what its first reading found. A Vapi, Retell, LiveKit or phone agent's
-    definition is read from its platform or entered by hand, so nothing waits."""
+    definition is read from its platform or entered by hand, so nothing waits. An
+    agent created by (or already bound to) an environment build also does not wait."""
     if definition.found_checked_at is not None:
         return False
-    return HarnessAgentVersionRuntime.no_workspace_objects.filter(
+    has_code_connect = HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_definition_id=definition.id,
         trigger=Trigger.CONNECT,
         source_kind__in=(SourceKind.GITHUB, SourceKind.ARCHIVE),
     ).exists()
+    if not has_code_connect:
+        return False
+    return not has_bound_environment(definition.id)
 
 
 def require_found_check(definition: AgentDefinition) -> None:

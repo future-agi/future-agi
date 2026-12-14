@@ -76,6 +76,7 @@ from simulate.services.scoring_status import (
 from simulate.types import (
     SubGoalEntry,
     SubGoalUnscored,
+    SubGoalVerdict,
     is_worker_subject,
     worker_subject_id,
 )
@@ -643,19 +644,24 @@ def eval_rows(
             status = derived.status if derived else normalize_eval_entry(data)
             if derived is not None and derived.reason is not None:
                 reason = derived.reason
-        rows.append(
-            {
-                "id": str(eval_id),
-                "name": data.get("name") or str(eval_id),
-                "type": data.get("output_type") or "",
-                "value": value,
-                "score": round(score, 4) if score is not None else None,
-                "passed": verdict,
-                "reason": reason,
-                "status": status,
-                "required": config is not None and is_required(config),
-            }
-        )
+        subject = data.get("subject")
+        worker = worker_subject_id(subject)
+        row: dict[str, Any] = {
+            "id": str(eval_id),
+            "name": data.get("name") or str(eval_id),
+            "type": data.get("output_type") or "",
+            "value": value,
+            "score": round(score, 4) if score is not None else None,
+            "passed": verdict,
+            "reason": reason,
+            "status": status,
+            "required": config is not None and is_required(config),
+            "subject_kind": "worker" if worker is not None else "task",
+        }
+        if worker is not None:
+            row["subject"] = str(subject)
+            row["worker_id"] = worker
+        rows.append(row)
     if scoring is not None:
         # An expected eval with nothing stored yet is shown as its own entry,
         # so a cell still being scored reads apart from one that has no data.
@@ -675,13 +681,59 @@ def eval_rows(
                         eval_id in live_eval_configs
                         and is_required(live_eval_configs[eval_id])
                     ),
+                    "subject_kind": "task",
                 }
             )
     return rows
 
 
+_LIVE_CALL_STATUSES = frozenset(
+    {
+        CallExecution.CallStatus.PENDING,
+        CallExecution.CallStatus.REGISTERED,
+        CallExecution.CallStatus.ONGOING,
+        CallExecution.CallStatus.ANALYZING,
+    }
+)
+_PENDING_RECEIPT_STATUSES = frozenset({"pending_grade", "pending_grading"})
+
+
+def _sub_goal_verdict(result: str | None, *, pending: bool = False) -> SubGoalVerdict:
+    if result in ("pass", SubGoalVerdict.PASSED):
+        return SubGoalVerdict.PASSED
+    if result in ("fail", SubGoalVerdict.FAILED):
+        return SubGoalVerdict.FAILED
+    if result == SubGoalVerdict.PENDING:
+        return SubGoalVerdict.PENDING
+    if result == SubGoalVerdict.SKIPPED or result in get_args(SubGoalUnscored):
+        return SubGoalVerdict.SKIPPED
+    return SubGoalVerdict.PENDING if pending else SubGoalVerdict.SKIPPED
+
+
+def _cited_turn(item: Mapping[str, Any]) -> int | None:
+    turn = item.get("cited_turn")
+    if isinstance(turn, int) and not isinstance(turn, bool) and turn >= 1:
+        return turn
+    return None
+
+
+SUB_GOAL_REASON_MAX_LENGTH = 500
+
+
+def truncate_reason(
+    reason: object, max_length: int = SUB_GOAL_REASON_MAX_LENGTH
+) -> str:
+    text = str(reason or "").strip()
+    if len(text) <= max_length:
+        return text
+    return text[:max_length].rstrip()
+
+
 def sub_goal_entries(
-    raw_sub_goals: Iterable[object], worker_names: Mapping[str, str] | None = None
+    raw_sub_goals: Iterable[object],
+    worker_names: Mapping[str, str] | None = None,
+    *,
+    pending: bool = False,
 ) -> list[SubGoalEntry]:
     """The call's sub-goals as the results list them, each with its verdict and whose check it is; ``worker_names``
     names each worker by its contract id."""
@@ -691,19 +743,26 @@ def sub_goal_entries(
         if not name:
             continue
         result = sub_goal_result(item) if isinstance(item, dict) else None
+        reason = truncate_reason(item.get("reason")) if isinstance(item, dict) else ""
         entry: SubGoalEntry = {
             "name": str(name),
             "passed": SUB_GOAL_PASSED.get(result),
+            "verdict": _sub_goal_verdict(result, pending=pending),
             "subject_kind": "task",
             "display_name": str(name),
         }
         if isinstance(item, dict):
             if result in get_args(SubGoalUnscored):
                 entry["result"] = cast(SubGoalUnscored, result)
-                entry["reason"] = str(item.get("reason") or "")
+                entry["reason"] = reason
+            elif reason:
+                entry["reason"] = reason
             if isinstance(item.get("evidence"), list):
                 # What it was decided from: world_state, tool_calls, transcript, recording.
                 entry["evidence"] = [str(one) for one in item["evidence"]]
+            cited_turn = _cited_turn(item)
+            if cited_turn is not None:
+                entry["cited_turn"] = cited_turn
             if item.get("subject") not in (None, "task"):
                 entry["subject"] = str(item["subject"])
             worker = worker_subject_id(item.get("subject"))
@@ -787,17 +846,23 @@ def _harness_columns(execution: TestExecution) -> list[dict[str, str]]:
         found = cursor.fetchall()
     columns = []
     for eval_id, data, receipt in found:
-        name = str(json.loads(data).get("name") or eval_id)
+        parsed = json.loads(data)
+        name = str(parsed.get("name") or eval_id)
         sub_goal_names = receipt_sub_goal_names(
             {"hosted_harness_receipt": json.loads(receipt) if receipt else None}
         )
-        columns.append(
-            {
-                "id": eval_id,
-                "name": name,
-                "kind": "sub_goal" if name in sub_goal_names else "evaluation",
-            }
-        )
+        column: dict[str, str] = {
+            "id": eval_id,
+            "name": name,
+            "kind": "sub_goal" if name in sub_goal_names else "evaluation",
+        }
+        subject = parsed.get("subject")
+        worker = worker_subject_id(subject)
+        if worker is not None:
+            column["subject_kind"] = "worker"
+            column["subject"] = str(subject)
+            column["worker_id"] = worker
+        columns.append(column)
     return columns
 
 
@@ -806,7 +871,7 @@ def harness_columns_cache_key(execution: TestExecution) -> str | None:
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
     version = execution.completed_at or execution.updated_at
-    return f"simulate:v3:harness-eval-columns:v2:{execution.id}:{version.timestamp()}"
+    return f"simulate:v3:harness-eval-columns:v3:{execution.id}:{version.timestamp()}"
 
 
 def build_evaluation_catalog(
@@ -1053,8 +1118,14 @@ def build_call_rows(
             or (harness_scenario.sub_goals if harness_scenario else None)
             or []
         )
+        sub_goals_pending = (
+            call.status in _LIVE_CALL_STATUSES
+            or receipt.get("status") in _PENDING_RECEIPT_STATUSES
+        )
         sub_goal_results = sub_goal_entries(
-            raw_sub_goals, recorded_worker_names(metadata)
+            raw_sub_goals,
+            recorded_worker_names(metadata),
+            pending=sub_goals_pending,
         )
         conversation_branch = (
             authored_branches.get(str(call.id))
@@ -1084,17 +1155,44 @@ def build_call_rows(
             call, live_eval_configs, specs, scoring=scoring, names=names
         )
         receipt_sub_goals = receipt_sub_goal_names(metadata)
+        task_sub_goals_by_name = {
+            goal["name"]: goal
+            for goal in sub_goal_results
+            if goal["subject_kind"] == "task"
+        }
+        worker_sub_goals_by_key = {
+            (goal.get("worker_id"), goal["name"]): goal
+            for goal in sub_goal_results
+            if goal["subject_kind"] == "worker"
+        }
         outcome = call_outcome(call, live_eval_configs, specs)
         for evaluation in evaluations:
-            harness_columns[evaluation["id"]] = {
+            is_worker_eval = evaluation["subject_kind"] == "worker"
+            is_sub_goal = evaluation["name"] in receipt_sub_goals
+            if is_sub_goal:
+                matched_goal = (
+                    worker_sub_goals_by_key.get(
+                        (evaluation.get("worker_id"), evaluation["name"])
+                    )
+                    if is_worker_eval
+                    else task_sub_goals_by_name.get(evaluation["name"])
+                )
+                if matched_goal is not None:
+                    if not matched_goal.get("reason") and evaluation["reason"]:
+                        matched_goal["reason"] = truncate_reason(evaluation["reason"])
+                    evaluation["reason"] = ""
+            harness_column: dict[str, str] = {
                 "id": evaluation["id"],
                 "name": evaluation["name"],
-                "kind": (
-                    "sub_goal"
-                    if evaluation["name"] in receipt_sub_goals
-                    else "evaluation"
-                ),
+                "kind": "sub_goal" if is_sub_goal else "evaluation",
             }
+            if is_worker_eval:
+                harness_column["subject_kind"] = "worker"
+                if evaluation.get("subject"):
+                    harness_column["subject"] = str(evaluation["subject"])
+                if evaluation.get("worker_id"):
+                    harness_column["worker_id"] = str(evaluation["worker_id"])
+            harness_columns[evaluation["id"]] = harness_column
         rows.append(
             {
                 "id": str(call.id),
