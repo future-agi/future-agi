@@ -9,6 +9,9 @@ import (
 type ShadowResult struct {
 	RequestID       string    `json:"request_id"`
 	ExperimentID    string    `json:"experiment_id,omitempty"`
+	AuthKeyID       string    `json:"auth_key_id,omitempty"`
+	OrgID           string    `json:"org_id,omitempty"`
+	KeyOrgID        string    `json:"key_org_id,omitempty"`
 	SourceModel     string    `json:"source_model"`
 	ShadowModel     string    `json:"shadow_model"`
 	SourceResponse  string    `json:"source_response"`
