@@ -24440,6 +24440,56 @@ export const ModelHubDevelopsAddUserEvalCreateResponse = zod.object({
   result: zod.string().min(1),
 });
 
+/**
+ * Allows SDK/CLI clients to wait for column runs without paging dataset rows.
+Uses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).
+ * @summary Lightweight status route for dataset column runs (prompt, eval, dynamic).
+ */
+export const ModelHubDevelopsColumnRunsStatusListParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const modelHubDevelopsColumnRunsStatusListQuerySourceDefault = `all`;
+
+export const ModelHubDevelopsColumnRunsStatusListQueryParams = zod.object({
+  column_ids: zod
+    .string()
+    .optional()
+    .describe(
+      "Optional comma-separated list of column UUIDs to inspect (max 100).",
+    ),
+  source: zod
+    .enum(["all", "prompt", "eval", "dynamic"])
+    .default(modelHubDevelopsColumnRunsStatusListQuerySourceDefault)
+    .describe("Filter by column run category: all, prompt, eval, or dynamic."),
+});
+
+export const ModelHubDevelopsColumnRunsStatusListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    dataset_id: zod.string().uuid(),
+    status: zod.string().min(1),
+    total_columns: zod.number(),
+    running_columns: zod.number(),
+    completed_columns: zod.number(),
+    failed_columns: zod.number(),
+    columns: zod.array(
+      zod.object({
+        column_id: zod.string().uuid(),
+        name: zod.string().min(1),
+        source: zod.string().min(1),
+        source_id: zod.string(),
+        status: zod.string().min(1),
+        total_cells: zod.number(),
+        completed_cells: zod.number(),
+        running_cells: zod.number(),
+        failed_cells: zod.number(),
+        pending_cells: zod.number(),
+      }),
+    ),
+  }),
+});
+
 export const ModelHubDevelopsDeleteColumnDeleteParams = zod.object({
   dataset_id: zod.string(),
   column_id: zod.string(),
@@ -29998,6 +30048,28 @@ export const ModelHubKnowledgeBaseFilesDeleteResponse = zod.object({
   result: zod.string().min(1),
 });
 
+/**
+ * POST /model-hub/knowledge-base/files/retry/ - Re-index failed KB files.
+ */
+export const modelHubKnowledgeBaseFilesRetryCreateBodyFileIdsMax = 100;
+
+export const ModelHubKnowledgeBaseFilesRetryCreateBody = zod.object({
+  kb_id: zod.string().uuid(),
+  file_ids: zod
+    .array(zod.string().uuid())
+    .max(modelHubKnowledgeBaseFilesRetryCreateBodyFileIdsMax)
+    .optional(),
+});
+
+export const ModelHubKnowledgeBaseFilesRetryCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    kb_id: zod.string().uuid(),
+    retried_file_ids: zod.array(zod.string().uuid()),
+    detail: zod.string().min(1),
+  }),
+});
+
 export const ModelHubKnowledgeBaseGetListResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
@@ -30035,6 +30107,17 @@ export const ModelHubKnowledgeBaseListListResponse = zod.object({
         name: zod.string().min(1),
       }),
     ),
+  }),
+});
+
+/**
+ * GET /model-hub/knowledge-base/readiness/ - Report embedding service readiness.
+ */
+export const ModelHubKnowledgeBaseReadinessListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    ready: zod.boolean(),
+    message: zod.string(),
   }),
 });
 
@@ -94423,6 +94506,13 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
     ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+    ),
 });
 
 /**
@@ -102878,6 +102968,13 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .optional()
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
+    ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
     ),
 });
 

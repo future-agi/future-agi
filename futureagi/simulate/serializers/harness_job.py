@@ -1643,6 +1643,14 @@ class HarnessRunCreateSerializer(serializers.Serializer):
         required=False,
         help_text="The source run's scenarios to re-run, by their result over all trials.",
     )
+    persona_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Saved persona to apply to every call in this run. Its channel "
+            "(chat or voice) must match the environment's agent."
+        ),
+    )
 
     def validate(self, attrs):
         if ("only" in attrs) != ("source_run_id" in attrs):

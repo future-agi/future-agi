@@ -448,6 +448,7 @@ import type {
   DatasetCellDataRequestApi,
   DatasetCellDataResponseApi,
   DatasetColumnDetailResponseApi,
+  DatasetColumnRunsStatusResponseApi,
   DatasetColumnsMutationResponseApi,
   DatasetCopyResponseApi,
   DatasetCreateStartedResponseApi,
@@ -995,7 +996,10 @@ import type {
   KnowledgeBaseCreateApi,
   KnowledgeBaseEmbeddingModelsResponseApi,
   KnowledgeBaseListResponseApi,
+  KnowledgeBaseReadinessResponseApi,
   KnowledgeBaseResponseApi,
+  KnowledgeBaseRetryRequestApi,
+  KnowledgeBaseRetryResponseApi,
   LangfuseHealthResponseApi,
   LangfuseIngestionRequestApi,
   LangfuseIngestionResponseApi,
@@ -1120,6 +1124,7 @@ import type {
   ModelHubApiModelsListListParams,
   ModelHubDatasetOptimizationList200,
   ModelHubDatasetOptimizationListParams,
+  ModelHubDevelopsColumnRunsStatusListParams,
   ModelHubDevelopsGetDatasetTableListParams,
   ModelHubDevelopsGetDatasetsListParams,
   ModelHubDevelopsGetEvalStructureReadParams,
@@ -38727,6 +38732,102 @@ export const modelHubDevelopsAddUserEvalCreate = async (
   );
 };
 
+export type modelHubDevelopsColumnRunsStatusListResponse200 = {
+  data: DatasetColumnRunsStatusResponseApi;
+  status: 200;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponseSuccess =
+  modelHubDevelopsColumnRunsStatusListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubDevelopsColumnRunsStatusListResponseError = (
+  | modelHubDevelopsColumnRunsStatusListResponse400
+  | modelHubDevelopsColumnRunsStatusListResponse403
+  | modelHubDevelopsColumnRunsStatusListResponse404
+  | modelHubDevelopsColumnRunsStatusListResponse409
+  | modelHubDevelopsColumnRunsStatusListResponse500
+  | modelHubDevelopsColumnRunsStatusListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubDevelopsColumnRunsStatusListResponse =
+  | modelHubDevelopsColumnRunsStatusListResponseSuccess
+  | modelHubDevelopsColumnRunsStatusListResponseError;
+
+export const getModelHubDevelopsColumnRunsStatusListUrl = (
+  datasetId: string,
+  params?: ModelHubDevelopsColumnRunsStatusListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/develops/${datasetId}/column-runs/status/?${stringifiedParams}`
+    : `/model-hub/develops/${datasetId}/column-runs/status/`;
+};
+
+/**
+ * Allows SDK/CLI clients to wait for column runs without paging dataset rows.
+Uses a single bounded SQL GROUP BY aggregation over cell statuses (#4178).
+ * @summary Lightweight status route for dataset column runs (prompt, eval, dynamic).
+ */
+export const modelHubDevelopsColumnRunsStatusList = async (
+  datasetId: string,
+  params?: ModelHubDevelopsColumnRunsStatusListParams,
+  options?: RequestInit,
+): Promise<modelHubDevelopsColumnRunsStatusListResponse> => {
+  return apiMutator<modelHubDevelopsColumnRunsStatusListResponse>(
+    getModelHubDevelopsColumnRunsStatusListUrl(datasetId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubDevelopsDeleteColumnDeleteResponse204 = {
   data: void;
   status: 204;
@@ -49117,6 +49218,88 @@ export const modelHubKnowledgeBaseFilesDelete = async (
   );
 };
 
+export type modelHubKnowledgeBaseFilesRetryCreateResponse200 = {
+  data: KnowledgeBaseRetryResponseApi;
+  status: 200;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse503 = {
+  data: ModelHubErrorResponseApi;
+  status: 503;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500 | 503>;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponseSuccess =
+  modelHubKnowledgeBaseFilesRetryCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubKnowledgeBaseFilesRetryCreateResponseError = (
+  | modelHubKnowledgeBaseFilesRetryCreateResponse400
+  | modelHubKnowledgeBaseFilesRetryCreateResponse403
+  | modelHubKnowledgeBaseFilesRetryCreateResponse404
+  | modelHubKnowledgeBaseFilesRetryCreateResponse409
+  | modelHubKnowledgeBaseFilesRetryCreateResponse500
+  | modelHubKnowledgeBaseFilesRetryCreateResponse503
+  | modelHubKnowledgeBaseFilesRetryCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubKnowledgeBaseFilesRetryCreateResponse =
+  | modelHubKnowledgeBaseFilesRetryCreateResponseSuccess
+  | modelHubKnowledgeBaseFilesRetryCreateResponseError;
+
+export const getModelHubKnowledgeBaseFilesRetryCreateUrl = () => {
+  return `/model-hub/knowledge-base/files/retry/`;
+};
+
+/**
+ * POST /model-hub/knowledge-base/files/retry/ - Re-index failed KB files.
+ */
+export const modelHubKnowledgeBaseFilesRetryCreate = async (
+  knowledgeBaseRetryRequestApi: KnowledgeBaseRetryRequestApi,
+  options?: RequestInit,
+): Promise<modelHubKnowledgeBaseFilesRetryCreateResponse> => {
+  return apiMutator<modelHubKnowledgeBaseFilesRetryCreateResponse>(
+    getModelHubKnowledgeBaseFilesRetryCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(knowledgeBaseRetryRequestApi),
+    },
+  );
+};
+
 export type modelHubKnowledgeBaseGetListResponse200 = {
   data: LegacyKnowledgeBaseTableResponseApi;
   status: 200;
@@ -49250,6 +49433,79 @@ export const modelHubKnowledgeBaseListList = async (
 ): Promise<modelHubKnowledgeBaseListListResponse> => {
   return apiMutator<modelHubKnowledgeBaseListListResponse>(
     getModelHubKnowledgeBaseListListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse200 = {
+  data: KnowledgeBaseReadinessResponseApi;
+  status: 200;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse400 = {
+  data: ModelHubErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse403 = {
+  data: ModelHubErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse404 = {
+  data: ModelHubErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse409 = {
+  data: ModelHubErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse500 = {
+  data: ModelHubErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponseSuccess =
+  modelHubKnowledgeBaseReadinessListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubKnowledgeBaseReadinessListResponseError = (
+  | modelHubKnowledgeBaseReadinessListResponse400
+  | modelHubKnowledgeBaseReadinessListResponse403
+  | modelHubKnowledgeBaseReadinessListResponse404
+  | modelHubKnowledgeBaseReadinessListResponse409
+  | modelHubKnowledgeBaseReadinessListResponse500
+  | modelHubKnowledgeBaseReadinessListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubKnowledgeBaseReadinessListResponse =
+  | modelHubKnowledgeBaseReadinessListResponseSuccess
+  | modelHubKnowledgeBaseReadinessListResponseError;
+
+export const getModelHubKnowledgeBaseReadinessListUrl = () => {
+  return `/model-hub/knowledge-base/readiness/`;
+};
+
+/**
+ * GET /model-hub/knowledge-base/readiness/ - Report embedding service readiness.
+ */
+export const modelHubKnowledgeBaseReadinessList = async (
+  options?: RequestInit,
+): Promise<modelHubKnowledgeBaseReadinessListResponse> => {
+  return apiMutator<modelHubKnowledgeBaseReadinessListResponse>(
+    getModelHubKnowledgeBaseReadinessListUrl(),
     {
       ...options,
       method: "GET",

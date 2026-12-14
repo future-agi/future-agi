@@ -5772,6 +5772,7 @@ class HostedHarnessProvider:
                 coding_agent_key_id=str(coder.id) if coder is not None else None,
                 max_credits=request.validated_data.get("max_credits"),
                 apply_policy=True,
+                persona_id=request.validated_data.get("persona_id"),
             )
             retry_dispatch = False
             if not created:
