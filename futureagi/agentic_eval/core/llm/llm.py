@@ -19,12 +19,7 @@ import structlog
 from anthropic import AnthropicBedrock, AsyncAnthropic, AsyncAnthropicBedrock
 from clickhouse_driver import Client
 from google import genai
-from google.genai.types import (
-    GenerateContentConfig,
-    HttpOptions,
-    Part,
-    ThinkingConfig,
-)
+from google.genai.types import HttpOptions
 from litellm import completion
 from openai import APIConnectionError, APIStatusError, AsyncOpenAI, OpenAI
 
