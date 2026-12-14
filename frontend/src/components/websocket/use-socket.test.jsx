@@ -22,6 +22,7 @@ vi.mock("src/utils/logger", () => ({
 }));
 
 import logger from "src/utils/logger";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { WebSocketContext, WebSocketProvider } from "./use-socket";
 
 const sockets = [];
@@ -63,6 +64,8 @@ beforeEach(() => {
     accessToken: "synthetic-token",
     organization: { id: "00000000-0000-4000-8000-000000000001" },
   };
+  // The signed-in tab knows its account, so its sockets open at once.
+  sessionStorage.setItem(SS_KEY_USER_ID, "synthetic-user");
   vi.stubGlobal("WebSocket", Socket);
 });
 afterEach(() => {
@@ -70,6 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.clearAllMocks();
+  sessionStorage.clear();
 });
 
 const context = { current: null };

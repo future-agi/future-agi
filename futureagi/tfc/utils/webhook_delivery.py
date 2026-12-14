@@ -39,19 +39,24 @@ def _destination(url):
     return parsed, port, address
 
 
-def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None:
+def post_webhook(
+    url: str,
+    *,
+    json: dict,
+    headers: dict,
+    timeout: float,
+    expected_status: int | None = None,
+) -> None:
     """POST once, refusing every redirect so the payload cannot change audience.
 
     Reuse the same public-address classification, DNS pinning, TLS hostname
-    verification and proxy-independent connection pool as safe_fetch. Responses
-    are not consumed; their contents are not part of the notification contract.
+    verification, and Host header construction as ``safe_fetch``, without
+    reading the response body.
     """
     parsed, port, address = _destination(url)
     host = parsed.hostname
-    host_header = f"[{host}]" if ":" in host else host
     default_port = 443 if parsed.scheme == "https" else 80
-    if port != default_port:
-        host_header = f"{host_header}:{port}"
+    host_header = host if port == default_port else f"{host}:{port}"
     path = parsed.path or "/"
     if parsed.query:
         path += f"?{parsed.query}"
@@ -71,7 +76,9 @@ def post_webhook(url: str, *, json: dict, headers: dict, timeout: float) -> None
                 retries=False,
                 preload_content=False,
             )
-        if not 200 <= response.status < 300:
+        if not 200 <= response.status < 300 or (
+            expected_status is not None and response.status != expected_status
+        ):
             raise ValueError("Webhook destination did not accept the notification.")
     finally:
         if response is not None:

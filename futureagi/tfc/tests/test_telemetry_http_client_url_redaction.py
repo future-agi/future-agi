@@ -579,11 +579,11 @@ def test_post_webhook_redacts_path_and_uses_logical_host(
 def test_monitor_slack_notification_runs_in_path_redaction_scope(monkeypatch):
     seen_scopes = []
 
-    def fake_send(self, **kwargs):
+    def fake_post_webhook(url, **kwargs):
         seen_scopes.append(get_http_client_span_url_scope())
-        return SimpleNamespace(status_code=200)
 
-    monkeypatch.setattr(monitor_utils.WebhookClient, "send", fake_send)
+    monkeypatch.setattr(monitor_utils, "validate_slack_webhook_url", lambda _url: None)
+    monkeypatch.setattr(monitor_utils, "post_webhook", fake_post_webhook)
     monitor = SimpleNamespace(
         id="monitor-1",
         name="Latency Alert",
@@ -598,11 +598,11 @@ def test_monitor_slack_notification_runs_in_path_redaction_scope(monkeypatch):
     assert seen_scopes[0].redact_path is True
     assert get_http_client_span_url_scope() is None
 
-    def failing_send(self, **kwargs):
+    def failing_post_webhook(url, **kwargs):
         seen_scopes.append(get_http_client_span_url_scope())
         raise RuntimeError("slack unreachable")
 
-    monkeypatch.setattr(monitor_utils.WebhookClient, "send", failing_send)
+    monkeypatch.setattr(monitor_utils, "post_webhook", failing_post_webhook)
     monitor_utils._send_slack_notification(monitor, "Latency alert", "latency")
     assert len(seen_scopes) == 2
     assert seen_scopes[1] is not None

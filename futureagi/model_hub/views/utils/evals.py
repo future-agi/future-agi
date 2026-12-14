@@ -4,6 +4,7 @@ import re
 import time
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.db import OperationalError, close_old_connections
@@ -798,6 +799,61 @@ def run_eval_func(
         raise e
 
 
+def _is_scope_id(value: object) -> bool:
+    return isinstance(value, (uuid.UUID, str, int)) and not isinstance(value, bool)
+
+
+def _resolve_preview_scope(
+    row, user, *, runner=None, organization=None, workspace=None
+):
+    """Resolve the request organization and workspace for a preview row.
+
+    Prefer an explicit ``organization`` argument when the caller passes one,
+    then the request-scoped ``row.dataset`` relation loaded inside the
+    metadata retry boundary, then an explicit ``runner.organization_id``,
+    falling back to ``get_current_organization()`` or ``user.organization``
+    only for synthetic callers without a dataset or organization scope.
+    """
+    row_dataset = getattr(row, "dataset", None)
+    raw_row_org_id = getattr(row_dataset, "organization_id", None)
+    row_org_id = raw_row_org_id if _is_scope_id(raw_row_org_id) else None
+    raw_workspace_id = (
+        getattr(workspace, "id", None)
+        if workspace is not None
+        else getattr(row_dataset, "workspace_id", None)
+    )
+    row_workspace_id = raw_workspace_id if _is_scope_id(raw_workspace_id) else None
+
+    if organization is not None:
+        raw_org_id = getattr(organization, "id", None)
+        cred_org_id = raw_org_id if _is_scope_id(raw_org_id) else None
+        cred_workspace_id = None
+        if (
+            row_org_id is not None
+            and cred_org_id is not None
+            and str(row_org_id) == str(cred_org_id)
+        ):
+            cred_workspace_id = row_workspace_id
+        return organization, cred_org_id, cred_workspace_id
+
+    if row_dataset is not None and row_org_id is not None:
+        preview_org = getattr(row_dataset, "organization", None)
+        return preview_org, row_org_id, row_workspace_id
+
+    if isinstance(runner, EvaluationRunner):
+        raw_runner_org_id: Any = getattr(runner, "organization_id", None)
+        if _is_scope_id(raw_runner_org_id):
+            raw_runner_ws_id = getattr(runner, "workspace_id", None)
+            runner_ws_id = raw_runner_ws_id if _is_scope_id(raw_runner_ws_id) else None
+            preview_org = Organization.objects.filter(id=raw_runner_org_id).first()
+            return preview_org, raw_runner_org_id, runner_ws_id
+
+    preview_org = get_current_organization() or getattr(user, "organization", None)
+    raw_fallback_org_id = getattr(preview_org, "id", None)
+    cred_org_id = raw_fallback_org_id if _is_scope_id(raw_fallback_org_id) else None
+    return preview_org, cred_org_id, None
+
+
 def process_eval_for_single_row(
     runner,
     user,
@@ -812,17 +868,10 @@ def process_eval_for_single_row(
     dataset_id,
     model=ModelChoices.TURING_LARGE.value,
     runtime_config=None,
+    organization=None,
 ):
     try:
         close_old_connections()
-        eval_template = runner._prepare_template(eval_template)
-        runner.eval_template = eval_template
-        eval_instance = runner._create_eval_instance(
-            config=data_config,
-            eval_class=eval_class,
-            model=model,
-            runtime_config=runtime_config,
-        )
 
         # Extract base column IDs from mappings (handle JSON paths like uuid.field)
         mapping_uids = []
@@ -835,9 +884,31 @@ def process_eval_for_single_row(
                     mapping_uids.append(base_col_id)
 
         col_map = read_evaluation_column_types(mapping_uids)
-        # process_mapping reads the row's dataset and workspace. Load them
-        # inside the retry boundary first so those checks use the cache.
-        read_evaluation_workspace(row)
+        # process_mapping and credential scope read the row's dataset and
+        # workspace. Load them inside the retry boundary first so those checks
+        # use the cache.
+        preview_workspace = read_evaluation_workspace(row)
+        preview_org, cred_org_id, cred_workspace_id = _resolve_preview_scope(
+            row,
+            user,
+            runner=runner,
+            organization=organization,
+            workspace=preview_workspace,
+        )
+
+        eval_template = runner._prepare_template(eval_template)
+        runner.eval_template = eval_template
+        create_eval_kwargs = {
+            "config": data_config,
+            "eval_class": eval_class,
+            "model": model,
+            "runtime_config": runtime_config,
+        }
+        if cred_org_id is not None:
+            create_eval_kwargs["organization_id"] = cred_org_id
+            create_eval_kwargs["workspace_id"] = cred_workspace_id
+        eval_instance = runner._create_eval_instance(**create_eval_kwargs)
+
         required_field, mapping = process_mapping(
             mappings, row, run_prompt_column=run_prompt_column, runner=runner
         )
@@ -856,7 +927,7 @@ def process_eval_for_single_row(
             mappings,
             config=api_call_config,
             eval_template=eval_template,
-            org=get_current_organization() or user.organization,
+            org=preview_org,
             preview=True,
             req_map={"required_field": required_field, "mapping": mapping},
         )
@@ -936,11 +1007,17 @@ def process_eval_for_single_row(
         output["output_type"] = eval_template.config.get("output")
         output["runtime"] = response.get("runtime")
 
+        if cred_org_id is not None:
+            gt_org_id = cred_org_id
+            gt_workspace_id = cred_workspace_id
+        else:
+            gt_org_id = runner.organization_id
+            gt_workspace_id = runner.workspace_id
         output["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
             eval_template=eval_template,
             eval_inputs=eval_inputs,
-            organization_id=runner.organization_id,
-            workspace_id=runner.workspace_id,
+            organization_id=gt_org_id,
+            workspace_id=gt_workspace_id,
         )
 
         # if source == DatasetSourceChoices.SDK.value:

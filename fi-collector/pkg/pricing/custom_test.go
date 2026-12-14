@@ -122,14 +122,14 @@ func TestCustomPricing_DBErrorCachedBriefly(t *testing.T) {
 	// Age the cached error entry past errTTL (in-package access to cp.cache)
 	// and confirm the next call re-queries rather than serving the stale
 	// error entry forever.
-	key := "org-3" + "\x00" + "ws-3" + "\x00" + "m"
+	key := cp.cacheKey("org-3", "ws-3", "m")
 	cp.mu.Lock()
 	e, cached := cp.cache[key]
 	e.expires = time.Now().Add(-time.Second)
 	cp.cache[key] = e
 	cp.mu.Unlock()
 	if !cached {
-		t.Fatalf("error entry not cached under %q", key)
+		t.Fatal("error entry not cached under its key")
 	}
 
 	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true); ok {
