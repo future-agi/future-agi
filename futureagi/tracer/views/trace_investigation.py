@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.authentication import InternalServiceAuthentication
+from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tracer.serializers.trace_investigation import (
@@ -78,6 +79,7 @@ class RecordTraceNotificationsView(InternalInvestigationView):
 
 
 class ClaimInvestigationsView(InternalInvestigationView):
+    @primary_required
     @validated_request(
         ClaimInvestigationsRequestSerializer,
         responses={200: ClaimInvestigationsResponseSerializer},
