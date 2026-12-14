@@ -1,16 +1,13 @@
-import React, { useState } from "react";
+import React from "react";
 import PropTypes from "prop-types";
-import { Box, IconButton, Stack, Tooltip, Typography } from "@mui/material";
+import { Box, Stack, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
-import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { CitedText } from "./Citation";
 import { categoriesFor } from "./insightsDistribution";
 import {
-  bySeverity,
   citationBudget,
   normalizeFindings,
-  splitFirstSentence,
   verificationNote,
 } from "./insightsFindings";
 import { useReport } from "./reportContext";
@@ -59,25 +56,9 @@ SeverityDot.propTypes = { severity: PropTypes.string };
 
 const MAX_CHIPS = 2;
 
-// A finding with no headline leads with its detail's first sentence.
-const withLead = (finding) => {
-  const { headline, rest } = splitFirstSentence(finding.detail);
-  return { ...finding, headline, detail: rest };
-};
-
-function Finding({ finding: given, index, expandable = false }) {
+function Finding({ finding, index }) {
   const report = useReport();
-  const [open, setOpen] = useState(false);
-  // In the hub the bold line is all a collapsed finding shows.
-  const finding = expandable && !given.headline ? withLead(given) : given;
   const categories = categoriesFor(finding.categoryIds, report.categoriesById);
-  const hasMore = Boolean(
-    finding.detail || finding.trailingRefs.length > 0 || finding.action,
-  );
-  // In the hub a finding is its one bold line; the detail and the fix open
-  // from the chevron.
-  const toggle = expandable && hasMore;
-  const showMore = !expandable || open;
   // Past four citations, the rest fold into one "+N".
   const budget = citationBudget(finding, (n) => report.refIndex.has(n));
   const fold = (place) => ({
@@ -92,9 +73,7 @@ function Finding({ finding: given, index, expandable = false }) {
       component="li"
       sx={{
         display: "grid",
-        gridTemplateColumns: expandable
-          ? "20px minmax(0, 1fr) auto 28px"
-          : "20px minmax(0, 1fr) auto",
+        gridTemplateColumns: "20px minmax(0, 1fr) auto",
         columnGap: 1.25,
         py: 1.5,
         "&:not(:last-of-type)": {
@@ -127,7 +106,7 @@ function Finding({ finding: given, index, expandable = false }) {
             }}
           />
         </Stack>
-        {showMore && (finding.detail || finding.trailingRefs.length > 0) && (
+        {(finding.detail || finding.trailingRefs.length > 0) && (
           <CitedText
             text={finding.detail}
             extraRefs={finding.trailingRefs}
@@ -142,7 +121,7 @@ function Finding({ finding: given, index, expandable = false }) {
             }}
           />
         )}
-        {showMore && finding.action && (
+        {finding.action && (
           <Stack
             direction="row"
             spacing={0.75}
@@ -195,29 +174,6 @@ function Finding({ finding: given, index, expandable = false }) {
           </Tooltip>
         )}
       </Stack>
-      {expandable && (
-        <Box sx={{ height: 22, display: "flex", alignItems: "center" }}>
-          {toggle && (
-            <Tooltip title={open ? "Hide details" : "Show details"} arrow>
-              <IconButton
-                size="small"
-                aria-label={open ? "Hide details" : "Show details"}
-                aria-expanded={open}
-                onClick={() => setOpen((value) => !value)}
-              >
-                <Iconify
-                  icon={
-                    open
-                      ? "solar:alt-arrow-down-linear"
-                      : "solar:alt-arrow-right-linear"
-                  }
-                  width={14}
-                />
-              </IconButton>
-            </Tooltip>
-          )}
-        </Box>
-      )}
     </Box>
   );
 }
@@ -225,12 +181,10 @@ function Finding({ finding: given, index, expandable = false }) {
 Finding.propTypes = {
   finding: PropTypes.object.isRequired,
   index: PropTypes.number.isRequired,
-  expandable: PropTypes.bool,
 };
 
 /** The executive summary: numbered, scannable findings with their citations. */
-export default function Findings({ summary, engine }) {
-  const { inHub } = useInsightsHub();
+export default function Findings({ summary }) {
   if (!summary || summary.error)
     return (
       <Typography variant="body2" color="text.secondary">
@@ -239,9 +193,7 @@ export default function Findings({ summary, engine }) {
         available.
       </Typography>
     );
-  // In the hub the most severe come first; elsewhere, in the summary's order.
-  const normalized = normalizeFindings(summary);
-  const findings = inHub ? bySeverity(normalized) : normalized;
+  const findings = normalizeFindings(summary);
   if (!findings.length)
     return (
       <Typography variant="body2" color="text.secondary">
@@ -249,61 +201,40 @@ export default function Findings({ summary, engine }) {
         categories below are complete.
       </Typography>
     );
-  // In the hub the verdict is read from where the run's engine records it,
-  // as the Checks row in "How this report was made" reads it.
-  const note = verificationNote(
-    summary,
-    findings.length,
-    inHub ? engine : undefined,
-  );
+  const note = verificationNote(summary, findings.length);
   return (
     <Box component="section" aria-label="Findings">
       <Box component="ol" sx={{ m: 0, p: 0, listStyle: "none" }}>
         {findings.map((finding, index) => (
-          <Finding
-            key={`${finding.headline}-${index}`}
-            finding={finding}
-            index={index}
-            expandable={inHub}
-          />
+          <Finding key={index} finding={finding} index={index} />
         ))}
       </Box>
-      {/* In the hub the checks sit in "How this report was made"; only a
-          warning stays under the findings. */}
-      {(!inHub || !note.checked) && (
-        <Stack
-          direction="row"
-          spacing={0.75}
-          alignItems="center"
-          sx={{
-            mt: 0.5,
-            color: note.checked ? "text.secondary" : "status.warning.fg",
-          }}
-        >
-          <Iconify
-            icon={
-              !note.checked
-                ? "solar:danger-triangle-linear"
-                : note.verifier
-                  ? "solar:shield-check-linear"
-                  : "solar:check-circle-linear"
-            }
-            width={14}
-            sx={{ color: note.checked ? "status.success.fg" : "inherit" }}
-          />
-          <Typography variant="caption" color="inherit">
-            {note.text}.
-            {!inHub && (
-              <>
-                {" "}
-                Hover <b>#n</b> to preview an example.
-              </>
-            )}
-          </Typography>
-        </Stack>
-      )}
+      <Stack
+        direction="row"
+        spacing={0.75}
+        alignItems="center"
+        sx={{
+          mt: 0.5,
+          color: note.checked ? "text.secondary" : "status.warning.fg",
+        }}
+      >
+        <Iconify
+          icon={
+            !note.checked
+              ? "solar:danger-triangle-linear"
+              : note.verifier
+                ? "solar:shield-check-linear"
+                : "solar:check-circle-linear"
+          }
+          width={14}
+          sx={{ color: note.checked ? "status.success.fg" : "inherit" }}
+        />
+        <Typography variant="caption" color="inherit">
+          {note.text}. Hover <b>#n</b> to preview an example.
+        </Typography>
+      </Stack>
     </Box>
   );
 }
 
-Findings.propTypes = { summary: PropTypes.object, engine: PropTypes.object };
+Findings.propTypes = { summary: PropTypes.object };
