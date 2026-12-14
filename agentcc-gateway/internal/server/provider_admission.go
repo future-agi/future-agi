@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -56,6 +57,10 @@ func (h *Handlers) callProvider(ctx context.Context, registry *routing.CircuitBr
 	}
 	defer lease.Abandon()
 	err = call()
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		rc.SetMetadata("call_end", "client_cancelled")
+		err = context.Canceled
+	}
 	lease.Complete(ctx, err)
 	return err
 }
@@ -166,12 +171,19 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 	if ctx.Err() != nil || (!routing.IsAdmissionRefusal(firstErr) && !ordinaryEligible) {
 		return firstErr
 	}
+	chain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+	if len(chain) == 0 {
+		return firstErr
+	}
+	if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+		return refusal
+	}
 	originalProvider := rc.Provider
 	originalMatch := rc.Metadata["org_provider_model_match"]
 	originalOverride := rc.Flags.UpstreamOverride
 	originalGroupModel := rc.Flags.FallbackAccessGroupModel
 	originalFallback := rc.FallbackModel
-	for _, model := range h.effectiveFallbackPlan(rc, rc.FallbackRoute()) {
+	for _, model := range chain {
 		if !h.fallbackModelAllowed(ctx, rc, model) {
 			continue
 		}
@@ -190,7 +202,7 @@ func (h *Handlers) callModelFallbacks(ctx context.Context, rc *models.RequestCon
 			// is put on the request or sent; an ungranted one is skipped and the
 			// next provider or model tried. A key that is gone, changed or
 			// inactive ends the run with nothing sent.
-			refusal, stop := scheduledCandidateRefusal(ctx, model, resolvedModel, id, h.scheduledGroupsFor(model))
+			refusal, stop := h.scheduledCandidateRefusal(ctx, rc, model, resolvedModel, id)
 			if stop {
 				return refusal // as a dispatch rejection of the primary is returned above
 			}

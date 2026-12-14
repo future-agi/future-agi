@@ -142,7 +142,15 @@ Sentry.init({
   environment: CURRENT_ENVIRONMENT || "development",
   release: import.meta.env.VITE_APP_VERSION || undefined,
   integrations: [
-    Sentry.browserTracingIntegration({
+    // Router-aware tracing names page loads by route pattern
+    // (/dashboard/observe/:id) instead of the raw URL, so each page
+    // aggregates into one row in Sentry.
+    Sentry.reactRouterV6BrowserTracingIntegration({
+      useEffect: React.useEffect,
+      useLocation,
+      useNavigationType,
+      createRoutesFromChildren,
+      matchRoutes,
       enableInp: false,
       beforeStartSpan: (options) => ({
         ...options,

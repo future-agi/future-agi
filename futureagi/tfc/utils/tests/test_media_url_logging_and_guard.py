@@ -189,6 +189,9 @@ def test_model_serving_audio_downloader_blocks_redirect_to_metadata_host():
         patch.object(
             ms_utils.outbound_guard.socket, "getaddrinfo", side_effect=_resolve
         ),
+        patch.object(
+            ms_utils.outbound_guard, "_storage_endpoint_addresses", return_value=set()
+        ),
         patch.object(ms_utils.outbound_guard, "_open_pinned_pool") as open_pool,
         patch.object(ms_utils.time, "sleep") as mock_sleep,
     ):

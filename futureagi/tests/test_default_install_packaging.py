@@ -500,14 +500,14 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
         "FRONTEND_IMAGE",
         "FI_COLLECTOR_IMAGE",
         "AGENTCC_GATEWAY_IMAGE",
-        "TEMPORAL_IMAGE",
+        "TEMPORAL_GO_IMAGE",
         "MINIO_IMAGE",
     ):
         assert f"ARG {arg}=" in dockerfile
     assert "ARG BACKEND_IMAGE=futureagi/future-agi:latest" in dockerfile
     assert "\nFROM ${BACKEND_IMAGE}\n" in dockerfile
     # Third-party binaries that run as root are pinned by digest.
-    for arg in ("TEMPORAL_IMAGE", "MINIO_IMAGE"):
+    for arg in ("TEMPORAL_GO_IMAGE", "MINIO_IMAGE"):
         assert re.search(rf"^ARG {arg}=\S+@sha256:[0-9a-f]{{64}}$", dockerfile, re.M)
     # RLIMIT_NPROC counts a uid across the host: not postgres's 999.
     assert "useradd --system --uid 18060 " in dockerfile
@@ -525,6 +525,37 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
             assert source.rstrip("/") not in ignored, source
     for script in ("start", "after-bootstrap", "bootstrap.py"):
         assert (STANDALONE / "bin" / script).stat().st_mode & 0o111, script
+
+
+def test_standalone_temporal_is_built_with_a_patched_toolchain() -> None:
+    """OME-1935: the bundled `temporal` binary runs as root. The upstream
+    temporalio/temporal images are built with a Go release and x/net that
+    govulncheck -mode=binary reports as fixable, so the binary is built here
+    from a sha256-pinned source archive with Go >= 1.26.12 and x/net >= 0.64.0."""
+    dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
+    assert not re.search(r"^(?:ARG \w+=|FROM )temporalio/temporal:", dockerfile, re.M)
+    go_image = re.search(
+        r"^ARG TEMPORAL_GO_IMAGE=golang:(\d+)\.(\d+)\.(\d+)-alpine@sha256:[0-9a-f]{64}$",
+        dockerfile,
+        re.M,
+    )
+    assert go_image, "TEMPORAL_GO_IMAGE must name a full Go release and a digest"
+    assert tuple(int(part) for part in go_image.groups()) >= (1, 26, 12)
+    assert re.search(r"^ARG TEMPORAL_CLI_COMMIT=[0-9a-f]{40}$", dockerfile, re.M)
+    assert re.search(r"^ARG TEMPORAL_CLI_SHA256=[0-9a-f]{64}$", dockerfile, re.M)
+    xnet = re.search(
+        r"^ARG TEMPORAL_XNET_VERSION=v(\d+)\.(\d+)\.(\d+)$", dockerfile, re.M
+    )
+    assert xnet and tuple(int(part) for part in xnet.groups()) >= (0, 64, 0)
+    stage = dockerfile.split("FROM ${TEMPORAL_GO_IMAGE} AS temporal\n", 1)[1]
+    stage = stage.split("\nFROM ", 1)[0]
+    assert "sha256sum -c -" in stage
+    assert 'go get "golang.org/x/net@${TEMPORAL_XNET_VERSION}"' in stage
+    assert "GOTOOLCHAIN=local" in stage  # never silently swap the pinned Go
+    assert (
+        "COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal"
+        in dockerfile
+    )
 
 
 def test_the_standalone_image_reports_its_version_to_telemetry() -> None:

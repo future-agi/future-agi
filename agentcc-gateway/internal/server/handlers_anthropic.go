@@ -901,6 +901,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			if cut != nil {
 				rc.AddError(cut)
 			}
+			markClientCancelled(ctx, rc)
 			finalize(true)
 			if cut != nil {
 				endCutAnthropicStream(w, flusher, held, rc, cut)

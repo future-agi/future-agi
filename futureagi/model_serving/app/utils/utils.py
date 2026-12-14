@@ -2,7 +2,10 @@ import math
 import time
 from io import BytesIO
 
-import av
+try:
+    import av
+except ImportError:  # pragma: no cover - optional outside model_serving
+    av = None
 import structlog
 import urllib3
 from app.utils import outbound_guard
@@ -217,6 +220,7 @@ def download_audio_from_url(
             logger.warning(
                 "audio_download_attempt_failed",
                 attempt=attempt + 1,
+                error_type=type(e).__name__,
                 error=outbound_guard._redact_transport_error(e),
             )
             _remaining_budget(deadline)

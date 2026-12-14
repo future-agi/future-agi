@@ -1852,15 +1852,14 @@ class EvaluationRunner:
                     self.dataset, reason_column_name
                 )
                 if reason_column is not None:
-                    # A refusal says why; rerunning the same input cannot help.
-                    reason_text = (
-                        str(refusal)
-                        if refusal is not None
-                        else (
-                            error_message
-                            or "No reasoning available. Please rerun the evaluation."
+                    if refusal is not None:
+                        reason_text = str(refusal)
+                    elif error_message:
+                        reason_text = error_message
+                    else:
+                        reason_text = (
+                            "No reasoning available. Please rerun the evaluation."
                         )
-                    )
                     self._create_reason_cell(
                         self.dataset,
                         reason_column,
@@ -3643,16 +3642,10 @@ class EvaluationRunner:
                                 dataset, reason_column_name
                             )
                             if reason_column is not None:
-                                from model_hub.views.utils.evals import (
-                                    EVALUATION_FAILED_REASON,
-                                )
-
                                 refusal = input_too_large_refusal(e)
                                 if refusal is not None:
                                     reason_text = str(refusal)
-                                elif (
-                                    error_msg and error_msg != EVALUATION_FAILED_REASON
-                                ):
+                                elif error_msg:
                                     reason_text = error_msg
                                 else:
                                     reason_text = "No reasoning available. Please rerun the evaluation."

@@ -45002,6 +45002,67 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
+export type RlAccessResponseApiSurface = { [key: string]: string };
+
+export interface RlAccessLockApi {
+  label?: string;
+  train_tasks: number;
+  test_tasks: number;
+  servable_train_tasks: number;
+  unserved_count: number;
+  served_to_trainers: boolean;
+  /** @minLength 1 */
+  env_name?: string;
+  /** @minLength 1 */
+  model_env_name?: string;
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  reward_version?: string;
+}
+
+export type RlAccessSessionApiRelease = { [key: string]: unknown } | null;
+
+export type RlAccessSessionApiGrading = { [key: string]: unknown } | null;
+
+export interface RlAccessSessionApi {
+  /** @minLength 1 */
+  kind?: string;
+  run_id?: string | null;
+  episode_id?: string | null;
+  session_id: string | null;
+  task?: string | null;
+  /** @minLength 1 */
+  split?: string;
+  release?: RlAccessSessionApiRelease;
+  reward_version?: string | null;
+  grading?: RlAccessSessionApiGrading;
+  status?: string | null;
+  ended?: string | null;
+  reward?: number | null;
+  scored?: boolean;
+  cancel_reason?: string | null;
+  opened_at?: string | null;
+  finished_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface RlAccessResponseApi {
+  environment_id: string;
+  locked: boolean;
+  lock: RlAccessLockApi;
+  surface?: RlAccessResponseApiSurface;
+  sessions: RlAccessSessionApi[];
+}
+
+export interface RlAccessErrorApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable?: boolean;
+}
+
 export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   attempt_ref: string;
@@ -51196,6 +51257,15 @@ export interface DeploymentHeartbeatResponseApi {
   status: DeploymentHeartbeatResponseApiStatus;
 }
 
+export type DeploymentRegistrationApiDeploymentType =
+  (typeof DeploymentRegistrationApiDeploymentType)[keyof typeof DeploymentRegistrationApiDeploymentType];
+
+export const DeploymentRegistrationApiDeploymentType = {
+  docker: "docker",
+  kubernetes: "kubernetes",
+  bare_metal: "bare_metal",
+} as const;
+
 export interface TelemetryUserApi {
   /**
    * @minLength 1
@@ -51215,13 +51285,10 @@ export interface DeploymentRegistrationApi {
   /**
    * @minLength 1
    * @maxLength 100
+   * @pattern \Av?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$
    */
   version: string;
-  /**
-   * @minLength 1
-   * @maxLength 50
-   */
-  deployment_type: string;
+  deployment_type: DeploymentRegistrationApiDeploymentType;
   timestamp: string;
   telemetry_disabled: boolean;
   users?: TelemetryUserApi[];
@@ -51237,7 +51304,7 @@ export const DeploymentRegistrationResponseApiStatus = {
 export interface DeploymentRegistrationResponseApi {
   status: DeploymentRegistrationResponseApiStatus;
   /** @minLength 1 */
-  instance_secret: string;
+  instance_secret?: string;
 }
 
 export type AlertItemApiKind =
@@ -66010,6 +66077,18 @@ export interface ActivationRequestApi {
   deployment_type?: string;
   /**
    * @minLength 1
+   * @maxLength 8192
+   */
+  license_key?: string;
+  /** @minimum 0 */
+  activation_timestamp?: number;
+  /**
+   * @minLength 1
+   * @pattern ^[0-9a-f]{64}$
+   */
+  activation_proof?: string;
+  /**
+   * @minLength 1
    * @pattern ^[0-9a-f]{64}$
    */
   license_key_hash?: string;
@@ -66033,6 +66112,8 @@ export interface ActivationResponseApi {
   allowed_services: string[];
   allowed_models: string[];
   scope: ActivationResponseApiScope;
+  /** @minLength 1 */
+  heartbeat_secret?: string;
 }
 
 export type DeliveryOutApiLastAttempt = { [key: string]: string };

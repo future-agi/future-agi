@@ -839,6 +839,9 @@ relay:
 	// Keep post-plugin settlement alive after a client leaves, including when
 	// this answer is not held. Held answers also finish their blocking checks.
 	if ctx.Err() != nil {
+		if !ended {
+			markClientCancelled(ctx, rc)
+		}
 		ctx = context.WithoutCancel(ctx)
 	}
 	closeStream()

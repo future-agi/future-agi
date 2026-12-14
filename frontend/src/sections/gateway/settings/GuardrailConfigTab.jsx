@@ -981,22 +981,23 @@ const GuardrailConfigTab = ({
   // The dialog gives the whole check: a saved check as stored apart from the
   // fields the admin changed, or a new one.
   const handleSaveCheck = (checkName, data) => {
+    const existing = checks[checkName] || {};
+    const { provider: _legacyProvider, ...cleanExisting } = existing;
+
     onChange({
       ...config,
       checks: {
         ...checks,
-        [checkName]: data,
+        [checkName]: {
+          ...cleanExisting,
+          ...data,
+          config: data.config ?? cleanExisting.config,
+        },
       },
     });
   };
 
   const handleToggleCheck = (checkName, enabled, meta) => {
-    // A check that cannot run without its settings (no topics, no scripts,
-    // no keywords) opens them instead of being turned on as it is.
-    if (enabled && meta?.fields && needsSetup(meta, checks[checkName] || {})) {
-      handleEdit(checkName, meta);
-      return;
-    }
     const existing = checks[checkName] || {
       action: "block",
       confidence_threshold: 0.8,

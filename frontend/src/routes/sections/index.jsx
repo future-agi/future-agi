@@ -3,6 +3,7 @@ import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
 import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useLocation, useRoutes } from "react-router-dom";
+import * as Sentry from "@sentry/react";
 
 import { mainRoutes } from "./main";
 import { authRoutes } from "./auth";

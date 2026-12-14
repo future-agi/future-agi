@@ -33,37 +33,7 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from model_hub.serializers.decision_models import (
-    DecisionModelGroupSerializer,
-    ModelListQuerySerializer,
-    ModelListResponseSerializer,
-)
-from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
-from model_hub.utils.bounded_template_render import (
-    DEFAULT_RENDER_TIMEOUT_SECONDS,
-    NonSerializableContextError,
-    render_jinja_bounded,
-)
-from model_hub.utils.custom_model_credentials import (
-    API_KEY_REQUIRED,
-    DISALLOWED_CREDENTIAL_FIELDS,
-    custom_model_credential_error,
-    disallowed_credential_fields,
-    is_secret_reference,
-    plain_key_credential_error,
-)
-from model_hub.utils.prompt_sandbox import (
-    DEFAULT_MAX_JINJA_RENDER_CHARS,
-    JsonStr,
-    PromptRenderLimitError,
-    PromptSandbox,
-    render_in_sandbox,
-)
-
-logger = structlog.get_logger(__name__)
-
-# (available_models always available)
-from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
+from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
@@ -73,7 +43,7 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey, mask_key  # noqa: E402
+from model_hub.models.api_key import ApiKey, mask_key
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -97,6 +67,11 @@ from model_hub.serializers.contracts import (
     RunPromptForRowsRequestSerializer,
     RunPromptOptionsResponseSerializer,
 )
+from model_hub.serializers.decision_models import (
+    DecisionModelGroupSerializer,
+    ModelListQuerySerializer,
+    ModelListResponseSerializer,
+)
 from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
     RunPromptColumnPreviewResponseSerializer,
@@ -116,9 +91,30 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.utils.bounded_template_render import (
+    DEFAULT_RENDER_TIMEOUT_SECONDS,
+    NonSerializableContextError,
+    render_jinja_bounded,
+)
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
+)
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
+)
+from model_hub.utils.prompt_sandbox import (
+    DEFAULT_MAX_JINJA_RENDER_CHARS,
+    JsonStr,
+    PromptRenderLimitError,
+    PromptSandbox,
+    render_in_sandbox,
 )
 from model_hub.utils.utils import (
     get_model_mode,
@@ -133,8 +129,8 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
-from tfc.utils.error_codes import (  # noqa: E402
+from tfc.utils.base_viewset import no_workspace_q, workspace_q
+from tfc.utils.error_codes import (
     UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
@@ -150,6 +146,8 @@ from tfc.utils.storage import (
     convert_image_from_url_to_base64,
     detect_audio_format,
 )
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request

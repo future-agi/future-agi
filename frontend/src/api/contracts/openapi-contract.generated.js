@@ -74882,6 +74882,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
           default: "",
           maxLength: 50,
         },
+        license_key: {
+          title: "License key",
+          type: "string",
+          maxLength: 8192,
+          minLength: 1,
+        },
+        activation_timestamp: {
+          title: "Activation timestamp",
+          type: "integer",
+          minimum: 0,
+        },
+        activation_proof: {
+          title: "Activation proof",
+          type: "string",
+          pattern: "^[0-9a-f]{64}$",
+          minLength: 1,
+        },
         license_key_hash: {
           title: "License key hash",
           type: "string",
@@ -74936,6 +74953,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Scope",
           type: "string",
           enum: ["oss", "enterprise"],
+        },
+        heartbeat_secret: {
+          title: "Heartbeat secret",
+          type: "string",
+          minLength: 1,
         },
       },
     },
@@ -90476,14 +90498,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
         version: {
           title: "Version",
           type: "string",
+          pattern: "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
           maxLength: 100,
           minLength: 1,
         },
         deployment_type: {
           title: "Deployment type",
           type: "string",
-          maxLength: 50,
-          minLength: 1,
+          enum: ["docker", "kubernetes", "bare_metal"],
         },
         timestamp: {
           title: "Timestamp",
@@ -90504,7 +90526,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     DeploymentRegistrationResponse: {
-      required: ["status", "instance_secret"],
+      required: ["status"],
       type: "object",
       properties: {
         status: {

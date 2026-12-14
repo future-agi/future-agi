@@ -693,6 +693,7 @@ def _exchange(
         logger.warning(
             "outbound_fetch_transport_error",
             host=host,
+            error_type=type(e).__name__,
             error=_redact_transport_error(e),
         )
         raise FetchError(_FETCH_FAILED_MESSAGE) from None

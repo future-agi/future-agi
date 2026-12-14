@@ -597,6 +597,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// so the request is logged as the failure it was. Nothing is reported to
 	// a client that left.
 	fail := func(err error) {
+		markClientCancelled(ctx, rc)
 		apiErr := genaiStreamEndError(ctx, streamCallCtx, rc, err)
 		if apiErr != nil {
 			rc.AddError(apiErr)
@@ -1089,6 +1090,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	for {
 		select {
 		case <-ctx.Done():
+			markClientCancelled(ctx, rc)
 			fail(genaiStreamEndError(ctx, ctx, rc, ctx.Err()), true)
 			return
 

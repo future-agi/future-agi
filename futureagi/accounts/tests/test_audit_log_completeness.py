@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth.models import AnonymousUser
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.audit_log import AuditAction, AuditScope
@@ -169,6 +170,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     invite.level = 3
     invite.workspace_access = []
     invite.target_email = invitee.email
+    invite.created_at = timezone.now()
     invite._state = SimpleNamespace(db="default", adding=False)
 
     org = invitee.organization
@@ -178,7 +180,7 @@ def test_organization_invite_accept_emits_invite_accepted_audit():
     mock_atomic.__enter__.return_value = None
     mock_atomic.__exit__.return_value = None
 
-    mock_org_membership = MagicMock()
+    mock_org_membership = MagicMock(deleted=False, is_active=True)
 
     with (
         patch.object(OrganizationInvite, "organization", org, create=True),

@@ -462,7 +462,7 @@ def test_creator_can_still_revoke_own_keys(key_env, own_kind):
 
     repeat = run_tool("revoke_api_key", {"key_id": str(own_key.id)}, ctx)
     assert repeat.is_error is True
-    assert repeat.error_code == "VALIDATION_ERROR"
+    assert repeat.error_code == "PERMISSION_DENIED"
 
 
 def test_admin_and_owner_can_still_revoke_organization_keys(key_env):

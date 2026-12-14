@@ -583,6 +583,7 @@ export default function TrendsTab({ error }) {
   const data = shared ? shared.trends : fetched.data;
   const isLoading = shared ? false : fetched.isLoading;
   const loadFailed = !shared && fetched.isError && !data;
+  useEndErrorFeedTabTimer(isLoading, fetched.isError);
 
   if (shared && !data) {
     return (

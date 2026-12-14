@@ -108403,6 +108403,53 @@ export const SimulateApiPersonasDuplicateBody = zod.object({
 });
 
 /**
+ * What the RL access tab shows for one environment: whether it can be trained on, its
+lock, train and test task counts, the address and name a trainer uses, and its sessions.
+ */
+export const SimulateApiRlAccessReadParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlAccessReadResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  locked: zod.boolean(),
+  lock: zod.object({
+    label: zod.string().optional(),
+    train_tasks: zod.number(),
+    test_tasks: zod.number(),
+    servable_train_tasks: zod.number(),
+    unserved_count: zod.number(),
+    served_to_trainers: zod.boolean(),
+    env_name: zod.string().min(1).optional(),
+    model_env_name: zod.string().min(1).optional(),
+    base_url: zod.string().min(1),
+    reward_version: zod.string().min(1).optional(),
+  }),
+  surface: zod.record(zod.string(), zod.string()).optional(),
+  sessions: zod.array(
+    zod.object({
+      kind: zod.string().min(1).optional(),
+      run_id: zod.union([zod.string().min(1), zod.null()]).optional(),
+      episode_id: zod.union([zod.string().min(1), zod.null()]).optional(),
+      session_id: zod.union([zod.string().min(1), zod.null()]),
+      task: zod.union([zod.string().min(1), zod.null()]).optional(),
+      split: zod.string().min(1).optional(),
+      release: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
+      grading: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      status: zod.union([zod.string().min(1), zod.null()]).optional(),
+      ended: zod.union([zod.string().min(1), zod.null()]).optional(),
+      reward: zod.union([zod.number(), zod.null()]).optional(),
+      scored: zod.boolean().optional(),
+      cancel_reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+      opened_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+      finished_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+      ended_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+    }),
+  ),
+});
+
+/**
  * Paginated attempts list across outside-agent and hosted-agent runs.
  */
 export const SimulateApiRlUiReadyAttemptsListParams = zod.object({
@@ -123210,8 +123257,9 @@ export const TelemetryHeartbeatCreateResponse = zod.object({
 export const telemetryRegisterCreateBodySchemaVersionDefault = 1;
 export const telemetryRegisterCreateBodyVersionMax = 100;
 
-export const telemetryRegisterCreateBodyDeploymentTypeMax = 50;
-
+export const telemetryRegisterCreateBodyVersionRegExp = new RegExp(
+  "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
+);
 export const telemetryRegisterCreateBodyUsersItemEmailMax = 254;
 
 export const telemetryRegisterCreateBodyUsersItemDomainMax = 253;
@@ -123223,11 +123271,12 @@ export const TelemetryRegisterCreateBody = zod.object({
     .number()
     .default(telemetryRegisterCreateBodySchemaVersionDefault),
   instance_id: zod.string().uuid(),
-  version: zod.string().min(1).max(telemetryRegisterCreateBodyVersionMax),
-  deployment_type: zod
+  version: zod
     .string()
     .min(1)
-    .max(telemetryRegisterCreateBodyDeploymentTypeMax),
+    .max(telemetryRegisterCreateBodyVersionMax)
+    .regex(telemetryRegisterCreateBodyVersionRegExp),
+  deployment_type: zod.enum(["docker", "kubernetes", "bare_metal"]),
   timestamp: zod.string().datetime({ offset: true }),
   telemetry_disabled: zod.boolean(),
   users: zod
@@ -123249,7 +123298,7 @@ export const TelemetryRegisterCreateBody = zod.object({
 
 export const TelemetryRegisterCreateResponse = zod.object({
   status: zod.enum(["ok"]),
-  instance_secret: zod.string().min(1),
+  instance_secret: zod.string().min(1).optional(),
 });
 
 export const TracerAlertsListQueryParams = zod.object({
@@ -168284,6 +168333,13 @@ export const v1SelfHostedActivationsCreateBodyVersionMax = 100;
 export const v1SelfHostedActivationsCreateBodyDeploymentTypeDefault = ``;
 export const v1SelfHostedActivationsCreateBodyDeploymentTypeMax = 50;
 
+export const v1SelfHostedActivationsCreateBodyLicenseKeyMax = 8192;
+
+export const v1SelfHostedActivationsCreateBodyActivationTimestampMin = 0;
+
+export const v1SelfHostedActivationsCreateBodyActivationProofRegExp =
+  new RegExp("^[0-9a-f]{64}$");
+
 export const v1SelfHostedActivationsCreateBodyLicenseKeyHashRegExp = new RegExp(
   "^[0-9a-f]{64}$",
 );
@@ -168298,6 +168354,20 @@ export const V1SelfHostedActivationsCreateBody = zod.object({
     .string()
     .max(v1SelfHostedActivationsCreateBodyDeploymentTypeMax)
     .default(v1SelfHostedActivationsCreateBodyDeploymentTypeDefault),
+  license_key: zod
+    .string()
+    .min(1)
+    .max(v1SelfHostedActivationsCreateBodyLicenseKeyMax)
+    .optional(),
+  activation_timestamp: zod
+    .number()
+    .min(v1SelfHostedActivationsCreateBodyActivationTimestampMin)
+    .optional(),
+  activation_proof: zod
+    .string()
+    .min(1)
+    .regex(v1SelfHostedActivationsCreateBodyActivationProofRegExp)
+    .optional(),
   license_key_hash: zod
     .string()
     .min(1)
@@ -168316,6 +168386,7 @@ export const V1SelfHostedActivationsCreateResponse = zod.object({
   allowed_services: zod.array(zod.string().min(1)),
   allowed_models: zod.array(zod.string().min(1)),
   scope: zod.enum(["oss", "enterprise"]),
+  heartbeat_secret: zod.string().min(1).optional(),
 });
 
 export const webhooksDeliveriesListQueryEndpointMax = 40;

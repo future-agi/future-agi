@@ -148,6 +148,7 @@ export default function AddToQueueDialog({
           { variant: "info" },
         );
       }
+      const firstError = formatAddItemError(errors[0]);
       if (added === 0 && duplicates === 0 && errors.length > 0) {
         // Backend returned 200 but resolution failed — surface the
         // real reason instead of pretending the add succeeded.
