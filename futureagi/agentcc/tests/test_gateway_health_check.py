@@ -8,13 +8,27 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 from django.utils import timezone
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.user import User
+from agentcc import permissions
 from agentcc.services import config_push
 from agentcc.services.gateway_client import GatewayClient
 from agentcc.views import gateway
+
+
+@pytest.fixture(autouse=True)
+def _any_signed_in_user_may_probe(monkeypatch):
+    """These probe tests sign in an unsaved user with no organization role.
+
+    The role a probe needs is covered in test_gateway_writes_require_non_viewer.py;
+    here the setting asks only for a signed-in user, so no database is read.
+    """
+    monkeypatch.setattr(
+        permissions, "GATEWAY_SETTINGS_WRITE_PERMISSION", IsAuthenticated
+    )
 
 
 @pytest.mark.unit

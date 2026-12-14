@@ -8,7 +8,6 @@ from rest_framework import status
 from accounts.models import User
 
 WORKSPACES_URL = "/accounts/workspaces/"
-INVITE_FAILED = "Could not send the invitation."
 WORKSPACE_MEMBER = "workspace_member"
 
 
@@ -69,9 +68,14 @@ class TestWorkspaceInviteEmailCase:
 
         response = _create(auth_client, "Case Space Three", ["DUP.CASE@example.test"])
 
+        from tfc.utils.error_codes import get_error_message
+
         assert response.status_code == status.HTTP_201_CREATED
         result = response.json()["result"]
-        refused = {"email": "dup.case@example.test", "error": INVITE_FAILED}
+        refused = {
+            "email": "dup.case@example.test",
+            "error": get_error_message("CANNOT_INVITE_ADDRESS"),
+        }
         assert result["failed_users"] == [refused]
         assert result["added_users"] == []
         assert not WorkspaceMembership.no_workspace_objects.filter(

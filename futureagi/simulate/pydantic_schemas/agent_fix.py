@@ -261,6 +261,8 @@ class FixRequest(BaseModel):
     allowed_models: list[str] = Field(
         default_factory=list, max_length=ALLOWED_MODELS_MAX
     )
+    # Optional engine (proposer) model selected from settings.AGENT_FIX_ENGINE_MODELS.
+    proposer_model: str | None = None
     # How much slower a candidate's median reply, and how much more its agent's median
     # spend per conversation, may be than the base version's, in percent; and a limit on
     # that spend in US dollars.

@@ -831,19 +831,32 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
         return False
 
     async def _on_saml_revoked(self):
-        """The guard refused the sign-in, possibly from its window timer with
-        no frame in flight: stop every run now, as ``_ensure_live`` does."""
+        """The guard refused the sign-in (a SAML credential or a retired access
+        token), possibly with no frame in flight: stop every run now, as
+        ``_ensure_live`` does."""
 
         await self._stop_all_agent_runs()
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships has changed.
+
+        The access token is rechecked for every notification, whichever
+        organization it names: ending a membership in one organization retires
+        the user's access tokens, which sockets bound to other organizations
+        may hold.
+        """
 
         organization_id = event.get("organization_id")
-        if organization_id is not None and organization_id != self.organization_id:
-            return
         self._guard.expire()
-        await self._ensure_member(force=True)
+        # Membership first for this socket's organization: a removal that
+        # retired the user's tokens still closes as a membership change.
+        if organization_id in (None, self.organization_id):
+            if not await self._ensure_member(force=True):
+                return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset, a removal from another organization, or a SAML IdP change); a
+        # refusal stops the runs through ``_on_saml_revoked``.
+        await self._guard.ensure_token_live()
 
     async def _handle_feedback(self, content):
         # As for chat: workspace access can be revoked after connect, so it is
@@ -1014,11 +1027,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
 
         try:
-            # Build ToolContext
+            # Build ToolContext. Only the organization id of a bound
+            # credential is passed on, never the credential.
+            auth_scope = self.scope.get("auth_scope")
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
+                scoped_organization_id=(
+                    auth_scope.org_id if auth_scope is not None else None
+                ),
                 support_session=bool(self.scope.get("support_session")),
             )
 
@@ -1664,7 +1682,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 try:
                     import httpx
 
-                    resp = httpx.get(f.storage_url, timeout=10)
+                    from tfc.utils.redaction import http_client_span_url_scope
+
+                    with http_client_span_url_scope(redact_path=True):
+                        resp = httpx.get(f.storage_url, timeout=10)
                     if resp.status_code == 200:
                         img_b64 = base64.b64encode(resp.content).decode("utf-8")
                         images.append(

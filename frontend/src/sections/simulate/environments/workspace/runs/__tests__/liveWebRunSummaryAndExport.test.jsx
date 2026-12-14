@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
+import { enqueueSnackbar } from "notistack";
 
 import { render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
@@ -18,6 +19,7 @@ vi.mock("notistack", async (orig) => ({
 const runDetailState = {
   identity: null,
   liveWebMetrics: null,
+  hasStepTrajectories: true,
 };
 
 vi.mock("src/api/simulate-environments/runDetail", async (orig) => ({
@@ -33,6 +35,7 @@ vi.mock("src/api/simulate-environments/runDetail", async (orig) => ({
       agentType: "text",
     },
     liveWebMetrics: runDetailState.liveWebMetrics,
+    hasStepTrajectories: runDetailState.hasStepTrajectories,
     isLoading: false,
   }),
   useOptimizationRuns: () => ({ runs: [], isLoading: false }),
@@ -153,7 +156,10 @@ describe("live-web run export API", () => {
         format: "rlds_jsonl",
         include_unmeasured: false,
       },
-      { responseType: "blob" },
+      expect.objectContaining({
+        responseType: "blob",
+        validateStatus: expect.any(Function),
+      }),
     );
     expect(lastDownloadName).toBe("simulation-run-exec-42.rlds.jsonl");
   });
@@ -169,9 +175,37 @@ describe("live-web run export API", () => {
         format: "sft_jsonl",
         include_unmeasured: false,
       },
-      { responseType: "blob" },
+      expect.objectContaining({
+        responseType: "blob",
+        validateStatus: expect.any(Function),
+      }),
     );
     expect(lastDownloadName).toBe("simulation-run-exec-42.sft.jsonl");
+  });
+
+  it("extracts JSON error detail from a 400 Blob response without dropping it in axios error handling", async () => {
+    postSpy.mockResolvedValueOnce({
+      status: 400,
+      data: new Blob(['{"detail":"No step trajectories in this run."}'], {
+        type: "application/json",
+      }),
+      headers: {},
+    });
+
+    await expect(
+      exportRunResults("exec-42", {}, { format: "rlds_jsonl" }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      detail: "No step trajectories in this run.",
+      message: "No step trajectories in this run.",
+    });
+
+    const config = postSpy.mock.calls[0][2];
+    expect(config.validateStatus(200)).toBe(true);
+    expect(config.validateStatus(400)).toBe(true);
+    expect(config.validateStatus(401)).toBe(false);
+    expect(config.validateStatus(403)).toBe(false);
+    expect(config.validateStatus(500)).toBe(false);
   });
 
   it("keeps exportBody backwards-compatible when called without options", () => {
@@ -188,6 +222,8 @@ describe("RunDetail live-web summary strip and export menu", () => {
   beforeEach(() => {
     runDetailState.identity = makeIdentity();
     runDetailState.liveWebMetrics = null;
+    runDetailState.hasStepTrajectories = true;
+    enqueueSnackbar.mockClear();
     postSpy = vi.spyOn(axios, "post").mockResolvedValue({
       data: new Blob(["{}\n"], { type: "application/x-ndjson" }),
       headers: {},
@@ -294,7 +330,10 @@ describe("RunDetail live-web summary strip and export menu", () => {
           format: "rlds_jsonl",
           include_unmeasured: false,
         }),
-        { responseType: "blob" },
+        expect.objectContaining({
+          responseType: "blob",
+          validateStatus: expect.any(Function),
+        }),
       );
     });
 
@@ -307,7 +346,118 @@ describe("RunDetail live-web summary strip and export menu", () => {
           format: "sft_jsonl",
           include_unmeasured: false,
         }),
-        { responseType: "blob" },
+        expect.objectContaining({
+          responseType: "blob",
+          validateStatus: expect.any(Function),
+        }),
+      );
+    });
+  });
+
+  it.each([
+    ["has none", false],
+    ["has not said yet", null],
+  ])(
+    "offers only CSV when the run %s about step trajectories",
+    async (_label, hasStepTrajectories) => {
+      runDetailState.hasStepTrajectories = hasStepTrajectories;
+      const user = userEvent.setup();
+      renderRunDetail();
+
+      await user.click(screen.getByRole("button", { name: "Export" }));
+      expect(screen.getByText("Export CSV")).toBeInTheDocument();
+      expect(screen.queryByText("Export RLDS (JSONL)")).toBeNull();
+      expect(screen.queryByText("Export SFT (JSONL)")).toBeNull();
+
+      await user.click(screen.getByText("Export CSV"));
+      await waitFor(() => {
+        expect(postSpy).toHaveBeenCalledWith(
+          endpoints.runResultsV3.export("exec-live-1"),
+          expect.objectContaining({ format: "csv" }),
+          expect.objectContaining({
+            responseType: "blob",
+            validateStatus: expect.any(Function),
+          }),
+        );
+      });
+    },
+  );
+
+  it("offers CSV, RLDS and SFT when the run has step trajectories", async () => {
+    runDetailState.hasStepTrajectories = true;
+    const user = userEvent.setup();
+    renderRunDetail();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent))
+      .toEqual([
+        expect.stringContaining("Export CSV"),
+        expect.stringContaining("Export RLDS (JSONL)"),
+        expect.stringContaining("Export SFT (JSONL)"),
+      ]);
+
+    await user.click(screen.getByText("Export CSV"));
+    await waitFor(() => {
+      expect(postSpy).toHaveBeenCalledWith(
+        endpoints.runResultsV3.export("exec-live-1"),
+        expect.objectContaining({ format: "csv" }),
+        expect.objectContaining({
+          responseType: "blob",
+          validateStatus: expect.any(Function),
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith("Run export downloaded", {
+        variant: "success",
+      });
+    });
+  });
+
+  it("surfaces a readable Blob JSON error and falls back cleanly on export failure", async () => {
+    postSpy.mockResolvedValueOnce({
+      status: 400,
+      data: new Blob(['{"detail":"No step trajectories in this run."}'], {
+        type: "application/json",
+      }),
+      headers: {},
+    });
+    const user = userEvent.setup();
+    renderRunDetail();
+
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByText("Export RLDS (JSONL)"));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "No step trajectories in this run.",
+        { variant: "error" },
+      );
+    });
+    expect(screen.getByRole("button", { name: "Export" })).toBeEnabled();
+
+    postSpy.mockRejectedValueOnce({
+      detail: "Export denied for workspace.",
+      statusCode: 403,
+    });
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByText("Export CSV"));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Export denied for workspace.",
+        { variant: "error" },
+      );
+    });
+
+    postSpy.mockRejectedValueOnce(new Error("Network Error"));
+    await user.click(screen.getByRole("button", { name: "Export" }));
+    await user.click(screen.getByText("Export CSV"));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Run export could not be generated",
+        { variant: "error" },
       );
     });
   });
