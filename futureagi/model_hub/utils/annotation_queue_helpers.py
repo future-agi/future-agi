@@ -347,18 +347,31 @@ def span_locators_for_queue_item(
     if org_id is not None and (not trace_id or not tracer_project_id):
         from tracer.models.observation_span import ObservationSpan
 
-        row = (
-            ObservationSpan.no_workspace_objects.filter(
-                pk=item.observation_span_id,
-                project__organization_id=org_id,
-            )
-            .values_list("trace_id", "project_id")
-            .first()
+        # A span id can repeat across projects, so the legacy Postgres row is
+        # used only when it belongs to the item's project (when known) or, for
+        # items without a project, to a project in the item's workspace.
+        # ``ObservationSpan.id`` is the primary key, so at most one row matches.
+        rows = ObservationSpan.no_workspace_objects.filter(
+            pk=item.observation_span_id,
+            project__organization_id=org_id,
         )
+        if tracer_project_id:
+            rows = rows.filter(project_id=tracer_project_id)
+        elif ws is not None:
+            workspace_q = Q(project__workspace=ws)
+            if getattr(ws, "is_default", False):
+                workspace_q |= Q(project__workspace__isnull=True)
+            rows = rows.filter(workspace_q)
+        else:
+            rows = rows.none()
+        row = rows.values_list("trace_id", "project_id").first()
         if row is not None:
-            pg_trace_id, pg_project_id = row
-            trace_id = trace_id or _valid_uuid_str(pg_trace_id)
-            tracer_project_id = tracer_project_id or pg_project_id
+            pg_trace_id = _valid_uuid_str(row[0])
+            pg_project_id = row[1]
+            # Never pair a cached trace_id with another trace's project.
+            if not trace_id or trace_id == pg_trace_id:
+                trace_id = trace_id or pg_trace_id
+                tracer_project_id = tracer_project_id or pg_project_id
     return trace_id, tracer_project_id
 
 
@@ -586,7 +599,7 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
             # A tracer default queue is the source copy's project; stamp it as
             # add_items does, so reads pinned to one copy can tell its notes
             # from another copy's. Other default queues have no project.
-            "project_id": queue.project_id,
+            "project_id": getattr(source_obj, "project_id", None) or queue.project_id,
             "status": QueueItemStatus.PENDING.value,
             **(
                 {"source_preview": preview_payload}
@@ -4349,6 +4362,62 @@ def _add_source_ids_to_queue(
     return result
 
 
+AUTOMATION_RULE_DATASET_SCOPE_ERROR = (
+    "Selected dataset is not accessible in this queue's workspace."
+)
+
+
+def dataset_in_queue_scope(
+    dataset_id: Any,
+    *,
+    organization_id: Any,
+    workspace: Any | None = None,
+) -> bool:
+    """Whether ``dataset_id`` names an active dataset visible to a queue in
+    ``organization_id`` and ``workspace``.
+
+    Uses ``Dataset.no_workspace_objects`` so the queue's own organization and
+    workspace govern regardless of ambient thread-local workspace context
+    (including scheduled rule workers with no bound workspace). A non-default
+    workspace sees only its own datasets; a default workspace also sees legacy
+    null-workspace datasets in the same organization; a null-workspace queue
+    sees only legacy null-workspace or default-workspace datasets in its
+    organization. Fails closed when ``organization_id`` or ``dataset_id`` is
+    missing or invalid, or when ``workspace`` belongs to a different
+    organization.
+    """
+    if not dataset_id or not organization_id:
+        return False
+
+    import uuid
+
+    try:
+        dataset_uuid = uuid.UUID(str(dataset_id))
+    except (TypeError, ValueError):
+        return False
+
+    from model_hub.models.develop_dataset import Dataset
+    from tfc.utils.base_model import workspace_scope_q
+
+    queryset = Dataset.no_workspace_objects.filter(
+        id=dataset_uuid,
+        organization_id=organization_id,
+        deleted=False,
+    )
+    if workspace is not None:
+        ws_org_id = getattr(workspace, "organization_id", None)
+        if ws_org_id is None or str(ws_org_id) != str(organization_id):
+            return False
+        queryset = queryset.filter(workspace_scope_q(Dataset, workspace))
+    else:
+        default_workspace_q = Q(
+            workspace__is_default=True,
+            workspace__organization_id=organization_id,
+        )
+        queryset = queryset.filter(Q(workspace__isnull=True) | default_workspace_q)
+    return bool(queryset.exists())
+
+
 def _evaluate_filter_mode_rule(
     rule, filters, scope, dry_run=False, user=None, cap=1000
 ):
@@ -4385,6 +4454,32 @@ def _evaluate_filter_mode_rule(
                 "added": 0,
                 "duplicates": 0,
                 "error": "dataset_id is required for dataset row filters",
+            }
+        queue_org_id = getattr(queue, "organization_id", None)
+        rule_org_id = getattr(rule, "organization_id", None)
+        queue_workspace = (
+            queue.workspace if getattr(queue, "workspace_id", None) else None
+        )
+        if (
+            not queue_org_id
+            or (rule_org_id and str(rule_org_id) != str(queue_org_id))
+            or not dataset_in_queue_scope(
+                dataset_id,
+                organization_id=queue_org_id,
+                workspace=queue_workspace,
+            )
+        ):
+            logger.warning(
+                "automation_rule_dataset_out_of_scope",
+                rule_id=str(rule.pk),
+                queue_id=str(getattr(queue, "pk", "")),
+                dataset_id=str(dataset_id),
+            )
+            return {
+                "matched": 0,
+                "added": 0,
+                "duplicates": 0,
+                "error": AUTOMATION_RULE_DATASET_SCOPE_ERROR,
             }
         try:
             total_matching, ids = _resolve_dataset_rule_ids(

@@ -8037,10 +8037,21 @@ export interface AddItemsApi {
   project_id?: string;
 }
 
+export interface QueueAddItemsErrorApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  source_type?: string;
+  /** @minLength 1 */
+  source_id?: string;
+  /** @minLength 1 */
+  code?: string;
+}
+
 export interface QueueAddItemsResultApi {
   added: number;
   duplicates: number;
-  errors: string[];
+  errors: QueueAddItemsErrorApi[];
   /** @minLength 1 */
   queue_status: string;
   total_matching?: number;
@@ -25042,6 +25053,7 @@ export interface AgentDefinitionListResponseApi {
   readonly version_count?: number;
   readonly environment_count?: number;
   readonly tested_by_environment?: boolean;
+  readonly managed_by_environment?: boolean;
   readonly environments?: readonly RunEnvironmentRefApi[];
   observe_project?: ObserveProjectRefApi | null;
 }
@@ -38740,6 +38752,18 @@ export interface HarnessNudgeAnswerApi {
   answer: HarnessNudgeAnswerApiAnswer;
 }
 
+export interface HarnessEnvironmentObservabilityRequestApi {
+  observability_enabled?: boolean;
+  production_project_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  production_project_name?: string;
+  reserve_project?: boolean;
+  confirm_move?: boolean;
+}
+
 /**
  * Why the run would be refused; null when it is runnable.
  */
@@ -38899,6 +38923,8 @@ export interface HarnessRunCreateApi {
   source_run_id?: string;
   /** The source run's scenarios to re-run, by their result over all trials. */
   only?: HarnessRunCreateApiOnly;
+  /** Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent. */
+  persona_id?: string;
 }
 
 export interface HarnessRunCreateResponseApi {
@@ -43688,6 +43714,67 @@ export interface PersonaFieldOptionsApi {
   readonly slang_usage_choices?: string;
   readonly typos_frequency_choices?: string;
   readonly regional_mix_choices?: string;
+}
+
+export type RlAccessResponseApiSurface = { [key: string]: string };
+
+export interface RlAccessLockApi {
+  label?: string;
+  train_tasks: number;
+  test_tasks: number;
+  servable_train_tasks: number;
+  unserved_count: number;
+  served_to_trainers: boolean;
+  /** @minLength 1 */
+  env_name?: string;
+  /** @minLength 1 */
+  model_env_name?: string;
+  /** @minLength 1 */
+  base_url: string;
+  /** @minLength 1 */
+  reward_version?: string;
+}
+
+export type RlAccessSessionApiRelease = { [key: string]: unknown } | null;
+
+export type RlAccessSessionApiGrading = { [key: string]: unknown } | null;
+
+export interface RlAccessSessionApi {
+  /** @minLength 1 */
+  kind?: string;
+  run_id?: string | null;
+  episode_id?: string | null;
+  session_id: string | null;
+  task?: string | null;
+  /** @minLength 1 */
+  split?: string;
+  release?: RlAccessSessionApiRelease;
+  reward_version?: string | null;
+  grading?: RlAccessSessionApiGrading;
+  status?: string | null;
+  ended?: string | null;
+  reward?: number | null;
+  scored?: boolean;
+  cancel_reason?: string | null;
+  opened_at?: string | null;
+  finished_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface RlAccessResponseApi {
+  environment_id: string;
+  locked: boolean;
+  lock: RlAccessLockApi;
+  surface?: RlAccessResponseApiSurface;
+  sessions: RlAccessSessionApi[];
+}
+
+export interface RlAccessErrorApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable?: boolean;
 }
 
 export type RlEvaluationRequestApiMode =
@@ -64837,6 +64924,10 @@ export type ModelHubAnnotationQueuesItemsListParams = {
   assigned_to?: string;
   review_status?: string;
   ordering?: ModelHubAnnotationQueuesItemsListOrdering;
+  /**
+   * @minimum 1
+   */
+  page_size?: number;
 };
 
 export type ModelHubAnnotationQueuesItemsListOrdering =

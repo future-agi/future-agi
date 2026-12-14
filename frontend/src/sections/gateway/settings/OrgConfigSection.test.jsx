@@ -16,6 +16,8 @@ let mockProviderHealthReturn = {
   data: { providers: [] },
 };
 
+let mockGatewayConfigReturn = { data: undefined };
+
 vi.mock("../providers/hooks/useOrgConfig", () => ({
   useOrgConfig: () => mockOrgConfigReturn,
   useCreateOrgConfig: () => ({ mutate: mockMutate, isPending: false }),
@@ -23,6 +25,7 @@ vi.mock("../providers/hooks/useOrgConfig", () => ({
 
 vi.mock("../providers/hooks/useGatewayConfig", () => ({
   useProviderHealth: () => mockProviderHealthReturn,
+  useGatewayConfig: () => mockGatewayConfigReturn,
 }));
 
 vi.mock("../context/useGatewayContext", () => ({
@@ -30,7 +33,14 @@ vi.mock("../context/useGatewayContext", () => ({
 }));
 
 vi.mock("./OrgConfigEditor", () => ({
-  default: () => <div>Org config editor</div>,
+  default: ({ gatewayCacheEnabled }) => (
+    <div>
+      Org config editor
+      <span data-testid="editor-gateway-cache">
+        {String(gatewayCacheEnabled)}
+      </span>
+    </div>
+  ),
 }));
 
 vi.mock("./ConfigHistoryDrawer", () => ({
@@ -53,6 +63,7 @@ describe("OrgConfigSection", () => {
     mockProviderHealthReturn = {
       data: { providers: [] },
     };
+    mockGatewayConfigReturn = { data: undefined };
   });
   afterEach(() => vi.restoreAllMocks());
 
@@ -108,4 +119,19 @@ describe("OrgConfigSection", () => {
     expect(screen.getAllByText(/2 configured/i)[0]).toBeInTheDocument();
     expect(screen.getAllByText(/2 overrides/i)[0]).toBeInTheDocument();
   });
+
+  it.each([
+    [{ cache: { enabled: false } }, "false"],
+    [{ cache: { enabled: true } }, "true"],
+    [undefined, "undefined"],
+  ])(
+    "passes the gateway-level cache state %j to the org config editor",
+    (gatewayConfig, expected) => {
+      mockGatewayConfigReturn = { data: gatewayConfig };
+      render(<OrgConfigSection />);
+      expect(screen.getByTestId("editor-gateway-cache")).toHaveTextContent(
+        expected,
+      );
+    },
+  );
 });

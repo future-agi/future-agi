@@ -11,6 +11,7 @@ from django.db import OperationalError, close_old_connections
 
 from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
 from agentic_eval.core_evals.run_prompt.litellm_models import (
@@ -84,6 +85,9 @@ MISSING_INPUT_MESSAGE = re.compile(
     rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
     r"in this evaluator's variable mapping\."
 )
+MISSING_KWARG_KEY_MESSAGE = re.compile(
+    rf"Missing required key in kwargs:\s*({_INPUT_KEY})"
+)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -105,8 +109,15 @@ def failed_evaluation_reason(error: BaseException) -> str:
         return jev_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
-    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+    if isinstance(error, ProviderRequestRefusalError):
         return str(error)
+    if isinstance(error, ValueError):
+        msg = str(error)
+        if MISSING_INPUT_MESSAGE.fullmatch(msg):
+            return msg
+        kwarg_match = MISSING_KWARG_KEY_MESSAGE.fullmatch(msg.strip())
+        if kwarg_match:
+            return f"Mapping is missing '{kwarg_match.group(1)}'"
     return EVALUATION_FAILED_REASON
 
 

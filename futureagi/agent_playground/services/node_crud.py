@@ -380,6 +380,7 @@ def update_node(
                 )
                 locked_node = (
                     Node.no_workspace_objects.using("default")
+                    .select_for_update(of=("self",))
                     .select_related("graph_version__graph")
                     .get(pk=node.pk, graph_version_id=locked_version.pk)
                 )
@@ -405,10 +406,13 @@ def update_node(
                             ptn.prompt_template_id, organization, workspace
                         )
 
+                update_fields: list[str] = []
                 if "name" in data:
                     node.name = data["name"]
+                    update_fields.append("name")
                 if "position" in data:
                     node.position = data["position"]
+                    update_fields.append("position")
 
                 # Handle ref_graph_version_id update (subgraph nodes)
                 if changing_ref:
@@ -421,8 +425,13 @@ def update_node(
                         )
                     else:
                         node.ref_graph_version = None
+                    update_fields.append("ref_graph_version")
 
-                node.save(skip_validation=True)
+                if update_fields:
+                    node.save(
+                        skip_validation=True,
+                        update_fields=[*update_fields, "updated_at"],
+                    )
 
                 # Handle input_mappings update (subgraph nodes only)
                 if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
@@ -453,24 +462,42 @@ def update_node(
     )
 
 
+@transaction.atomic
 def cascade_soft_delete_node(node: Node) -> None:
     """
     Soft-delete a node and all related objects.
 
+    Acquires the owning GraphVersion row lock before the Node row lock so
+    concurrent updates and reciprocal node deletes follow a single lock order.
+
     Order: edges on ports → node connections → ports → prompt_template_node → node.
     """
+    GraphVersion.no_workspace_objects.using("default").select_for_update(
+        of=("self",)
+    ).filter(pk=node.graph_version_id).first()
+    locked_node = (
+        Node.no_workspace_objects.using("default")
+        .select_for_update(of=("self",))
+        .filter(pk=node.pk)
+        .first()
+    )
+    if locked_node is None:
+        return
+    node = locked_node
+
     now = timezone.now()
     port_ids = list(
         Port.no_workspace_objects.filter(node=node).values_list("id", flat=True)
     )
 
     # 1. Edges on this node's ports
-    Edge.no_workspace_objects.filter(source_port_id__in=port_ids).update(
-        deleted=True, deleted_at=now
-    )
-    Edge.no_workspace_objects.filter(target_port_id__in=port_ids).update(
-        deleted=True, deleted_at=now
-    )
+    if port_ids:
+        Edge.no_workspace_objects.filter(source_port_id__in=port_ids).update(
+            deleted=True, deleted_at=now
+        )
+        Edge.no_workspace_objects.filter(target_port_id__in=port_ids).update(
+            deleted=True, deleted_at=now
+        )
 
     # 2. NodeConnections where this node is source or target
     NodeConnection.no_workspace_objects.filter(source_node=node).update(
@@ -491,7 +518,10 @@ def cascade_soft_delete_node(node: Node) -> None:
     # 5. Node itself
     node.deleted = True
     node.deleted_at = now
-    node.save(skip_validation=True)
+    node.save(
+        skip_validation=True,
+        update_fields=["deleted", "deleted_at", "updated_at"],
+    )
 
 
 def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:

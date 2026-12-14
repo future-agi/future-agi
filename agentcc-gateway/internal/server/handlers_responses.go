@@ -337,6 +337,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// fail ends a stream that stopped before its terminal event, telling the
 	// client why unless the client is the one that left.
 	fail := func(err error) {
+		markClientCancelled(ctx, rc)
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			rc.AddError(apiErr)
 			writeAndFlush(w, flusher, responsesStreamErrorEvent(apiErr))

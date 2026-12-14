@@ -678,6 +678,11 @@ class InviteCreateAPIView(APIView):
             invite.status = InviteStatus.ACCEPTED
             invite.accepted_by = account
             invite.save(update_fields=["status", "accepted_by"])
+        elif invite.status == InviteStatus.PENDING and account.is_active:
+            # Ensure invite.created_at is at or after _dual_write_legacy's
+            # OrganizationMembership.updated_at for active accounts being
+            # re-invited (without adding extra writes for new-account batches).
+            invite.refresh_expiration()
 
         message = _prepare_for_account(account, organization, inviter, offer=invite)
         transaction.on_commit(message.deliver)
@@ -903,6 +908,37 @@ class InviteResendAPIView(APIView):
             ):
                 raise InviteAddressRefused
             with transaction.atomic():
+                if recipient is not None:
+                    recipient = (
+                        User.objects.select_for_update(no_key=True)
+                        .filter(pk=recipient.pk)
+                        .first()
+                    )
+                    if recipient is None:
+                        raise InviteAddressRefused
+                locked_invite = (
+                    OrganizationInvite.objects.select_for_update()
+                    .filter(pk=invite.pk, status=InviteStatus.PENDING)
+                    .first()
+                )
+                if locked_invite is None:
+                    return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
+                invite = locked_invite
+                if recipient is not None:
+                    org_membership = (
+                        OrganizationMembership.all_objects.select_for_update()
+                        .filter(user=recipient, organization=organization)
+                        .order_by("deleted", "-updated_at")
+                        .first()
+                    )
+                    if (
+                        not recipient.is_deactivated
+                        and invite.is_for_removed_membership(recipient, org_membership)
+                    ):
+                        OrganizationInvite.cancel_pending_for(recipient, organization)
+                        return gm.forbidden_response(
+                            get_error_message("INVITE_MEMBERSHIP_REMOVED")
+                        )
                 if new_org_level is not None:
                     invite.level = new_org_level
                     invite.save(update_fields=["level"])
@@ -1527,7 +1563,7 @@ class MemberRemoveAPIView(APIView):
                 # Soft-deactivate org membership (row preserved for audit trail
                 # and future re-invite via update_or_create).
                 target_membership.is_active = False
-                target_membership.save(update_fields=["is_active"])
+                target_membership.save(update_fields=["is_active", "updated_at"])
 
                 # Removal covers the member's seats in this organization,
                 # including legacy seats without an organization_membership FK.
