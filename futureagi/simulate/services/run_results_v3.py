@@ -16,7 +16,12 @@ from django.db import connections, router
 from django.utils import timezone
 
 from model_hub.models.develop_dataset import Cell
-from simulate.constants.hosted_harness import SCENARIO_FAILURE_CODES
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    SCENARIO_FAILURE_CODES,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import (
     CallExecution,
     HostedHarnessExecution,
@@ -1034,7 +1039,11 @@ def _reader_failure_reason(receipt: Mapping[str, Any]) -> str | None:
     """A failure the harness explains in the reader's words (the agent repeated a write after its answer was lost and
     the world committed it twice); None for any other failure."""
     failure = receipt.get("failure")
-    if not isinstance(failure, Mapping) or failure.get("code") not in _READER_FAILURES:
+    if not isinstance(failure, Mapping):
+        return None
+    if failure.get("code") == EGRESS_BLOCKED:
+        return egress_blocked_message(blocked_hosts_from(failure))
+    if failure.get("code") not in _READER_FAILURES:
         return None
     message = str(failure.get("message") or "").strip()
     return message or None

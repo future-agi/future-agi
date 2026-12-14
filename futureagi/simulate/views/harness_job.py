@@ -11,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from simulate.constants.hosted_harness import EGRESS_BLOCKED
 from simulate.selectors.held_back import (
     coding_agent_failure_message,
     coding_agent_key,
@@ -394,7 +395,9 @@ class HarnessJobViewSet(viewsets.ViewSet):
             return Response(coding_agent_run(response.data))
         job_status = response.data.get("status") or {}
         failure = job_status.get("failure")
-        if isinstance(failure, dict) and failure.get("message"):
+        if isinstance(failure, dict) and (
+            failure.get("message") or failure.get("code") == EGRESS_BLOCKED
+        ):
             metadata = (response.data.get("job") or {}).get("metadata") or {}
             message = (
                 coding_agent_failure_message(failure)

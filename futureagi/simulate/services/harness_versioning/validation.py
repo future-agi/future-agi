@@ -21,6 +21,11 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    blocked_hosts_from,
+    egress_blocked_message,
+)
 from simulate.models import (
     AgentVersion,
     HarnessAgentVersionRuntime,
@@ -67,7 +72,7 @@ def check_window() -> timedelta:
 
 CHECK_TIMED_OUT = CHECK_TIMED_OUT_CANCEL_REASON
 # The endings that are a check's verdict on the pairing; any other one is retried.
-CHECK_FAILURES = frozenset({"authoring_runtime_validation_failed"})
+CHECK_FAILURES = frozenset({"authoring_runtime_validation_failed", EGRESS_BLOCKED})
 # A check that ended on our side, not the agent's: runs are not held for it.
 CHECK_UNAVAILABLE: Final = "check_unavailable"
 # What a run refused after a failed check is told, by the check's ending.
@@ -299,7 +304,12 @@ def ended_on_our_side(job: HostedHarnessJob) -> bool:
 
 def failed_reason(error: dict[str, Any]) -> str:
     """A failed check's reason in plain words, from its bundle's ``error``."""
-    reason = _FAILED_REASONS.get(str(error.get("code")), "the check failed")
+    code = str(error.get("code"))
+    reason = (
+        egress_blocked_message(blocked_hosts_from(error)).removesuffix(".")
+        if code == EGRESS_BLOCKED
+        else _FAILED_REASONS.get(code, "the check failed")
+    )
     actions = [
         str(one["action"])
         for one in error.get("failed_actions") or []
@@ -1139,6 +1149,10 @@ def _settle_bundle(job: HostedHarnessJob) -> str:
                 "run_id": str(job.id),
                 "source": FAILURE_SOURCE,
             }
+            if code == EGRESS_BLOCKED:
+                hosts = blocked_hosts_from(failure)
+                if hosts:
+                    bundle.error["blocked_hosts"] = hosts
             excerpt = assembly.reported_excerpt(failure)
             if excerpt:
                 bundle.error["excerpt"] = excerpt

@@ -29,6 +29,7 @@ from django.utils import timezone
 from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
+from simulate.constants.hosted_harness import EGRESS_BLOCKED, blocked_hosts_from
 from simulate.models import (
     HarnessAgentVersionRuntime,
     HarnessAssembledBundle,
@@ -1043,14 +1044,21 @@ def _sibling_certification_failure(
     failed_run_id = str(error.get("run_id") or "")
     if not failed_run_id or failed_run_id == str(job.id):
         return None
+    code = (
+        EGRESS_BLOCKED
+        if error.get("code") == EGRESS_BLOCKED
+        else "authoring_runtime_validation_failed"
+    )
     message = str(error.get("message") or "").strip() or (
         "certification failed on a concurrent run for this bundle"
     )
+    hosts = blocked_hosts_from(error) if code == EGRESS_BLOCKED else []
     return HostedHarnessError(
-        "authoring_runtime_validation_failed",
+        code,
         message,
         status_code=422,
         retryable=False,
+        details={"blocked_hosts": hosts} if hosts else None,
     )
 
 
@@ -2323,11 +2331,20 @@ def mark_failed(
         # A check that failed on our side settles as unavailable, never failed.
         return
     elif assembly.get("outcome") == "miss":
+        code = (
+            EGRESS_BLOCKED
+            if failure.get("code") == EGRESS_BLOCKED
+            else "authoring_runtime_validation_failed"
+        )
         error: dict[str, Any] = {
-            "code": "authoring_runtime_validation_failed",
+            "code": code,
             "message": str(failure.get("message") or "")[:1000],
             "run_id": str(job.id),
         }
+        if code == EGRESS_BLOCKED:
+            hosts = blocked_hosts_from(failure)
+            if hosts:
+                error["blocked_hosts"] = hosts
         if failed_actions is not None:
             error["failed_actions"] = failed_actions
         excerpt = reported_excerpt(failure)
