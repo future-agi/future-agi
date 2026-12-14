@@ -2868,30 +2868,46 @@ def test_reconciler_and_delete_confirm_gone_pass_fail_fast_429_to_provider_get(
         ("sbx-del-429-b", True),
     ]
 
-    # 3. reconcile_sandbox_slots passes fail_fast_429=True and aborts cleanly on 429.
+    # 3. reconcile_sandbox_slots pass2a probe passes fail_fast_429=True and aborts cleanly on 429.
     org = _make_org("reconcile-fail-fast-org")
     now = timezone.now()
+    job_a = _make_job(org, state=HostedHarnessJob.State.RUNNING)
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_a,
+        attempt_number=1,
+        state=HostedHarnessAttempt.State.RUNNING,
+        provider_ref="sbx-probe-429-1",
+        expires_at=now + timedelta(minutes=30),
+    )
     slot_a = SandboxSlot.no_workspace_objects.create(
         organization=org,
-        kind=SandboxSlot.Kind.CHAT,
-        owner_id="chat-probe-1",
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(job_a.id),
         provider_ref="sbx-probe-429-1",
         state=SandboxSlot.State.ACTIVE,
         enqueued_at=now - timedelta(minutes=10),
         acquired_at=now - timedelta(minutes=10),
         lease_expires_at=now + timedelta(minutes=30),
-        last_heartbeat_at=now - timedelta(minutes=10),
+        worker_heartbeat_at=now - timedelta(minutes=10),
+    )
+    job_b = _make_job(org, state=HostedHarnessJob.State.RUNNING)
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_b,
+        attempt_number=1,
+        state=HostedHarnessAttempt.State.RUNNING,
+        provider_ref="sbx-probe-429-2",
+        expires_at=now + timedelta(minutes=30),
     )
     SandboxSlot.no_workspace_objects.create(
         organization=org,
-        kind=SandboxSlot.Kind.CHAT,
-        owner_id="chat-probe-2",
+        kind=SandboxSlot.Kind.HOSTED_JOB,
+        owner_id=str(job_b.id),
         provider_ref="sbx-probe-429-2",
         state=SandboxSlot.State.ACTIVE,
         enqueued_at=now - timedelta(minutes=9),
         acquired_at=now - timedelta(minutes=9),
         lease_expires_at=now + timedelta(minutes=30),
-        last_heartbeat_at=now - timedelta(minutes=9),
+        worker_heartbeat_at=now - timedelta(minutes=9),
     )
     spy_reconcile = _RateLimitedProbeProvider()
     with patch(
@@ -2900,7 +2916,6 @@ def test_reconciler_and_delete_confirm_gone_pass_fail_fast_429_to_provider_get(
     ):
         counts = sandbox_admission.reconcile_sandbox_slots()
     assert counts["reconciled_dead_sandboxes"] == 0
-    assert len(spy_reconcile.get_calls) == 1
-    assert spy_reconcile.get_calls[0][1] is True
+    assert spy_reconcile.get_calls == [("sbx-probe-429-1", True)]
     slot_a.refresh_from_db()
     assert slot_a.state == SandboxSlot.State.ACTIVE
