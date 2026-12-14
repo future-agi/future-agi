@@ -21,7 +21,6 @@ const MUTATION_SCREENSHOT_PATH = `${SCREENSHOT_PREFIX}-mutation-smoke.png`;
 const DELETE_SCREENSHOT_PATH = `${SCREENSHOT_PREFIX}-delete-smoke.png`;
 const RUN_PROVIDER_KEY_MUTATION = envFlag("API_JOURNEY_MUTATIONS");
 const SAFE_PROVIDER_KEY_CANDIDATES = [
-  "palm",
   "perplexity",
   "ai21",
   "rime",
