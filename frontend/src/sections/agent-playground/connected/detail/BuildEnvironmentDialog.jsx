@@ -431,7 +431,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
     () => allVersions.filter(readyToBuild),
     [allVersions],
   );
-  const readingVersions = useMemo(
+  const pendingVersions = useMemo(
     () => allVersions.filter((v) => v.check === "pending"),
     [allVersions],
   );
@@ -618,22 +618,25 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         });
       case FIX.CONFIRM:
         return (
-          <LoadingButton
-            size="small"
-            variant="outlined"
-            color="inherit"
-            loading={foundCheck.isPending}
-            disabled={building}
-            data-testid="build-env-found-check-confirm"
-            onClick={() =>
-              foundCheck.mutate(undefined, {
-                onError: (e) =>
-                  enqueueSnackbar(errorMessage(e), { variant: "error" }),
-              })
-            }
-          >
-            {label}
-          </LoadingButton>
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <LoadingButton
+              size="small"
+              variant="outlined"
+              color="inherit"
+              loading={foundCheck.isPending}
+              disabled={building}
+              data-testid="build-env-found-check-confirm"
+              onClick={() =>
+                foundCheck.mutate(undefined, {
+                  onError: (e) =>
+                    enqueueSnackbar(errorMessage(e), { variant: "error" }),
+                })
+              }
+            >
+              {label}
+            </LoadingButton>
+            {fixAction({ action: FIX.DEFINITION })}
+          </Stack>
         );
       case FIX.DEFINITION:
         return fixButton(label, {
@@ -645,15 +648,23 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         return null;
     }
   };
-  const confirmReady = (preflight.data?.checks ?? []).some(
-    (check) =>
-      check.name === "found_check" &&
-      check.status === "pending" &&
-      checkFix(check, fixCtx).action === FIX.CONFIRM,
-  );
+  const confirmReady =
+    canEdit &&
+    (preflight.data?.checks ?? []).some(
+      (check) =>
+        check.name === "found_check" &&
+        check.status === "pending" &&
+        checkFix(check, fixCtx).action === FIX.CONFIRM,
+    );
   const fixOf = (check) => {
     const fix = checkFix(check, fixCtx);
     if (EDIT_FIXES.has(fix.action) && !canEdit) {
+      if (fix.action === FIX.CONFIRM) {
+        return {
+          text: `${sentence(fix.text)} Ask an editor to fix this.`,
+          action: fixAction({ action: FIX.DEFINITION }),
+        };
+      }
       return {
         text: `${sentence(fix.text)} Ask an editor to fix this.`,
         action: null,
@@ -866,6 +877,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 }
                 SelectProps={{
                   displayEmpty: true,
+                  renderValue: chosen
+                    ? undefined
+                    : () =>
+                        pendingVersions[0]
+                          ? `${pendingVersions[0].label} ${readingNote(pendingVersions[0])}`
+                          : "No ready version yet",
                   open: versionMenuOpen,
                   onOpen: () => setVersionMenuOpen(true),
                   onClose: () => setVersionMenuOpen(false),
@@ -873,13 +890,6 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 inputProps={{ "data-testid": "build-env-version" }}
                 InputProps={{ sx: { typography: "s2" } }}
               >
-                {options.length === 0 && (
-                  <MenuItem value="" disabled>
-                    {readingVersions[0]
-                      ? `${readingVersions[0].label} ${readingNote(readingVersions[0])}`
-                      : "No ready version yet"}
-                  </MenuItem>
-                )}
                 {options.map((v) => (
                   <MenuItem key={v.id} value={v.id} sx={{ typography: "s2" }}>
                     <Box
@@ -898,13 +908,14 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     )}
                   </MenuItem>
                 ))}
-                {options.length > 0 &&
-                  readingVersions.map((v) => (
+                {pendingVersions
+                  .filter((v) => !options.some((o) => o.id === v.id))
+                  .map((v) => (
                     <MenuItem
-                      key={`reading-${v.id}`}
-                      value={`reading-${v.id}`}
+                      key={`pending-${v.id}`}
+                      value={`pending-${v.id}`}
                       disabled
-                      data-testid="build-env-version-reading"
+                      data-testid="build-env-version-pending"
                       sx={{ typography: "s2" }}
                     >
                       <Box

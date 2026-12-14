@@ -225,7 +225,7 @@ export function checkFix(check, ctx) {
       }
       return {
         text: "Confirm the entry, prompt, tools and model we found. You can also review them on the Definition tab.",
-        action: FIX.CONFIRM,
+        action: version?.check === "passed" ? FIX.CONFIRM : null,
       };
     default:
       if (CONNECTION_TEXT[check.name] && newVersion) {

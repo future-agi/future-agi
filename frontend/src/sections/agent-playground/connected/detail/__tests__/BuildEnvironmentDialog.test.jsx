@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "src/utils/test-utils";
+import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import BuildEnvironmentDialog from "../BuildEnvironmentDialog";
 
 const mockNavigate = vi.fn();
@@ -339,14 +340,19 @@ describe("BuildEnvironmentDialog", () => {
     expect(within(card).getByText("In progress")).toBeInTheDocument();
     expect(within(card).getByText("Pending")).toBeInTheDocument();
     expect(within(card).getAllByText("Verified")).toHaveLength(2);
+    expect(
+      within(card).queryByRole("button", { name: "Looks right" }),
+    ).not.toBeInTheDocument();
     expect(buildButton()).toBeDisabled();
     await expectSubmitTooltip("Wait for the checks to finish first");
   });
 
   it("lets an editor confirm the found check inside the dialog", async () => {
+    savedVersions.v1 = { id: "v1", label: "v1", check: "passed" };
     preflight.current = {
       data: {
         ok: false,
+        version_id: "v1",
         checks: [
           { name: "version", status: "ok", message: "v1 is ready" },
           {
@@ -377,15 +383,50 @@ describe("BuildEnvironmentDialog", () => {
     );
     expect(buildButton()).toBeDisabled();
     await expectSubmitTooltip("Confirm what we found first");
+    expect(
+      within(card).getByRole("link", { name: "Review what we found" }),
+    ).toBeInTheDocument();
     fireEvent.click(within(card).getByRole("button", { name: "Looks right" }));
     expect(mockFoundCheck).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a viewer who has to confirm instead of a button", () => {
-    auth.role = "Viewer";
+  it("shows the message when confirming the found check fails", () => {
+    savedVersions.v1 = { id: "v1", label: "v1", check: "passed" };
     preflight.current = {
       data: {
         ok: false,
+        version_id: "v1",
+        checks: [
+          { name: "version", status: "ok", message: "v1 is ready" },
+          {
+            name: "found_check",
+            status: "pending",
+            message: "check what we found about this agent first",
+          },
+        ],
+      },
+    };
+    renderDialog();
+
+    fireEvent.click(
+      within(screen.getByTestId("build-env-preflight")).getByRole("button", {
+        name: "Looks right",
+      }),
+    );
+    const failure = new Error("Could not confirm");
+    mockFoundCheck.mock.calls[0][1].onError(failure);
+    expect(mockSnackbar).toHaveBeenCalledWith(errorMessage(failure), {
+      variant: "error",
+    });
+  });
+
+  it("shows a viewer who has to confirm instead of a button", () => {
+    auth.role = "Viewer";
+    savedVersions.v1 = { id: "v1", label: "v1", check: "passed" };
+    preflight.current = {
+      data: {
+        ok: false,
+        version_id: "v1",
         checks: [
           { name: "version", status: "ok", message: "v1 is ready" },
           {
@@ -402,7 +443,11 @@ describe("BuildEnvironmentDialog", () => {
     expect(
       within(card).queryByRole("button", { name: "Looks right" }),
     ).not.toBeInTheDocument();
+    expect(card).not.toHaveTextContent("Needs your confirmation");
     expect(card).toHaveTextContent("Ask an editor to fix this.");
+    expect(
+      within(card).getByRole("link", { name: "Review what we found" }),
+    ).toBeInTheDocument();
   });
 
   it("counts only failed checks when a failed check appears alongside a pending check", async () => {
@@ -1377,7 +1422,7 @@ describe("BuildEnvironmentDialog", () => {
     expect(card).not.toHaveTextContent("Verified");
   });
 
-  it("lists a version being read as disabled beside the ready ones", () => {
+  it("lists a pending version as disabled beside the ready ones", () => {
     versionsPage.results = [
       {
         id: "v2",
@@ -1400,10 +1445,84 @@ describe("BuildEnvironmentDialog", () => {
     renderDialog();
 
     fireEvent.mouseDown(screen.getByRole("combobox"));
-    const reading = screen.getByTestId("build-env-version-reading");
-    expect(reading).toHaveTextContent("v2being read");
-    expect(reading).toHaveAttribute("aria-disabled", "true");
+    const pending = screen.getByTestId("build-env-version-pending");
+    expect(pending).toHaveTextContent("v2being read");
+    expect(pending).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("option", { name: /v1/ })).toBeInTheDocument();
+  });
+
+  it("lists every pending version when none is ready", () => {
+    const pendingVersion = (id, n) => ({
+      id,
+      version_number: n,
+      version_name_display: id,
+      is_active: false,
+      preflight_status: "pending",
+      check_step: "reading",
+      source: { kind: "github", repository: "acme/agent" },
+    });
+    versionsPage.results = [pendingVersion("v2", 2), pendingVersion("v1", 1)];
+    renderDialog(vi.fn(), { ...AGENT, activeVersionId: null });
+
+    expect(screen.getByRole("combobox")).toHaveTextContent("v2 being read");
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    const rows = screen.getAllByTestId("build-env-version-pending");
+    expect(rows).toHaveLength(2);
+    rows.forEach((row) => expect(row).toHaveAttribute("aria-disabled", "true"));
+    expect(rows[0]).toHaveTextContent("v2being read");
+    expect(rows[1]).toHaveTextContent("v1being read");
+  });
+
+  it("says no version is ready when the only version failed", () => {
+    versionsPage.results = [
+      {
+        id: "v1",
+        version_number: 1,
+        version_name_display: "v1",
+        is_active: false,
+        preflight_status: "failed",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+    ];
+    renderDialog(vi.fn(), { ...AGENT, activeVersionId: null });
+
+    expect(screen.getByRole("combobox")).toHaveTextContent(
+      "No ready version yet",
+    );
+  });
+
+  it("does not list the chosen pending version twice", () => {
+    versionsPage.results = [
+      {
+        id: "v2",
+        version_number: 2,
+        version_name_display: "v2",
+        is_active: false,
+        preflight_status: "pending",
+        check_step: "reading",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+      {
+        id: "v1",
+        version_number: 1,
+        version_name_display: "v1",
+        is_active: true,
+        preflight_status: "passed",
+        source: { kind: "github", repository: "acme/agent" },
+      },
+    ];
+    savedVersions.v2 = {
+      id: "v2",
+      label: "v2",
+      isActive: false,
+      check: "pending",
+      source: { kind: "github" },
+    };
+    pickedVersions.current = [];
+    renderDialog(vi.fn(), { ...AGENT, activeVersionId: "v2" });
+
+    fireEvent.mouseDown(screen.getByRole("combobox"));
+    expect(screen.getAllByRole("option", { name: /v2/ })).toHaveLength(1);
   });
 
   it("names the version being read instead of a blank combobox, and Re-run refetches both preflight and versions", () => {
