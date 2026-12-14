@@ -17,13 +17,16 @@ Each test fails if the corresponding grounding or re-injection fix is reverted:
      args (never in a tool result) are rejected and flagged as reasoning-only,
      while genuine tool schemas in span inputs pass.
   4. Forced synthesis and wrap-up nudges re-inject compacted span payloads
-     inside ``⟦TOOL RESULT⟧`` framing (neutralizing marker lookalikes), and
-     ungrounded forced syntheses fall back to non-persisted last-resort text.
+     inside ``⟦TOOL RESULT⟧`` framing (neutralizing marker lookalikes); a
+     rejected forced synthesis gets one submit-only retry with the rejection,
+     and only a second rejection falls back to non-persisted last-resort
+     text. Rejection evidence stays within a small shared budget.
   5. Compacting an older tool message evicts its debounce key so re-calling
      that exact read succeeds while uncompacted repeats remain debounced.
   6. Ungrounded numbers, ``key=value`` contradictions, tool arguments, and
-     unobserved entity aliases are rejected while grounded equivalents and
-     contractions/possessives pass cleanly.
+     unobserved entity aliases are rejected while grounded equivalents,
+     contractions/possessives, prose asides in parentheses, and qualified
+     percentages ("about 65%", "over 60%") pass cleanly.
 """
 
 from __future__ import annotations
@@ -48,6 +51,7 @@ from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
 from ee.agenthub.cluster_rca.constants import Confidence
 from ee.agenthub.cluster_rca.grounding import (
     ERROR_CODE_UNGROUNDED,
+    REJECTION_REINJECT_CHAR_BUDGET,
     EvidenceCorpus,
     check_submission_grounding,
 )
@@ -912,13 +916,54 @@ class TestCompactionAndSynthesisReinjection:
         assert "[[/TOOL RESULT]]" in sp03["output"]
 
     def test_ungrounded_forced_synthesis_falls_back_to_last_resort(self):
-        """A fabricated forced synthesis is rejected and never marked authored."""
+        """A forced synthesis rejected twice is never marked authored."""
         agent = _bare_agent()
         agent._alias_to_uuid["Sp03"] = "sp-3"
         agent._uuid_to_alias["sp-3"] = "Sp03"
         agent._span_index["sp-3"] = _make_span(
             "sp-3", "t-1", name="verify_delivery", out='{"ok": true}'
         )
+        fabricated = {
+            "synthesis": (
+                'Span Sp03 returned {"dasher_id": "dash-9921"} '
+                "with output_truncated=true."
+            ),
+            "fix": "Fix dasher assignment.",
+            "confidence": "H",
+        }
+        replies = [
+            _llm_reply([_tool_call("c1", "read", {"entity": "span", "id": "Sp03"})]),
+            _llm_reply(finish="stop"),
+            _llm_reply([_tool_call("c-forced", "submit_synthesis", fabricated)]),
+            # The one retry repeats the fabrication and is rejected again.
+            _llm_reply([_tool_call("c-forced-2", "submit_synthesis", fabricated)]),
+        ]
+
+        with patch(
+            "ee.agenthub.cluster_rca.agent.call_llm_raw",
+            side_effect=lambda _c, **kw: replies.pop(0),
+        ):
+            result = agent.run()
+
+        assert replies == []
+        assert result.synthesis is not None
+        assert result.synthesis_is_last_resort is True
+        assert result.synthesis.confidence == Confidence.LOW
+        assert "dash-9921" not in result.synthesis.synthesis
+
+    def test_forced_synthesis_rejected_once_is_grounded_on_retry(self):
+        """One false rejection does not discard the model-written synthesis."""
+        agent = _bare_agent()
+        agent._alias_to_uuid["Sp03"] = "sp-3"
+        agent._uuid_to_alias["sp-3"] = "Sp03"
+        agent._span_index["sp-3"] = _make_span(
+            "sp-3", "t-1", name="verify_delivery", out='{"ok": true}'
+        )
+        grounded_text = (
+            'Span Sp03 returned {"ok": true} with output_truncated=false on '
+            "verify_delivery. No delivery failure appears in telemetry."
+        )
+        calls: list[dict] = []
         replies = [
             _llm_reply([_tool_call("c1", "read", {"entity": "span", "id": "Sp03"})]),
             _llm_reply(finish="stop"),
@@ -928,28 +973,104 @@ class TestCompactionAndSynthesisReinjection:
                         "c-forced",
                         "submit_synthesis",
                         {
-                            "synthesis": (
-                                'Span Sp03 returned {"dasher_id": "dash-9921"} '
-                                "with output_truncated=true."
-                            ),
-                            "fix": "Fix dasher assignment.",
-                            "confidence": "H",
+                            "synthesis": "Span Sp03 returned \"ConnectionRefused\".",
+                            "fix": "Inspect upstream caller telemetry.",
+                            "confidence": "M",
+                        },
+                    )
+                ]
+            ),
+            _llm_reply(
+                [
+                    _tool_call(
+                        "c-forced-2",
+                        "submit_synthesis",
+                        {
+                            "synthesis": grounded_text,
+                            "fix": "Inspect upstream caller telemetry.",
+                            "confidence": "L",
                         },
                     )
                 ]
             ),
         ]
 
-        with patch(
-            "ee.agenthub.cluster_rca.agent.call_llm_raw",
-            side_effect=lambda _c, **kw: replies.pop(0),
-        ):
+        def fake_llm(_client, **kwargs):
+            calls.append(
+                {"messages": copy.deepcopy(kwargs["messages"]), "tools": kwargs["tools"]}
+            )
+            return replies.pop(0)
+
+        with patch("ee.agenthub.cluster_rca.agent.call_llm_raw", side_effect=fake_llm):
             result = agent.run()
 
+        assert replies == []
         assert result.synthesis is not None
-        assert result.synthesis_is_last_resort is True
-        assert result.synthesis.confidence == Confidence.LOW
-        assert "dash-9921" not in result.synthesis.synthesis
+        assert result.synthesis.synthesis == grounded_text
+        assert result.synthesis_is_last_resort is False
+        assert result.terminated_reason == "synthesis_forced"
+
+        # The retry is submit-only and carries the rejected call + its error.
+        retry = calls[-1]
+        assert [t["function"]["name"] for t in retry["tools"]] == ["submit_synthesis"]
+        assistant = retry["messages"][-2]
+        assert assistant["role"] == "assistant"
+        assert [tc["id"] for tc in assistant["tool_calls"]] == ["c-forced"]
+        rejection = retry["messages"][-1]
+        assert rejection["role"] == "tool"
+        assert rejection["tool_call_id"] == "c-forced"
+        assert ERROR_CODE_UNGROUNDED in rejection["content"]
+        assert "ConnectionRefused" in rejection["content"]
+
+    def test_consecutive_rejections_share_one_small_evidence_budget(self):
+        """Repeated rejections never pile up more than the rejection budget."""
+        agent = _bare_agent()
+        big = "x" * 5000
+        for alias in ("Sp03", "Sp04"):
+            agent._alias_to_uuid[alias] = f"uuid-{alias}"
+            agent._record_tool_evidence(
+                "read",
+                {"entity": "span", "id": alias},
+                {
+                    "span_id": alias,
+                    "trace_id": "T01",
+                    "name": "verify_delivery",
+                    "status": "ERROR",
+                    "status_message": big,
+                    "input": big,
+                    "input_truncated": True,
+                    "input_full_chars": 9000,
+                    "output": big,
+                    "output_truncated": True,
+                    "output_full_chars": 9000,
+                },
+            )
+
+        sent: list[dict] = []
+        for _ in range(2):
+            res = agent._tool_submit_synthesis(
+                synthesis='Spans Sp03 and Sp04 returned "ConnectionRefused".',
+                fix="Retry.",
+                confidence="M",
+            )
+            assert res["code"] == ERROR_CODE_UNGROUNDED
+            sent.append(res)
+
+        total = sum(
+            len(json.dumps(p, default=str))
+            for res in sent
+            for p in res.get("reinjected_evidence") or []
+        )
+        assert total <= REJECTION_REINJECT_CHAR_BUDGET
+        first = sent[0]["reinjected_evidence"]
+        sp03 = next(p for p in first if p.get("span_id") == "Sp03")
+        # Trimmed to fit, but the truncation flags are kept as observed.
+        assert sp03["output_truncated"] is True
+        assert sp03["output_full_chars"] == 9000
+        # Already-sent payloads are not repeated by the second rejection.
+        second_ids = {p.get("span_id") for p in sent[1].get("reinjected_evidence") or []}
+        assert not second_ids & {p.get("span_id") for p in first}
+        assert agent.synthesis is None
 
     def test_wrapup_nudge_reinjects_compacted_span_payloads(self):
         """When wrap-up fires after compaction, Sp03 payload is re-injected."""
@@ -1169,6 +1290,10 @@ class TestGroundingPassEdgeCases:
             ),
             ('Span Sp01 returned "ConnectionRefused".', "ungrounded_quote"),
             ("Span Sp09 failed in trace T07.", "unobserved_alias"),
+            (
+                'lookup_order (order_id="ORD-999") failed.',
+                "ungrounded_tool_argument",
+            ),
         ],
     )
     def test_ungrounded_claims_are_rejected(self, bad_text, expected_kind):
@@ -1192,3 +1317,87 @@ class TestGroundingPassEdgeCases:
         )
         assert res == {"status": "accepted", "investigation_complete": True}
         assert agent.synthesis is not None
+
+    def _realistic_corpus(self) -> EvidenceCorpus:
+        corpus = EvidenceCorpus()
+        corpus.add_tool_result(
+            "aggregate",
+            {"metric": "trace_count", "group_by": "status"},
+            {
+                "buckets": [
+                    {"key": "ERROR", "count": 30, "pct": 63.8},
+                    {"key": "OK", "count": 17, "pct": 36.2},
+                ],
+                "total": 47,
+            },
+        )
+        corpus.add_tool_result(
+            "list",
+            {"dimension": "traces", "limit": 2},
+            {
+                "items": [
+                    {"trace": "T01", "status": "ERROR", "latency_ms": 30500},
+                    {"trace": "T02", "status": "OK", "latency_ms": 900},
+                ],
+                "total_count": 47,
+                "has_more": True,
+            },
+        )
+        corpus.add_tool_result(
+            "read",
+            {"entity": "span", "id": "Sp01"},
+            {
+                "span_id": "Sp01",
+                "trace_id": "T01",
+                "name": "lookup_order",
+                "status": "ERROR",
+                "status_message": "HTTP 502 Bad Gateway",
+                "latency_ms": 30500,
+            },
+        )
+        return corpus
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Most failing traces (status=ERROR) hit HTTP 502 Bad Gateway on Sp01.",
+            "About 65% of traces fail with HTTP 502 Bad Gateway.",
+            "Over 60% of traces end in status=ERROR.",
+            "Roughly 36% of traces succeed; ~64% fail.",
+            "63.8% of traces fail (30/47).",
+        ],
+    )
+    def test_true_prose_against_realistic_corpus_passes(self, text):
+        check = check_submission_grounding(
+            primary_texts=[text],
+            corpus=self._realistic_corpus(),
+            known_aliases={"T01", "T02", "Sp01"},
+            cluster_id="S-TEST1234",
+        )
+        assert check.ok is True, check.violations
+
+    @pytest.mark.parametrize(
+        ("text", "expected_kind"),
+        [
+            ("95% of traces fail.", "ungrounded_number"),
+            ("About 80% of traces fail.", "ungrounded_number"),
+            ("Over 70% of traces fail.", "ungrounded_number"),
+            ("Under 20% of traces succeed.", "ungrounded_number"),
+            ("Failing traces (status=TIMEOUT) dominate.", "ungrounded_field_value"),
+            (
+                'lookup_order(order_id="ORD-999") failed.',
+                "ungrounded_tool_argument",
+            ),
+        ],
+    )
+    def test_false_claims_against_realistic_corpus_still_rejected(
+        self, text, expected_kind
+    ):
+        check = check_submission_grounding(
+            primary_texts=[text],
+            corpus=self._realistic_corpus(),
+            known_aliases={"T01", "T02", "Sp01"},
+            cluster_id="S-TEST1234",
+        )
+        assert check.ok is False
+        assert any(v.kind == expected_kind for v in check.violations), check.violations

@@ -40,6 +40,9 @@ from ee.agenthub.cluster_rca.constants import (
 from ee.agenthub.cluster_rca.context_builder import build_project_schema_context
 from ee.agenthub.cluster_rca.filter_adapter import resolve_group_by, to_canonical
 from ee.agenthub.cluster_rca.grounding import (
+    ERROR_CODE_UNGROUNDED,
+    REJECTION_REINJECT_CHAR_BUDGET,
+    REJECTION_REINJECT_FIELD_CHAR_CAP,
     EvidenceCorpus,
     check_submission_grounding,
     describe_tool_call_target,
@@ -340,6 +343,36 @@ def _tool_message(tool_call_id: Any, tool_name: str, result: Any) -> dict:
     }
 
 
+def _single_tool_call_message(message: Any, tool_call: Any) -> dict:
+    """Assistant message carrying only ``tool_call`` (for a one-call replay).
+
+    Keeps any provider extras on that call (e.g. thought signatures) by
+    filtering the dumped message rather than rebuilding it; other tool calls
+    are dropped so the next request has no unanswered call ids.
+    """
+    dumped = message.model_dump() if hasattr(message, "model_dump") else {}
+    kept = [
+        tc
+        for tc in (dumped.get("tool_calls") or [])
+        if isinstance(tc, dict) and tc.get("id") == tool_call.id
+    ]
+    if not kept:
+        kept = [
+            {
+                "id": tool_call.id,
+                "type": "function",
+                "function": {
+                    "name": tool_call.function.name,
+                    "arguments": tool_call.function.arguments,
+                },
+            }
+        ]
+    dumped["role"] = "assistant"
+    dumped.setdefault("content", None)
+    dumped["tool_calls"] = kept
+    return dumped
+
+
 class _AggUnknownGroupBy(Exception):
     """Raised by _agg_* helpers when the group_by key isn't recognized for
     the chosen metric — top-level _tool_aggregate translates this into a
@@ -416,6 +449,10 @@ class ClusterAnalysisAgent:
     _payload_version: int = 0
     _reinjected_payload_version: int = 0
     _recorded_result_count: int = 0
+    # Payload keys re-injected (synthesis block or rejection) and characters of
+    # rejection evidence sent, both since the last compaction.
+    _reinjected_keys: set[tuple[str, str]] | None = None
+    _rejection_reinjected_chars: int = 0
 
     # Filter keys whose values the LLM passes as minted labels (T01/Sess01/…);
     # must be resolved to UUIDs before the WHERE, else it matches nothing. Key
@@ -574,6 +611,8 @@ class ClusterAnalysisAgent:
         self._payload_version = 0
         self._reinjected_payload_version = 0
         self._recorded_result_count = 0
+        self._reinjected_keys = set()
+        self._rejection_reinjected_chars = 0
 
         # Gateway-resolved OpenAI-compatible client. The gateway routes to
         # the right provider (Vertex global endpoint for 3.5-flash) and
@@ -1160,7 +1199,9 @@ class ClusterAnalysisAgent:
 
         The Gemini path does not honor tool_choice, so we force the close by
         exposing ONLY submit_synthesis plus an explicit instruction. If the
-        model still won't call it (or the call errors), fall back to a
+        grounding gate rejects that synthesis, the rejection is sent back and
+        the model gets ONE more submit-only call. If the model still won't
+        call it, the retry is rejected too, or the call errors, fall back to a
         deterministic low-confidence synthesis built from the findings so the
         run always yields an answer instead of dead-air.
 
@@ -1201,41 +1242,62 @@ class ClusterAnalysisAgent:
             t for t in CLUSTER_RCA_TOOLS if t["function"]["name"] == TERMINAL_TOOL_NAME
         ]
         try:
-            create_kwargs = dict(
-                model=self.model,
-                messages=forced_messages,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                tools=submit_only,
-            )
-            if self.thinking_budget:
-                create_kwargs["extra_body"] = {"thinking_budget": self.thinking_budget}
-            if self._stop_requested():
-                return False
-            _result = call_llm_raw(self._gateway_client, **create_kwargs)
-            self.total_cost_usd += _result.cost_usd
-            response = _result.response
-            choice = response.choices[0]
-            for tool_call in choice.message.tool_calls or []:
-                if tool_call.function.name != TERMINAL_TOOL_NAME:
-                    continue
-                try:
-                    tool_args = json.loads(tool_call.function.arguments)
-                except json.JSONDecodeError:
-                    tool_args = {}
-                if not self._workspace_allows():
-                    # No synthesis, not even the fallback: the workspace can
-                    # no longer be used, and the bridge reports that instead.
-                    self._workspace_refused = True
-                    return False
-                if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
-                    return False
-                result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
-                self.on_event(
-                    "tool_result",
-                    {"tool": TERMINAL_TOOL_NAME, "result": result, "turn": turn},
+            # One forced call plus at most one retry: a grounding rejection is
+            # often a single wrong citation in an otherwise correct synthesis,
+            # so the model gets the rejection (and its re-injected evidence)
+            # back once before the deterministic last resort is used.
+            for _attempt in range(2):
+                create_kwargs = dict(
+                    model=self.model,
+                    messages=forced_messages,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                    tools=submit_only,
                 )
-                break
+                if self.thinking_budget:
+                    create_kwargs["extra_body"] = {
+                        "thinking_budget": self.thinking_budget
+                    }
+                if self._stop_requested():
+                    return False
+                _result = call_llm_raw(self._gateway_client, **create_kwargs)
+                self.total_cost_usd += _result.cost_usd
+                response = _result.response
+                choice = response.choices[0]
+                rejected: tuple[Any, dict] | None = None
+                for tool_call in choice.message.tool_calls or []:
+                    if tool_call.function.name != TERMINAL_TOOL_NAME:
+                        continue
+                    try:
+                        tool_args = json.loads(tool_call.function.arguments)
+                    except json.JSONDecodeError:
+                        tool_args = {}
+                    if not self._workspace_allows():
+                        # No synthesis, not even the fallback: the workspace can
+                        # no longer be used, and the bridge reports that instead.
+                        self._workspace_refused = True
+                        return False
+                    if not self._step_allowed(TERMINAL_TOOL_NAME, tool_args, turn):
+                        return False
+                    result = self._execute_tool(TERMINAL_TOOL_NAME, tool_args)
+                    self.on_event(
+                        "tool_result",
+                        {"tool": TERMINAL_TOOL_NAME, "result": result, "turn": turn},
+                    )
+                    if (
+                        isinstance(result, dict)
+                        and result.get("code") == ERROR_CODE_UNGROUNDED
+                    ):
+                        rejected = (tool_call, result)
+                    break
+                if self.synthesis is not None or rejected is None:
+                    break
+                rejected_call, rejection = rejected
+                forced_messages = [
+                    *forced_messages,
+                    _single_tool_call_message(choice.message, rejected_call),
+                    _tool_message(rejected_call.id, TERMINAL_TOOL_NAME, rejection),
+                ]
         except Exception:
             logger.exception(
                 "cluster_rca_force_synthesis_failed", cluster_id=self.cluster_id
@@ -3205,6 +3267,10 @@ class ClusterAnalysisAgent:
                         self._compacted_tool_call_ids = set()
                     self._compacted_tool_call_ids.add(tc_id)
                 self._payload_version += 1
+                # A new compaction window: earlier re-injections may be the
+                # only copy left, so allow them (and a fresh budget) again.
+                self._reinjected_keys = set()
+                self._rejection_reinjected_chars = 0
                 target = (self._tool_call_targets or {}).get(tc_id) if tc_id else None
                 if target:
                     note = (
@@ -3291,9 +3357,13 @@ class ClusterAnalysisAgent:
         for alias in extra_aliases or []:
             if alias and alias not in priority:
                 priority.append(alias)
-        selected = corpus.select_reinject_payloads(priority_aliases=priority)
-        if not selected:
+        entries = corpus.select_reinject_entries(priority_aliases=priority)
+        if not entries:
             return None
+        if self._reinjected_keys is None:
+            self._reinjected_keys = set()
+        self._reinjected_keys.update(key for key, _payload in entries)
+        selected = [payload for _key, payload in entries]
         block = json_data_block(TOOL_RESULT_LABEL, {"reinjected_payloads": selected})
         header = (
             "Verbatim telemetry payloads from earlier tool results in this "
@@ -3343,12 +3413,32 @@ class ClusterAnalysisAgent:
         )
         if check.ok:
             return None
-        priority = list(check.referenced_aliases)
-        for alias in self._finding_priority_aliases():
-            if alias not in priority:
-                priority.append(alias)
-        reinjected = corpus.select_reinject_payloads(priority_aliases=priority)
-        return format_grounding_error(check, reinjected_payloads=reinjected)
+        # Only the aliases the rejected text referenced, within a budget shared
+        # by every rejection until the next compaction, skipping payloads that
+        # were already re-injected: rejection results are never compacted.
+        if self._reinjected_keys is None:
+            self._reinjected_keys = set()
+        remaining = REJECTION_REINJECT_CHAR_BUDGET - self._rejection_reinjected_chars
+        entries = corpus.select_reinject_entries(
+            priority_aliases=check.referenced_aliases,
+            max_chars=remaining,
+            only_priority=True,
+            exclude_keys=self._reinjected_keys,
+            shrink_field_cap=REJECTION_REINJECT_FIELD_CHAR_CAP,
+        )
+        already_sent = any(
+            alias in check.referenced_aliases for _entity, alias in self._reinjected_keys
+        )
+        reinjected = [payload for _key, payload in entries]
+        self._reinjected_keys.update(key for key, _payload in entries)
+        self._rejection_reinjected_chars += sum(
+            len(json.dumps(payload, default=str)) for payload in reinjected
+        )
+        return format_grounding_error(
+            check,
+            reinjected_payloads=reinjected,
+            evidence_already_reinjected=already_sent,
+        )
 
     @property
     def cost_usd(self) -> float:

@@ -25,7 +25,12 @@ from typing import Any
 
 ERROR_CODE_UNGROUNDED = "ungrounded_citation"
 SYNTHESIS_REINJECT_CHAR_BUDGET = 24_000
+# Rejection payloads are never compacted (submit_* results stay verbatim), so
+# the evidence they carry is capped across rejections until the next
+# compaction, and only the aliases the rejected text referenced are sent.
+REJECTION_REINJECT_CHAR_BUDGET = 6_000
 _REINJECT_FIELD_CHAR_CAP = 2048
+REJECTION_REINJECT_FIELD_CHAR_CAP = 1024
 
 # Harness tools and schema terms that legitimately appear in backticks without
 # needing to come from customer telemetry.
@@ -212,6 +217,23 @@ _TOOL_DESC_EVIDENCE_RE = re.compile(
 )
 
 _PCT_RE = re.compile(r"(?<![A-Za-z0-9_.])(\d+(?:,\d{3})*(?:\.\d+)?)\s*%")
+# Qualifier immediately before a percentage: approximations ("about 65%")
+# and bounds ("over 60%") are checked against observed/derived percentages
+# with a tolerance or the stated bound instead of an exact match.
+_PCT_APPROX_RE = re.compile(
+    r"(?:\b(?:about|around|roughly|approximately|approx\.?|nearly|almost|some)"
+    r"|~|≈)\s*$",
+    re.IGNORECASE,
+)
+_PCT_LOWER_BOUND_RE = re.compile(
+    r"\b(?:over|above|more\s+than|greater\s+than|at\s+least|upwards\s+of)\s*$",
+    re.IGNORECASE,
+)
+_PCT_UPPER_BOUND_RE = re.compile(
+    r"\b(?:under|below|less\s+than|fewer\s+than|at\s+most|up\s+to)\s*$",
+    re.IGNORECASE,
+)
+_PCT_APPROX_TOLERANCE = 5.0
 _RATIO_RE = re.compile(
     r"(?<![A-Za-z0-9_./])(\d+(?:,\d{3})*)\s*/\s*(\d+(?:,\d{3})*)(?![A-Za-z0-9_./])"
 )
@@ -295,6 +317,21 @@ def describe_tool_call_target(tool_name: str, args: Any) -> str:
         if dimension:
             return f"list(dimension={dimension!r})"
     return tool_name
+
+
+def _shrink_payload(payload: dict[str, Any], cap: int) -> dict[str, Any]:
+    """Copy of a cached snapshot with text fields trimmed to ``cap`` chars.
+
+    Truncation flags and full-char counts stay as observed; the trim suffix
+    marks the cut so the model never mistakes it for the whole value.
+    """
+    shrunk: dict[str, Any] = {}
+    for k, v in payload.items():
+        if isinstance(v, dict):
+            shrunk[k] = {ik: _trim_text(iv, cap) for ik, iv in v.items()}
+        else:
+            shrunk[k] = _trim_text(v, cap)
+    return shrunk
 
 
 def _extract_json_objects(text: str) -> list[tuple[int, int, dict[str, Any]]]:
@@ -400,6 +437,8 @@ class EvidenceCorpus:
         self.observed_num_strings: set[str] = set()
         self.observed_latency_ms: set[float] = set()
         self.derived_pcts: set[float] = set()
+        # Percentages stated in tool results ("63.8%" text, *pct* fields).
+        self.observed_pcts: set[float] = set()
         self.observed_aliases: set[str] = set()
         self.documented_tools: set[str] = set()
         self.has_any_tool_description_evidence: bool = False
@@ -459,6 +498,10 @@ class EvidenceCorpus:
             val = _parse_float(raw)
             if val is not None:
                 self.observed_numbers.add(val)
+        for m in _PCT_RE.finditer(text):
+            pct_val = _parse_float(m.group(1))
+            if pct_val is not None:
+                self.observed_pcts.add(pct_val)
 
     def _record_kv(self, key: str, value: Any) -> None:
         key_norm = _norm(key)
@@ -518,6 +561,9 @@ class EvidenceCorpus:
             self.observed_num_strings.add(str(value))
             if parent_key == "latency_ms":
                 self.observed_latency_ms.add(float(value))
+            pk = (parent_key or "").casefold()
+            if "pct" in pk or "percent" in pk:
+                self.observed_pcts.add(float(value))
             return
         if isinstance(value, str):
             self._append_text(value)
@@ -768,9 +814,33 @@ class EvidenceCorpus:
         max_chars: int = SYNTHESIS_REINJECT_CHAR_BUDGET,
     ) -> list[dict[str, Any]]:
         """Select verbatim cached payloads within budget for synthesis context."""
-        if not self.observed_payloads:
+        return [
+            payload
+            for _key, payload in self.select_reinject_entries(
+                priority_aliases, max_chars
+            )
+        ]
+
+    def select_reinject_entries(
+        self,
+        priority_aliases: Iterable[str] = (),
+        max_chars: int = SYNTHESIS_REINJECT_CHAR_BUDGET,
+        *,
+        only_priority: bool = False,
+        exclude_keys: Iterable[tuple[str, str]] = (),
+        shrink_field_cap: int | None = None,
+    ) -> list[tuple[tuple[str, str], dict[str, Any]]]:
+        """Select ``((entity, alias), payload)`` pairs within ``max_chars``.
+
+        ``only_priority`` keeps the payloads of the given aliases (and spans of
+        a given trace) only; ``exclude_keys`` skips payloads already sent;
+        ``shrink_field_cap`` re-trims a payload's text fields when it does not
+        fit as cached, so a cited span is not dropped for being large.
+        """
+        if not self.observed_payloads or max_chars <= 0:
             return []
         prio_set = {str(a) for a in priority_aliases if a}
+        excluded = set(exclude_keys)
 
         def _rank(key: tuple[str, str]) -> tuple[int, int]:
             entity, alias = key
@@ -791,14 +861,21 @@ class EvidenceCorpus:
             return (6, idx)
 
         ordered = sorted(self.observed_payloads.keys(), key=_rank)
-        selected: list[dict[str, Any]] = []
+        selected: list[tuple[tuple[str, str], dict[str, Any]]] = []
         used = 0
         for key in ordered:
+            if key in excluded:
+                continue
+            if only_priority and _rank(key)[0] > 1:
+                continue
             payload = self.observed_payloads[key]
             serialized_len = len(json.dumps(payload, default=str))
+            if used + serialized_len > max_chars and shrink_field_cap:
+                payload = _shrink_payload(payload, shrink_field_cap)
+                serialized_len = len(json.dumps(payload, default=str))
             if used + serialized_len > max_chars:
                 continue
-            selected.append(payload)
+            selected.append((key, payload))
             used += serialized_len
             if used >= max_chars:
                 break
@@ -874,6 +951,31 @@ def _number_is_grounded(
                     return True
     if re.search(rf"(?<!\d){re.escape(cleaned)}(?!\d)", corpus.norm_corpus):
         return True
+    return False
+
+
+def _qualified_pct_is_grounded(
+    prefix: str, raw_num: str, corpus: EvidenceCorpus
+) -> bool:
+    """Ground "about 65%" / "over 60%" against observed or derived percentages.
+
+    Only an explicit qualifier right before the number relaxes the exact
+    match: approximations must be within ``_PCT_APPROX_TOLERANCE`` points of a
+    percentage seen in tool results, bounds must hold for one of them. Raw
+    counts and latencies are never treated as percentages here.
+    """
+    val = _parse_float(raw_num.replace(",", ""))
+    if val is None:
+        return False
+    candidates = corpus.derived_pcts | corpus.observed_pcts
+    if not candidates:
+        return False
+    if _PCT_APPROX_RE.search(prefix):
+        return any(abs(p - val) <= _PCT_APPROX_TOLERANCE for p in candidates)
+    if _PCT_LOWER_BOUND_RE.search(prefix):
+        return any(p >= val for p in candidates)
+    if _PCT_UPPER_BOUND_RE.search(prefix):
+        return any(p <= val for p in candidates)
     return False
 
 
@@ -984,6 +1086,31 @@ def _check_json_dict(
                 "tool result",
                 probes,
             )
+
+
+def _looks_like_call(text: str, m: re.Match[str], corpus: EvidenceCorpus) -> bool:
+    """True when ``name(...)`` reads as a tool/function call, not prose.
+
+    ``name(`` with no space is always a call. With whitespace before the
+    parenthesis the name must look like an identifier (snake_case, camelCase,
+    digits) or be a name observed in telemetry (a documented tool or a span /
+    tool name), so "failing traces (status=ERROR)" stays prose.
+    """
+    fn_name = m.group(1)
+    paren_idx = text.index("(", m.start(1) + len(fn_name))
+    if paren_idx == m.end(1):
+        return True
+    if "_" in fn_name or any(ch.isdigit() for ch in fn_name):
+        return True
+    if re.search(r"[a-z][A-Z]", fn_name):
+        return True
+    name_norm = fn_name.casefold()
+    if name_norm in corpus.documented_tools:
+        return True
+    for key in ("name", "tool_name", "span_tool_name", "tool_names"):
+        if name_norm in corpus.kv_pairs.get(key, ()):
+            return True
+    return False
 
 
 def _harness_call_ranges(text: str) -> list[tuple[int, int]]:
@@ -1141,6 +1268,10 @@ def check_submission_grounding(
             if fn_name.casefold() in _HARNESS_TOOLS:
                 continue
             if "=" not in raw_args and '"' not in raw_args and "'" not in raw_args:
+                continue
+            if not _looks_like_call(txt, m, corpus):
+                # Prose aside such as "failing traces (status=ERROR)": the
+                # key=value check below grounds the parenthesised fields.
                 continue
             func_ranges.append((m.start(), m.end()))
             if _norm(fn_name) not in corpus.norm_corpus:
@@ -1312,7 +1443,13 @@ def check_submission_grounding(
                 if _overlaps(m.start(), m.end(), checked_num_ranges):
                     continue
                 checked_num_ranges.append((m.start(), m.end()))
-                if not _number_is_grounded(m.group(1), corpus, is_pct=True):
+                if _number_is_grounded(m.group(1), corpus, is_pct=True):
+                    continue
+                if not _qualified_pct_is_grounded(
+                    num_text[max(0, m.start() - 24) : m.start()],
+                    m.group(1),
+                    corpus,
+                ):
                     _add_violation(
                         "ungrounded_number",
                         m.group(0),
@@ -1369,6 +1506,8 @@ def check_submission_grounding(
 def format_grounding_error(
     check: GroundingCheckResult,
     reinjected_payloads: list[dict[str, Any]] | None = None,
+    *,
+    evidence_already_reinjected: bool = False,
 ) -> dict[str, Any]:
     """Build the structured tool_error payload for an ungrounded submission."""
     details = "; ".join(v.detail for v in check.violations[:6])
@@ -1385,6 +1524,12 @@ def format_grounding_error(
         message += (
             " (verbatim payloads for the relevant spans/traces are "
             "re-injected in reinjected_evidence below)."
+        )
+    elif evidence_already_reinjected:
+        message += (
+            " (verbatim payloads for the relevant spans/traces were already "
+            "re-injected earlier in this conversation; cite from those, or "
+            "call read(...) to inspect the exact telemetry)."
         )
     else:
         message += ", or call read(...) to inspect the exact telemetry first."
