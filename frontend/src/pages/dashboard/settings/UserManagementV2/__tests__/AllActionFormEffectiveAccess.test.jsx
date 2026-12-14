@@ -42,7 +42,7 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
-describe("OME-2066 AllActionForm invite effective-access preview", () => {
+describe("AllActionForm invite effective-access preview", () => {
   it("renders without ReferenceError and shows effective-access preview for non-admin org role", () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(

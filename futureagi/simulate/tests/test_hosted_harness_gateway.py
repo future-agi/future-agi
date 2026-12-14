@@ -365,7 +365,7 @@ def test_hosted_runs_require_sandbox_reachable_gateway(monkeypatch):
 
 
 def test_claude_authoring_refuses_internal_key_fallback(monkeypatch):
-    """OME-1933 AC1: sandboxes never fall back to AGENTCC_INTERNAL_API_KEY."""
+    """Sandboxes never fall back to AGENTCC_INTERNAL_API_KEY."""
     monkeypatch.setenv("ALK_HARNESS", "claude")
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "internal-evaluator-key")

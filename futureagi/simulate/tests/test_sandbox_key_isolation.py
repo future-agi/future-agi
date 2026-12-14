@@ -1,4 +1,4 @@
-"""Tests for OME-1933 AC1 and AC3: sandbox key isolation & reading document scrubbing."""
+"""Tests for sandbox key isolation & reading document scrubbing."""
 
 from __future__ import annotations
 

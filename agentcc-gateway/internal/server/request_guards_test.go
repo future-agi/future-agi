@@ -89,7 +89,7 @@ func TestSupportsMultiChoice(t *testing.T) {
 	}
 }
 
-// Regression test for OME-1536 Item 2: cancelling a non-stream chat completion
+// Cancelling a non-stream chat completion
 // mid-flight must record HTTP 499 client_cancelled (not 502 or 504) with IsError=false.
 func TestNonStreamClientCancelLogs499ClientCancelled(t *testing.T) {
 	upstreamStarted := make(chan struct{})

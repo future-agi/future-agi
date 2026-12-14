@@ -1,4 +1,4 @@
-"""Tests for OME-1977: KBIndexer supports PDF, DOCX, TXT, MD, RTF and rejects unlisted formats cleanly."""
+"""Tests verifying KBIndexer supports PDF, DOCX, TXT, MD, RTF and rejects unlisted formats cleanly."""
 
 from __future__ import annotations
 

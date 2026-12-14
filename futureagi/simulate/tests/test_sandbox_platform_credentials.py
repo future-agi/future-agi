@@ -522,7 +522,7 @@ def test_a_hosted_sandbox_never_gets_the_internal_gateway_key(monkeypatch):
 def test_a_self_hosted_sandbox_never_falls_back_to_the_internal_key(
     settings, monkeypatch, deployment
 ):
-    """OME-1933 AC1: non-hosted sandboxes refuse with 503 when AGENTCC_HARNESS_API_KEY is unset."""
+    """Non-hosted sandboxes refuse with 503 when AGENTCC_HARNESS_API_KEY is unset."""
     settings.CLOUD_DEPLOYMENT = deployment
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
 

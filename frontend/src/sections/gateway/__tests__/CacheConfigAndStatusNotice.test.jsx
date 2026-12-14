@@ -26,7 +26,7 @@ function wrap(ui) {
   return <QueryClientProvider client={qc}>{ui}</QueryClientProvider>;
 }
 
-describe("OME-1526 gateway response cache setup notice", () => {
+describe("gateway response cache setup notice", () => {
   it("shows cache.enabled, AGENTCC_CONFIG_PATH, and doc link in CacheStatusView when cache is off", () => {
     render(wrap(<CacheStatusView config={{ cache: { enabled: false } }} gatewayId="gw-1" />));
 

@@ -9,7 +9,7 @@ import (
 // InFlightLimit bounds concurrent active requests before auth/downstream work
 // runs. Saturated requests shed immediately with 503 server_overloaded and
 // Retry-After: 1 so load spikes never exhaust Redis pools or turn valid keys
-// into 401s (OME-1907). Health probes bypass the cap.
+// into 401s. Health probes bypass the cap.
 func InFlightLimit(limit int) func(http.Handler) http.Handler {
 	if limit <= 0 {
 		return func(next http.Handler) http.Handler { return next }

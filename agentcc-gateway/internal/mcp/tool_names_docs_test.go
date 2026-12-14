@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Regression test for OME-1476: verify gateway MCP namespace uses double underscore
+// Verify gateway MCP namespace uses double underscore
 // and FA docs show both the gateway (__) and local Omega CLI (_) cfdocs examples.
 func TestMCPToolNamesGatewayDoubleUnderscoreAndDocs(t *testing.T) {
 	reg := NewRegistry("__")

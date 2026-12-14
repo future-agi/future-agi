@@ -450,7 +450,7 @@ function EvalCreateForm() {
       return;
     }
 
-    // OME-1652 AC3: do not eagerly POST an empty draft on mount; create one
+    // Do not eagerly POST an empty draft on mount; create one
     // lazily via ensureDraft() once the user actually edits, tests, or saves.
   }, [capabilitiesLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 

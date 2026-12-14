@@ -1980,7 +1980,7 @@ func (a *mcpKeyAuth) AuthenticateKey(rawKey string) (allowed []string, denied []
 }
 
 // SetTelemetryDropSources wires live dropped-record counters for /-/telemetry-drops
-// so drop counts remain inspectable even when Prometheus scraping is off (OME-1912, OME-1930).
+// so drop counts remain inspectable even when Prometheus scraping is off.
 func (s *Server) SetTelemetryDropSources(logFlusherDropped, otelDropped func() int64) {
 	s.logFlusherDroppedFn = logFlusherDropped
 	s.otelDroppedFn = otelDropped

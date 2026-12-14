@@ -2882,7 +2882,7 @@ func (h *Handlers) ModelDB() *modeldb.ModelDB {
 }
 
 // discoveryModels gives list and detail the same provider for each visible ID,
-// filtered to what the caller's API key is permitted to invoke (OME-1521).
+// filtered to what the caller's API key is permitted to invoke.
 func (h *Handlers) discoveryModels(r *http.Request) []models.ModelObject {
 	var global []models.ModelObject
 	if h.globalModelsVisible(r) {

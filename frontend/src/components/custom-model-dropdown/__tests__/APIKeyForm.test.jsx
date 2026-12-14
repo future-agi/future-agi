@@ -13,7 +13,7 @@ function Harness() {
   return <APIKeyForm control={control} fieldName="key" label="API Key" />;
 }
 
-describe("OME-1761 APIKeyForm key masking", () => {
+describe("APIKeyForm key masking", () => {
   it("masks the API key input by default and toggles visibility", () => {
     render(<Harness />);
 

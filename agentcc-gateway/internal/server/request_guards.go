@@ -16,7 +16,7 @@ const (
 )
 
 // validateCallerMetadataRaw checks a single JSON object (from x-agentcc-metadata
-// header or request body metadata) against the caller metadata limits (OME-1536).
+// header or request body metadata) against the caller metadata limits.
 // Non-object JSON is ignored here so existing parseMetadataHeader warning behaviour stays intact.
 func validateCallerMetadataRaw(raw json.RawMessage, source string) *models.APIError {
 	if len(raw) == 0 {

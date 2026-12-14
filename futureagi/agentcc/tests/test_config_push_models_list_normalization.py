@@ -1,4 +1,4 @@
-"""Tests for OME-1857 AC3: object-shaped models_list entries normalize to strings before push."""
+"""Tests verifying object-shaped models_list entries normalize to strings before push."""
 
 from __future__ import annotations
 

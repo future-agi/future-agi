@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 
-describe("OME-1755 eval drawer responsive DS widths", () => {
+describe("eval drawer responsive DS widths", () => {
   it("ManageExperimentEvalsDrawer does not hard-code 31vw or 400px minWidth and caps at 100vw", () => {
     const src = fs.readFileSync(
       path.resolve(currentDir, "../ManageExperimentEvalsDrawer.jsx"),

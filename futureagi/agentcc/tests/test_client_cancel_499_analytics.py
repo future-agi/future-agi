@@ -1,4 +1,4 @@
-"""Tests for OME-1536 Item 2: HTTP 499 client_cancelled is excluded from errors."""
+"""Tests verifying HTTP 499 client_cancelled is excluded from errors."""
 
 from __future__ import annotations
 

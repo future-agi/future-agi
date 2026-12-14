@@ -491,7 +491,7 @@ func TestMetricsReportAcceptedRows(t *testing.T) {
 }
 
 // A real server 503 busy refusal increments both fi_collector_busy_refusals_total
-// and fi_collector_ingest_rejected_total on /metrics (OME-1645).
+// and fi_collector_ingest_rejected_total on /metrics.
 func TestMetricsReportBusyRefusalsOn503(t *testing.T) {
 	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", DeadLetterFile: t.TempDir() + "/dl.jsonl"})
 	if err != nil {

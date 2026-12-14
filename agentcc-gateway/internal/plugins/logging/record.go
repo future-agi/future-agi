@@ -183,7 +183,7 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 	}
 
 	// Client-initiated cancellation (stream or non-stream) logs 499 client_cancelled
-	// rather than 502/504 so aborts never inflate gateway error rates (OME-1536).
+	// rather than 502/504 so aborts never inflate gateway error rates.
 	clientCancelled := rc.Metadata["call_end"] == "client_cancelled"
 	if !clientCancelled && len(rc.Errors) > 0 {
 		clientCancelled = errors.Is(rc.Errors[len(rc.Errors)-1], context.Canceled)

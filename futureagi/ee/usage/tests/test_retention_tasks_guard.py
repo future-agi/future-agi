@@ -1,4 +1,4 @@
-"""Tests for OME-1660: guarded retention import and warning logs on self-hosted builds."""
+"""Tests for guarded retention import and warning logs on self-hosted builds."""
 
 from __future__ import annotations
 

@@ -838,7 +838,7 @@ func TestOTLPExporterFlushIntervalOption(t *testing.T) {
 	t.Fatalf("expected ticker flush within 500ms, got %d requests", c.requestCount())
 }
 
-// Regression test for OME-1930: Shutdown drains the full queue (>512 spans)
+// Shutdown drains the full queue (>512 spans)
 // across multiple batches instead of discarding everything past the first batch.
 func TestOTLPExporterShutdownDrainsMultipleBatches(t *testing.T) {
 	var received atomic.Int64
@@ -882,7 +882,7 @@ func TestOTLPExporterShutdownDrainsMultipleBatches(t *testing.T) {
 	}
 }
 
-// Regression test for OME-1930: Retry-After header on 503 defers the next flush.
+// Retry-After header on 503 defers the next flush.
 func TestOTLPExporterHonorsRetryAfterOn503(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

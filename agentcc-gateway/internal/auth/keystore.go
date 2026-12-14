@@ -159,7 +159,7 @@ const legacyConfigKeyIDPrefix = "key_"
 // KeyStore manages API keys.
 // ErrAuthStoreUnavailable is returned when an external revocation or auth state
 // check fails transiently (e.g. Redis timeout or open circuit breaker).
-// Request handlers map this to 503 with Retry-After rather than 401 (OME-1907).
+// Request handlers map this to 503 with Retry-After rather than 401.
 var ErrAuthStoreUnavailable = errors.New("auth store unavailable")
 
 // RevocationChecker checks whether a key ID has been revoked in a shared store.
