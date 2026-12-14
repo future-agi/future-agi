@@ -508,17 +508,22 @@ export default function SkillsLibraryView() {
       )}
       {!firstRun && (
         <ListToolbar
+          data-testid="skills-library-toolbar"
           direction={{ xs: "column", sm: "row" }}
           alignItems={{ xs: "stretch", sm: "flex-end" }}
           useFlexGap
           sx={{
-            flexWrap: "wrap",
+            flexWrap: { xs: "wrap", lg: "nowrap" },
             rowGap: 1,
-            "& > *": { maxWidth: "100%", flexShrink: 0 },
+            "& > *": { maxWidth: "100%", minWidth: 0, flexShrink: { xs: 0, lg: 1 } },
           }}
         >
           <FormSearchField
-            sx={{ width: { xs: 1, sm: 280 }, minWidth: 0 }}
+            sx={{
+              width: { xs: 1, sm: 220, lg: "auto" },
+              flex: { lg: "1.4 1 170px" },
+              minWidth: { xs: 0, lg: 140 },
+            }}
             label="Search skills"
             searchQuery={search}
             placeholder="Search skills"
@@ -543,7 +548,9 @@ export default function SkillsLibraryView() {
               changeParams({ tag: value?.trim() || "" })
             }
             sx={{
-              width: { xs: 1, sm: 200 },
+              width: { xs: 1, sm: 165, lg: "auto" },
+              flex: { lg: "1 1 130px" },
+              minWidth: { xs: 0, lg: 105 },
               "& .MuiOutlinedInput-root": { height: dsSize.control.sm, py: 0 },
             }}
             renderInput={(inputParams) => (
@@ -562,7 +569,11 @@ export default function SkillsLibraryView() {
             SelectProps={{ displayEmpty: true }}
             value={label}
             onChange={(event) => changeParams({ label: event.target.value })}
-            sx={{ width: { xs: 1, sm: 160 } }}
+            sx={{
+              width: { xs: 1, sm: 145, lg: "auto" },
+              flex: { lg: "0.9 1 115px" },
+              minWidth: { xs: 0, lg: 100 },
+            }}
           >
             <MenuItem value="">All labels</MenuItem>
             {SYSTEM_LABELS.map((value) => (
@@ -589,7 +600,11 @@ export default function SkillsLibraryView() {
             onChange={(event) =>
               changeParams({ frontmatter_key: event.target.value })
             }
-            sx={{ width: { xs: 1, sm: 180 } }}
+            sx={{
+              width: { xs: 1, sm: 160, lg: "auto" },
+              flex: { lg: "1.05 1 135px" },
+              minWidth: { xs: 0, lg: 115 },
+            }}
           />
           <TextField
             id={frontmatterOpId}
@@ -602,7 +617,11 @@ export default function SkillsLibraryView() {
             label="Match"
             size="small"
             value={frontmatterOp}
-            sx={{ width: { xs: 1, sm: 160 } }}
+            sx={{
+              width: { xs: 1, sm: 140, lg: "auto" },
+              flex: { lg: "0.85 1 110px" },
+              minWidth: { xs: 0, lg: 95 },
+            }}
             onChange={(event) =>
               changeParams({
                 frontmatter_op: event.target.value,
@@ -627,14 +646,22 @@ export default function SkillsLibraryView() {
             onChange={(event) =>
               changeParams({ frontmatter_value: event.target.value })
             }
-            sx={{ width: { xs: 1, sm: 180 } }}
+            sx={{
+              width: { xs: 1, sm: 150, lg: "auto" },
+              flex: { lg: "0.95 1 120px" },
+              minWidth: { xs: 0, lg: 100 },
+            }}
           />
           <TextField
             select
             label="Sort"
             size="small"
             value={`${sort}:${order}`}
-            sx={{ width: { xs: 1, sm: 180 } }}
+            sx={{
+              width: { xs: 1, sm: 165, lg: "auto" },
+              flex: { lg: "1.1 1 150px" },
+              minWidth: { xs: 0, lg: 135 },
+            }}
             onChange={(event) => {
               const [nextSort, nextOrder] = event.target.value.split(":");
               changeParams({ sort: nextSort, order: nextOrder });

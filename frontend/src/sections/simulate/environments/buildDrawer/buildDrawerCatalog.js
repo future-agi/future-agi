@@ -354,6 +354,16 @@ const ALL_CATALOG_ITEMS = [
     setup: { panel: "phone", flush: true },
   },
   {
+    id: "chat_endpoint",
+    tab: "other",
+    name: "Chat endpoint",
+    next: "Connect an HTTP or OpenAI-compatible chat URL · Chat",
+    icon: "solar:chat-round-dots-linear",
+    keywords: "http https openai chat url endpoint api self-hosted",
+    channels: ["chat"],
+    setup: { panel: "chat_endpoint", title: "Chat endpoint", flush: true },
+  },
+  {
     id: "cua_endpoint",
     tab: "other",
     name: "Remote CUA endpoint",
@@ -411,6 +421,7 @@ const ALL_CATALOG_ITEMS = [
 // The SDK rows on their own, for pages that list them without the drawer.
 export const FRAMEWORK_ITEMS = FRAMEWORKS;
 
+// chat_endpoint stays out until a backend run path for it is on this branch.
 const LIVE_IN_PROD = new Set([
   "github",
   "upload",

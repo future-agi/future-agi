@@ -2385,8 +2385,12 @@ class AnnotationSummaryView(APIView):
                 ),
             }
             return self._gm.success_response(self.nan_to_none(result))
+        except Http404:
+            raise
+        except (ValidationError, ValueError) as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"ERROR IN ANNOTATION SUMMARY: {e}")
-            return self._gm.bad_request(
+            return self._gm.internal_server_error_response(
                 get_error_message("UNABLE_TO_FETCH_ANNOTATION_SUMMARY")
             )

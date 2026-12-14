@@ -69,9 +69,10 @@ export default function FalconAIFab() {
         onClick={openFalconAI}
         size="medium"
         sx={{
+          display: { xs: "none", sm: "inline-flex" },
           position: "fixed",
-          bottom: 72,
-          right: 12,
+          bottom: 84,
+          right: 16,
           zIndex: 1200,
           bgcolor: "primary.main",
           color: "primary.contrastText",
