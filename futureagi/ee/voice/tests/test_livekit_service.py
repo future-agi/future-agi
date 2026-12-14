@@ -1092,8 +1092,8 @@ class TestRecordingSpeakerTracks:
 
         with (
             patch(
-                "simulate.models.test_execution.CallExecution.objects.aget",
-                new=AsyncMock(return_value=call),
+                "simulate.models.test_execution.CallExecution.objects.select_related",
+                return_value=MagicMock(aget=AsyncMock(return_value=call)),
             ),
             patch.object(livekit_service, "_create_api", return_value=AsyncMock()),
             patch(

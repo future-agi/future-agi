@@ -4,7 +4,7 @@ import asyncio
 import sys
 from io import BytesIO
 from types import ModuleType, SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -65,20 +65,17 @@ class TestOrgScopedMediaKeys:
         from ee.voice.services.vapi_service import VapiService
 
         service = VapiService.__new__(VapiService)
+        service.api_key = None
         captured: dict[str, str] = {}
 
         def _fake_upload(audio_data, object_key=None):
             captured["object_key"] = object_key
             return f"https://storage.example/{object_key}"
 
-        fake_resp = MagicMock()
-        fake_resp.content = b"wav-bytes"
-        fake_resp.headers = {"content-type": "audio/wav"}
-        fake_resp.raise_for_status = MagicMock()
-
         with (
             patch(
-                "ee.voice.services.vapi_service.requests.get", return_value=fake_resp
+                "ee.voice.services.vapi_service.download_audio_from_url",
+                return_value=b"wav-bytes",
             ),
             patch(
                 "ee.voice.services.vapi_service.upload_audio_to_s3",
@@ -88,7 +85,7 @@ class TestOrgScopedMediaKeys:
             result = service.persist_audio_to_s3(
                 PersistAudioInput(
                     call_id=CALL_ID,
-                    audio_url="https://vapi.example/rec.wav",
+                    audio_url="https://storage.vapi.ai/rec.wav",
                     url_type="combined",
                     organization_id=ORG_ID,
                 )
