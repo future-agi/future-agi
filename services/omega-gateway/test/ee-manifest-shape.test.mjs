@@ -90,19 +90,25 @@ test("an EE-shaped manifest with /os, /billing, /auth and /files in eeOnly compi
 });
 
 test("a browser route outside /workspace is refused, so /os can never be admitted", () => {
+  // Move a whole family to the browser list, so the only thing that can fail the compile is
+  // the browser rule itself (no entry of that family is left behind in eeOnly).
+  const inFamily = (family) => (entry) =>
+    entry.path === family || entry.path.startsWith(`${family}/`);
   for (const family of EE_ONLY_FAMILIES) {
     const raw = readFixture();
-    const moved = raw.eeOnly.find((entry) => entry.path.startsWith(`${family}/`) || entry.path === family);
-    raw.eeOnly = raw.eeOnly.filter((entry) => entry !== moved);
-    raw.routes.push(moved);
+    const moved = raw.eeOnly.filter(inFamily(family));
+    assert.ok(moved.length > 0, family);
+    raw.eeOnly = raw.eeOnly.filter((entry) => !inFamily(family)(entry));
+    raw.routes.push(...moved);
     assert.throws(
       () => compileAsServed(raw),
       /is in the wrong manifest list/u,
-      `${moved.method} ${moved.path} as a browser route`,
+      `${family} routes as browser routes`,
     );
   }
-  for (const pathname of ["/os", "/osx/probe", "/workspaces/probe", "/x-fixture"]) {
+  for (const pathname of ["/os", "/os/probe", "/osx/probe", "/workspaces/probe", "/x-fixture"]) {
     const raw = readFixture();
+    raw.eeOnly = raw.eeOnly.filter((entry) => !inFamily("/os")(entry));
     raw.routes.push({
       method: "GET",
       path: pathname,
