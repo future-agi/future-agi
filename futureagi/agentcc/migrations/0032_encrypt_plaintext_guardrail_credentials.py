@@ -15,6 +15,16 @@ else is left as it was. Running it again changes nothing.
 
 from django.db import migrations
 
+# Reviewed update scope: the RunPython reads and rewrites only these tables.
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["data_migration"],
+    "tables": [
+        "postgres:agentcc_guardrail_policy",
+        "postgres:agentcc_org_config",
+    ],
+}
+
 
 def encrypt_plaintext_guardrail_credentials(apps, schema_editor):
     from agentcc.services.org_config_secrets import encrypt_stored_guardrail_secrets

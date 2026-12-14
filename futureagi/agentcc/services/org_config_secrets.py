@@ -1026,7 +1026,8 @@ def _decrypted_blob(blob: bytes | memoryview | None) -> dict | None:
         return {}
     try:
         value = CredentialManager.decrypt(bytes(blob))
-    except Exception:
+    except (TypeError, ValueError):
+        # Missing or changed key, or a blob that is not ours.
         return None
     return value if isinstance(value, dict) else None
 
@@ -1083,7 +1084,7 @@ def _encrypt_policy_plaintext(policy) -> int:
         stored[name] = {**(held if isinstance(held, dict) else {}), **values}
     try:
         blob = CredentialManager.encrypt(stored)
-    except Exception:
+    except (TypeError, ValueError):
         # No usable encryption key: keep the plain text (a push still sends
         # it) rather than fail the upgrade.
         return 0
