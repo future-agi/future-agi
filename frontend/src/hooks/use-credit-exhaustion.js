@@ -42,6 +42,23 @@ export function isCreditExhaustionError(error) {
 }
 
 /**
+ * Normalize a credit exhaustion API error into the shape
+ * CreditExhaustionBanner reads (camelCase `errorCode`, `currentUsage`, …).
+ * `errorCode` comes from the same lookup as isCreditExhaustionError, so the
+ * banner's "Usage paused by budget" / "Payment required" titles see the code
+ * the backend actually sent.
+ */
+export function toCreditExhaustion(error) {
+  return {
+    ...error,
+    errorCode: extractCreditErrorCode(error),
+    currentUsage: error.current_usage,
+    upgradeCta: error.upgrade_cta,
+    result: error.result || error.reason,
+  };
+}
+
+/**
  * Reusable hook for handling credit exhaustion errors from API calls.
  *
  * Usage:
@@ -66,13 +83,7 @@ export function useCreditExhaustion({ feature = "unknown" } = {}) {
   const handleError = useCallback(
     (error) => {
       if (isCreditExhaustionError(error)) {
-        const exhaustion = {
-          ...error,
-          errorCode: error.error_code,
-          currentUsage: error.current_usage,
-          upgradeCta: error.upgrade_cta,
-          result: error.result || error.reason,
-        };
+        const exhaustion = toCreditExhaustion(error);
         setExhaustionError(exhaustion);
         trackPostHogEvent("credits_nudge_shown", {
           feature,

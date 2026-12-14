@@ -4,7 +4,10 @@ vi.mock("src/utils/PostHog/posthog", () => ({
   trackPostHogEvent: vi.fn(),
 }));
 
-import { isCreditExhaustionError } from "src/hooks/use-credit-exhaustion";
+import {
+  isCreditExhaustionError,
+  toCreditExhaustion,
+} from "src/hooks/use-credit-exhaustion";
 
 /**
  * Errors rejected by the axios layer spread the response body onto the
@@ -80,5 +83,36 @@ describe("isCreditExhaustionError", () => {
   it("returns false for falsy input", () => {
     expect(isCreditExhaustionError(null)).toBe(false);
     expect(isCreditExhaustionError(undefined)).toBe(false);
+  });
+});
+
+describe("toCreditExhaustion", () => {
+  it("sets errorCode from the envelope's top-level code for the banner", () => {
+    expect(
+      toCreditExhaustion({ statusCode: 402, code: "BUDGET_PAUSED" }).errorCode,
+    ).toBe("BUDGET_PAUSED");
+    expect(
+      toCreditExhaustion({ statusCode: 402, code: "PAYMENT_REQUIRED" })
+        .errorCode,
+    ).toBe("PAYMENT_REQUIRED");
+  });
+
+  it("falls back to nested result codes", () => {
+    expect(
+      toCreditExhaustion({ result: { error_code: "FREE_TIER_LIMIT" } })
+        .errorCode,
+    ).toBe("FREE_TIER_LIMIT");
+  });
+
+  it("maps snake_case fields to the banner's camelCase shape", () => {
+    const out = toCreditExhaustion({
+      code: "ENTITLEMENT_LIMIT",
+      current_usage: 10,
+      upgrade_cta: { text: "Upgrade", plan: "pro" },
+      reason: "limit hit",
+    });
+    expect(out.currentUsage).toBe(10);
+    expect(out.upgradeCta).toEqual({ text: "Upgrade", plan: "pro" });
+    expect(out.result).toBe("limit hit");
   });
 });
