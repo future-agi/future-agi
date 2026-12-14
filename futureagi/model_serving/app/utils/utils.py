@@ -214,10 +214,10 @@ def download_audio_from_url(
         except (SsrfBlocked, BodyTooLarge):
             raise
         except (FetchError, TimeoutError, urllib3.exceptions.HTTPError) as e:
-            logger.exception(
+            logger.warning(
                 "audio_download_attempt_failed",
                 attempt=attempt + 1,
-                error=str(e),
+                error=outbound_guard._redact_transport_error(e),
             )
             _remaining_budget(deadline)
             if attempt + 1 < max_retries:

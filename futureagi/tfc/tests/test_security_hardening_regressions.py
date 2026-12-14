@@ -310,6 +310,8 @@ def test_livekit_bridge_connector_blocks_ssrf_and_disables_redirects():
 
 
 def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():
+    import requests
+
     from simulate.services.phone_telephony import _livekit_room_request
     from tfc.utils.ssrf_guard import SsrfBlocked
 
@@ -320,14 +322,16 @@ def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():
             api_secret="s",
             method="DeleteRoom",
             body={"room": "r"},
+            customer_url=True,
         )
 
-    redirect_resp = MagicMock()
-    redirect_resp.status_code = 302
+    redirect_resp = SimpleNamespace(status_code=302, content=b"")
     with (
-        patch("tfc.utils.ssrf_guard.assert_url_host_public"),
-        patch("requests.post", return_value=redirect_resp) as mock_post,
-        pytest.raises(ValueError, match="Refused redirect"),
+        patch(
+            "simulate.services.harness_credential_probes.safe_fetch",
+            return_value=redirect_resp,
+        ) as mock_fetch,
+        pytest.raises(requests.HTTPError, match="redirected"),
     ):
         _livekit_room_request(
             url="https://livekit.example.com",
@@ -335,8 +339,9 @@ def test_phone_telephony_livekit_request_checks_ssrf_and_disables_redirects():
             api_secret="s",
             method="DeleteRoom",
             body={"room": "r"},
+            customer_url=True,
         )
-    assert mock_post.call_args.kwargs["allow_redirects"] is False
+    assert mock_fetch.call_args.kwargs["follow_redirects"] is False
 
 
 # ---------------------------------------------------------------------------
