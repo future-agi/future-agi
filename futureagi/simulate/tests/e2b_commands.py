@@ -69,14 +69,13 @@ class RecordingCommands:
             and _EXEC_SUFFIX in command
         ):
             given = command.removeprefix(_EXEC_PREFIX).partition(_EXEC_SUFFIX)[0]
-            answered_file = answer_read(self.files, given)
-            if answered_file is not None:
+            if (read_answer := answer_read(self.files, given)) is not None:
                 start = command.index(_EXIT_MARKER)
                 marker = command[
                     start : command.index("__", start + len(_EXIT_MARKER)) + 2
                 ]
-                output = str(getattr(answered_file, "result", "") or "")
-                code = int(getattr(answered_file, "exit_code", 0) or 0)
+                output = str(getattr(read_answer, "result", "") or "")
+                code = int(getattr(read_answer, "exit_code", 0) or 0)
                 return SimpleNamespace(stdout=f"{output}\n{marker}{code}\n", stderr="")
         self.calls.append((command, kwargs))
         if self.stop_at is not None and self.stop_at in command:
