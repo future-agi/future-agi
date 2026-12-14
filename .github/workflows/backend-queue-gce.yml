@@ -57,7 +57,7 @@ jobs:
   relay:
     name: relay
     if: github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/')
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/') && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     # The merge group's plan job has a 12-minute timeout. The wait reads last
     # at 24 minutes (gce_route.SCHEDULES["relay"]) and its step stops at 27;
     # the copy, the capacity check and the four hand-overs are bounded by
@@ -179,7 +179,7 @@ jobs:
     name: pickup
     needs: relay
     if: needs.relay.outputs.go == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/') && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     # The script cancels on its own GCE_PICKUP_TIMEOUT_MIN (at most 13) + 20
     # minutes after it starts only if the watchdog has not started by then;
     # a running watchdog is waited for, at most 66 minutes in all at the
@@ -214,7 +214,7 @@ jobs:
     name: merge shard records
     needs: [relay, backend]
     if: ${{ !cancelled() && needs.relay.outputs.go == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.repository == 'future-agi/future-agi' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/dev/') && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     # The artifact service uses the runner's own token; no GITHUB_TOKEN scope.
     permissions: {}

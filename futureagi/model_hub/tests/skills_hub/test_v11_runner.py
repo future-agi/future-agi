@@ -1,13 +1,20 @@
 """Synthetic, offline runner/grader fixtures; no external models or GitHub."""
 
+import asyncio
 import json
+import multiprocessing
+import time
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock, call
 from uuid import uuid4
 
 import pytest
 
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.packages import file_sha256, manifest_digest
+from model_hub.services.skills_hub.v11 import runner
 from model_hub.services.skills_hub.v11.grading import (
+    bounded_schema_matches,
     file_coverage,
     grade_deterministic,
     pointer_value,
@@ -326,9 +333,82 @@ def test_pointer_and_full_json_only():
         pointer_value({}, "/~2")
 
 
-def test_schema_rejects_external_ref_and_bounds_local_evaluation():
-    from model_hub.services.skills_hub.v11.grading import bounded_schema_matches
+@pytest.mark.parametrize("result", [True, False])
+def test_schema_cold_start_has_a_separate_deadline(monkeypatch, result):
+    context = Mock()
+    receiver, sender = Mock(), Mock()
+    context.Pipe.return_value = receiver, sender
+    monkeypatch.setattr(multiprocessing, "get_context", lambda method: context)
+    # Simulate two seconds of interpreter startup, then a fast validation.
+    delays = iter([2.0, 0.1])
+    receiver.poll.side_effect = lambda timeout: next(delays) <= timeout
+    receiver.recv.side_effect = ["ready", result]
 
+    assert bounded_schema_matches({"type": "integer"}, 20) is result
+    assert receiver.poll.call_args_list == [call(5.0), call(1.0)]
+    receiver.close.assert_called_once()
+    context.Process.return_value.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("polls", "messages"),
+    [
+        ([False], []),
+        ([True], [EOFError()]),
+        ([True], [True]),
+        ([True, False], ["ready"]),
+        ([True, True], ["ready", EOFError()]),
+        ([True, True], ["ready", "unexpected"]),
+    ],
+)
+def test_schema_worker_without_a_result_is_cleaned_up(monkeypatch, polls, messages):
+    context = Mock()
+    receiver, sender = Mock(), Mock()
+    context.Pipe.return_value = receiver, sender
+    monkeypatch.setattr(multiprocessing, "get_context", lambda method: context)
+    receiver.poll.side_effect = polls
+    receiver.recv.side_effect = messages
+    process = context.Process.return_value
+    process.is_alive.side_effect = [True, False]
+
+    assert bounded_schema_matches({"type": "integer"}, 20) is None
+    assert receiver.poll.call_args_list == [call(5.0), call(1.0)][: len(polls)]
+    process.terminate.assert_called_once()
+    process.join.assert_called_once_with(timeout=1)
+    process.kill.assert_not_called()
+    process.close.assert_called_once()
+    receiver.close.assert_called_once()
+
+
+def test_schema_worker_that_ignores_terminate_is_killed_before_close(monkeypatch):
+    context = Mock()
+    receiver, sender = Mock(), Mock()
+    context.Pipe.return_value = receiver, sender
+    monkeypatch.setattr(multiprocessing, "get_context", lambda method: context)
+    receiver.poll.return_value = False
+    process = context.Process.return_value
+    process.is_alive.return_value = True
+
+    assert bounded_schema_matches({"type": "integer"}, 20) is None
+    process.terminate.assert_called_once()
+    process.kill.assert_called_once()
+    assert process.join.call_args_list == [call(timeout=1), call()]
+    process.close.assert_called_once()
+
+
+def test_schema_workers_can_run_from_concurrent_threads():
+    # Grading runs in a shared thread pool; multiprocessing start()/close()
+    # raced there before they were serialized.
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(
+            pool.map(
+                lambda _: bounded_schema_matches({"type": "integer"}, 20), range(40)
+            )
+        )
+    assert results == [True] * 40
+
+
+def test_schema_rejects_external_ref_and_bounds_local_evaluation():
     with pytest.raises(SkillsHubError):
         validate_schema({"$ref": "https://example.invalid/schema"})
     schema = {"$defs": {"amount": {"type": "integer"}}, "$ref": "#/$defs/amount"}
@@ -340,6 +420,33 @@ def test_schema_rejects_external_ref_and_bounds_local_evaluation():
         )
         is None
     )
+
+
+def test_deterministic_grading_runs_off_the_temporal_event_loop(monkeypatch):
+    heartbeat_ticks = []
+
+    def slow_grade(**kwargs):
+        time.sleep(0.05)
+        return []
+
+    monkeypatch.setattr(runner, "grade_deterministic", slow_grade)
+
+    async def heartbeat():
+        deadline = asyncio.get_running_loop().time() + 0.2
+        while asyncio.get_running_loop().time() < deadline:
+            heartbeat_ticks.append(True)
+            await asyncio.sleep(0)
+
+    async def exercise():
+        pulse = asyncio.create_task(heartbeat())
+        result = await runner._grade_deterministic_off_loop(
+            case={"checks": []}, answer="", receipts=[], variant="candidate"
+        )
+        await pulse
+        return result
+
+    assert asyncio.run(exercise()) == []
+    assert heartbeat_ticks
 
 
 def test_judge_false_quote_ids_and_injection_are_unverifiable():
