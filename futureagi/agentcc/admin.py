@@ -1,4 +1,7 @@
+from functools import partial
+
 from django.contrib import admin
+from django.db import transaction
 
 from agentcc.models import (
     AgentccAPIKey,
@@ -13,6 +16,7 @@ from agentcc.models import (
     AgentccWebhook,
     AgentccWebhookEvent,
 )
+from agentcc.services import auth_bridge
 
 
 @admin.register(AgentccProject)
@@ -28,6 +32,61 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
     readonly_fields = ("created_at", "updated_at")
+
+    def save_model(self, request, obj, form, change):
+        previous_gateway_key_id = None
+        if change and obj.pk:
+            previous_gateway_key_id = (
+                AgentccAPIKey._base_manager.filter(pk=obj.pk)
+                .values_list("gateway_key_id", flat=True)
+                .first()
+            )
+        super().save_model(request, obj, form, change)
+        if previous_gateway_key_id and previous_gateway_key_id != obj.gateway_key_id:
+            transaction.on_commit(
+                partial(
+                    auth_bridge.notify_gateway_key_change,
+                    key_pk=obj.pk,
+                    gateway_key_id=previous_gateway_key_id,
+                )
+            )
+        if obj.gateway_key_id:
+            transaction.on_commit(
+                partial(
+                    auth_bridge.notify_gateway_key_change,
+                    key_pk=obj.pk,
+                    gateway_key_id=obj.gateway_key_id,
+                )
+            )
+
+    def delete_model(self, request, obj):
+        key_pk = obj.pk
+        gateway_key_id = obj.gateway_key_id
+        super().delete_model(request, obj)
+        if gateway_key_id:
+            transaction.on_commit(
+                partial(
+                    auth_bridge.notify_gateway_key_change,
+                    key_pk=key_pk,
+                    gateway_key_id=gateway_key_id,
+                )
+            )
+
+    def delete_queryset(self, request, queryset):
+        targets = [
+            (key_pk, gateway_key_id)
+            for key_pk, gateway_key_id in queryset.values_list("pk", "gateway_key_id")
+            if gateway_key_id
+        ]
+        super().delete_queryset(request, queryset)
+        for key_pk, gateway_key_id in targets:
+            transaction.on_commit(
+                partial(
+                    auth_bridge.notify_gateway_key_change,
+                    key_pk=key_pk,
+                    gateway_key_id=gateway_key_id,
+                )
+            )
 
 
 @admin.register(AgentccRequestLog)
