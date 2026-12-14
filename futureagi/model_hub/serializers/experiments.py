@@ -1,13 +1,8 @@
 # serializers.py
 from rest_framework import serializers
-from tfc.utils.serializer_fields import (
-    JsonValueField,
-    StringOrArrayField,
-    StringOrObjectField,
-)
 
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-from model_hub.models.choices import ProviderLogoUrls
+from model_hub.models.choices import OwnerChoices, ProviderLogoUrls
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import (
@@ -22,7 +17,15 @@ from model_hub.utils.workspace_scope import (
     scoped_dataset_queryset,
     scoped_user_eval_metric_queryset,
 )
-from tfc.middleware.workspace_context import get_current_organization
+from tfc.middleware.workspace_context import (
+    get_current_organization,
+    get_current_workspace,
+)
+from tfc.utils.serializer_fields import (
+    JsonValueField,
+    StringOrArrayField,
+    StringOrObjectField,
+)
 
 
 class ExperimentsTableSerializer(serializers.ModelSerializer):
@@ -858,9 +861,51 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
             eacs, many=True, context=self.context
         ).data
 
+    def _template_is_readable(self, obj, template):
+        if template is None or template.deleted:
+            return False
+        if (
+            template.owner == OwnerChoices.SYSTEM.value
+            and template.organization_id is None
+            and template.workspace_id is None
+        ):
+            return True
+        request = self.context.get("request")
+        organization = (
+            (getattr(request, "organization", None) if request else None)
+            or (getattr(request.user, "organization", None) if request else None)
+            or get_current_organization()
+            or getattr(getattr(obj, "dataset", None), "organization", None)
+        )
+        if organization is None or template.organization_id != organization.id:
+            return False
+        if request is not None:
+            workspace = getattr(request, "workspace", None)
+        else:
+            workspace = get_current_workspace()
+        if workspace is None:
+            if request is not None:
+                return bool(request.user.has_global_workspace_access(organization))
+            return True
+        if workspace.organization_id != organization.id:
+            return False
+        if getattr(workspace, "is_default", False):
+            return (
+                template.workspace_id is None
+                or template.workspace_id == workspace.id
+                or (
+                    template.workspace is not None
+                    and template.workspace.is_default
+                    and template.workspace.organization_id == workspace.organization_id
+                )
+            )
+        return template.workspace_id == workspace.id
+
     def get_user_eval_metrics(self, obj):
-        # Single query: M2M JOIN + select_related for template FK
-        metrics = obj.user_eval_template_ids.select_related("template").all()
+        # Single query: M2M JOIN + select_related for template/workspace FKs
+        metrics = obj.user_eval_template_ids.select_related(
+            "template", "template__workspace"
+        ).filter(deleted=False)
         return [
             {
                 "id": str(m.id),
@@ -878,7 +923,7 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
                             else "futureagi_built"
                         ),
                     }
-                    if m.template_id
+                    if m.template_id and self._template_is_readable(obj, m.template)
                     else None
                 ),
                 "name": m.name,
