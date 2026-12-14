@@ -486,6 +486,63 @@ export const endpoints = {
     deleteKey: apiPath("/accounts/key/delete_secret_key/"),
     generateSecretKey: apiPath("/accounts/key/generate_secret_key/"),
   },
+  rlTraining: {
+    access: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-access/{environment_id}/", {
+        environment_id: environmentId,
+      }),
+    // Real routes on release/2026-12-11 (rl_ui.py); dev's swagger has none yet.
+    support: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/support/", {
+        environment_id: environmentId,
+      }),
+    runs: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/runs/", {
+        environment_id: environmentId,
+      }),
+    run: (environmentId, runRef) =>
+      uncontractedApiPath(
+        "/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/",
+        { environment_id: environmentId, run_ref: runRef },
+      ),
+    runLogs: (environmentId, runRef) =>
+      uncontractedApiPath(
+        "/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/logs/",
+        { environment_id: environmentId, run_ref: runRef },
+      ),
+    scenarios: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/scenarios/", {
+        environment_id: environmentId,
+      }),
+    passRules: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/pass-rules/", {
+        environment_id: environmentId,
+      }),
+    attempts: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/attempts/", {
+        environment_id: environmentId,
+      }),
+    attempt: (environmentId, attemptRef) =>
+      uncontractedApiPath(
+        "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/",
+        { environment_id: environmentId, attempt_ref: attemptRef },
+      ),
+    attemptLog: (environmentId, attemptRef) =>
+      uncontractedApiPath(
+        "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/",
+        { environment_id: environmentId, attempt_ref: attemptRef },
+      ),
+    compare: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/compare/", {
+        environment_id: environmentId,
+      }),
+    // PR #9709 routes; not on dev or the release yet.
+    locks: (environmentId) =>
+      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/locks/", {
+        environment_id: environmentId,
+      }),
+    workspaceRuns: uncontractedApiPath("/simulate/api/rl-ui/workspace/runs/"),
+  },
   accounts: {
     clients: apiPath("/accounts/clients/"),
   },

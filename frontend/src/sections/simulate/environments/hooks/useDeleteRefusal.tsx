@@ -29,8 +29,8 @@ interface PendingUnlock {
 
 interface DeleteRefusal {
   showDeleteRefusal: (envId: string, error: unknown) => void;
-  // The unlock's confirmation, rendered by the caller while one is open.
-  unlockConfirm: ReactElement | null;
+  // The unlock's confirmation, always rendered by the caller so it animates.
+  unlockConfirm: ReactElement;
 }
 
 // The lock's label rides along, so the outcome can name it.
@@ -99,11 +99,12 @@ export default function useDeleteRefusal(): DeleteRefusal {
   });
 
   const [pending, setPending] = useState<PendingUnlock | null>(null);
-  const unlockConfirm = pending && (
+  const unlockConfirm = (
     <UnlockConfirm
-      target={pending.target}
+      target={pending?.target ?? null}
       onClose={() => setPending(null)}
       onConfirm={() => {
+        if (!pending) return;
         setPending(null);
         unlock.mutate(pending);
       }}

@@ -40,6 +40,13 @@ export const WORKSPACE_TABS = [
     icon: "solar:magic-stick-3-linear",
     badge: "improvements",
   },
+  // Shown only once RL training is in use here: rl-access says locked or has sessions.
+  {
+    id: "rl-training",
+    label: "RL training",
+    icon: "solar:cpu-bolt-linear",
+    badge: "rlRuns",
+  },
   // Shown only when the environment has versioning switched on.
   { id: "versions", label: "History", icon: "solar:history-linear" },
   {
@@ -72,7 +79,7 @@ export const WORKSPACE_TAB_GROUPS = [
   {
     id: "runs",
     label: "Runs",
-    children: ["runs", "improvements"],
+    children: ["runs", "improvements", "rl-training"],
     badge: "runs",
   },
   // Shown only when the environment has versioning switched on.
@@ -84,6 +91,7 @@ export const WORKSPACE_TAB_GROUPS = [
 export const WORKSPACE_SUB_TAB_LABEL = {
   world: "Tools & data",
   runs: "Simulations",
+  "rl-training": "Training runs",
 };
 
 export const GAP_AREA_TO_TAB = {
@@ -1394,6 +1402,8 @@ export const TAB_UNAVAILABLE_COPY = {
   improvements:
     "Epochs opens once an Epoch has run here. Showing the Overview.",
   versions: "History is off for this environment. Showing the Overview.",
+  "rl-training":
+    "Training runs opens once RL training is set up here. Showing the Overview.",
   actors: "This environment has no actors to show. Showing the Overview.",
 };
 

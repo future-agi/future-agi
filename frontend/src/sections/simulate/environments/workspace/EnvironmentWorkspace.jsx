@@ -97,6 +97,8 @@ import VersionBar from "./VersionBar";
 import WorkspaceDraftBar from "./drafts/WorkspaceDraftBar";
 import TemplateLockBanner from "./TemplateLockBanner";
 import WorkspacePanels from "./WorkspacePanels";
+import RlTrainingDrawer from "./rl/RlTrainingDrawer";
+import { rlAvailable } from "./rl/rl.constants";
 import RunDialog from "./run/RunDialog";
 import useFixInChat from "./run/readiness/useFixInChat";
 import { inlineRunError } from "./run/runErrors";
@@ -1429,6 +1431,12 @@ export default function EnvironmentWorkspace() {
             : {}),
         }
       : env;
+  // No RL without versioning (the lock routes 404) or on voice. The drawer and the header button share it.
+  const rlOn =
+    backed &&
+    !locked &&
+    Boolean(displayEnv?.versioning?.enabled) &&
+    rlAvailable(displayEnv);
 
   // Overview summary tiles need the detail's real counts: the job poll (which
   // drives
@@ -1549,6 +1557,7 @@ export default function EnvironmentWorkspace() {
       graphData={graphData}
       contractChat={contractChat}
       contractScenarios={contractScenarios}
+      rlTraining={rlOn}
       tabWaits={waitsByTab}
       onStartRun={startRunFromTab}
       runDialogOpen={Boolean(runDialog) && !runDialog.collapsed}
@@ -1627,6 +1636,7 @@ export default function EnvironmentWorkspace() {
           undefined
         }
         selectionActive={selectionActive}
+        rlTraining={rlOn}
         scenarioCount={
           backedScenarioCount != null
             ? Math.max(0, backedScenarioCount - unscorable.size)
@@ -1817,6 +1827,7 @@ export default function EnvironmentWorkspace() {
         )}
       </Box>
       {runDialogEl}
+      {rlOn && <RlTrainingDrawer env={displayEnv} />}
       {backed && (
         <LogsDrawer
           open={buildLogsOpen}

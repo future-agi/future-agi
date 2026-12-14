@@ -163,7 +163,9 @@ describe("useDeleteRefusal", () => {
         options: { variant: "success" },
       }),
     );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
   });
 
   it("sends nothing when the confirmation is cancelled", async () => {

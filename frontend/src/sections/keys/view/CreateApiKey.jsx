@@ -24,11 +24,7 @@ import { copyToClipboard } from "src/utils/utils";
 import SvgColor from "src/components/svg-color";
 import { handleError } from "src/utils/queryErrorHandler";
 import { expiresAtFromDate } from "./keyExpiry";
-
-// KEY_NAME_EXISTS is sent as a message, with the same code as other 400s.
-const isDuplicateName = (error) =>
-  error?.statusCode === 400 &&
-  error.result === "Keys with this already name exists.";
+import { isDuplicateName } from "../keys.constants";
 
 const CreateApiKey = ({ open, onClose, refreshGrid }) => {
   const [keyName, setKeyName] = useState("");
