@@ -128,7 +128,7 @@ class APIKeyBulkView(APIView):
                     if size is None or size > GATEWAY_KEY_MAX_BYTES:
                         logger.warning(
                             "gateway_key_over_size_limit",
-                            gateway_key_id=key_row.gateway_key_id,
+                            gateway_key_id=row["gateway_key_id"],
                             bytes=size,
                             limit=GATEWAY_KEY_MAX_BYTES,
                         )

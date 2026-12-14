@@ -12512,20 +12512,19 @@ its in-memory KeyStore on restart and keep it in step after.
 Every response carries ``"versioned": true`` and each key its
 ``sync_version`` (1 or more): the gateway loads a key row only when its
 version is at or above the one it has for the key, unless it has the key
-disabled at or above that version. A gateway reads a walk as versioned
+disabled at or above that version. A gateway reads a pull as versioned
 only when every page says so.
 
-With ``page_size`` (and ``cursor`` after the first page) the keys come a
-page at a time in a fixed order, and ``next_cursor`` names the next page,
-null on the last. With neither, every key comes in one response, as
-gateways that predate paging read it. A key over the per-key size limit
-is left out of both. Both read the writer (see _walk_keys).
+With ``limit`` (and ``after_id`` after the first page) the keys come a
+page at a time in primary-key order, and ``next_after_id`` names the next
+page when more rows remain. With neither, every key comes in one response.
+A key over the per-key size limit is left out of both.
 
 A successful response carries ``complete: true`` when ``result`` is every
-key the control plane holds, so an empty list means it holds none. While a
-live key has no stored hash (the gateway cannot load it, so it is not in
-``result``) the marker is left out; an error response never carries it.
-The payload and completeness marker use the same primary-database rows.
+key the control plane holds in this slice, so an empty list means it holds
+none. While a live key has no stored hash (or is omitted for size) the
+marker is left out; an error response never carries it. The payload and
+completeness marker use the same primary-database rows.
 
 Authenticated by admin token (not user JWT).
  */
