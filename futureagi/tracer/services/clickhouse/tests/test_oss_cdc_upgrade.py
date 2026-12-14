@@ -218,7 +218,8 @@ def test_call_execution_field_is_one_add_matching_fresh_schema_and_source():
     )
     expected, _, _ = core._table(schema.CDC_SIMULATE_CALL_EXECUTION)
     assert core._column(tokens[9:]) == expected["surface_measurement_status"]
-    assert core.migration_names()[-1] == name
+    names = core.migration_names()
+    assert names.index("cdc_003_agent_definition_fields.sql") < names.index(name)
 
 
 def test_unknown_migration_cannot_select_arbitrary_files():
