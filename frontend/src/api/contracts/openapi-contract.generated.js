@@ -11679,6 +11679,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               enum: ["created_at", "-created_at"],
             },
           },
+          page_size: {
+            required: false,
+            schema: {
+              type: "integer",
+              minimum: 1,
+            },
+          },
         },
         responses: {
           200: {
@@ -38800,6 +38807,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
+          409: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
@@ -39259,6 +39269,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
+          409: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
@@ -39283,6 +39296,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          409: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
           },
           500: {
@@ -43103,6 +43119,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/harness-environments/{id}/observability/": {
+      put: {
+        operationId: "simulate_api_harness-environments_observability",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/HarnessEnvironmentObservabilityRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AgentDefinitionEditResponse",
+          },
+          400: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          403: {
+            $ref: "#/definitions/ViewerReadOnlyError",
+          },
+          404: {
+            $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          409: {
+            $ref: "#/definitions/ProductionProjectConflictResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/harness-environments/{id}/run-plan/": {
       get: {
         operationId: "simulate_api_harness-environments_run_plan",
@@ -46905,6 +46952,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           500: {
             $ref: "#/definitions/ApiErrorWithDetailsResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/simulate/api/rl-access/{environment_id}/": {
+      get: {
+        operationId: "simulate_api_rl-access_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlAccessResponse",
+          },
+          404: {
+            $ref: "#/definitions/RlAccessError",
           },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
@@ -55923,6 +55990,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/ObservabilityProvider",
           },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -55940,6 +56010,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           200: {
             $ref: "#/definitions/ObservabilityProvider",
           },
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -55952,6 +56025,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         requestBody: null,
         queryParameters: {},
         responses: {
+          409: {
+            $ref: "#/definitions/ApiErrorResponse",
+          },
           default: {
             $ref: "#/definitions/ManagementAPIErrorResponse",
           },
@@ -91430,6 +91506,37 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    HarnessEnvironmentObservabilityRequest: {
+      type: "object",
+      properties: {
+        observability_enabled: {
+          title: "Observability enabled",
+          type: "boolean",
+        },
+        production_project_id: {
+          title: "Production project id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        production_project_name: {
+          title: "Production project name",
+          type: "string",
+          maxLength: 255,
+          minLength: 1,
+        },
+        reserve_project: {
+          title: "Reserve project",
+          type: "boolean",
+          default: false,
+        },
+        confirm_move: {
+          title: "Confirm move",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     HarnessEnvironmentRename: {
       required: ["name"],
       type: "object",
@@ -93421,6 +93528,14 @@ export const OPENAPI_CONTRACT = Object.freeze({
             "The source run's scenarios to re-run, by their result over all trials.",
           type: "string",
           enum: ["failed", "flaky"],
+        },
+        persona_id: {
+          title: "Persona id",
+          description:
+            "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
         },
       },
     },
@@ -108976,6 +109091,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ReviewLabelCommentRequest",
           },
           default: [],
+        },
+      },
+    },
+    RlAccessError: {
+      required: ["error", "message"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+        },
+      },
+    },
+    RlAccessResponse: {
+      required: ["environment_id", "locked", "lock", "sessions"],
+      type: "object",
+      properties: {
+        environment_id: {
+          title: "Environment id",
+          type: "string",
+          format: "uuid",
+        },
+        locked: {
+          title: "Locked",
+          type: "boolean",
+        },
+        lock: {
+          $ref: "#/definitions/RlAccessLock",
+        },
+        surface: {
+          title: "Surface",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        sessions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlAccessSession",
+          },
         },
       },
     },
@@ -127935,6 +128103,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         tested_by_environment: {
           title: "Tested by environment",
+          type: "boolean",
+          readOnly: true,
+        },
+        managed_by_environment: {
+          title: "Managed by environment",
           type: "boolean",
           readOnly: true,
         },
@@ -159128,8 +159301,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         errors: {
           type: "array",
           items: {
-            type: "string",
-            minLength: 1,
+            $ref: "#/definitions/QueueAddItemsError",
           },
         },
         queue_status: {
@@ -160236,6 +160408,169 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    RlAccessLock: {
+      required: [
+        "train_tasks",
+        "test_tasks",
+        "servable_train_tasks",
+        "unserved_count",
+        "served_to_trainers",
+        "base_url",
+      ],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          "x-nullable": true,
+        },
+        train_tasks: {
+          title: "Train tasks",
+          type: "integer",
+        },
+        test_tasks: {
+          title: "Test tasks",
+          type: "integer",
+        },
+        servable_train_tasks: {
+          title: "Servable train tasks",
+          type: "integer",
+        },
+        unserved_count: {
+          title: "Unserved count",
+          type: "integer",
+        },
+        served_to_trainers: {
+          title: "Served to trainers",
+          type: "boolean",
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        model_env_name: {
+          title: "Model env name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        base_url: {
+          title: "Base url",
+          type: "string",
+          minLength: 1,
+        },
+        reward_version: {
+          title: "Reward version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    RlAccessSession: {
+      required: ["session_id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        episode_id: {
+          title: "Episode id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        session_id: {
+          title: "Session id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        task: {
+          title: "Task",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          minLength: 1,
+        },
+        release: {
+          title: "Release",
+          type: "object",
+          "x-nullable": true,
+        },
+        reward_version: {
+          title: "Reward version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        grading: {
+          title: "Grading",
+          type: "object",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        ended: {
+          title: "Ended",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reward: {
+          title: "Reward",
+          type: "number",
+          "x-nullable": true,
+        },
+        scored: {
+          title: "Scored",
+          type: "boolean",
+        },
+        cancel_reason: {
+          title: "Cancel reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        opened_at: {
+          title: "Opened at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
     },
     RlEvaluationPerTask: {
       required: ["task_id", "trials", "passed", "failed", "ungraded"],
@@ -191910,6 +192245,32 @@ export const OPENAPI_CONTRACT = Object.freeze({
         executed: {
           title: "Executed",
           type: "boolean",
+        },
+      },
+    },
+    QueueAddItemsError: {
+      required: ["error"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        source_type: {
+          title: "Source type",
+          type: "string",
+          minLength: 1,
+        },
+        source_id: {
+          title: "Source id",
+          type: "string",
+          minLength: 1,
+        },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
         },
       },
     },

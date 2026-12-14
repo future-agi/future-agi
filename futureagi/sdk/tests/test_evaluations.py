@@ -720,6 +720,7 @@ class TestStandaloneEvalV1API:
             else RuntimeError("Evaluation engine failed")
         )
         with (
+            patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
             patch("sdk.views.evaluations._run_protect", side_effect=error),
             patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
         ):

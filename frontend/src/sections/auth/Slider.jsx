@@ -59,10 +59,24 @@ export default function MUIWithSwiper() {
                 maxWidth: "500px",
               }}
             >
-              <Typography sx={{ fontSize: "25px", fontWeight: 500, mb: 1 }}>
+              <Typography
+                sx={{
+                  fontSize: "24px",
+                  lineHeight: "32px",
+                  fontWeight: 500,
+                  mb: 1,
+                }}
+              >
                 {s.title}
               </Typography>
-              <Typography sx={{ fontWeight: 400, fontSize: "20px", mb: 4 }}>
+              <Typography
+                sx={{
+                  fontWeight: 400,
+                  fontSize: "20px",
+                  lineHeight: "30px",
+                  mb: 4,
+                }}
+              >
                 {s.description}
               </Typography>
             </Box>

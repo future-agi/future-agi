@@ -17030,6 +17030,7 @@ export const ModelHubAnnotationQueuesItemsListQueryParams = zod.object({
   assigned_to: zod.string().optional(),
   review_status: zod.string().optional(),
   ordering: zod.enum(["created_at", "-created_at"]).optional(),
+  page_size: zod.number().min(1).optional(),
 });
 
 export const modelHubAnnotationQueuesItemsListResponseResultsItemPriorityMin =
@@ -17330,7 +17331,14 @@ export const ModelHubAnnotationQueuesItemsAddItemsResponse = zod.object({
   result: zod.object({
     added: zod.number(),
     duplicates: zod.number(),
-    errors: zod.array(zod.string().min(1)),
+    errors: zod.array(
+      zod.object({
+        error: zod.string().min(1),
+        source_type: zod.string().min(1).optional(),
+        source_id: zod.string().min(1).optional(),
+        code: zod.string().min(1).optional(),
+      }),
+    ),
     queue_status: zod.string().min(1),
     total_matching: zod.number().optional(),
     total_matching_is_lower_bound: zod.boolean().optional(),
@@ -55573,6 +55581,7 @@ export const SimulateAgentDefinitionsListResponse = zod.object({
       version_count: zod.number().optional(),
       environment_count: zod.number().optional(),
       tested_by_environment: zod.boolean().optional(),
+      managed_by_environment: zod.boolean().optional(),
       environments: zod
         .array(
           zod.object({
@@ -91532,6 +91541,272 @@ export const SimulateApiHarnessEnvironmentsNudgesStopNudgeResponse = zod.object(
 );
 
 /**
+ * Toggle observability or link a tracing project for this environment's own agent.
+ */
+export const SimulateApiHarnessEnvironmentsObservabilityParams = zod.object({
+  id: zod.string(),
+});
+
+export const simulateApiHarnessEnvironmentsObservabilityBodyProductionProjectNameMax = 255;
+
+export const simulateApiHarnessEnvironmentsObservabilityBodyReserveProjectDefault =
+  false;
+export const simulateApiHarnessEnvironmentsObservabilityBodyConfirmMoveDefault =
+  false;
+
+export const SimulateApiHarnessEnvironmentsObservabilityBody = zod.object({
+  observability_enabled: zod.boolean().optional(),
+  production_project_id: zod.string().uuid().optional(),
+  production_project_name: zod
+    .string()
+    .min(1)
+    .max(
+      simulateApiHarnessEnvironmentsObservabilityBodyProductionProjectNameMax,
+    )
+    .optional(),
+  reserve_project: zod
+    .boolean()
+    .default(
+      simulateApiHarnessEnvironmentsObservabilityBodyReserveProjectDefault,
+    ),
+  confirm_move: zod
+    .boolean()
+    .default(simulateApiHarnessEnvironmentsObservabilityBodyConfirmMoveDefault),
+});
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsItemMax = 512;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsMax = 200;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedItemMax = 200;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedMax = 50;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsBudgetCreditsMax = 50000;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsMaxMinutesMax = 1440;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMin = 0;
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMax = 1000;
+
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMin = 0;
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMax = 1000;
+
+export const SimulateApiHarnessEnvironmentsObservabilityResponse = zod.object({
+  message: zod.string().min(1).optional(),
+  agent: zod
+    .object({
+      id: zod.string().uuid().optional(),
+      agent_name: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Name of the AI agent"),
+      agent_type: zod.enum(["voice", "text"]).optional(),
+      contact_number: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Phone number associated with the AI agent"),
+      inbound: zod
+        .boolean()
+        .optional()
+        .describe("Whether the agent handles inbound calls"),
+      target_speaks_first: zod
+        .boolean()
+        .optional()
+        .describe(
+          "Whether the target agent speaks first (greets) in a hosted voice simulation. True: the simulator waits for the target's greeting; False: the simulator opens the conversation; null: derive from inbound/outbound. Retell targets always let the simulator open (SDK limitation).",
+        ),
+      description: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Detailed description of the AI agent's purpose and capabilities",
+        ),
+      assistant_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("External identifier for the assistant"),
+      provider: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("Provider of the AI agent"),
+      language: zod
+        .enum([
+          "ar",
+          "bg",
+          "zh",
+          "cs",
+          "da",
+          "nl",
+          "en",
+          "fi",
+          "fr",
+          "de",
+          "el",
+          "hi",
+          "hu",
+          "id",
+          "it",
+          "ja",
+          "ko",
+          "ms",
+          "no",
+          "pl",
+          "pt",
+          "ro",
+          "ru",
+          "sk",
+          "es",
+          "sv",
+          "tr",
+          "uk",
+          "vi",
+        ])
+        .optional()
+        .describe("Language of the agent"),
+      languages: zod
+        .array(
+          zod
+            .enum([
+              "ar",
+              "bg",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "el",
+              "hi",
+              "hu",
+              "id",
+              "it",
+              "ja",
+              "ko",
+              "ms",
+              "no",
+              "pl",
+              "pt",
+              "ro",
+              "ru",
+              "sk",
+              "es",
+              "sv",
+              "tr",
+              "uk",
+              "vi",
+            ])
+            .describe("Language of the agent"),
+        )
+        .optional(),
+      authentication_method: zod.enum(["api_key"]).optional(),
+      websocket_url: zod
+        .string()
+        .url()
+        .min(1)
+        .optional()
+        .describe("WebSocket URL for real-time communication with the agent"),
+      websocket_headers: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Headers to be sent to the websocket server"),
+      workspace: zod.string().uuid().optional(),
+      knowledge_base: zod.string().uuid().optional(),
+      organization: zod
+        .string()
+        .uuid()
+        .optional()
+        .describe("Organization this agent definition belongs to"),
+      api_key: zod.string().optional(),
+      observability_provider: zod.string().uuid().optional(),
+      created_at: zod.string().datetime({ offset: true }).optional(),
+      updated_at: zod.string().datetime({ offset: true }).optional(),
+      model: zod.string().min(1).optional().describe("Model of the agent"),
+      model_details: zod
+        .object({})
+        .passthrough()
+        .optional()
+        .describe("Details of the model"),
+      livekit_url: zod.string().optional(),
+      livekit_api_key: zod.string().optional(),
+      livekit_agent_name: zod.string().optional(),
+      livekit_config_json: zod.string().optional(),
+      livekit_max_concurrency: zod.string().optional(),
+      epoch_constraints: zod
+        .object({
+          surfaces: zod.array(
+            zod.enum(["prompt", "tools", "settings", "code"]),
+          ),
+          locked_paths: zod
+            .array(
+              zod
+                .string()
+                .min(1)
+                .max(
+                  simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsItemMax,
+                ),
+            )
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsLockedPathsMax,
+            ),
+          model: zod.object({
+            mode: zod.enum(["locked", "approved"]),
+            approved: zod
+              .array(
+                zod
+                  .string()
+                  .min(1)
+                  .max(
+                    simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedItemMax,
+                  ),
+              )
+              .max(
+                simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedMax,
+              ),
+          }),
+          budget_credits: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsBudgetCreditsMax,
+            ),
+          max_minutes: zod
+            .number()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsMaxMinutesMax,
+            ),
+          cost_margin_pct: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsCostMarginPctMax,
+            ),
+          reply_latency_margin_pct: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsReplyLatencyMarginPctMax,
+            ),
+        })
+        .optional(),
+    })
+    .optional(),
+});
+
+/**
  * The versions a run of these picks would use, what to warn about and whether
 it would start; no writes. An absent pick is the environment's default.
  */
@@ -91821,6 +92096,13 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
     .optional()
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
+    ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
     ),
 });
 
@@ -99402,6 +99684,13 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
     .describe(
       "The source run's scenarios to re-run, by their result over all trials.",
     ),
+  persona_id: zod
+    .string()
+    .uuid()
+    .optional()
+    .describe(
+      "Saved persona to apply to every call in this run. Its channel (chat or voice) must match the environment's agent.",
+    ),
 });
 
 /**
@@ -104756,6 +105045,53 @@ export const simulateApiPersonasDuplicateBodyNameMax = 255;
 
 export const SimulateApiPersonasDuplicateBody = zod.object({
   name: zod.string().min(1).max(simulateApiPersonasDuplicateBodyNameMax),
+});
+
+/**
+ * What the RL access tab shows for one environment: whether it can be trained on, its
+lock, train and test task counts, the address and name a trainer uses, and its sessions.
+ */
+export const SimulateApiRlAccessReadParams = zod.object({
+  environment_id: zod.string(),
+});
+
+export const SimulateApiRlAccessReadResponse = zod.object({
+  environment_id: zod.string().uuid(),
+  locked: zod.boolean(),
+  lock: zod.object({
+    label: zod.string().optional(),
+    train_tasks: zod.number(),
+    test_tasks: zod.number(),
+    servable_train_tasks: zod.number(),
+    unserved_count: zod.number(),
+    served_to_trainers: zod.boolean(),
+    env_name: zod.string().min(1).optional(),
+    model_env_name: zod.string().min(1).optional(),
+    base_url: zod.string().min(1),
+    reward_version: zod.string().min(1).optional(),
+  }),
+  surface: zod.record(zod.string(), zod.string()).optional(),
+  sessions: zod.array(
+    zod.object({
+      kind: zod.string().min(1).optional(),
+      run_id: zod.union([zod.string().min(1), zod.null()]).optional(),
+      episode_id: zod.union([zod.string().min(1), zod.null()]).optional(),
+      session_id: zod.union([zod.string().min(1), zod.null()]),
+      task: zod.union([zod.string().min(1), zod.null()]).optional(),
+      split: zod.string().min(1).optional(),
+      release: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
+      grading: zod.union([zod.object({}).passthrough(), zod.null()]).optional(),
+      status: zod.union([zod.string().min(1), zod.null()]).optional(),
+      ended: zod.union([zod.string().min(1), zod.null()]).optional(),
+      reward: zod.union([zod.number(), zod.null()]).optional(),
+      scored: zod.boolean().optional(),
+      cancel_reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+      opened_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+      finished_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+      ended_at: zod.union([zod.string().min(1), zod.null()]).optional(),
+    }),
+  ),
 });
 
 /**

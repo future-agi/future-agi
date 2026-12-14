@@ -4096,12 +4096,17 @@ class TestExecutor:
                     from ee.usage.services.emitter import emit
                 except ImportError:
                     emit = None
+                from simulate.services.voice_billing import (
+                    billable_voice_sim_minutes,
+                )
 
                 emit(
                     UsageEvent(
                         org_id=str(organization.id),
                         event_type=BillingEventType.VOICE_CALL,
-                        amount=max(1, round(float(duration_minutes))),
+                        amount=float(
+                            billable_voice_sim_minutes(call_execution.duration_seconds)
+                        ),
                         properties={
                             "source": "simulate",
                             "source_id": str(call_execution.id),
