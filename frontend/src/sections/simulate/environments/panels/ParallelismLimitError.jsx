@@ -3,15 +3,13 @@ import { Link } from "@mui/material";
 import { paths } from "src/routes/paths";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { useAuthContext } from "src/auth/hooks";
-import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { MAX_PARALLELISM } from "../parallelism.constants";
 
 export default function ParallelismLimitError() {
   const { isCloud } = useDeploymentMode();
   const { user } = useAuthContext();
-  const { currentWorkspaceRole } = useWorkspace();
   const orgRole = user?.organization_role;
-  const wsRole = currentWorkspaceRole || user?.default_workspace_role;
+  const wsRole = user?.default_workspace_role;
   const canManageBilling =
     isCloud &&
     (orgRole === "Owner" ||

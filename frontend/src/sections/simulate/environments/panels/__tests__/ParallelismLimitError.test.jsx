@@ -8,7 +8,6 @@ import ParallelismLimitError from "../ParallelismLimitError";
 const state = vi.hoisted(() => ({
   isCloud: true,
   user: { organization_role: "Owner" },
-  workspaceRole: null,
 }));
 
 vi.mock("src/hooks/useDeploymentMode", () => ({
@@ -17,15 +16,11 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: state.user }),
 }));
-vi.mock("src/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({ currentWorkspaceRole: state.workspaceRole }),
-}));
 
 describe("ParallelismLimitError", () => {
   beforeEach(() => {
     state.isCloud = true;
     state.user = { organization_role: "Owner" };
-    state.workspaceRole = null;
   });
 
   it("opens the billing page in a new tab without leaving the current page", () => {
@@ -48,8 +43,10 @@ describe("ParallelismLimitError", () => {
   });
 
   it("shows the link for a workspace admin", () => {
-    state.user = { organization_role: "Member" };
-    state.workspaceRole = "workspace_admin";
+    state.user = {
+      organization_role: "Member",
+      default_workspace_role: "workspace_admin",
+    };
     render(<ParallelismLimitError />);
     expect(
       screen.getByRole("link", { name: "Upgrade your plan" }),
@@ -57,8 +54,10 @@ describe("ParallelismLimitError", () => {
   });
 
   it("hides the link for a member without billing access", () => {
-    state.user = { organization_role: "Member" };
-    state.workspaceRole = "workspace_member";
+    state.user = {
+      organization_role: "Member",
+      default_workspace_role: "workspace_member",
+    };
     render(<ParallelismLimitError />);
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.getByText(/on your current plan/)).toBeInTheDocument();
