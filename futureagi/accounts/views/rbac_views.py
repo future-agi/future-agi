@@ -1459,7 +1459,15 @@ class MemberRemoveAPIView(APIView):
             )
         except OrganizationMembership.DoesNotExist:
             target_membership = None
-            if not User.objects.filter(id=user_id, organization=organization).exists():
+            has_tombstone = OrganizationMembership._base_manager.filter(
+                user_id=user_id, organization=organization
+            ).exists()
+            if (
+                has_tombstone
+                or not User.objects.filter(
+                    id=user_id, organization=organization
+                ).exists()
+            ):
                 return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
 
         managed_ws_ids = _revocable_workspace_ids(organization, request.user)
@@ -1495,8 +1503,26 @@ class MemberRemoveAPIView(APIView):
                     if target_account is None:
                         return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
                     target_account.lock_row()
-                    if target_account.organization_id != organization.id:
+                    if (
+                        target_account.organization_id != organization.id
+                        or OrganizationMembership._base_manager.filter(
+                            user_id=target_account.id, organization=organization
+                        ).exists()
+                    ):
                         return gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+                    actor_membership = get_org_membership(request.user)
+                    actor_level = (
+                        actor_membership.level_or_legacy
+                        if actor_membership is not None
+                        else (request.user.get_membership_level(organization) or 0)
+                    )
+                    legacy_target_level = Level.ORG_STRING_TO_LEVEL.get(
+                        target_account.organization_role or "", Level.VIEWER
+                    )
+                    if actor_level < Level.OWNER and actor_level <= legacy_target_level:
+                        return gm.forbidden_response(
+                            "You cannot manage a user at or above your own level."
+                        )
                     revoke_user_sessions_in_atomic(target_account.id)
                     transaction.on_commit(
                         lambda: clear_user_redis_cache(target_account.id)
@@ -1511,10 +1537,8 @@ class MemberRemoveAPIView(APIView):
                     _offers_for_account(target_account, organization).update(
                         status=InviteStatus.CANCELLED
                     )
-                    audit_role = target_account.role
-                    audit_level = Level.ORG_STRING_TO_LEVEL.get(
-                        target_account.role, Level.MEMBER
-                    )
+                    audit_role = target_account.organization_role or "Member"
+                    audit_level: int | None = legacy_target_level
                 else:
                     # The membership row, after the account rows, FOR UPDATE and read
                     # under that lock. A write that re-checks this member's access

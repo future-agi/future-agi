@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 import pytest
 from django.core.cache import cache
-from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIClient
@@ -103,6 +102,11 @@ class TestFailClosedSessionRevocation:
 
     def test_ai_tool_remove_user_fails_closed_when_cache_unavailable(self):
         org, ws1, _, owner, member = _make_org_and_users()
+        token = AuthToken.objects.create(
+            user=member,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+        )
         client = ToolContext(
             user=owner, organization=org, workspace=ws1, support_session=False
         )
@@ -116,6 +120,83 @@ class TestFailClosedSessionRevocation:
         assert result.error_code == "SERVICE_UNAVAILABLE"
         membership = OrganizationMembership.objects.get(user=member, organization=org)
         assert membership.is_active is True
+        token.refresh_from_db()
+        assert token.is_active is True
+
+    def test_manage_team_delete_primary_and_invited_atomic_session_revocation(self):
+        org, ws1, _, owner, member = _make_org_and_users()
+        primary_token = AuthToken.objects.create(
+            user=member,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+        )
+        client = APIClient()
+        client.force_authenticate(user=owner)
+
+        # Primary member full removal rolls back seats, tokens, and user on cache outage
+        with patch.object(cache, "delete", side_effect=ConnectionError("redis down")):
+            resp = client.delete(
+                f"/accounts/team/users/{member.id}/",
+                HTTP_X_ORGANIZATION_ID=str(org.id),
+            )
+        assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert User.objects.filter(id=member.id).exists()
+        primary_token.refresh_from_db()
+        assert primary_token.is_active is True
+        assert WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=ws1, is_active=True
+        ).exists()
+
+        # Invited member full removal revokes sessions and rolls back on cache outage
+        other_org = Organization.objects.create(name="Home Org")
+        invited_user = User.objects.create_user(
+            email="invited@wave10a.test",
+            password="TestPassword123!",
+            name="Invited",
+            organization=other_org,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.objects.create(
+            user=invited_user,
+            organization=org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=invited_user,
+            workspace=ws1,
+            role="member",
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        invited_token = AuthToken.objects.create(
+            user=invited_user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+        )
+        cache.set(f"access_token_{invited_token.id}", "cached-session", 3600)
+
+        with patch.object(cache, "delete", side_effect=ConnectionError("redis down")):
+            resp_fail = client.delete(
+                f"/accounts/team/users/{invited_user.id}/",
+                HTTP_X_ORGANIZATION_ID=str(org.id),
+            )
+        assert resp_fail.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        assert OrganizationMembership.objects.filter(
+            user=invited_user, organization=org, is_active=True
+        ).exists()
+        invited_token.refresh_from_db()
+        assert invited_token.is_active is True
+
+        resp_ok = client.delete(
+            f"/accounts/team/users/{invited_user.id}/",
+            HTTP_X_ORGANIZATION_ID=str(org.id),
+        )
+        assert resp_ok.status_code == status.HTTP_200_OK
+        invited_token.refresh_from_db()
+        assert invited_token.is_active is False
+        assert cache.get(f"access_token_{invited_token.id}") is None
 
 
 @pytest.mark.django_db
@@ -164,7 +245,7 @@ class TestWorkspaceRemovalAndLegacyMembers:
             password="TestPassword123!",
             name="Legacy",
             organization=org,
-            role=OrganizationRoles.MEMBER,
+            organization_role=OrganizationRoles.MEMBER,
         )
         WorkspaceMembership.no_workspace_objects.create(
             user=legacy_user,
@@ -202,6 +283,83 @@ class TestWorkspaceRemovalAndLegacyMembers:
         assert not result.is_error
         legacy_user.refresh_from_db()
         assert legacy_user.organization_id is None
+
+    def test_admin_cannot_remove_legacy_fk_only_owner_or_peer_admin(self):
+        org, ws1, _, owner, _ = _make_org_and_users()
+        actor_admin = User.objects.create_user(
+            email="actor-admin@wave10a.test",
+            password="TestPassword123!",
+            name="Actor Admin",
+            organization=org,
+            organization_role=OrganizationRoles.ADMIN,
+        )
+        OrganizationMembership.objects.create(
+            user=actor_admin,
+            organization=org,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            is_active=True,
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=actor_admin,
+            workspace=ws1,
+            role="admin",
+            level=Level.WORKSPACE_ADMIN,
+            is_active=True,
+        )
+
+        legacy_owner = User.objects.create_user(
+            email="legacy-owner@wave10a.test",
+            password="TestPassword123!",
+            name="Legacy Owner",
+            organization=org,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        legacy_admin = User.objects.create_user(
+            email="legacy-admin@wave10a.test",
+            password="TestPassword123!",
+            name="Legacy Admin",
+            organization=org,
+            organization_role=OrganizationRoles.ADMIN,
+        )
+
+        admin_client = APIClient()
+        admin_client.force_authenticate(user=actor_admin)
+
+        # Admin cannot remove legacy Owner even though a second Owner exists
+        resp_owner = admin_client.delete(
+            "/accounts/organization/members/remove/",
+            {"user_id": str(legacy_owner.id)},
+            format="json",
+            HTTP_X_ORGANIZATION_ID=str(org.id),
+        )
+        assert resp_owner.status_code == status.HTTP_403_FORBIDDEN
+        legacy_owner.refresh_from_db()
+        assert legacy_owner.organization_id == org.id
+
+        # Admin cannot remove peer legacy Admin
+        resp_admin = admin_client.delete(
+            "/accounts/organization/members/remove/",
+            {"user_id": str(legacy_admin.id)},
+            format="json",
+            HTTP_X_ORGANIZATION_ID=str(org.id),
+        )
+        assert resp_admin.status_code == status.HTTP_403_FORBIDDEN
+        legacy_admin.refresh_from_db()
+        assert legacy_admin.organization_id == org.id
+
+        # Owner can remove legacy Admin
+        owner_client = APIClient()
+        owner_client.force_authenticate(user=owner)
+        resp_ok = owner_client.delete(
+            "/accounts/organization/members/remove/",
+            {"user_id": str(legacy_admin.id)},
+            format="json",
+            HTTP_X_ORGANIZATION_ID=str(org.id),
+        )
+        assert resp_ok.status_code == status.HTTP_200_OK
+        legacy_admin.refresh_from_db()
+        assert legacy_admin.organization_id is None
 
 
 @pytest.mark.django_db

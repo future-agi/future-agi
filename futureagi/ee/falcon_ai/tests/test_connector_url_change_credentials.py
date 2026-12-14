@@ -86,6 +86,7 @@ CREDENTIAL_FIELDS = (
     "oauth_token_expires_at",
     "oauth_code_verifier",
     "oauth_state",
+    "oauth_initiated_by",
     "oauth_client_id",
     "oauth_client_secret",
     "oauth_server_metadata",
@@ -196,6 +197,7 @@ def _connector(workspace, creator):
         oauth_token_expires_at=timezone.now() + timedelta(hours=1),
         oauth_code_verifier="synthetic-verifier",
         oauth_state="synthetic-state",
+        oauth_initiated_by=creator,
         discovered_tools=[{"name": TOOL}],
         enabled_tool_names=[],
         created_by=creator,
@@ -268,6 +270,7 @@ def _assert_credentials_cleared(stored, *, header_kept=False):
     assert stored["oauth_token_expires_at"] is None
     assert stored["oauth_code_verifier"] == ""
     assert stored["oauth_state"] == ""
+    assert stored["oauth_initiated_by"] is None
     assert stored["oauth_client_id"] == ""
     assert stored["oauth_client_secret"] == ""
     assert stored["oauth_server_metadata"] == {}

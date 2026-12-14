@@ -271,9 +271,13 @@ def build_authorization_url(connector, redirect_uri: str, initiated_by=None) -> 
     connector.oauth_code_verifier = pkce["code_verifier"]
 
     # Step 4: Generate state and bind initiating user
-    state = secrets.token_urlsafe(32)
+    if initiated_by is not None:
+        connector.oauth_initiated_by = initiated_by
+    raw_state = secrets.token_urlsafe(32)
+    state = (
+        f"u.{raw_state}" if connector.oauth_initiated_by_id is not None else raw_state
+    )
     connector.oauth_state = state
-    connector.oauth_initiated_by = initiated_by
 
     # Step 5: Save connector, unless it was pointed elsewhere meanwhile
     if not connector.save_if_target_unchanged(loaded_target, fields):

@@ -3,7 +3,6 @@
 from unittest.mock import patch
 
 import pytest
-from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization

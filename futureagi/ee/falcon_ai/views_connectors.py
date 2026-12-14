@@ -509,10 +509,9 @@ class MCPConnectorAuthenticateView(APIView):
                 f"/falcon-ai/mcp-connectors/{connector.id}/oauth/callback/"
             )
 
+            connector.oauth_initiated_by = request.user
             try:
-                auth_url = build_authorization_url(
-                    connector, redirect_uri, initiated_by=request.user
-                )
+                auth_url = build_authorization_url(connector, redirect_uri)
                 return Response(
                     {
                         "status": True,
@@ -692,7 +691,7 @@ class MCPConnectorOAuthCallbackView(APIView):
         # Look up connector and validate state
         try:
             connector = MCPConnector.objects.select_related(
-                "organization", "workspace", "oauth_initiated_by"
+                "organization", "workspace", "oauth_initiated_by", "created_by"
             ).get(
                 id=connector_id,
                 oauth_state=state,
@@ -715,7 +714,12 @@ class MCPConnectorOAuthCallbackView(APIView):
 
         # Verify the user who initiated the OAuth flow still has permission to
         # manage this connector; refuse and clear pending state otherwise.
-        initiator = connector.oauth_initiated_by
+        # Flows started before oauth_initiated_by was recorded (no initiator
+        # and unprefixed state) fall back to the connector's creator.
+        if connector.oauth_initiated_by_id is not None or state.startswith("u."):
+            initiator = connector.oauth_initiated_by
+        else:
+            initiator = connector.created_by
         if not _can_manage_connector_user(initiator, connector):
             logger.warning(
                 "oauth_callback_initiator_ineligible",

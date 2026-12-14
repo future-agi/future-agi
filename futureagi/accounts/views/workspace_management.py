@@ -23,7 +23,9 @@ from django.db.models.functions import Coalesce, Greatest
 from django.shortcuts import get_object_or_404
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.invite_tokens import invite_token_generator
@@ -169,7 +171,7 @@ def revoke_user_sessions_in_atomic(user_id):
         for cache_key in keys:
             cache.delete(cache_key)
     except Exception as exc:  # noqa: BLE001 - fail closed when cache is down
-        logger.error(f"Error clearing Redis cache for user {user_id}: {str(exc)}")
+        logger.error("redis_cache_clear_failed", user_id=str(user_id), error=str(exc))
         raise SessionCacheUnavailableError(
             "Session cache unavailable; session revocation failed"
         ) from exc
@@ -199,11 +201,13 @@ def clear_user_redis_cache(user_id, *, fail_closed: bool = False):
 
         revalidate_user_sockets(user_id)
 
-        logger.info(f"Cleared Redis cache for user {user_id}")
+        logger.info("redis_cache_cleared", user_id=str(user_id))
         return True
 
     except Exception as e:  # noqa: BLE001 - best-effort socket revalidation
-        logger.error(f"Error revalidating sockets for user {user_id}: {str(e)}")
+        logger.error(
+            "user_socket_revalidation_failed", user_id=str(user_id), error=str(e)
+        )
         return False
 
 
@@ -2853,13 +2857,14 @@ class ManageTeamView(APIView):
                     )
             else:
                 # Remove from all workspaces and organization (full removal)
-                WorkspaceMembership.no_workspace_objects.filter(
-                    user=member, workspace__organization=organization
-                ).update(is_active=False)
-
-                # Clear Redis cache for immediate logout before deleting user
                 try:
-                    clear_user_redis_cache(member.id, fail_closed=True)
+                    with transaction.atomic():
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user=member, workspace__organization=organization
+                        ).update(is_active=False)
+                        revoke_user_sessions_in_atomic(member.id)
+                        transaction.on_commit(lambda: clear_user_redis_cache(member.id))
+                        member.delete()
                 except SessionCacheUnavailableError:
                     return Response(
                         {
@@ -2872,7 +2877,6 @@ class ManageTeamView(APIView):
                         status=status.HTTP_503_SERVICE_UNAVAILABLE,
                     )
 
-                member.delete()
                 return self._gm.success_response(
                     {
                         "message": "Member removed from all workspaces and organization successfully.",
@@ -2914,10 +2918,27 @@ class ManageTeamView(APIView):
                         )
                 else:
                     # Remove from all workspaces and organization invitation
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user=member, workspace__organization=organization
-                    ).update(is_active=False)
-                    membership.delete()
+                    try:
+                        with transaction.atomic():
+                            WorkspaceMembership.no_workspace_objects.filter(
+                                user=member, workspace__organization=organization
+                            ).update(is_active=False)
+                            revoke_user_sessions_in_atomic(member.id)
+                            transaction.on_commit(
+                                lambda: clear_user_redis_cache(member.id)
+                            )
+                            membership.delete()
+                    except SessionCacheUnavailableError:
+                        return Response(
+                            {
+                                "status": False,
+                                "result": {
+                                    "error": "Session cache unavailable; please try again.",
+                                    "error_code": "SERVICE_UNAVAILABLE",
+                                },
+                            },
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        )
                     return self._gm.success_response(
                         {
                             "message": "Invited member removed from all workspaces and organization successfully.",

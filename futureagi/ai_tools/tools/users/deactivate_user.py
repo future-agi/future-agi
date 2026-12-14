@@ -37,6 +37,7 @@ class DeactivateUserTool(BaseTool):
         from accounts.views.workspace_management import (
             SessionCacheUnavailableError,
             clear_user_redis_cache,
+            revoke_user_sessions_in_atomic,
         )
         from ai_tools.tools.users._membership import (
             org_member_user_ids,
@@ -93,27 +94,28 @@ class DeactivateUserTool(BaseTool):
         # organization membership is active. Lock order: the account row,
         # then its membership rows.
         try:
-            clear_user_redis_cache(target_user.id, fail_closed=True)
+            with transaction.atomic():
+                target_user.lock_row()
+                revoke_user_sessions_in_atomic(target_user.id)
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+                OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, organization=org
+                ).update(is_active=False)
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user=target_user, workspace__organization=org
+                ).update(is_active=False)
+                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, is_active=True
+                ).exists()
+                if not has_other_orgs:
+                    # Recorded as this organization's, so only it can turn the
+                    # account back on.
+                    target_user.deactivate_account(org.id)
         except SessionCacheUnavailableError:
             return ToolResult.error(
                 "Session cache unavailable; user deactivation aborted.",
                 error_code="SERVICE_UNAVAILABLE",
             )
-        with transaction.atomic():
-            target_user.lock_row()
-            OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, organization=org
-            ).update(is_active=False)
-            WorkspaceMembership.no_workspace_objects.filter(
-                user=target_user, workspace__organization=org
-            ).update(is_active=False)
-            has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
-                user=target_user, is_active=True
-            ).exists()
-            if not has_other_orgs:
-                # Recorded as this organization's, so only it can turn the
-                # account back on.
-                target_user.deactivate_account(org.id)
 
         # The membership bulk updates above send no model signal.
         close_sockets_for_membership(target_user.id, org.id)

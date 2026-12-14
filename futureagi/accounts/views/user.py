@@ -288,8 +288,15 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             # A verified password clears this peer's attempts and block, and the
             # account's attempts, for a two-factor challenge and a plain sign-in
             # alike.
+            prior_account_peer_failures = int(cache.get(attempts_key) or 0)
             cache.delete_many([block_key, attempts_key, account_attempts_key])
-            prior_source_failures = peer_signin_failure_count(client_ip)
+            prior_source_failures = max(
+                prior_account_peer_failures,
+                peer_signin_failure_count(
+                    client_ip,
+                    reserved=bool(getattr(request, "_auth_admission_reserved", False)),
+                ),
+            )
             if prior_source_failures > 0:
                 import hashlib
 
