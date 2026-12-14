@@ -132,9 +132,13 @@ func TestKeyPolicyEnforcementActualWire(t *testing.T) {
 							}
 						}
 						if blocked {
+							blocker := "block"
+							if route.name == "responses" && order == "redact-first" {
+								blocker = "redact" // cannot rewrite the body, so it refuses first
+							}
 							found := false
 							for _, r := range audit.results {
-								if r.PolicyID == "block" && r.Outcome == "blocked" {
+								if r.PolicyID == blocker && r.Outcome == "blocked" {
 									found = true
 								}
 							}
