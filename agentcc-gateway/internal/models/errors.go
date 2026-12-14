@@ -167,11 +167,6 @@ func ErrServiceUnavailable(message string) *APIError {
 	return newAPIError(http.StatusServiceUnavailable, ErrTypeServer, "all_providers_unavailable", message)
 }
 
-// ErrServiceUnavailableWithCode returns a 503 server error carrying a specific code.
-func ErrServiceUnavailableWithCode(code, message string) *APIError {
-	return newAPIError(http.StatusServiceUnavailable, ErrTypeServer, code, message)
-}
-
 // ErrProviderCircuitOpen reports a local circuit breaker's refusal to dispatch.
 func ErrProviderCircuitOpen() *APIError {
 	err := newAPIError(http.StatusServiceUnavailable, ErrTypeServer, "circuit_open", "Provider circuit is open or at its probe limit")

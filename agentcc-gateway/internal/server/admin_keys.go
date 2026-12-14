@@ -15,7 +15,13 @@ import (
 
 // KeyRevocationPublisher can broadcast key revocations to other replicas.
 type KeyRevocationPublisher interface {
-	Publish(ctx context.Context, keyID string) error
+	Publish(ctx context.Context, keyID string)
+}
+
+// keyRevocationErrorPublisher adds failure reporting without breaking existing
+// log-only publishers. The Redis broadcaster implements both interfaces.
+type keyRevocationErrorPublisher interface {
+	PublishWithError(ctx context.Context, keyID string) error
 }
 
 // KeyHandlers provides admin CRUD for API keys.
@@ -204,28 +210,35 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	revokedLocally := h.keyStore.Revoke(keyID)
-	if !revokedLocally && h.revocationPublisher == nil {
+	revoked := h.keyStore.Revoke(keyID)
+
+	// Broadcast the revocation to all other replicas via Redis pub/sub, even
+	// when this replica does not hold the key: the replica that created it may
+	// be the only one that does until the next sync. Unknown IDs are a no-op
+	// there. A broadcast that fails is answered 503 revocation_not_broadcast,
+	// so the caller does not treat the delete as confirmed and can retry it.
+	// A key this replica does not hold is never answered 200: a sent pub/sub
+	// message is not proof that any replica revoked it.
+	var publishErr error
+	if pub, ok := h.revocationPublisher.(keyRevocationErrorPublisher); ok {
+		publishErr = pub.PublishWithError(r.Context(), keyID)
+	} else if h.revocationPublisher != nil {
+		h.revocationPublisher.Publish(r.Context(), keyID)
+	}
+	if publishErr != nil {
+		// Never expose transport details.
+		models.WriteError(w, &models.APIError{Status: http.StatusServiceUnavailable, Type: models.ErrTypeServer,
+			Code: "revocation_not_broadcast", Message: "revocation not broadcast"})
+		return
+	}
+
+	if !revoked {
 		models.WriteError(w, models.ErrNotFound("key_not_found", "Key not found: "+keyID))
 		return
 	}
 
-	// Broadcast revocation to all other replicas via Redis pub/sub. When a
-	// broadcaster is configured, broadcast even if this replica does not hold
-	// the key locally so any replica that holds it revokes it promptly.
-	if h.revocationPublisher != nil {
-		if err := h.revocationPublisher.Publish(r.Context(), keyID); err != nil && !revokedLocally {
-			models.WriteError(w, models.ErrServiceUnavailableWithCode("revocation_broadcast_failed", "failed to broadcast key revocation"))
-			return
-		}
-	}
-
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if !revokedLocally {
-		w.Write([]byte(`{"status":"revoked","held_locally":false,"code":"revocation_broadcast_sent"}`))
-		return
-	}
 	w.Write([]byte(`{"status":"revoked"}`))
 }
 

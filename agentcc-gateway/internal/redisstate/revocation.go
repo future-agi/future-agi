@@ -23,20 +23,33 @@ func NewKeyRevocationBroadcaster(client *Client) *KeyRevocationBroadcaster {
 	return &KeyRevocationBroadcaster{client: client}
 }
 
-// Publish broadcasts a key revocation to all replicas and returns any
-// delivery error so callers can distinguish a delivered broadcast from a
-// failed one when the receiving replica did not hold the key locally.
-func (b *KeyRevocationBroadcaster) Publish(ctx context.Context, keyID string) error {
-	err := b.client.Do(func(rdb redis.UniversalClient) error {
-		return rdb.Publish(ctx, keyRevocationChannel, keyID).Err()
-	})
-	if err != nil {
-		slog.Warn("failed to publish key revocation, periodic sync will handle it",
-			"key_id", keyID,
-			"error", err,
-		)
+// RevocationPublishError reports a failed broadcast without retaining key,
+// connection, or underlying transport error values.
+type RevocationPublishError struct{}
+
+func (*RevocationPublishError) Error() string { return "revocation not broadcast" }
+
+// Publish preserves the log-only publisher interface. Call PublishWithError
+// when the caller must also report a failed broadcast to its client.
+func (b *KeyRevocationBroadcaster) Publish(ctx context.Context, keyID string) {
+	_ = b.PublishWithError(ctx, keyID)
+}
+
+// PublishWithError broadcasts a key revocation to all replicas and returns a
+// sanitized error when it could not be sent (the periodic sync stays the
+// fallback). A nil error means only that Redis accepted the message, not that
+// any replica received it.
+func (b *KeyRevocationBroadcaster) PublishWithError(ctx context.Context, keyID string) error {
+	if b != nil && b.client != nil {
+		if err := b.client.Do(func(rdb redis.UniversalClient) error {
+			return rdb.Publish(ctx, keyRevocationChannel, keyID).Err()
+		}); err == nil {
+			return nil
+		}
 	}
-	return err
+	failure := &RevocationPublishError{}
+	slog.Warn("key revocation not broadcast", "key_id", keyID, "error", failure)
+	return failure
 }
 
 // Subscribe starts a blocking loop that listens for key revocation messages
