@@ -210,6 +210,10 @@ x-backend-env: &backend-env
   REDIS_CACHE_URL: redis://redis:6379/1
   REDIS_LOCK_URL: redis://redis:6379/2
   REDIS_STATE_URL: redis://redis:6379/2
+  # The trajectory seen store's own Redis, as a redis:// or rediss:// URL with
+  # its database: the Redis of the collector's FI_TRAJECTORY_SEEN_REDIS_ADDR.
+  # Empty: the store shares the collector's Redis.
+  FI_TRAJECTORY_SEEN_REDIS_URL: ${FI_TRAJECTORY_SEEN_REDIS_URL:-}
 
   # Django Channels layer (live updates) on the shared Redis; no broker service.
   CHANNEL_LAYER_BACKEND: redis
@@ -975,6 +979,12 @@ services:
       # Trajectory store dedup (off, canary, on). Off in this release: the
       # collector refuses to start otherwise.
       FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
+      # The seen store's own Redis, read only with dedup on. Empty: the store
+      # shares FI_AUTH_REDIS_ADDR. Set the backend's
+      # FI_TRAJECTORY_SEEN_REDIS_URL to the same Redis.
+      FI_TRAJECTORY_SEEN_REDIS_ADDR: ${FI_TRAJECTORY_SEEN_REDIS_ADDR:-}
+      FI_TRAJECTORY_SEEN_REDIS_PASSWORD: ${FI_TRAJECTORY_SEEN_REDIS_PASSWORD:-}
+      FI_TRAJECTORY_SEEN_REDIS_TLS: ${FI_TRAJECTORY_SEEN_REDIS_TLS:-false}
     volumes:
       - fi-collector-data:/var/lib/fi-collector
     depends_on:

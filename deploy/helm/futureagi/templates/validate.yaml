@@ -316,6 +316,15 @@ gate key and the seen store), which turns both on: never as a side effect. */ -}
 {{- if and (ne $trajMode "off") (eq $v.redis.mode "external") $v.redis.external.tls (ne (dig "acceptCollectorRedisMetering" false $traj | toString) "true") -}}
 {{- $errors = append $errors (printf "fiCollector.trajectory.dedupMode=%s with redis.external.tls gives the collector a Redis connection, which also turns on its quota enforcement and usage metering (off on this install today): set fiCollector.trajectory.acceptCollectorRedisMetering=true to accept that" $trajMode) -}}
 {{- end -}}
+{{- /* The seen store's own Redis password comes only from its Secret: never a
+plain value, whether through fiCollector.extraEnv or as user info in the
+address. */ -}}
+{{- if hasKey ($v.fiCollector.extraEnv | default dict) "FI_TRAJECTORY_SEEN_REDIS_PASSWORD" -}}
+{{- $errors = append $errors "fiCollector.extraEnv.FI_TRAJECTORY_SEEN_REDIS_PASSWORD would render the seen store's Redis password as a plain value: put it in a Secret and set fiCollector.trajectory.seenRedis.existingSecret and passwordKey" -}}
+{{- end -}}
+{{- if regexMatch "^([A-Za-z][A-Za-z0-9+.-]*:)?(//)?[^/?#]*@" (dig "seenRedis" "address" "" $traj | toString | trim) -}}
+{{- $errors = append $errors "fiCollector.trajectory.seenRedis.address carries a user or password (an @ before the host), which would render as a plain value: keep only the host, port and database there and put the password in the Secret named by fiCollector.trajectory.seenRedis.existingSecret" -}}
+{{- end -}}
 {{- if and (eq $trajMode "off") (dig "trajectoryStore" "canaryReportProjects" "" ($v.backend | default dict) | toString | trim) -}}
 {{- $errors = append $errors "backend.trajectoryStore.canaryReportProjects needs fiCollector.trajectory.dedupMode canary or on: with dedup off there is no collector /healthz to read, so every hourly report would alert" -}}
 {{- end -}}

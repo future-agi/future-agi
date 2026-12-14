@@ -808,6 +808,10 @@ STANDALONE_OWN_BACKEND_ENV = {
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
+    "FI_TRAJECTORY_SEEN_REDIS_URL": (
+        "the seen store's own Redis; Standalone's one collector keeps its seen store "
+        "in memory (FI_TRAJECTORY_SEEN_REDIS=off in supervisord.conf)"
+    ),
 }
 
 
