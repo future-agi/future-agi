@@ -509,10 +509,12 @@ def process_experiment_evaluation(user_eval_metric):
 
         runner.run_additional_evaluations([user_eval_metric.id])
 
-        # Check if all evaluations for this experiment are completed
+        # Check if all evaluations for this experiment are finished. An eval
+        # whose every cell failed ends FAILED; it is finished too, and each
+        # cell holds its reason.
         experiment = runner.experiment
         all_evals_completed = all(
-            eval.status == StatusType.COMPLETED.value
+            eval.status in (StatusType.COMPLETED.value, StatusType.FAILED.value)
             for eval in experiment.user_eval_template_ids.filter(deleted=False).all()
         )
         if all_evals_completed:
