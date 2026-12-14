@@ -7,7 +7,11 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
-from simulate.constants.hosted_harness import TRIAL_STATE_KEY
+from simulate.constants.hosted_harness import (
+    ALK_ONGOING_AT_KEY,
+    ALK_REPORTED_DURATION_KEY,
+    TRIAL_STATE_KEY,
+)
 from simulate.models import CallExecution
 from simulate.models.call_log_entry import CallLogEntry
 from simulate.models.test_execution import CallExecutionSnapshot
@@ -50,6 +54,8 @@ _ATTEMPT_LIVE_KEYS = (
     "provider_end_reason",
     "ttfw_ms",
     "media_connected_offset_ms",
+    ALK_ONGOING_AT_KEY,
+    ALK_REPORTED_DURATION_KEY,
 )
 # A record past this is not kept (its attempt then reads `not_kept`): the call row is read on every list and detail.
 MAX_KEPT_ATTEMPT_BYTES = 64 * 1024

@@ -214,6 +214,7 @@ def launch_fix_run(
     notify_user_ids: Sequence[str] = (),
     rca_synthesis: str | None = None,
     tree_check: TreeCheck | None = None,
+    readable: Collection[str] | None = None,
 ) -> AgentFixRun:
     """Start fixing the agent of a finished run on the scenarios the user chose; without
     ``max_minutes``, within the time the launch form suggests for the run's suite,
@@ -242,7 +243,16 @@ def launch_fix_run(
     scan = source_run_scan(source_run, agent_version_id=base_version_id)
     ran = {one.key: one for one in scan.scenarios}
     chosen = [*target_scenario_keys, *protected_scenario_keys]
-    if unknown := [key for key in chosen if key not in ran]:
+    if readable is not None:
+        # Treat unreadable keys identically to absent ones so a coding-agent
+        # reader cannot distinguish hidden scenarios or probe their outcomes.
+        if any(key not in ran or key not in readable for key in chosen):
+            raise HostedHarnessError(
+                "fix_targets_unknown",
+                "one or more chosen scenarios were not in the run",
+                status_code=400,
+            )
+    elif unknown := [key for key in chosen if key not in ran]:
         raise HostedHarnessError(
             "fix_targets_unknown",
             f"these scenarios were not in the run: {', '.join(unknown)}",
