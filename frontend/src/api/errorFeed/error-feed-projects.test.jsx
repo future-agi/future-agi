@@ -3,10 +3,7 @@ import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  useObserveProjectCatalog,
-  useObserveProjectList,
-} from "./error-feed";
+import { useObserveProjectCatalog, useObserveProjectList } from "./error-feed";
 import { fetchAllObserveProjects } from "src/api/project/observe-project-list";
 
 vi.mock("src/api/project/observe-project-list", () => ({

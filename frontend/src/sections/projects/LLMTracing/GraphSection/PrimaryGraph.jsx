@@ -563,9 +563,18 @@ const PrimaryGraph = ({
   );
 
   const [splitRequested, setSplitRequested] = useState(false);
-  const splitAvailable = allowSkillSplit && hasSkillFilter(combinedFilters) &&
+  const splitAvailable =
+    allowSkillSplit &&
+    hasSkillFilter(combinedFilters) &&
     (!metricDef.apiType || metricDef.apiType === "SYSTEM_METRIC") &&
-    ["latency", "cost", "tokens", "total_tokens", "traffic", "error_rate"].includes(metricDef.id);
+    [
+      "latency",
+      "cost",
+      "tokens",
+      "total_tokens",
+      "traffic",
+      "error_rate",
+    ].includes(metricDef.id);
   const splitEnabled = splitAvailable && splitRequested;
 
   // Fetch graph data
@@ -972,7 +981,10 @@ const PrimaryGraph = ({
       if (x === null) continue;
       mData.push({
         x,
-        y: isIncompleteCost(item.cost_coverage) || item.value == null ? null : Number(item.value),
+        y:
+          isIncompleteCost(item.cost_coverage) || item.value == null
+            ? null
+            : Number(item.value),
         cost_coverage: item.cost_coverage,
       });
       tData.push({
@@ -1010,7 +1022,9 @@ const PrimaryGraph = ({
   const metricSeriesName = metricSeriesQualifiers.length
     ? `${metricDef.label} (${metricSeriesQualifiers.join(", ")})`
     : metricDef.label;
-  const lineSeriesName = metricData.some((point) => isIncompleteCost(point.cost_coverage))
+  const lineSeriesName = metricData.some((point) =>
+    isIncompleteCost(point.cost_coverage),
+  )
     ? `${metricSeriesName} · Cost coverage incomplete`
     : metricSeriesName;
   const trafficSeriesName = "Traffic";
@@ -1152,7 +1166,8 @@ const PrimaryGraph = ({
         y: {
           formatter: (v, { seriesIndex, dataPointIndex }) => {
             const coverage = metricData[dataPointIndex]?.cost_coverage;
-            if (seriesIndex === 0 && isIncompleteCost(coverage)) return monetaryCostLabel(null, coverage);
+            if (seriesIndex === 0 && isIncompleteCost(coverage))
+              return monetaryCostLabel(null, coverage);
             if (v == null) return "-";
             if (seriesIndex === 0) {
               return metricDef.unit
@@ -1204,8 +1219,18 @@ const PrimaryGraph = ({
             {graphLabel}
           </Typography>
 
-          {splitAvailable && <FormControlLabel label={OBSERVE_SKILL_COPY.splitBySkillVersion}
-            control={<Switch size="small" checked={splitEnabled} onChange={(event) => setSplitRequested(event.target.checked)} />} />}
+          {splitAvailable && (
+            <FormControlLabel
+              label={OBSERVE_SKILL_COPY.splitBySkillVersion}
+              control={
+                <Switch
+                  size="small"
+                  checked={splitEnabled}
+                  onChange={(event) => setSplitRequested(event.target.checked)}
+                />
+              }
+            />
+          )}
           {/* Metric picker trigger */}
           <ButtonBase
             data-testid="graph-metric-picker-trigger"
@@ -1480,7 +1505,14 @@ const PrimaryGraph = ({
         </Box>
 
         {/* Legend */}
-        <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
+        <Box
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            gap: 2,
+            flexWrap: "wrap",
+          }}
+        >
           {hasData &&
             !graphStatusMessage &&
             !splitEnabled &&
@@ -1488,7 +1520,8 @@ const PrimaryGraph = ({
             observeId &&
             observeId === effectiveObserveId &&
             (metricDef.apiType === "EVAL" ||
-              (trafficLabel === "spans" && ["error_rate", "traffic"].includes(metricDef.id))) && (
+              (trafficLabel === "spans" &&
+                ["error_rate", "traffic"].includes(metricDef.id))) && (
               <React.Suspense fallback={null}>
                 <ObserveGraphWhy
                   projectId={effectiveObserveId}

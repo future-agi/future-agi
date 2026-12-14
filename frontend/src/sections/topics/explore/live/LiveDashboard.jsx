@@ -247,7 +247,12 @@ StatusItem.propTypes = {
 function attentionLead(shown, ranked, measure) {
   if (ranked === null || !measure) return null;
   if (ranked?.length) return ranked[0];
-  return highlights(shown.filter((t) => t.sessions > 0), measure)[0] ?? null;
+  return (
+    highlights(
+      shown.filter((t) => t.sessions > 0),
+      measure,
+    )[0] ?? null
+  );
 }
 
 // A refresh failed: the topics shown are the last ones read.
@@ -604,7 +609,7 @@ function ReadyDashboard({
     enabled && grid && Boolean(split),
   );
   const heldSplit = useHeld(breakDown, JSON.stringify([sameScope, split]));
-  const breakdown = split ? (heldSplit ?? null) : null;
+  const breakdown = split ? heldSplit ?? null : null;
   // No cards (null) when the read is off; undefined while it loads, or when
   // it failed with nothing read before (then the page says so).
   const cards = !showHero || changesOff ? null : heldChanges;

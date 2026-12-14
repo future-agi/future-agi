@@ -207,9 +207,9 @@ describe("reportColorOrder", () => {
         { id: "x", name: "X" },
       ],
     };
-    expect(
-      reportColorOrder({ ...detail, taxonomy, runs }).slice(0, 2),
-    ).toEqual(["w", "x"]);
+    expect(reportColorOrder({ ...detail, taxonomy, runs }).slice(0, 2)).toEqual(
+      ["w", "x"],
+    );
   });
 
   it("breaks count ties by name, in the latest run and in older ones", () => {

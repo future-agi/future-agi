@@ -111,10 +111,7 @@ function SplitMenu({
         </MenuItem>
       )}
       {failed && (
-        <MenuItem
-          disabled={catalog.isFetching}
-          onClick={retry}
-        >
+        <MenuItem disabled={catalog.isFetching} onClick={retry}>
           <ListItemIcon>
             <Iconify icon="solar:refresh-linear" width={16} />
           </ListItemIcon>

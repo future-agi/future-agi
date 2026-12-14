@@ -1,4 +1,5 @@
 import React from "react";
+import PropTypes from "prop-types";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -44,9 +45,11 @@ vi.mock("../closeLoopApi", () => ({
 // A step reads as "<title> · <meta>", and says whether it is done.
 vi.mock("../CloseLoop", async () => {
   const { forwardRef } = await import("react");
+  const CreateEvalStep = ({ title }) => <span>{title} · report step</span>;
+  CreateEvalStep.propTypes = { title: PropTypes.node };
   return {
     CLOSE_LOOP_ID: "close-the-loop",
-    CreateEvalStep: ({ title }) => <span>{title} · report step</span>,
+    CreateEvalStep,
     StepTile: forwardRef(function StepTile(
       { title, meta, done = false, onClick, unavailable = false },
       ref,

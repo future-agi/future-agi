@@ -586,8 +586,7 @@ function Breakdown({ data, lens, unit, measureLabel, silent }) {
         <Box
           sx={{
             display: "grid",
-            gridTemplateColumns:
-              "repeat(auto-fit,minmax(min(100%,260px),1fr))",
+            gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,260px),1fr))",
             gap: 1.5,
           }}
         >
@@ -1122,8 +1121,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
   const back =
     paths.dashboard.insightsHub.overview(projectId) + "?" + backParams;
   const lensName =
-    (config.data?.lenses ?? []).find((item) => item?.id === lens)?.name ||
-    lens;
+    (config.data?.lenses ?? []).find((item) => item?.id === lens)?.name || lens;
   // While the topic reads, the way back and its name (when an earlier read
   // knows it) show at once; only the numbers and sections wait.
   if (query.isLoading) {
@@ -1347,8 +1345,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
         entries.length > 1 && (
           <Box sx={panel}>
             <Typography component="h3" sx={{ ...titleStyle, px: 2, pt: 2 }}>
-              {value?.label || measure.replaceAll("_", " ")} · last{" "}
-              {seriesDays} days
+              {value?.label || measure.replaceAll("_", " ")} · last {seriesDays}{" "}
+              days
             </Typography>
             <TopicTimeline
               topics={series}

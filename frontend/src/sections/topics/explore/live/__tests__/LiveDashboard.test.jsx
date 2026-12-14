@@ -473,10 +473,9 @@ describe("the status line", () => {
         coverage: { sessions_sorted: 184230, sessions_total: 190000 },
       },
     });
-    await waitFor(
-      () => expect(status()).toHaveTextContent(/^380k sessions$/),
-      { timeout: 8000 },
-    );
+    await waitFor(() => expect(status()).toHaveTextContent(/^380k sessions$/), {
+      timeout: 8000,
+    });
     expect(status()).toHaveAccessibleDescription(
       /380,000 sessions in Past 30D/,
     );
@@ -618,7 +617,10 @@ describe("a scope with no sessions", () => {
         timeout: 8000,
       }),
     ).toBeVisible();
-    expect(screen.getByRole("button", { name: "Clear filters" })).toBeVisible();
+    // The empty state's own button; the filter bar has an icon one too.
+    const message = screen.getByText("No sessions match these filters");
+    const empty = within(message.parentElement);
+    expect(empty.getByRole("button", { name: "Clear filters" })).toBeVisible();
     expect(screen.queryByRole("link", { name: /^Refunds/ })).toBeNull();
   });
 });

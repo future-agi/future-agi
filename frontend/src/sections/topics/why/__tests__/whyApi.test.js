@@ -627,7 +627,9 @@ describe("numbers and words", () => {
   });
 
   it("names a hand-off's explanation by its question without the levels", () => {
-    expect(shortQuestionOf(explanation())).toBe("Why did Task completion drop?");
+    expect(shortQuestionOf(explanation())).toBe(
+      "Why did Task completion drop?",
+    );
     expect(
       shortQuestionOf(
         explanation({ result: { change: { onset: null, is_noise: true } } }),

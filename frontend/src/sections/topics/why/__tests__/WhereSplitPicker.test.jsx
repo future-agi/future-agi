@@ -139,10 +139,7 @@ const risingSplit = (split = {}) =>
   planSplitResult({
     delta: 12.4,
     delta_display: 12,
-    segments: [
-      row("free", 50, 62, { worst: true }),
-      row("plus", 60, 64),
-    ],
+    segments: [row("free", 50, 62, { worst: true }), row("plus", 60, 64)],
     ...split,
   });
 
@@ -569,7 +566,10 @@ describe("Split by", () => {
           },
         }),
     ],
-    ["with no project of its own", () => breakdownExplanation({ project_id: null })],
+    [
+      "with no project of its own",
+      () => breakdownExplanation({ project_id: null }),
+    ],
   ])(
     "keeps the saved split, with no live split, for an explanation %s",
     (_label, saved) => {

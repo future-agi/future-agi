@@ -269,15 +269,40 @@ describe("PrimaryGraph", () => {
   });
 
   it("plots a gap for incomplete cost while keeping traffic and disclosure", async () => {
-    axios.post.mockResolvedValue({ data: { result: {
-      metric_name: "cost", query_complete: true, query_status: "complete", query_sampled: false,
-      data: [{ timestamp: "2026-10-20T12:00:00Z", value: 0.625, primary_traffic: 2,
-        cost_coverage: { status: "partial", known_subtotal: 1.25, known_fact_count: 1, unknown_fact_count: 1 } }],
-    } } });
-    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" defaultMetric="cost" />);
+    axios.post.mockResolvedValue({
+      data: {
+        result: {
+          metric_name: "cost",
+          query_complete: true,
+          query_status: "complete",
+          query_sampled: false,
+          data: [
+            {
+              timestamp: "2026-10-20T12:00:00Z",
+              value: 0.625,
+              primary_traffic: 2,
+              cost_coverage: {
+                status: "partial",
+                known_subtotal: 1.25,
+                known_fact_count: 1,
+                unknown_fact_count: 1,
+              },
+            },
+          ],
+        },
+      },
+    });
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        defaultMetric="cost"
+      />,
+    );
     const chart = await screen.findByTestId("apex-chart");
     expect(chart).not.toHaveAttribute("data-primary-first-y");
-    expect(chart.getAttribute("data-primary-series-name")).toContain("Cost coverage incomplete");
+    expect(chart.getAttribute("data-primary-series-name")).toContain(
+      "Cost coverage incomplete",
+    );
   });
 
   // An empty trace list must not sit under a flat zero line and its legend.
@@ -318,13 +343,28 @@ describe("PrimaryGraph", () => {
   });
 
   it("requests the version split on the active trace graph only after the operator chooses it", async () => {
-    const filter = { column_id: "skill.version_id", filter_config: { col_type: "SKILL", filter_op: "equals",
-      filter_type: "text", filter_value: "33333333-3333-4333-8333-333333333333" } };
-    renderWithQueryClient(<PrimaryGraph observeIdOverride="project-override" allowSkillSplit extraFilters={[filter]} />);
+    const filter = {
+      column_id: "skill.version_id",
+      filter_config: {
+        col_type: "SKILL",
+        filter_op: "equals",
+        filter_type: "text",
+        filter_value: "33333333-3333-4333-8333-333333333333",
+      },
+    };
+    renderWithQueryClient(
+      <PrimaryGraph
+        observeIdOverride="project-override"
+        allowSkillSplit
+        extraFilters={[filter]}
+      />,
+    );
     await waitFor(() => expect(axios.post).toHaveBeenCalled());
     expect(axios.post.mock.calls.at(-1)[1]).not.toHaveProperty("split_by");
     fireEvent.click(screen.getByLabelText("Split by skill version"));
-    await waitFor(() => expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"));
+    await waitFor(() =>
+      expect(axios.post.mock.calls.at(-1)[1].split_by).toBe("skill_version"),
+    );
   });
 
   it("uses observeIdOverride as the graph project id", async () => {

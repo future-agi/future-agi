@@ -244,7 +244,9 @@ function NameCell({ name, detail, chips = [] }) {
           · {detail}
         </Typography>
       )}
-      {chips.map((id) => <TopicChip key={id} id={id} dense />)}
+      {chips.map((id) => (
+        <TopicChip key={id} id={id} dense />
+      ))}
     </Stack>
   );
 }
@@ -362,7 +364,12 @@ function WaterfallColumn({ column, unit, color, onClick, expanded }) {
     borderRadius: "6px",
   };
   const label = `${column.name}: ${text}${tone ? `, ${tone}` : ""}`;
-  if (!onClick) return <Box aria-label={label} sx={sx}>{content}</Box>;
+  if (!onClick)
+    return (
+      <Box aria-label={label} sx={sx}>
+        {content}
+      </Box>
+    );
   return (
     <ButtonBase
       onClick={onClick}
@@ -685,7 +692,9 @@ function AttributePicker({ catalog, checked, defaults, onApply }) {
           setAnchor(event.currentTarget);
         }}
       >
-        <Box component="span" color="text.secondary">Attributes:</Box>
+        <Box component="span" color="text.secondary">
+          Attributes:
+        </Box>
         <Typography component="span" variant="s1" sx={{ fontWeight: 500 }}>
           {checked.length}
         </Typography>
@@ -1220,9 +1229,13 @@ function Total({ label, value, share }) {
         {label}
       </Typography>
       <Stack direction="row" alignItems="baseline" gap={0.75}>
-        <Typography variant="l3" sx={{ fontWeight: 600 }}>{value}</Typography>
+        <Typography variant="l3" sx={{ fontWeight: 600 }}>
+          {value}
+        </Typography>
         {share && (
-          <Typography variant="s1" color="text.secondary">{share}</Typography>
+          <Typography variant="s1" color="text.secondary">
+            {share}
+          </Typography>
         )}
       </Stack>
     </Box>

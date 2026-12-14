@@ -332,14 +332,23 @@ afterEach(() => {
 describe("The list of change explanations", () => {
   it.each([
     ["a deep link", null],
-    ["a different project's handoff", { from: "observe", sourceProjectId: "p2" }],
-  ])("returns to the same project's Topics overview from %s", async (_, state) => {
-    renderPage({ pathname: URL, state });
-    const back = await screen.findByRole("link", { name: "Back to Topics" });
-    expect(back).toHaveAttribute("href", paths.dashboard.insightsHub.overview("p1"));
-    fireEvent.click(back);
-    expect(screen.getByText("topics overview")).toBeInTheDocument();
-  });
+    [
+      "a different project's handoff",
+      { from: "observe", sourceProjectId: "p2" },
+    ],
+  ])(
+    "returns to the same project's Topics overview from %s",
+    async (_, state) => {
+      renderPage({ pathname: URL, state });
+      const back = await screen.findByRole("link", { name: "Back to Topics" });
+      expect(back).toHaveAttribute(
+        "href",
+        paths.dashboard.insightsHub.overview("p1"),
+      );
+      fireEvent.click(back);
+      expect(screen.getByText("topics overview")).toBeInTheDocument();
+    },
+  );
 
   it("returns to the hub's Reports tab, which it sits under, from the hub", async () => {
     const hub = { inHub: true, projectId: "p1", hasReports: true };

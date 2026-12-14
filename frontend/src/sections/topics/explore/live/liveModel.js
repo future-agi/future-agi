@@ -174,7 +174,7 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
         day && aligned
           ? { date: day, label: card.marker.name, release: true }
           : null,
-      goal: aligned ? (card.goal ?? null) : null,
+      goal: aligned ? card.goal ?? null : null,
       why: topic.why ?? card?.why ?? null,
       headline: aligned && card.title ? card.title : topic.name,
       comparison: overview.compare?.label ?? null,

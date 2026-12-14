@@ -1021,7 +1021,10 @@ export default function TopicAttention({
   // A topic with no sessions in scope is never worth attention.
   const [lead, ...others] = ranked?.length
     ? ranked
-    : highlights(topics.filter((t) => t.sessions > 0), measure);
+    : highlights(
+        topics.filter((t) => t.sessions > 0),
+        measure,
+      );
   if (!lead)
     return topics.length ? (
       <Empty
@@ -1177,12 +1180,7 @@ export default function TopicAttention({
               </Tooltip>
             )}
           </Stack>
-          <Trend
-            key={lead.id}
-            topic={lead}
-            measure={measure}
-            units={units}
-          />
+          <Trend key={lead.id} topic={lead} measure={measure} units={units} />
           <Stack
             {...horizontal}
             flexWrap="wrap"

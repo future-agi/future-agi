@@ -199,9 +199,9 @@ def fold_releases(
     for event in found:
         if event["id"] in gone:
             continue
-        release = into.get(event["id"])
-        if release is not None:
-            folded = {key: release[key] for key in ("kind", "id", "label", "at")}
+        release_in = into.get(event["id"])
+        if release_in is not None:
+            folded = {key: release_in[key] for key in ("kind", "id", "label", "at")}
             event = {**event, explain.FOLDED: folded}
         elif event["id"] in released and _words(event["label"]) in taken:
             event = {**event, "label": f"{event['label']} ({RELEASE_WORD})"}
