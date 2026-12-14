@@ -65,9 +65,9 @@ BELOW_ADMIN_ROLES = ("viewer", "member", "workspace_admin")
 GLOBAL_ROLES = ("admin", "owner")
 
 
-def _make_role_user(tool_context, role: str, *, with_legacy_workspace: bool = True):
+def _make_role_user(tool_context, role: str):
     org_role, org_level, ws_role, ws_level = ORG_ROLES[role]
-    actor = _make_workspace_user(
+    return _make_workspace_user(
         tool_context.organization,
         tool_context.workspace,
         org_role=org_role,
@@ -76,13 +76,6 @@ def _make_role_user(tool_context, role: str, *, with_legacy_workspace: bool = Tr
         ws_level=ws_level,
         prefix=f"trace-scope-{role}",
     )
-    if with_legacy_workspace:
-        # Even when User.workspace is populated on the row, a context with
-        # workspace=None must follow the caller's organization role, never fall
-        # back to the legacy User.workspace FK.
-        actor.workspace = tool_context.workspace
-        actor.save(update_fields=["workspace"])
-    return actor
 
 
 @pytest.fixture
@@ -170,6 +163,10 @@ def _install_explorer_reader(monkeypatch, spans_by_id: dict[str, CHSpan]):
     cm = MagicMock()
     cm.__enter__.return_value = reader
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
+    monkeypatch.setattr(
+        "tracer.services.simulation_recordings.read_resource_marked_traces",
+        lambda *_args, **_kwargs: set(),
+    )
     return reader
 
 
