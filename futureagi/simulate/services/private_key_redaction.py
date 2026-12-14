@@ -51,6 +51,10 @@ _PLAIN_LOWER_WORD = re.compile(r"^[a-z_-]+$")
 _PLAIN_TITLE_WORD = re.compile(r"^[A-Z][a-z]+$")
 _PLAIN_UPPER_WORD = re.compile(r"^[A-Z]+$")
 _ESCAPED_NL = re.compile(r"\\r\\n|\\n")
+_NEWLINE = re.compile("\n")
+# Characters that may close a quoted literal holding a key header, e.g.
+# ``"-----BEGIN ...-----\\n"`` or ``'-----BEGIN ...-----',`` in source files.
+_LITERAL_CLOSERS = frozenset("\"',;)+ \t\r")
 
 _PUTTY_START = re.compile(
     r"PuTTY-User-Key-File-\d+:(?:(?!\\r\\n|\\n)[^\r\n\"'])*|Private-Lines:[ \t]*\d+"
@@ -82,6 +86,48 @@ _BASE64_DATA_CHARS = frozenset(
 )
 _MAX_BASE64_DECODE_WINDOW = 512
 _MAX_BASE64_FALSE_CHECKS_PER_RUN = 128
+
+
+class _Newlines:
+    """Sorted newline offsets, so per-header line lookups never rescan a line."""
+
+    __slots__ = ("_offsets",)
+
+    def __init__(self, text: str) -> None:
+        self._offsets = [m.start() for m in _NEWLINE.finditer(text)]
+
+    def find(self, start: int, end: int) -> int:
+        """Like ``text.find("\\n", start, end)``."""
+        idx = bisect_left(self._offsets, start)
+        if idx < len(self._offsets) and self._offsets[idx] < end:
+            return self._offsets[idx]
+        return -1
+
+    def rfind(self, start: int, end: int) -> int:
+        """Like ``text.rfind("\\n", start, end)``."""
+        idx = bisect_left(self._offsets, end) - 1
+        if idx >= 0 and self._offsets[idx] >= start:
+            return self._offsets[idx]
+        return -1
+
+
+def _only_literal_closers(text: str, start: int, end: int) -> bool:
+    """True when ``text[start:end]`` holds only literal closers and blanks."""
+    return all(text[idx] in _LITERAL_CLOSERS for idx in range(start, end))
+
+
+def _unwrap_literal(token: str) -> str:
+    """Strip quote/comma wrapping and one trailing literal ``\\n``/``\\r\\n``.
+
+    Source files often hold a key as concatenated string literals, one
+    ``"<base64>\\n"`` per line.
+    """
+    unquoted = token.strip("\"',;")
+    if unquoted.endswith("\\r\\n"):
+        return unquoted[:-4].strip("\"',;")
+    if unquoted.endswith("\\n"):
+        return unquoted[:-2].strip("\"',;")
+    return unquoted
 
 
 def _is_boundary_line(stripped: str) -> bool:
@@ -117,11 +163,11 @@ def _is_key_body_line(line: str, *, near_boundary: bool = False) -> bool:
         return False
     if _PGP_CHECKSUM.match(stripped):
         return True
-    unquoted = stripped.strip("\"',;")
+    unquoted = _unwrap_literal(stripped)
     if unquoted and not any(ch.isspace() for ch in unquoted):
         return _is_base64_key_chunk(unquoted, near_boundary=near_boundary)
     # Log-prefixed key body line (e.g. timestamp or worker prefix + base64 chunk).
-    last_token = stripped.rsplit(None, 1)[-1].strip("\"',;")
+    last_token = _unwrap_literal(stripped.rsplit(None, 1)[-1])
     if _PGP_CHECKSUM.match(last_token):
         return True
     if len(last_token) < 24 or not _STRICT_BASE64.match(last_token):
@@ -168,9 +214,11 @@ def _is_armor_header_line(line: str) -> bool:
     return False
 
 
-def _extend_escaped_begin(text: str, start: int, limit: int) -> int:
+def _extend_escaped_begin(
+    text: str, start: int, limit: int, newlines: _Newlines
+) -> int:
     """Extend an unmatched BEGIN over literal ``\\n``/``\\r\\n``-separated lines."""
-    nl_pos = text.find("\n", start, limit)
+    nl_pos = newlines.find(start, limit)
     line_limit = limit if nl_pos == -1 else nl_pos
     pos = start
     end_pos = start
@@ -294,21 +342,35 @@ def _extend_escaped_end(text: str, e_start: int, floor: int) -> int:
     return span_start
 
 
-def _extend_unmatched_begin(text: str, b_end: int, *, limit: int) -> int:
-    """Extend an unmatched BEGIN header across its contiguous key body."""
-    if _ESCAPED_NL.match(text, b_end):
-        return _extend_escaped_begin(text, b_end, limit)
+def _extend_unmatched_begin(
+    text: str, b_end: int, *, limit: int, newlines: _Newlines
+) -> int:
+    """Extend an unmatched BEGIN header across its contiguous key body.
 
-    nl_pos = text.find("\n", b_end, limit)
+    Runs in time proportional to what it consumes: the line end comes from the
+    newline index, so many headers on one long line stay linear overall.
+    """
+    nl_pos = newlines.find(b_end, limit)
     line_end = limit if nl_pos == -1 else nl_pos
-    same_line = text[b_end:line_end].rstrip("\r")
-    end_pos = b_end
 
-    # Handle inline space-separated key body tokens on the same line.
-    if same_line.strip(" \t"):
+    if _ESCAPED_NL.match(text, b_end):
+        end_pos = _extend_escaped_begin(text, b_end, limit, newlines)
+        # A quoted literal such as ``"-----BEGIN ...-----\\n"`` that closes the
+        # physical line continues as more literals on the following lines.
+        rest = end_pos
+        while True:
+            esc = _ESCAPED_NL.match(text, rest, line_end)
+            if not esc:
+                break
+            rest = esc.end()
+        if not _only_literal_closers(text, rest, line_end):
+            return end_pos
+    else:
+        end_pos = b_end
+        # Handle inline space-separated key body tokens on the same line.
         cursor = b_end
         while cursor < line_end:
-            while cursor < line_end and text[cursor] in " \t":
+            while cursor < line_end and text[cursor] in " \t\r":
                 cursor += 1
             if cursor >= line_end:
                 break
@@ -321,7 +383,11 @@ def _extend_unmatched_begin(text: str, b_end: int, *, limit: int) -> int:
                 end_pos = cursor + len(token.rstrip("\"',;"))
                 cursor = tok_end
                 continue
-            return end_pos
+            # A header closing a quoted literal (``'-----BEGIN ...-----',``)
+            # keeps its body on the following lines.
+            if not _only_literal_closers(text, cursor, line_end):
+                return end_pos
+            break
 
     if nl_pos == -1 or nl_pos >= limit:
         return end_pos
@@ -484,6 +550,7 @@ def _pem_and_pgp_spans(
     text: str,
     boundary_starts: list[int],
     boundary_ends: list[int],
+    newlines: _Newlines,
 ) -> list[tuple[int, int]]:
     begins = [(m.start(1), m.end(1)) for m in _PEM_BEGIN.finditer(text)]
     ends = [(m.start(1), m.end(1), m.start(2)) for m in _PEM_END.finditer(text)]
@@ -512,7 +579,9 @@ def _pem_and_pgp_spans(
             covered = max(covered, e_end)
             last_end_dash_start = e_dash_start
         else:
-            half_end = _extend_unmatched_begin(text, b_end, limit=limit)
+            half_end = _extend_unmatched_begin(
+                text, b_end, limit=limit, newlines=newlines
+            )
             spans.append((b_start, half_end))
             covered = max(covered, half_end)
             last_end_dash_start = -1
@@ -554,8 +623,10 @@ def _is_putty_meta_line(line: str) -> bool:
     return False
 
 
-def _extend_putty_escaped(text: str, start: int, limit: int) -> int:
-    nl_pos = text.find("\n", start, limit)
+def _extend_putty_escaped(
+    text: str, start: int, limit: int, newlines: _Newlines
+) -> int:
+    nl_pos = newlines.find(start, limit)
     line_limit = limit if nl_pos == -1 else nl_pos
     pos = start
     end_pos = start
@@ -596,6 +667,7 @@ def _putty_spans(
     text: str,
     boundary_starts: list[int],
     boundary_ends: list[int],
+    newlines: _Newlines,
 ) -> list[tuple[int, int]]:
     starts = [(m.start(), m.end()) for m in _PUTTY_START.finditer(text)]
     macs = [(m.start(), m.end()) for m in _PUTTY_PRIVATE_MAC.finditer(text)]
@@ -610,12 +682,12 @@ def _putty_spans(
             continue
         limit = _next_boundary(boundary_starts, s_end, len(text))
         if _ESCAPED_NL.match(text, s_end):
-            end_pos = _extend_putty_escaped(text, s_end, limit)
+            end_pos = _extend_putty_escaped(text, s_end, limit, newlines)
             spans.append((s_start, max(s_end, end_pos)))
             covered = max(covered, s_end, end_pos)
             continue
 
-        nl_pos = text.find("\n", s_end, limit)
+        nl_pos = newlines.find(s_end, limit)
         end_pos = s_end
         if nl_pos != -1 and nl_pos < limit:
             pos = nl_pos + 1
@@ -702,6 +774,7 @@ def _expand_base64_run(
     *,
     floor: int,
     limit: int,
+    newlines: _Newlines,
 ) -> tuple[int, int]:
     """Expand a base64 trigger hit across its token and wrapped base64 lines."""
     run_start = hit_start
@@ -756,11 +829,16 @@ def _expand_base64_run(
         break
 
     # Extend backward across multiline wrapped base64 lines if applicable.
+    # Only blanks may sit between the run and its line start; the scan stops at
+    # the first other character, so hits sharing one long line stay linear.
     while run_start > floor:
-        line_nl = text.rfind("\n", floor, run_start)
-        if line_nl == -1 or text[line_nl + 1 : run_start].strip(" \t"):
+        line_nl = run_start
+        while line_nl > floor and text[line_nl - 1] in " \t":
+            line_nl -= 1
+        if line_nl <= floor or text[line_nl - 1] != "\n":
             break
-        prev_nl = text.rfind("\n", floor, line_nl)
+        line_nl -= 1
+        prev_nl = newlines.rfind(floor, line_nl)
         prev_start = floor if prev_nl == -1 else prev_nl + 1
         prev_line = text[prev_start:line_nl]
         prev_stripped = prev_line.strip(" \t\r")
@@ -771,8 +849,10 @@ def _expand_base64_run(
 
     # Extend forward across multiline wrapped base64 lines if applicable.
     while run_end < limit:
-        next_nl = text.find("\n", run_end, limit)
-        if next_nl == -1 or text[run_end:next_nl].strip(" \t\r"):
+        next_nl = run_end
+        while next_nl < limit and text[next_nl] in " \t\r":
+            next_nl += 1
+        if next_nl >= limit or text[next_nl] != "\n":
             break
         cand_start = next_nl + 1
         cand_nl = text.find("\n", cand_start, limit)
@@ -828,6 +908,7 @@ def _base64_wrapped_spans(
     text: str,
     boundary_starts: list[int],
     boundary_ends: list[int],
+    newlines: _Newlines,
 ) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     redacted_until = 0
@@ -851,6 +932,7 @@ def _base64_wrapped_spans(
                 hit_end,
                 floor=floor,
                 limit=limit,
+                newlines=newlines,
             )
             cached_run = (run_start, run_end)
             false_checks = 0
@@ -886,9 +968,10 @@ def redact_private_keys(text: str) -> str:
     if not text:
         return text
     boundary_starts, boundary_ends = _boundary_offsets(text)
-    spans = _pem_and_pgp_spans(text, boundary_starts, boundary_ends)
-    spans.extend(_putty_spans(text, boundary_starts, boundary_ends))
-    spans.extend(_base64_wrapped_spans(text, boundary_starts, boundary_ends))
+    newlines = _Newlines(text)
+    spans = _pem_and_pgp_spans(text, boundary_starts, boundary_ends, newlines)
+    spans.extend(_putty_spans(text, boundary_starts, boundary_ends, newlines))
+    spans.extend(_base64_wrapped_spans(text, boundary_starts, boundary_ends, newlines))
     if not spans:
         return text
     merged = _merge_spans(spans)

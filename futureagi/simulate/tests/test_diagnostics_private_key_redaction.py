@@ -37,6 +37,7 @@ from simulate.services.hosted_harness_diagnostics import (
     poll_sandbox_diagnostics,
     redact_log_text,
 )
+from simulate.services.private_key_redaction import redact_private_keys
 from simulate.services.sandbox_logs import _clean_step_name
 
 MASK = "[REDACTED PRIVATE KEY]"
@@ -847,3 +848,126 @@ def test_private_key_redaction_runs_in_linear_time_on_adversarial_inputs():
     res_b64 = redact_log_text(many_b64_triggers)
     assert time.perf_counter() - t2 < 5.0
     assert res_b64 == many_b64_triggers
+
+
+def test_unmatched_headers_on_one_long_line_stay_linear():
+    """Many unmatched headers on a single physical line do not rescan the line.
+
+    ``tail -400`` bounds lines, not their length, so one log line can hold
+    thousands of headers.
+    """
+    begin_hdr = _hdr("BEGIN", "RSA PRIVATE KEY")
+    units = {
+        "begin": f"x {begin_hdr} !",
+        "escaped begin": f"x {begin_hdr}\\n !",
+        "quoted begin": f"x '{begin_hdr}' !",
+        "putty start": "x Private-Lines: 1 !",
+        "base64 trigger": "LS0tLS1CRUdJ !",
+    }
+    for name, unit in units.items():
+        text = unit * 80_000 + "\n"
+        started = time.perf_counter()
+        redact_private_keys(text)
+        elapsed = time.perf_counter() - started
+        assert elapsed < 5.0, f"{name}: {elapsed:.2f}s"
+
+
+def _concat_literal(lines: list[str], indent: str = "    ") -> str:
+    """One ``"<line>\\n"`` string literal per physical line, as in a .py file."""
+    return "".join(f'{indent}"{line}\\n"\n' for line in lines)
+
+
+def test_quoted_literal_half_blocks_are_redacted():
+    """Half-blocks written as multi-line string literals redact every body line."""
+    lines = _b64_lines("quoted", 10)
+    begin_hdr = _hdr("BEGIN", "RSA PRIVATE KEY")
+    end_hdr = _hdr("END", "RSA PRIVATE KEY")
+
+    shapes = {
+        "concatenated BEGIN-only": (
+            "KEY = (\n" + _concat_literal([begin_hdr, *lines]) + '    "MIIEow'
+        ),
+        "list BEGIN-only": (
+            "KEYS = [\n"
+            + "".join(f'    "{line}",\n' for line in [begin_hdr, *lines])
+            + '    "MIIEow'
+        ),
+        "quote-closed BEGIN line": (
+            f"k = '{begin_hdr}'\n" + "\n".join(lines) + "\nprint('done')\n"
+        ),
+        "concatenated END-only": (
+            _concat_literal([*lines, end_hdr]) + ")\nprint('done')\n"
+        ),
+    }
+    for name, text in shapes.items():
+        redacted = redact_log_text(text)
+        assert MASK in redacted, name
+        for line in lines:
+            assert line not in redacted, name
+
+    # Lines after the literal survive, including quoted plain words.
+    closed = (
+        "KEY = (\n"
+        + _concat_literal([begin_hdr, *lines[:3]])
+        + ')\n"done\\n"\nprint("ok")\n'
+    )
+    redacted_closed = redact_log_text(closed)
+    for line in lines[:3]:
+        assert line not in redacted_closed
+    assert '"done\\n"' in redacted_closed
+    assert 'print("ok")' in redacted_closed
+
+
+@pytest.mark.django_db
+def test_authored_files_head_slice_redacts_concatenated_literal_key(
+    tmp_path,
+    organization,
+    workspace,
+    monkeypatch,
+):
+    """(b) ``head -c`` cutting a key held in concatenated literals leaks no line."""
+    scenario = tmp_path / "authoring" / "scenarios" / "delta"
+    scenario.mkdir(parents=True)
+    key_lines = _b64_lines("authconcat", 30)
+
+    padding = "# " + ("a" * 77) + "\n"
+    # Start the key ~700 bytes before the cap; the odd extra bytes put the
+    # cut in the middle of a literal line.
+    pad_prefix = padding * ((_AUTHORED_FILE_LIMIT_BYTES - 700) // len(padding))
+    pad_prefix += "#" * 33 + "\n"
+    (scenario / "setup.py").write_text(
+        pad_prefix
+        + "KEY = (\n"
+        + _concat_literal([_hdr("BEGIN", "RSA PRIVATE KEY"), *key_lines])
+        + f'    "{_hdr("END", "RSA PRIVATE KEY")}\\n"\n'
+        + ")\n"
+    )
+    (scenario / "ready.py").write_text("assert delta_ready()\n")
+
+    raw_authored = subprocess.run(
+        ["sh", "-c", _authored_files_command(str(tmp_path), python=sys.executable)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    assert _hdr("BEGIN", "RSA PRIVATE KEY") in raw_authored
+    assert _hdr("END", "RSA PRIVATE KEY") not in raw_authored
+    assert key_lines[0] in raw_authored
+    cut_line = raw_authored.split("\n[truncated after", 1)[0].rsplit("\n", 1)[-1]
+    assert not cut_line.endswith('\\n"'), "cut should land mid-line"
+
+    capture, document = _poll_with_outputs(
+        organization,
+        workspace,
+        monkeypatch,
+        process_output="worker ok\n",
+        authored_output=raw_authored,
+    )
+
+    stored = document["authored_files"]
+    assert stored == capture.authored_files
+    assert MASK in stored
+    for leaked in key_lines:
+        assert leaked not in stored
+    assert "assert delta_ready()" in stored
