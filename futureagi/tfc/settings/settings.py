@@ -678,6 +678,7 @@ EMAIL_BACKEND = os.getenv(
         else "django.core.mail.backends.console.EmailBackend"
     ),
 )
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL"
 )  # if you don't already have this in settings

@@ -1,4 +1,5 @@
 import base64
+import hmac
 import io
 
 import pyotp
@@ -82,6 +83,23 @@ def confirm_totp_device(user, code):
     return True
 
 
+def _match_totp_step(
+    totp: pyotp.TOTP, code: str, *, for_time, valid_window: int = 1
+) -> int | None:
+    """Return the matching TOTP counter step within ``valid_window``, else None."""
+    normalized = str(code).strip()
+    if not normalized or not normalized.isascii():
+        return None
+    base_step = totp.timecode(for_time)
+    for offset in range(-valid_window, valid_window + 1):
+        step = base_step + offset
+        if step < 0:
+            continue
+        if hmac.compare_digest(totp.generate_otp(step), normalized):
+            return step
+    return None
+
+
 def verify_totp_code(user, code):
     """Verify a TOTP code against the user's confirmed device.
     Used during login 2FA verification.
@@ -91,11 +109,9 @@ def verify_totp_code(user, code):
     except UserTOTPDevice.DoesNotExist:
         return False
 
+    now = timezone.now()
     # Prevent replay: reject if last_used_at is within the current TOTP period (30s)
-    if (
-        device.last_used_at
-        and (timezone.now() - device.last_used_at).total_seconds() < 30
-    ):
+    if device.last_used_at and (now - device.last_used_at).total_seconds() < 30:
         return False
 
     decrypted = decrypt_message(device.secret_encrypted)
@@ -104,10 +120,24 @@ def verify_totp_code(user, code):
         return False
 
     totp = pyotp.TOTP(secret)
-    if not totp.verify(code, valid_window=1):
+    matched_step = _match_totp_step(totp, code, for_time=now, valid_window=1)
+    if matched_step is None:
         return False
 
-    device.last_used_at = timezone.now()
+    # Prevent code reuse across the full valid_window (T-1, T, T+1) and
+    # concurrent submissions: each counter step can be consumed at most once,
+    # and steps must advance monotonically.
+    window_ttl = max(int(totp.interval) * 4, 120)
+    last_step_key = f"totp_last_step:{device.pk}"
+    last_step = cache.get(last_step_key)
+    if isinstance(last_step, int) and matched_step <= last_step:
+        return False
+    step_key = f"totp_used_step:{device.pk}:{matched_step}"
+    if not cache.add(step_key, 1, timeout=window_ttl):
+        return False
+    cache.set(last_step_key, matched_step, timeout=window_ttl)
+
+    device.last_used_at = now
     device.save(update_fields=["last_used_at", "updated_at"])
     return True
 
