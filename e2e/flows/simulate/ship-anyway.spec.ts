@@ -1,4 +1,5 @@
 import type { Page, Route } from '@playwright/test';
+import { fetchRoute } from '../../lib/backend-request';
 import { test, expect } from '../../lib/fixtures';
 import { flowAnnotation } from '../../lib/flow-meta';
 
@@ -134,7 +135,7 @@ async function stubFixApi(page: Page, fixId: string) {
   const seen = { shipPosts: [] as { path: string; body: Json }[] };
   // The real capabilities, with only fix_my_agent switched on.
   await page.route(endsWith('/api/capabilities/'), async (route: Route) => {
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const json = await response.json();
     json.features = { ...json.features, fix_my_agent: { ...json.features?.fix_my_agent, allowed: true } };
     await route.fulfill({ response, json });
