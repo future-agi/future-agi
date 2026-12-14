@@ -19,7 +19,10 @@ from django.utils import timezone
 from simulate.models import RlSession
 from simulate.services import rl_sessions
 from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
-from simulate.tests.test_rl_front_door import _sse
+from simulate.tests.test_rl_front_door import (  # noqa: F401 - fixtures
+    _sse,
+    versioning_on,
+)
 
 
 def _fake_session():
