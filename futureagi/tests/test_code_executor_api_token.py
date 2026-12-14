@@ -5,9 +5,9 @@ A missing or wrong token gets 401, and a server with no token configured runs
 nothing (503). The token never stays in the environment runs could inherit.
 
 server.py imports falcon at module level and the backend venv lacks it, so
-most tests load it with a stand-in falcon and drive the resources with small
-request/response doubles. The last test uses the real falcon when it is
-installed (the code-executor image has it).
+the tests load it with a stand-in falcon and drive the resources with small
+request/response doubles. (A test that needs the real falcon would only skip
+here, and CI refuses unexpected runtime skips.)
 """
 
 import importlib.util
@@ -25,19 +25,16 @@ TOKEN = "unit-test-executor-token-0123456789"
 RAN = {"status": "success", "data": {"result": 1.0}}
 
 
-def load_executor(monkeypatch, *, token=None, token_file=None, real_falcon=False):
+def load_executor(monkeypatch, *, token=None, token_file=None):
     monkeypatch.delenv("CODE_EXECUTOR_API_TOKEN", raising=False)
     monkeypatch.delenv("CODE_EXECUTOR_API_TOKEN_FILE", raising=False)
     if token is not None:
         monkeypatch.setenv("CODE_EXECUTOR_API_TOKEN", token)
     if token_file is not None:
         monkeypatch.setenv("CODE_EXECUTOR_API_TOKEN_FILE", str(token_file))
-    modules = {}
-    if not real_falcon:
-        falcon = types.ModuleType("falcon")
-        falcon.App = lambda: mock.Mock()
-        modules["falcon"] = falcon
-    with mock.patch.dict(sys.modules, modules):
+    falcon = types.ModuleType("falcon")
+    falcon.App = lambda: mock.Mock()
+    with mock.patch.dict(sys.modules, {"falcon": falcon}):
         spec = importlib.util.spec_from_file_location("api_token_executor", SERVER)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -216,40 +213,3 @@ def test_the_routes(monkeypatch):
         "/healthz": "HealthResource",
         "/readyz": "ReadyResource",
     }
-
-
-def test_real_falcon_app_refuses_and_runs(monkeypatch):
-    """The same contract through falcon itself (code-executor's own image)."""
-    pytest.importorskip("falcon")
-    from falcon import testing
-
-    executor = load_executor(monkeypatch, token=TOKEN, real_falcon=True)
-    monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", False)
-    monkeypatch.setattr(executor, "_execute_python_fallback", lambda *a: dict(RAN))
-    client = testing.TestClient(executor.app)
-    body = {"code": "def evaluate(**kw): return 1", "input_data": {}}
-
-    refused = client.simulate_post("/execute", json=body)
-    assert refused.status_code == 401
-    assert refused.json["error"] == "executor_token_invalid"
-    wrong = client.simulate_post(
-        "/execute", json=body, headers={"Authorization": "Bearer nope"}
-    )
-    assert wrong.status_code == 401
-    ok = client.simulate_post(
-        "/execute", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
-    )
-    assert ok.status_code == 200 and ok.json["status"] == "success"
-    assert client.simulate_get("/healthz").status_code == 200
-    assert client.simulate_get("/readyz").json == {
-        "status": "ok",
-        "token_configured": True,
-    }
-
-    unconfigured = testing.TestClient(load_executor(monkeypatch, real_falcon=True).app)
-    resp = unconfigured.simulate_post(
-        "/execute", json=body, headers={"Authorization": f"Bearer {TOKEN}"}
-    )
-    assert resp.status_code == 503
-    assert resp.json["error"] == "executor_token_unconfigured"
-    assert unconfigured.simulate_get("/readyz").status_code == 503

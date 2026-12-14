@@ -131,6 +131,32 @@ def test_another_503_stays_an_http_error(execute, code, body, urlopen, local_run
     local_run.assert_not_called()
 
 
+def _unreadable_body() -> mock.Mock:
+    body = mock.Mock()
+    body.read.side_effect = OSError("connection reset")
+    return body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(BytesIO(b"\xff\xfe not utf-8"), id="not-utf8"),
+        pytest.param(BytesIO(b"[" * 4096), id="deeply-nested"),
+        pytest.param(_unreadable_body(), id="read-fails"),
+    ],
+)
+def test_an_unusable_503_body_stays_an_http_error(body, urlopen, local_run):
+    # Reading the refusal code never raises out of the client.
+    urlopen.side_effect = urllib.error.HTTPError(
+        sandbox.CODE_EXECUTOR_URL, 503, "refused", Message(), body
+    )
+
+    result = sandbox.execute_sandboxed_python(PYTHON_CODE, {"output": "x"}, timeout=5)
+
+    assert result == {"status": "error", "data": "Code executor error: HTTP 503"}
+    local_run.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "status,body,message",
     [

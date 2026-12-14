@@ -20,6 +20,7 @@ If it crashes, times out, or produces invalid output, the parent returns an erro
 """
 
 import errno
+import http.client
 import json
 import os
 import signal
@@ -611,7 +612,8 @@ def _executor_refusal(error: urllib.error.HTTPError) -> str | None:
     """The executor's own error code for a refused call, if it sent one."""
     try:
         body = json.loads(error.read(4096).decode("utf-8"))
-    except Exception:
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        # Unreadable, not UTF-8, or not JSON: not the executor's own refusal.
         return None
     return body.get("error") if isinstance(body, dict) else None
 
