@@ -448,7 +448,7 @@ export const endpoints = {
       withQuery(apiPath("/saml2_auth/login/"), {
         provider,
         onboarding_token: onboardingToken || undefined,
-        select_account: selectAccount ? "1" : undefined,
+        select_account: selectAccount ? "true" : undefined,
       }),
     create_org: apiPath("/accounts/team/users/"),
     ssoLogin: (email) =>
@@ -456,6 +456,7 @@ export const endpoints = {
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
     awsSignUp: apiPath("/accounts/aws-marketplace/signup/"),
+    awsLaunchClaim: apiPath("/accounts/aws-marketplace/launch-claim/"),
     gcpSignUp: apiPath("/accounts/gcp-marketplace/signup/"),
     config: apiPath("/accounts/config/"),
     createOrganization: apiPath("/accounts/organizations/create/"),
@@ -599,7 +600,10 @@ export const endpoints = {
   knowledge: {
     knowledgeBase: apiPath("/model-hub/knowledge-base/"),
     list: apiPath("/model-hub/knowledge-base/get/"),
+    dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
+    readiness: apiPath("/model-hub/knowledge-base/readiness/"),
+    retryFiles: apiPath("/model-hub/knowledge-base/files/retry/"),
     downloadFile: (kbId) =>
       apiPath("/model-hub/kb/{id}/download-file/", { id: kbId }),
   },

@@ -70,9 +70,11 @@ class EEFeatureMiddleware:
                         if DeploymentMode.is_ee()
                         else "an EE license key"
                     )
+                    from tfc.utils.path_redaction import redact_request_path
+
                     logger.info(
                         "ee_feature_blocked",
-                        path=request.path,
+                        path=redact_request_path(request),
                         feature=feature,
                         mode=DeploymentMode.get_mode(),
                     )

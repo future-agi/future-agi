@@ -366,9 +366,10 @@ class TestActivationBackoff:
             gateway_factory()
         assert exc.value.code == "ACTIVATION_FAILED"
         if change == "key":
+            assert "license_key_hash" not in post.call_args.kwargs["json"]
             assert (
-                post.call_args.kwargs["json"]["license_key_hash"]
-                != first_request.kwargs["json"]["license_key_hash"]
+                post.call_args.kwargs["json"]["activation_proof"]
+                != first_request.kwargs["json"]["activation_proof"]
             )
         else:
             assert post.call_args.args[0] != first_request.args[0]
@@ -509,6 +510,8 @@ class TestActivationBackoff:
                 call_managed_service(json_body={})
             assert exc.value.detail == "Could not obtain service token"
             assert "license_key_hash" not in post.call_args.kwargs["json"]
+            assert "license_key" not in post.call_args.kwargs["json"]
+            assert "activation_proof" not in post.call_args.kwargs["json"]
         else:
             post.return_value = httpx.Response(200, json={"access_token": "token"})
             assert get_service_token() is not None

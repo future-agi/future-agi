@@ -3,6 +3,7 @@
 import json as json_module
 from urllib.parse import urlsplit
 
+from tfc.utils.redaction import http_client_span_url_scope
 from tfc.utils.ssrf_guard import SsrfBlocked, _open_pinned_pool, _resolve_pinned_ip
 
 
@@ -65,15 +66,18 @@ def post_webhook(
     pool = _open_pinned_pool(parsed.scheme, address, host, port, timeout)
     response = None
     try:
-        response = pool.request(
-            "POST",
-            path,
-            body=body,
-            headers={**headers, "Host": host_header},
-            redirect=False,
-            retries=False,
-            preload_content=False,
-        )
+        with http_client_span_url_scope(
+            redact_path=True, host_override=str(host_header)
+        ):
+            response = pool.request(
+                "POST",
+                path,
+                body=body,
+                headers={**headers, "Host": host_header},
+                redirect=False,
+                retries=False,
+                preload_content=False,
+            )
         if not 200 <= response.status < 300 or (
             expected_status is not None and response.status != expected_status
         ):

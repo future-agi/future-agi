@@ -13,6 +13,7 @@ import (
 	"time"
 
 	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 const (
@@ -86,7 +87,7 @@ func SyncKeysFromControlPlane(ctx context.Context, baseURL, adminToken string, k
 		if resp.StatusCode != http.StatusOK {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			resp.Body.Close()
-			return fmt.Errorf("key sync returned status %d from %s: %s", resp.StatusCode, endpoint, body)
+			return fmt.Errorf("key sync returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
 		}
 
 		// Django response format: {"status": true, "result": [...], "complete": true, "next_after_id": "..."}.

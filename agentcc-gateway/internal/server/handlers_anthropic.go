@@ -213,6 +213,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.TranslatedFrom = "anthropic"
 	canonicalReq.Model = upstreamModel
 	canonicalReq.Stream = isStream
+	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")
@@ -543,6 +544,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	flusher.Flush()
 
 	reportError := func(err error) {
+		markClientCancelled(ctx, rc)
 		if apiErr := streamEndError(ctx, err); apiErr != nil {
 			writeAnthropicStreamError(w, flusher, rc, apiErr)
 		}
@@ -929,6 +931,7 @@ func (h *Handlers) handleAnthropicStreamViaCanonical(
 	for {
 		select {
 		case <-ctx.Done():
+			markClientCancelled(ctx, rc)
 			if apiErr := streamEndError(ctx, ctx.Err()); apiErr != nil {
 				writeAnthropicStreamError(w, flusher, rc, apiErr)
 			}
