@@ -423,7 +423,7 @@ class Checks(unittest.TestCase):
         answer = {"runs": green()}
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required):
+            def check_runs(self, sha, required, own=None):
                 reads.append(sha)
                 return answer["runs"]
 
@@ -452,7 +452,7 @@ class Checks(unittest.TestCase):
         reads = []
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required):
+            def check_runs(self, sha, required, own=None):
                 reads.append(sha)
                 return green()
 
@@ -981,6 +981,71 @@ class ChecksOverGraphQL(unittest.TestCase):
                     states = train.check_states(runs[head], req)
                     self.assertEqual(states[name], "missing")
 
+    @staticmethod
+    def fork_payload(nodes, with_ids, state="SUCCESS"):
+        for node in nodes:
+            del node["_check_runs"]
+            commit = node["commits"]["nodes"][0]["commit"]
+            commit["oid"] = node["headRefOid"]
+            commit["statusCheckRollup"] = {"state": state}
+            if with_ids:
+                commit["statusCheckRollup"]["id"] = "SCR_" + node["headRefOid"]
+        return data(nodes)
+
+    def test_a_fork_pull_requests_own_suites_supply_its_required_checks(self):
+        # #7510 criterion 3: the checks of the pull request being judged
+        # count. A fork's own runs come from suites with the fork as head.
+        for with_ids in (True, False):
+            for suites, head_repo, expected in (
+                ("fork/r", {"nameWithOwner": "Fork/R"}, "success"),
+                ("other/r", {"nameWithOwner": "fork/r"}, "missing"),  # another fork
+                ("fork/r", None, "missing"),  # the fork's repository is gone
+            ):
+                with self.subTest(graphql=with_ids, suites=suites, head=head_repo):
+                    gh = FixtureChecks()
+                    node = pr_node(1, isCrossRepository=True, headRepository=head_repo)
+                    payload = self.fork_payload([node], with_ids)
+                    gh.by_sha[sha(1)] = ([dict(attempt(r["context"]), repo=suites) for r in REQUIRED], [])
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    out = train.plan(payload, REQUIRED, cfg())
+                    checks = out["_members"][1]["checks"]
+                    self.assertEqual(set(checks.values()), {expected}, checks)
+                    if expected == "success":
+                        self.assertEqual(out["excluded"][1], "fork: goes alone")
+                    else:
+                        self.assertIn("checks not green", out["excluded"][1])
+
+    def test_a_forks_suites_never_count_for_another_pull_request_on_its_commit(self):
+        for with_ids in (True, False):
+            with self.subTest(graphql=with_ids):
+                gh = FixtureChecks()
+                fork = pr_node(1, isCrossRepository=True, headRepository={"nameWithOwner": "fork/r"})
+                base = pr_node(2, head=sha(1))
+                gh.by_sha[sha(1)] = ([dict(attempt(r["context"]), repo="fork/r") for r in REQUIRED], [])
+                for _ in range(2):  # the second tick reads the green fork from the cache
+                    for node in (fork, base):
+                        node["_check_runs"] = None
+                    payload = self.fork_payload([fork, base], with_ids)
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    out = train.plan(payload, REQUIRED, cfg())
+                    self.assertEqual(set(out["_members"][1]["checks"].values()), {"success"})
+                    self.assertEqual(set(out["_members"][2]["checks"].values()), {"missing"})
+                self.assertEqual(set(gh.check_cache), {(sha(1), "fork/r")})
+
+    def test_a_fork_pull_requests_own_red_check_is_not_discounted(self):
+        for with_ids in (True, False):
+            for red_repo, expected in (("fork/r", "FAILURE"), ("other/r", "SUCCESS")):
+                with self.subTest(graphql=with_ids, red=red_repo):
+                    gh = FixtureChecks()
+                    node = pr_node(1, isCrossRepository=True, headRepository={"nameWithOwner": "fork/r"})
+                    payload = self.fork_payload([node], with_ids, state="FAILURE")
+                    own = [dict(attempt(r["context"]), repo="fork/r") for r in REQUIRED]
+                    red = dict(attempt("Frontend Lint", "FAILURE", suite=9), repo=red_repo)
+                    gh.by_sha[sha(1)] = ([*own, red], [])
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    self.assertEqual(train.rollup_state(node), expected)
+                    self.assertEqual(set(train.check_states(node["_check_runs"], REQUIRED).values()), {"success"})
+
     def test_a_fork_failure_does_not_clear_other_aggregate_blockers(self):
         foreign = {**run("other", "FAILURE"), "checkSuite": {"id": "fork"}}
         suites = {"fork": False}
@@ -990,7 +1055,7 @@ class ChecksOverGraphQL(unittest.TestCase):
             ({"__typename": "StatusContext", "state": "ERROR"}, "FAILURE"),
         ):
             with self.subTest(context=ctx):
-                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites)
+                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites.get)
                 self.assertEqual(state, expected)
 
     def test_small_batches_page_each_head(self):
