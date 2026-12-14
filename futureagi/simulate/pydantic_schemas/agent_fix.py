@@ -32,6 +32,47 @@ OUTSIDE_SUMMARY_MAX = 2000
 DEFAULT_AGENT_BUDGET_CREDITS = 15
 LOCKED_PATHS_MAX = 200
 
+# Stored Epoch budgets (AgentEpochConstraint.constraints, AgentFixIssueJob.launch)
+# carry this key once their budget_credits is in $1.00 credits. A stored dict
+# without it was written when 1 credit was $0.01 (simulate migration 0175
+# converts those; the readers convert any written later by older code).
+BUDGET_CREDIT_UNIT_KEY = "budget_credit_unit"
+BUDGET_CREDIT_UNIT_USD = "usd_1"
+LEGACY_CENTS_PER_CREDIT = 100
+
+
+def legacy_cent_credits_to_usd_credits(value: Any) -> int:
+    """Convert a stored $0.01-unit credit amount to whole $1.00 credits.
+
+    Rounds down so a stored cap never grows, but a positive amount keeps at
+    least 1 credit so it does not turn into a block. Negative (unlimited)
+    and zero pass through.
+    """
+    cents = int(value)
+    if cents <= 0:
+        return cents
+    return max(1, cents // LEGACY_CENTS_PER_CREDIT)
+
+
+def stored_budget_in_usd_credits(raw: Any) -> Any:
+    """Return a stored Epoch dict with ``budget_credits`` in $1.00 credits."""
+    if not isinstance(raw, dict):
+        return raw
+    if raw.get(BUDGET_CREDIT_UNIT_KEY) == BUDGET_CREDIT_UNIT_USD:
+        return raw
+    upgraded = dict(raw)
+    if upgraded.get("budget_credits") is not None:
+        upgraded["budget_credits"] = legacy_cent_credits_to_usd_credits(
+            upgraded["budget_credits"]
+        )
+    upgraded[BUDGET_CREDIT_UNIT_KEY] = BUDGET_CREDIT_UNIT_USD
+    return upgraded
+
+
+def mark_budget_in_usd_credits(raw: dict[str, Any]) -> dict[str, Any]:
+    """Tag a dict about to be stored: its ``budget_credits`` is in $1.00 credits."""
+    return {**raw, BUDGET_CREDIT_UNIT_KEY: BUDGET_CREDIT_UNIT_USD}
+
 
 class Surface(StrEnum):
     PROMPT = "prompt"

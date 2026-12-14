@@ -16,6 +16,7 @@ from simulate.pydantic_schemas.agent_fix import (
     AgentEpochConstraints,
     default_epoch_constraints,
     parse_epoch_constraints,
+    stored_budget_in_usd_credits,
 )
 
 __all__ = [
@@ -45,13 +46,13 @@ def stored_epoch_constraints(
         record = cache["epoch_constraints_record"]
         if record is None or not isinstance(record.constraints, Mapping):
             return None
-        return dict(record.constraints)
+        return stored_budget_in_usd_credits(dict(record.constraints))
     raw = (
         AgentEpochConstraint.objects.filter(agent_definition_id=agent.pk)
         .values_list("constraints", flat=True)
         .first()
     )
-    return dict(raw) if isinstance(raw, Mapping) else None
+    return stored_budget_in_usd_credits(dict(raw)) if isinstance(raw, Mapping) else None
 
 
 def read_epoch_constraints(raw: object) -> AgentEpochConstraints:

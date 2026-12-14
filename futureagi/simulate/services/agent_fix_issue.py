@@ -27,7 +27,11 @@ from simulate.models import (
     HarnessSuiteMember,
     HostedHarnessJob,
 )
-from simulate.pydantic_schemas.agent_fix import VARIATIONS_PER_CASE
+from simulate.pydantic_schemas.agent_fix import (
+    VARIATIONS_PER_CASE,
+    mark_budget_in_usd_credits,
+    stored_budget_in_usd_credits,
+)
 from simulate.pydantic_schemas.agent_fix_issue import (
     IssueJobEnding,
     IssueJobPhase,
@@ -730,7 +734,7 @@ def _run(
             # An explicit blank string clears a Step-1 diagnosis override.
             override = launch.diagnosis_override.strip() or None
         launch = launch.model_copy(update={"diagnosis_override": override})
-        locked.launch = launch.model_dump(mode="json")
+        locked.launch = mark_budget_in_usd_credits(launch.model_dump(mode="json"))
         locked.baseline_run = run
         locked.save(update_fields=["launch", "baseline_run", "updated_at"])
         schedule_issue_epoch_update(locked)
@@ -843,7 +847,7 @@ def advance_issue_job(job_id: str) -> bool:
         if tree_check is None:
             # Finished since the unlocked read. Check its tree on the next look.
             return False
-        launch = IssueLaunch.model_validate(job.launch)
+        launch = IssueLaunch.model_validate(stored_budget_in_usd_credits(job.launch))
         # A test-split case is never must-pass: the search would learn from it.
         test = locked_test_keys(run)
         # The issue's last root-cause analysis, as the feed shows the issue now.
