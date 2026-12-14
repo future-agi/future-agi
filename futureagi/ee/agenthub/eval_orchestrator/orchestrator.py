@@ -47,6 +47,8 @@ from ee.agenthub.eval_orchestrator.utils import (
 
 logger = structlog.get_logger(__name__)
 
+_TOOL_CALL_ERROR_MESSAGE = "Tool call failed."
+
 
 def _parse_kb_id(value: Any) -> uuid.UUID | None:
     """Parse a knowledge base id in any form uuid.UUID accepts, else None."""
@@ -487,7 +489,7 @@ class EvalOrchestrator:
             return handler(**args)
         except Exception as e:
             logger.error("Orchestrator tool failed", tool=tool_name, error=str(e))
-            return {"error": f"Tool '{tool_name}' failed: {str(e)}"}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE}
 
     # ------------------------------------------------------------------
     # Investigation tools
@@ -979,7 +981,7 @@ class EvalOrchestrator:
 
         except Exception as e:
             logger.error("_tool_search_data failed", error=str(e))
-            return {"error": str(e), "matches": [], "count": 0}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE, "matches": [], "count": 0}
 
         return {"matches": results, "count": len(results)}
 
@@ -1006,7 +1008,7 @@ class EvalOrchestrator:
             return {"kb_id": kb_id, "query": query, "chunks": chunks}
         except Exception as e:
             logger.error("_tool_search_kb failed", kb_id=kb_id, error=str(e))
-            return {"error": str(e), "chunks": []}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE, "chunks": []}
 
     def _resolve_organization_id(self) -> Optional[str]:
         """
@@ -1333,7 +1335,7 @@ class EvalOrchestrator:
             return {"tool_name": tool_name, "result": result}
         except Exception as e:
             logger.error("_tool_call_mcp failed", tool_name=tool_name, error=str(e))
-            return {"error": str(e)}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE}
 
     # ------------------------------------------------------------------
     # Criteria formalization tool
@@ -1429,7 +1431,7 @@ Respond with ONLY the JSON object, no markdown fences."""
                 "formalized_criteria": raw_criteria,
                 "choices": choices or ["Passed", "Failed"],
                 "response_format": "boolean",
-                "reasoning": f"Formalization failed ({e}); using raw criteria.",
+                "reasoning": "Formalization failed; using raw criteria.",
             }
 
     # ------------------------------------------------------------------
@@ -1557,7 +1559,7 @@ Respond with ONLY the JSON object, no markdown fences."""
                 usage = eval_llm.token_usage
         except Exception as e:
             logger.error("_tool_run_eval LLM call failed", model=model, error=str(e))
-            return {"error": f"Eval LLM call failed: {e}"}
+            return {"error": _TOOL_CALL_ERROR_MESSAGE}
         # No verdict: never let the choice fallback below turn it into a pass.
         # A reply with a missing, null or blank "result" carries no verdict either.
         parsed = {} if is_blank(response) else self._parse_json_response(response)
