@@ -86,7 +86,8 @@ CREATE TABLE accounts_orgapikey (
 	deleted boolean NOT NULL,
 	deleted_at timestamptz NULL,
 	simulation_agent_id uuid NULL,
-	expires_at timestamptz NULL
+	expires_at timestamptz NULL,
+	secret_hash varchar(80) NULL
 );
 
 CREATE TABLE tracer_project (

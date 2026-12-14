@@ -51,6 +51,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
         "ingest_alk_local_run",
+        # Hashes API key secrets after migrate (bootstrap_install.api_secret_gate).
+        "api_secrets",
         # Helm bootstrap Job: migrate, seeds, ClickHouse schema, CDC, schedules.
         "bootstrap_install",
         # Distributed SERVICE_TYPE=bootstrap: single-process Postgres bootstrap.
@@ -261,6 +263,9 @@ def guarded_management_command(argv: list[str]) -> str | None:
     if command == "harness_versions_backfill" and _harness_backfill_check_only(
         argv[argv.index(command) + 1 :]
     ):
+        return None
+    if command == "api_secrets" and argv[argv.index(command) + 1 :] == ["status"]:
+        # Counts hashed API keys and writes nothing; only this exact form.
         return None
     if command == "migrate":
         # Django 5.1 runs --prune before the --check exit. Permit only this

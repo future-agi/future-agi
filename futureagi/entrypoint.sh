@@ -272,6 +272,12 @@ run_migrations() {
         echo "ERROR: Database migrations failed"
         exit 1
     fi
+    # Hash API key secrets under FI_API_SECRET_PEPPER (a no-op without it), as
+    # every bootstrap does: docs/runbooks/api-key-hashing.md.
+    if ! python manage.py api_secrets backfill || ! python manage.py api_secrets status; then
+        echo "ERROR: API key secrets are not all hashed"
+        exit 1
+    fi
     echo "Migrations completed successfully"
 }
 

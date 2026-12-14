@@ -62,6 +62,9 @@ x-backend-env: &backend-env
   # Empty -> settings.py auto-generates a throwaway dev key. Set in .env for
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+  # Pepper of API key secret hashes; empty hashes nothing. The same value goes
+  # to fi-collector below. docs/runbooks/api-key-hashing.md.
+  FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-}
   FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -948,6 +951,7 @@ services:
       - "127.0.0.1:${FI_COLLECTOR_ADMIN_PORT:-9464}:9464"
     environment:
       ID_TOKEN_SECRET: ${ID_TOKEN_SECRET:-}
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-}
       FI_OBSERVED_CATALOG_MODE: kafka
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}

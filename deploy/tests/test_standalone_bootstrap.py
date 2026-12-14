@@ -62,6 +62,8 @@ FIRST_BOOT = [
     "command createcachetable",
     "post_migrate hook",
     "command migrate",
+    "command api_secrets",
+    "command api_secrets",
     "command seed_system_evals",
     "command seed_ready_environments",
     "phase clickhouse",
@@ -538,6 +540,8 @@ class MainTest(StackTest):
             [
                 ("createcachetable", {"database": "default"}),
                 ("migrate", {"interactive": False, "verbosity": 1}),
+                ("api_secrets", {"action": "backfill"}),
+                ("api_secrets", {"action": "status"}),
                 ("seed_system_evals", {}),
                 ("seed_ready_environments", {}),
                 ("register_temporal_schedules", {}),
@@ -551,6 +555,8 @@ class MainTest(StackTest):
             [
                 "createcachetable",
                 "migrate",
+                "api_secrets",
+                "api_secrets",
                 "seed_system_evals",
                 "seed_ready_environments",
                 "register_temporal_schedules",
@@ -570,7 +576,8 @@ class MainTest(StackTest):
         bootstrap.main()
 
         # ClickHouse, CDC and Temporal can be reset independently of
-        # Postgres, so they are applied on every boot.
+        # Postgres, so they are applied on every boot. So is the API key
+        # hashing gate: FI_API_SECRET_PEPPER can be set without a new image.
         expected = [
             step
             for step in FIRST_BOOT

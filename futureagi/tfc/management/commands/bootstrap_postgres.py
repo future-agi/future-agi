@@ -1,6 +1,7 @@
 """One-shot Postgres bootstrap for SERVICE_TYPE=bootstrap in entrypoint.sh.
 
-Consolidates wait-for-Postgres, createcachetable, migrate, seed_system_evals,
+Consolidates wait-for-Postgres, createcachetable, migrate, the API key hashing
+gate (bootstrap_install.api_secret_gate), seed_system_evals,
 seed_system_personas, seed_ready_environments, optional deployment checks, and
 optional Temporal schedule registration into a single Django process so
 distributed stacks do not pay 6-8 separate Python/Django cold starts.
@@ -18,6 +19,7 @@ from django.db import connections
 
 from tfc.management.commands.bootstrap_install import (
     BootstrapError,
+    api_secret_gate,
     authorization_hint,
     call,
     mutations_authorized,
@@ -101,6 +103,7 @@ def migrate_and_seed_postgres(log: Callable[[str], None]) -> None:
     except Exception as exc:  # noqa: BLE001 - non-fatal, as in entrypoint.sh
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
+    api_secret_gate(log, call)
     call("seed_system_evals", log)
     call("seed_system_personas", log)
     seed_ready_environments(log)

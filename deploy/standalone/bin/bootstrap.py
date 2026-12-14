@@ -637,6 +637,8 @@ def migrate_and_seed() -> str:
         log(
             "image and migrations unchanged since the last boot; skipping migrate and seeds"
         )
+        # FI_API_SECRET_PEPPER can be set, or rotated, without a schema change.
+        steps.api_secret_gate(log)
         return fingerprint
     set_phase("migrating")
     steps.migrate_and_seed(log)

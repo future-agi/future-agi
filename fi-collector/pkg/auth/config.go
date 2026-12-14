@@ -37,6 +37,9 @@ type Config struct {
 	// resolves (FI_MAX_PROJECT_VERSION_KEYS); the rest stay unversioned.
 	// 0 or below → MaxProjectVersionKeysPerRequest.
 	MaxProjectVersionKeys int `yaml:"max_project_version_keys"`
+	// SecretPepper is FI_API_SECRET_PEPPER, the platform's pepper of API key
+	// secret hashes (key_hash.go). Only the environment sets it.
+	SecretPepper string `yaml:"-"`
 }
 
 // UsageEventsOn reports whether the collector writes usage events: unless

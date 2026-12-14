@@ -407,6 +407,9 @@ func (r *ResolveResult) DeleteProjectByID(projectID string) bool {
 type PGResolver struct {
 	read  *pgxpool.Pool
 	write *pgxpool.Pool
+	// pepper is FI_API_SECRET_PEPPER (Config.SecretPepper): it checks the
+	// secret of a key stored as a hash only. Empty: such a key is invalid.
+	pepper []byte
 	// columns picks the key statement; nil behaves as "not checked yet", which
 	// reads keys without the agent column.
 	columns *routingColumns
@@ -444,7 +447,7 @@ func NewPGResolver(ctx context.Context, cfg Config) (*PGResolver, error) {
 		}
 	}
 
-	return &PGResolver{read: readPool, write: writePool}, nil
+	return &PGResolver{read: readPool, write: writePool, pepper: []byte(cfg.SecretPepper)}, nil
 }
 
 // ReadPool returns the read connection pool.
@@ -458,13 +461,17 @@ func (r *PGResolver) Close() {
 	r.read.Close()
 }
 
+// The key statements find a key by its api_key alone and read its stored
+// secret; validateKey compares the presented secret in Go (secretMatches), so
+// a key stored as a hash only is found too.
 const validateKeyQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
-		       w.id, w.organization_id, w.is_active, w.deleted
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       k.secret_key
 		FROM accounts_orgapikey k
 		LEFT JOIN accounts_workspace w
 		  ON w.id = k.workspace_id
-		WHERE k.api_key = $1 AND k.secret_key = $2
+		WHERE k.api_key = $1
 		  AND k.deleted = false
 		LIMIT 1`
 
@@ -475,13 +482,24 @@ const validateKeyQuery = `
 const validateKeyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
 		       w.id, w.organization_id, w.is_active, w.deleted,
+		       k.secret_key,
 		       k.simulation_agent_id, a.organization_id, a.deleted
 		FROM accounts_orgapikey k
 		LEFT JOIN accounts_workspace w
 		  ON w.id = k.workspace_id
 		LEFT JOIN simulate_agent_definition a
 		  ON a.id = k.simulation_agent_id AND k.type = 'ingest'
-		WHERE k.api_key = $1 AND k.secret_key = $2
+		WHERE k.api_key = $1
+		  AND k.deleted = false
+		LIMIT 1`
+
+// keyHashQuery reads the stored hash of a key whose plaintext secret is empty.
+// It names the column only then, and only with a pepper set, so the collector
+// keeps working against a schema without it.
+const keyHashQuery = `
+		SELECT k.secret_hash
+		FROM accounts_orgapikey k
+		WHERE k.api_key = $1
 		  AND k.deleted = false
 		LIMIT 1`
 
@@ -514,23 +532,40 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	var agentDeleted *bool
 	var enabled bool
 	var expiresAt *time.Time
+	var storedSecret string
 
+	if secretKey == "" {
+		return nil, nil // invalid key
+	}
 	var err error
 	if withAgent {
-		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
+		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
 			&wsRowID, &wsOrgID, &wsActive, &wsDeleted,
+			&storedSecret,
 			&agentID, &agentOrgID, &agentDeleted)
 	} else {
-		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
+		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey).Scan(
 			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
-			&wsRowID, &wsOrgID, &wsActive, &wsDeleted)
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted,
+			&storedSecret)
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, nil // invalid key
 		}
 		return nil, fmt.Errorf("validate key: %w", err)
+	}
+	// A wrong secret reads as an unknown key, before anything else about the
+	// key (its type, expiry or state) can show.
+	storedHash := ""
+	if storedSecret == "" && len(r.pepper) > 0 {
+		if storedHash, err = r.storedKeyHash(ctx, apiKey); err != nil {
+			return nil, err
+		}
+	}
+	if !secretMatches(storedSecret, storedHash, secretKey, r.pepper) {
+		return nil, nil
 	}
 	// A coding agent's or RL trainer's key reads as an invalid key here, whichever
 	// statement read it.
@@ -581,6 +616,23 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 	}
 	return res, nil
+}
+
+// storedKeyHash is the stored hash of a key with no plaintext secret, or "".
+// A schema without the column has no such key.
+func (r *PGResolver) storedKeyHash(ctx context.Context, apiKey string) (string, error) {
+	var stored *string
+	err := r.read.QueryRow(ctx, keyHashQuery, apiKey).Scan(&stored)
+	if err == pgx.ErrNoRows || isUndefinedColumn(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("validate key hash: %w", err)
+	}
+	if stored == nil {
+		return "", nil
+	}
+	return *stored, nil
 }
 
 // projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,

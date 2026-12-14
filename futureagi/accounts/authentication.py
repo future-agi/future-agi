@@ -47,6 +47,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import refuse_without_workspace
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
+from accounts.services.api_key_hash import find_key_by_pair
 from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
 from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
@@ -518,12 +519,14 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.objects.select_related(
-                "organization", "workspace", "minted_by"
-            ).get(
-                api_key=api_key,
-                secret_key=secret_key,
-                deleted=False,
+            # The stored plaintext, or for a hash-only row the hash, must match
+            # before anything else about the key is looked at.
+            org_api_key = find_key_by_pair(
+                OrgApiKey.objects.select_related(
+                    "organization", "workspace", "minted_by"
+                ),
+                api_key,
+                secret_key,
             )
 
             self._reject_if_expired(org_api_key)
@@ -1145,12 +1148,10 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         # Look up OrgApiKey using the Langfuse credentials
         try:
-            org_api_key = OrgApiKey.objects.select_related(
-                "organization", "workspace"
-            ).get(
-                api_key=public_key,
-                secret_key=secret_key,
-                deleted=False,
+            org_api_key = find_key_by_pair(
+                OrgApiKey.objects.select_related("organization", "workspace"),
+                public_key,
+                secret_key,
             )
         except OrgApiKey.DoesNotExist as e:
             raise AuthenticationFailed("Invalid API key or secret key") from e

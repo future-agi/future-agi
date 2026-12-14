@@ -47,6 +47,12 @@ never through postgres.pooler or a read replica.
 {{- range $name := keys $v.secrets.extra | sortAlpha -}}
 {{- $secretEnv = append $secretEnv (dict "name" $name "secret" $chartSecret "key" $name) -}}
 {{- end -}}
+{{- /* The pepper of API key secret hashes (docs/runbooks/api-key-hashing.md):
+from secrets.extra above when given there, else the key of that name in the
+application Secret when it has one. */ -}}
+{{- if not (hasKey $v.secrets.extra "FI_API_SECRET_PEPPER") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "FI_API_SECRET_PEPPER" "secret" $appSecret "key" "FI_API_SECRET_PEPPER" "optional" true) -}}
+{{- end -}}
 {{- /* The pod's IP, before ALLOWED_HOSTS: Kubernetes expands $(POD_IP) only
 from a variable defined earlier. A user's POD_IP keeps this place. */ -}}
 {{- if hasKey $overrides "POD_IP" }}
@@ -316,6 +322,11 @@ publishes them to Kafka instead, for your own fi-property-catalog-consumer.
 {{- end }}
 {{- if and (not $redisTls) (eq (include "futureagi.redis.auth" $root) "true") (not (hasKey $overrides "FI_AUTH_REDIS_PASSWORD")) }}
 {{ include "futureagi.redis.passwordEnv" (dict "root" $root "name" "FI_AUTH_REDIS_PASSWORD") }}
+{{- end }}
+{{- /* The pepper of API key secret hashes, from where the Python pods read it. */ -}}
+{{- if not (hasKey $overrides "FI_API_SECRET_PEPPER") }}
+{{- $pepperSecret := ternary (include "futureagi.secretName" $root) (include "futureagi.appSecretName" $root) (hasKey $v.secrets.extra "FI_API_SECRET_PEPPER") }}
+{{ include "futureagi.secretEnv" (dict "name" "FI_API_SECRET_PEPPER" "secret" $pepperSecret "key" "FI_API_SECRET_PEPPER" "optional" (not (hasKey $v.secrets.extra "FI_API_SECRET_PEPPER"))) }}
 {{- end }}
 {{- if and (eq $observedMode "direct") (not (hasKey $overrides "FI_OBSERVED_CATALOG_CH_PASSWORD")) }}
 {{ include "futureagi.secretEnv" (dict "name" "FI_OBSERVED_CATALOG_CH_PASSWORD" "secret" (include "futureagi.appSecretName" $root) "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") }}

@@ -186,6 +186,12 @@ and `CH_PASSWORD` once in use: their rows say what breaks.
     text = "Fernet key (32 random bytes, URL-safe base64) that encrypts stored integration credentials. Changing it strands what was saved with the old key; those integrations must be connected again."
 
     [[part.section.row]]
+    keys = ["FI_API_SECRET_PEPPER"]
+    default = "Empty: API key secrets are not hashed, and keys authenticate by their stored secret as before."
+    setups = ["S", "D", "H"]
+    text = "Pepper of the hashes of API key secrets: each key also stores an HMAC of its secret under this value. Set it to a long random string, the same for the app, the workers and fi-collector, and keep a copy with your database backups. The bootstrap hashes every key after each migrate and stops the upgrade while any key is left unhashed. Keys keep authenticating by their stored secret either way. Changing it later is safe: the next bootstrap hashes every key again. Helm: `secrets.extra.FI_API_SECRET_PEPPER`, or the key of that name in `secrets.existingSecret`. See [the runbook](repo:docs/runbooks/api-key-hashing.md)."
+
+    [[part.section.row]]
     keys = ["REDIS_PASSWORD"]
     default = "`local-dev-only-redis-password`"
     setups = ["S"]

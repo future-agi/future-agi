@@ -9,7 +9,9 @@ same order, so every install path prepares the datastores the same way:
   1. wait until Postgres, ClickHouse, Redis and Temporal accept connections
   2. createcachetable (a failure other than an authorization refusal is
      logged, not fatal, as in entrypoint.sh)
-  3. migrate, then seed_system_evals, then seed_ready_environments (the ready
+  3. migrate, then the API key hashing gate (``api_secrets backfill`` and
+     ``api_secrets status``; a no-op without FI_API_SECRET_PEPPER), then
+     seed_system_evals, then seed_ready_environments (the ready
      environments simulate/ready_environments.json pins, downloaded and
      registered once each; a failure is logged, not fatal)
   4. ClickHouse native schema (``oss_cdc_install --phase native --apply``)
@@ -61,6 +63,8 @@ OUTBOX_CDC_MODULE = "tracer.services.clickhouse.oss_outbox_cdc"
 CATALOG_WRITER_DEFAULT = "oss-observed-writer-local-only"
 CATALOG_READER_DEFAULT = "oss-observed-reader-local-only"
 HOSTED_ENV_TYPES = ("prod", "production", "staging")
+# Rounds of api_secrets backfill and status before the bootstrap fails.
+API_SECRET_GATE_ATTEMPTS = 3
 
 
 class BootstrapError(CommandError):
@@ -244,8 +248,41 @@ def migrate_and_seed(log: Callable[[str], None]) -> None:
     except Exception as exc:  # non-fatal, as in entrypoint.sh
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
+    api_secret_gate(log)
     call("seed_system_evals", log)
     ready_environments(log)
+
+
+def api_secret_gate(
+    log: Callable[[str], None], run: Callable[..., None] | None = None
+) -> None:
+    """``api_secrets backfill`` then ``api_secrets status``, right after migrate.
+
+    Hashes every API key secret under FI_API_SECRET_PEPPER and fails the
+    rollout while any key is left unhashed (docs/runbooks/api-key-hashing.md).
+    A key that an old pod adds between the two steps fails status, so the pair
+    is tried again before the bootstrap gives up. Without the pepper both steps
+    only say so and pass. ``run`` is the caller's ``call``.
+    """
+    run = run or call
+    error: CommandError | None = None
+    for attempt in range(1, API_SECRET_GATE_ATTEMPTS + 1):
+        try:
+            run("api_secrets", log, action="backfill")
+            run("api_secrets", log, action="status")
+            return
+        except BootstrapError:
+            raise
+        except CommandError as exc:
+            error = exc
+            log(
+                f"API key hashing attempt {attempt}/{API_SECRET_GATE_ATTEMPTS} "
+                f"failed: {exc}"
+            )
+    raise BootstrapError(
+        f"API key secrets are not all hashed: {error} See "
+        "docs/runbooks/api-key-hashing.md."
+    )
 
 
 def ready_environments(log: Callable[[str], None]) -> None:

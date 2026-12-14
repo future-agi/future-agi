@@ -491,6 +491,9 @@ func applyEnvOverrides(log *slog.Logger, c *rootConfig) error {
 		}
 		c.Auth.MaxProjectVersionKeys = n // 0 or below means the default
 	}
+	// The platform's pepper of API key secret hashes; never logged. Trimmed as
+	// the platform trims it.
+	c.Auth.SecretPepper = strings.TrimSpace(os.Getenv("FI_API_SECRET_PEPPER"))
 	if (c.Catalog.Mode != "" && c.Catalog.Mode != "disabled") || (c.PropertyCatalog.Mode != "" && c.PropertyCatalog.Mode != "disabled") {
 		return fmt.Errorf("legacy catalog YAML mode is obsolete; configure observed_catalog")
 	}

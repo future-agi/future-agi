@@ -248,12 +248,68 @@ def test_migrate_and_seed_order_and_prompt_label_hook(
     # createcachetable failing is logged and does not stop the bootstrap.
     assert [name for name, _ in ran] == [
         "migrate",
+        "api_secrets",
+        "api_secrets",
         "seed_system_evals",
         "seed_ready_environments",
     ]
     assert ran[0][1] == {"interactive": False, "verbosity": 1}
+    # The API key hashing gate runs right after migrate.
+    assert ran[1:3] == [
+        ("api_secrets", {"action": "backfill"}),
+        ("api_secrets", {"action": "status"}),
+    ]
     assert connected == ["model_hub_seed_default_prompt_labels"]
     assert any("createcachetable failed (continuing)" in line for line in logged)
+
+
+def test_api_secret_gate_retries_then_fails_the_bootstrap() -> None:
+    ran: list[tuple[str, dict]] = []
+
+    def unhashed(name, log, **options):
+        ran.append((name, options))
+        if options["action"] == "status":
+            raise CommandError("api_secrets status: 1 key(s) have no hash")
+
+    logged: list[str] = []
+    with pytest.raises(command.BootstrapError, match="not all hashed"):
+        command.api_secret_gate(logged.append, unhashed)
+
+    one_round = [
+        ("api_secrets", {"action": "backfill"}),
+        ("api_secrets", {"action": "status"}),
+    ]
+    assert ran == one_round * command.API_SECRET_GATE_ATTEMPTS
+    assert len(logged) == command.API_SECRET_GATE_ATTEMPTS
+
+
+def test_api_secret_gate_passes_once_a_later_round_is_clean() -> None:
+    # A key an old pod inserts between backfill and status is hashed next round.
+    statuses = iter([CommandError("1 key(s) have no hash"), None])
+
+    def run(name, log, **options):
+        if options["action"] == "status" and (error := next(statuses)):
+            raise error
+
+    logged: list[str] = []
+    command.api_secret_gate(logged.append, run)
+
+    assert logged == [
+        f"API key hashing attempt 1/{command.API_SECRET_GATE_ATTEMPTS} failed: "
+        "1 key(s) have no hash"
+    ]
+
+
+def test_api_secret_gate_never_retries_an_authorization_refusal() -> None:
+    ran: list[str] = []
+
+    def refused(name, log, **options):
+        ran.append(options["action"])
+        raise command.BootstrapError("api_secrets is not authorized here.")
+
+    with pytest.raises(command.BootstrapError, match="not authorized"):
+        command.api_secret_gate(lambda _: None, refused)
+    assert ran == ["backfill"]
 
 
 def test_ready_environments_failure_never_stops_the_bootstrap(

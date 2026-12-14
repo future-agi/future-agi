@@ -18,6 +18,7 @@ from django.utils import timezone
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
+from accounts.services.api_key_hash import hash_secret
 from tfc.constants.roles import OrganizationRoles, RoleMapping
 from tfc.utils.base_model import BaseModel
 from tracer.services.derived_metrics.pg_response_hooks import (
@@ -650,6 +651,10 @@ class OrgApiKey(BaseModel):
     name = models.CharField(max_length=100, default="system_org_key")
     api_key = models.CharField(max_length=255, unique=True)
     secret_key = models.CharField(max_length=255)
+    # The peppered hash of secret_key (accounts.services.api_key_hash). Written
+    # with every save of secret_key while FI_API_SECRET_PEPPER is set, and by
+    # ``manage.py api_secrets backfill``; null until then.
+    secret_hash = models.CharField(max_length=80, null=True, blank=True, editable=False)
     organization = models.ForeignKey(
         Organization, on_delete=models.CASCADE, related_name="api_keys"
     )
@@ -766,7 +771,9 @@ class OrgApiKey(BaseModel):
     def save(self, *args, **kwargs):
         if not self.api_key:
             self.api_key = self.generate_api_key()
-        if not self.secret_key:
+        # A hash-only row (empty secret_key, secret_hash set) keeps its secret:
+        # minting a new one would change the key under its holder.
+        if not self.secret_key and not self.secret_hash:
             self.secret_key = self.generate_secret_key()
         # Do not compare with a previous timestamp: concurrent full saves can
         # restore an old value, and every persisted expiry must evict snapshots.
@@ -775,10 +782,22 @@ class OrgApiKey(BaseModel):
         if update_fields is not None:
             # Django accepts any iterable, including a single-use generator.
             update_fields = frozenset(update_fields)
+            # The hash is written whenever the secret is.
+            if "secret_key" in update_fields:
+                update_fields |= {"secret_hash"}
             if "update_fields" in kwargs:
                 kwargs["update_fields"] = update_fields
             elif len(args) > 3:
                 args = (*args[:3], update_fields, *args[4:])
+        writes_secret = (
+            "secret_key" not in self.get_deferred_fields()
+            if update_fields is None
+            else "secret_key" in update_fields
+        )
+        if writes_secret and self.secret_key:
+            # None without a pepper: a hash that may no longer match the secret
+            # is dropped rather than kept. Readers use the plaintext anyway.
+            self.secret_hash = hash_secret(self.secret_key)
         writes_expiry = (
             "expires_at" not in self.get_deferred_fields()
             if update_fields is None

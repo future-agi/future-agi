@@ -50,6 +50,9 @@ services:
       DEBUG: ${DEBUG:-false}
       EE_LICENSE_KEY: ${EE_LICENSE_KEY:-}
       INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      # Pepper of API key secret hashes, for the API and the collector inside
+      # this container; empty hashes nothing. docs/runbooks/api-key-hashing.md.
+      FI_API_SECRET_PEPPER: ${FI_API_SECRET_PEPPER:-}
       DJANGO_SETTINGS_MODULE: tfc.settings.settings
       # Only the bootstrap process (deploy/standalone/bin/bootstrap.py) changes
       # schema; the API and `docker compose exec` sessions never do.

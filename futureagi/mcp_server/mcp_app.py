@@ -111,6 +111,7 @@ def _authenticate_and_set_context(
     """
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
+    from accounts.services.api_key_hash import find_key_by_pair
     from accounts.services.api_key_user import api_key_user
     from tfc.permissions.rbac import is_workspace_bound_org_key
 
@@ -118,10 +119,10 @@ def _authenticate_and_set_context(
         # Use .all() to skip BaseModelManager workspace filtering. Not
         # filtered on enabled: REST auth disables a key once it expires, and
         # that key must still read as expired here, not as a wrong key.
-        org_api_key = (
-            OrgApiKey.objects.all()
-            .select_related("organization")
-            .get(api_key=api_key, secret_key=secret_key, deleted=False)
+        org_api_key = find_key_by_pair(
+            OrgApiKey.objects.all().select_related("organization"),
+            api_key,
+            secret_key,
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
