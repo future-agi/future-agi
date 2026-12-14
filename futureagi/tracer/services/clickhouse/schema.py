@@ -1416,6 +1416,7 @@ CREATE TABLE IF NOT EXISTS simulate_call_execution (
     customer_call_id Nullable(String),
     provider_call_data String DEFAULT '{}',
     service_provider_call_id Nullable(String),
+    surface_measurement_status Nullable(String),
 
     -- Soft-delete
     deleted_at Nullable(DateTime64(3)),
