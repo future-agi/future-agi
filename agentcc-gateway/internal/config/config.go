@@ -3496,37 +3496,6 @@ func validateLicenseRSAPublicKey(raw string) error {
 	return nil
 }
 
-// validateListeners refuses a server with no listener, or a TLS listener it
-// could not start. The certificate itself is checked when it is loaded.
-func (s ServerConfig) validateListeners() error {
-	if len(s.envErrors) > 0 {
-		return fmt.Errorf("%s", strings.Join(s.envErrors, "; "))
-	}
-	t := s.TLS
-	if !s.HTTPOn() && !t.Enabled {
-		return fmt.Errorf("server.http_enabled is false and server.tls.enabled is false: turn on at least one listener")
-	}
-	if !t.Enabled {
-		return nil
-	}
-	if t.CertFile == "" || t.KeyFile == "" {
-		return fmt.Errorf("server.tls.enabled needs server.tls.cert_file and server.tls.key_file (AGENTCC_TLS_CERT_FILE, AGENTCC_TLS_KEY_FILE)")
-	}
-	if t.Port < 1 || t.Port > 65535 {
-		return fmt.Errorf("server.tls.port must be between 1 and 65535, got %d", t.Port)
-	}
-	if s.HTTPOn() && t.Port == s.Port {
-		return fmt.Errorf("server.tls.port %d is also server.port: the HTTP and HTTPS listeners need their own ports", t.Port)
-	}
-	if _, err := ParseTLSMinVersion(t.MinVersion); err != nil {
-		return err
-	}
-	if t.ReloadInterval <= 0 || t.ReloadInterval > MaxTLSReloadInterval {
-		return fmt.Errorf("server.tls.reload_interval must be above 0 and at most %s, got %s", MaxTLSReloadInterval, t.ReloadInterval)
-	}
-	return nil
-}
-
 func (c *Config) validateAdmin() error {
 	addr := strings.TrimSpace(c.Admin.ListenAddr)
 	if addr == "" {
@@ -3549,30 +3518,6 @@ func (c *Config) validateAdmin() error {
 		}
 	}
 	return nil
-}
-
-// validate refuses a Strict-Transport-Security setting a browser would not
-// apply as written. It is checked while the headers are off too, so turning
-// them on later cannot surface an old mistake.
-func (s SecurityHeadersConfig) validate() error {
-	if s.HSTSMaxAge < 0 {
-		return fmt.Errorf("server.security_headers.hsts_max_age must be 0 or more, got %s", s.HSTSMaxAge)
-	}
-	if s.HSTSPreload && (!s.HSTSIncludeSubdomains || s.HSTSMaxAge < MinHSTSPreloadMaxAge) {
-		return fmt.Errorf("server.security_headers.hsts_preload needs hsts_include_subdomains and an hsts_max_age of at least %s", MinHSTSPreloadMaxAge)
-	}
-	return nil
-}
-
-// ParseTLSMinVersion returns the crypto/tls version for server.tls.min_version.
-func ParseTLSMinVersion(v string) (uint16, error) {
-	switch strings.TrimSpace(v) {
-	case "", "1.2":
-		return tls.VersionTLS12, nil
-	case "1.3":
-		return tls.VersionTLS13, nil
-	}
-	return 0, fmt.Errorf("server.tls.min_version must be \"1.2\" or \"1.3\", got %q", v)
 }
 
 // Addr returns the listen address.

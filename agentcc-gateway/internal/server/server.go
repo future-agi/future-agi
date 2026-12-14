@@ -89,12 +89,8 @@ type Server struct {
 	shadowFlusher        *routing.ShadowFlusher
 	realtimeTracker      *realtime.SessionTracker
 	earlyHTTP            *EarlyHTTPListener
-	scheduler            *scheduled.Scheduler
-	closeMCP             func()
-	onCloseStep          func(name string) // tests: called after each close step of Shutdown
 	adminRouter          *Router
 	adminServer          *http.Server
-	internalInspections  []RouteInspection
 	ready                atomic.Bool
 	stateStoreDurability atomic.Pointer[redisstate.DurabilityReport]
 	// waitForKeyList holds /readyz at 503 until the key store has loaded a
@@ -1241,78 +1237,6 @@ func (s *Server) AdminHandler() http.Handler {
 	return s.httpServer.Handler
 }
 
-// tls12CipherSuites are the TLS 1.2 suites the gateway offers: ECDHE key
-// exchange with an AEAD cipher only. TLS 1.3 suites are Go's own and not
-// configurable.
-var tls12CipherSuites = []uint16{
-	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
-}
-
-func serverTLSConfig(minVersion uint16, getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error)) *tls.Config {
-	return &tls.Config{
-		MinVersion:     minVersion,
-		CipherSuites:   tls12CipherSuites,
-		GetCertificate: getCertificate,
-	}
-}
-
-// gatewayListener is one open listener and how to serve it.
-type gatewayListener struct {
-	name  string
-	ln    net.Listener
-	serve func(net.Listener) error
-}
-
-// listen loads the TLS certificate and opens every enabled listener, so a
-// bad certificate or a taken port fails startup before anything is served.
-func (s *Server) listen() ([]gatewayListener, error) {
-	if s.certs != nil {
-		if err := s.certs.Load(); err != nil {
-			return nil, err
-		}
-	}
-	var lns []gatewayListener
-	closeAll := func() {
-		for _, l := range lns {
-			l.ln.Close()
-		}
-	}
-	if s.cfg.Server.HTTPOn() {
-		ln, err := net.Listen("tcp", s.httpServer.Addr)
-		if err != nil {
-			return nil, fmt.Errorf("server: listening on %s: %w", s.httpServer.Addr, err)
-		}
-		lns = append(lns, gatewayListener{"http", ln, s.httpServer.Serve})
-	}
-	if s.httpsServer != nil {
-		ln, err := net.Listen("tcp", s.httpsServer.Addr)
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("server.tls: listening on %s: %w", s.httpsServer.Addr, err)
-		}
-		lns = append(lns, gatewayListener{"https", ln, func(ln net.Listener) error {
-			return s.httpsServer.ServeTLS(ln, "", "")
-		}})
-	}
-	if s.adminServer != nil {
-		ln, err := net.Listen("tcp", s.adminServer.Addr)
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("admin: listening on %s: %w", s.adminServer.Addr, err)
-		}
-		lns = append(lns, gatewayListener{"admin", ln, s.adminServer.Serve})
-	}
-	if len(lns) == 0 {
-		return nil, fmt.Errorf("server: no listener is on")
-	}
-	return lns, nil
-}
-
 // Start begins listening for HTTP requests. Blocks until the server stops.
 func (s *Server) Start() (err error) {
 	// New may already have connected MCP children. On a failed Start the
@@ -1504,52 +1428,7 @@ func (s *Server) closeSteps() []closeStep {
 	}
 }
 
-// servingInfo describes the listeners for /-/config: port and scheme are the
-// active listener's (the HTTP one while it is on, as before), with both
-// listeners' own settings beside them.
-func servingInfo(cfg *config.Config) map[string]interface{} {
-	info := map[string]interface{}{
-		"port":         cfg.Server.Port,
-		"scheme":       "http",
-		"host":         cfg.Server.Host,
-		"http_enabled": cfg.Server.HTTPOn(),
-		"http_port":    cfg.Server.Port,
-		"tls_enabled":  cfg.Server.TLS.Enabled,
-	}
-	if cfg.Server.TLS.Enabled {
-		info["tls_port"] = cfg.Server.TLS.Port
-		if !cfg.Server.HTTPOn() {
-			info["port"] = cfg.Server.TLS.Port
-			info["scheme"] = "https"
-		}
-	}
-	if addr := strings.TrimSpace(cfg.Admin.ListenAddr); addr != "" {
-		info["admin_listen_addr"] = addr
-	}
-	return info
-}
 
-// shutdownListeners shuts down all active listeners at once, within ctx.
-func (s *Server) shutdownListeners(ctx context.Context) error {
-	servers := []*http.Server{s.httpServer}
-	if s.httpsServer != nil {
-		servers = append(servers, s.httpsServer)
-	}
-	if s.adminServer != nil {
-		servers = append(servers, s.adminServer)
-	}
-	errs := make(chan error, len(servers))
-	for _, srv := range servers {
-		go func() { errs <- srv.Shutdown(ctx) }()
-	}
-	var first error
-	for range servers {
-		if err := <-errs; err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
-}
 
 // Health/ready handlers.
 
