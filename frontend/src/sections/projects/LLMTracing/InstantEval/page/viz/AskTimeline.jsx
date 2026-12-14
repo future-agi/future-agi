@@ -16,9 +16,11 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { alpha, keyframes, useTheme } from "@mui/material/styles";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import { answerText } from "../../instantEvalAnswers";
@@ -27,6 +29,7 @@ import {
   formatCount,
   formatShare,
   isYesNo,
+  problemAnswer,
   questionLabels,
   resolveFocus,
 } from "./askAnswers";
@@ -1432,7 +1435,9 @@ const dayRange = (start, end) => {
   return a === b ? a : `${a} – ${b}`;
 };
 
-function LegendItem({ item, active, faded, onClick, quiet }) {
+// `problem` rings the swatch of the answer you want less of; what the ring
+// means is in the tooltip, not a chip.
+function LegendItem({ item, active, faded, onClick, quiet, problem }) {
   const theme = useTheme();
   const content = (
     <>
@@ -1442,6 +1447,12 @@ function LegendItem({ item, active, faded, onClick, quiet }) {
         sx={{
           ...(item.background ? { background: item.background } : {}),
           ...item.swatch,
+          ...(problem
+            ? {
+                outline: `1.5px solid ${theme.palette.status.danger.solid}`,
+                outlineOffset: "1.5px",
+              }
+            : {}),
         }}
       />
       <Typography
@@ -1470,7 +1481,7 @@ function LegendItem({ item, active, faded, onClick, quiet }) {
         {content}
       </Stack>
     );
-  return (
+  const button = (
     <Stack
       component="button"
       type="button"
@@ -1478,6 +1489,7 @@ function LegendItem({ item, active, faded, onClick, quiet }) {
       spacing={0.75}
       alignItems="center"
       aria-pressed={active}
+      data-problem={problem || undefined}
       onClick={onClick}
       sx={{
         px: 0.75,
@@ -1500,6 +1512,17 @@ function LegendItem({ item, active, faded, onClick, quiet }) {
       {content}
     </Stack>
   );
+  if (!problem) return button;
+  // describeChild keeps the button's name its label and counts.
+  return (
+    <Tooltip
+      arrow
+      describeChild
+      title={`Problem answer: the one you want less of. ${active ? "Click again to show all." : "Click to focus it."}`}
+    >
+      {button}
+    </Tooltip>
+  );
 }
 
 LegendItem.propTypes = {
@@ -1508,6 +1531,7 @@ LegendItem.propTypes = {
   faded: PropTypes.bool,
   onClick: PropTypes.func,
   quiet: PropTypes.bool,
+  problem: PropTypes.bool,
 };
 
 /**
@@ -1533,6 +1557,7 @@ export default function AskTimeline({
 }) {
   const theme = useTheme();
   const colorOf = useAnswerColor();
+  const { inHub } = useInsightsHub();
   const box = useRef(null);
   const width = useWidth(box);
   const { summary, questions, sample, squares, unit } = useRunData({
@@ -1570,6 +1595,8 @@ export default function AskTimeline({
   const noun = UNITS[unit]?.noun || "row";
   const legend = legendAnswers(summary, question);
   const run = runTally(summary, question);
+  // In the hub the legend rings the answer you want less of.
+  const problem = inHub ? problemAnswer(question) : null;
 
   const answers = legend.map((entry) => ({
     key: entry.answer,
@@ -1751,6 +1778,7 @@ export default function AskTimeline({
               item={item}
               active={active}
               faded={explicit && !active}
+              problem={Boolean(problem) && item.answer === problem}
               onClick={() =>
                 onFocus?.({ configId, answer: active ? null : item.answer })
               }

@@ -336,6 +336,66 @@ describe("a hub Ask run's Live dot", () => {
     );
   });
 
+  it("binds My annotations to the run's starter in the Live dot and in Keep answering", async () => {
+    // user-0 started the run; user-1, signed in here, opens it from History.
+    const theirs = {
+      column_id: "my_annotations",
+      filter_config: {
+        filter_type: "boolean",
+        filter_op: "equals",
+        user_id: "user-0",
+      },
+    };
+    fakes.findTask.mockResolvedValue({ id: "live-1", status: "running" });
+    const run = doneRun({
+      createdBy: { id: "user-0", name: "Ana", email: "ana@example.com" },
+    });
+    render(
+      wrapper()(
+        runView(
+          {
+            ...run,
+            summary: {
+              ...run.summary,
+              scope: { label: "Past 7D", filters: [theirs] },
+            },
+          },
+          { scope: null },
+        ),
+      ),
+    );
+    expect(await screen.findByText("Live")).toBeInTheDocument();
+    // The Live dot's lookup.
+    expect(fakes.findTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scopeFilters: [theirs],
+        userId: "user-0",
+        bound: true,
+      }),
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Keep answering new traces" }),
+    );
+    expect(
+      await screen.findByText(
+        "A matching task is already saved. Check its status on the task page.",
+      ),
+    ).toBeInTheDocument();
+    // Keep answering's lookup: the same person's task, so nothing is saved.
+    expect(fakes.findTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scopeFilters: [theirs],
+        userId: "user-0",
+        preferActive: true,
+      }),
+    );
+    expect(fakes.findTask).not.toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1" }),
+    );
+    expect(fakes.createTask).not.toHaveBeenCalled();
+  });
+
   it("shows Live for a pending live task too", async () => {
     fakes.findTask.mockResolvedValue({ id: "live-1", status: "pending" });
     render(wrapper()(runView(doneRun())));
@@ -372,11 +432,13 @@ describe("a hub Ask run's Live dot", () => {
   it("shows Live once Keep answering starts a task, without reopening the run", async () => {
     const TASK = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
     fakes.findTask
-      // The header's first lookup, then Keep answering's duplicate check.
+      // The header's first lookup, then Keep answering's check for a stopped
+      // task (the hub resumes one) and its duplicate check on Start.
+      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(undefined)
       .mockResolvedValue({ id: TASK, status: "pending" });
-    fakes.createTask.mockResolvedValue(TASK);
+    fakes.createTask.mockResolvedValue({ id: TASK });
     render(wrapper()(runView(doneRun())));
     await waitFor(() => expect(fakes.findTask).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("Live")).toBeNull();
@@ -384,7 +446,7 @@ describe("a hub Ask run's Live dot", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Keep answering new traces" }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Start" }));
     expect(
       await screen.findByText("Task saved. Check its status on the task page."),
     ).toBeInTheDocument();

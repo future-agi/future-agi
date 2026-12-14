@@ -4,6 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { AskPatterns } from "../index";
 import { findConsistency, findPatterns, poissonTail } from "../askStats";
 import { chartQuestions, runTally } from "../askSummary";
@@ -140,6 +141,35 @@ describe("What stands out on a user question", () => {
     expect(
       screen.getByRole("list", { name: "Strongest patterns" }),
     ).toHaveTextContent("“No” for users with a trace error");
+  });
+
+  it("brings the table into view after selecting the users in the hub", () => {
+    const onSelect = vi.fn();
+    const onShowRows = vi.fn();
+    render(
+      <InsightsHubContext.Provider
+        value={{ inHub: true, projectId: "project-1", setProject: () => {} }}
+      >
+        <ThemeProvider theme={theme}>
+          <AskPatterns
+            summary={summary}
+            questions={questions}
+            focus={{ configId: resolved.configId, answer: "No" }}
+            running={false}
+            unit="users"
+            onSelect={onSelect}
+            onFocus={vi.fn()}
+            onShowRows={onShowRows}
+          />
+        </ThemeProvider>
+      </InsightsHubContext.Provider>,
+    );
+    const list = screen.getByRole("list", {
+      name: "Users who kept getting an answer",
+    });
+    fireEvent.click(within(list).getByRole("button", { name: "Show 68" }));
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onShowRows).toHaveBeenCalledTimes(1);
   });
 });
 

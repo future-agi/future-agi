@@ -47,6 +47,8 @@ export function itemFromConfig(config) {
     labels: meta.labels || [],
     definitions: meta.definitions || {},
     reads: meta.reads,
+    // The answer you want less of, when the question names one.
+    ...(meta.problem_answer ? { problemAnswer: meta.problem_answer } : {}),
     // Questions saved before sessions and users had Instant eval were all
     // asked about traces.
     unit: meta.unit || "traces",
@@ -421,26 +423,62 @@ const LIVE_TASK_PREFIX = "Instant eval (live)";
 const LIVE_TASK_PAGE_SIZE = 50;
 const LIVE_TASK_MAX_PAGES = 20;
 
+// The eval task row type that answers a view's new rows: spans and sessions
+// keep their own; anything else is answered per trace.
+const liveRowType = (unit) =>
+  unit === "spans" || unit === "sessions" ? unit : "traces";
+
+/** Why a live task over another member's "My annotations" isn't saved. */
+export const OTHERS_ANNOTATIONS =
+  "This view filters on another person's annotations, so it can't be answered live for you.";
+
+// A view's filters for a live task, without its window. "My annotations" is
+// bound on the server to whoever saves the task, so a run read back from the
+// server is sent without its binding; one bound to someone else is refused
+// rather than quietly turned into this user's annotations.
+function liveViewFilters(scopeFilters, userId) {
+  const { filters } = splitScopeFilters(scopeFilters || []);
+  return filters.map((item) => {
+    if (item?.column_id !== "my_annotations") return item;
+    // "My annotations" means this user's: without knowing who that is, a task
+    // over it can't be matched or saved.
+    if (userId == null) throw new LiveTaskUnchecked();
+    if (!isPlainObject(item.filter_config)) return item;
+    const { user_id: boundTo, ...config } = item.filter_config;
+    if (boundTo != null && String(boundTo) !== String(userId))
+      throw new LiveTaskUnchecked(OTHERS_ANNOTATIONS);
+    return { ...item, filter_config: config };
+  });
+}
+
 // Same evaluators, same view filters, no date window: answers every new trace
-// (or span) that matches this view as it arrives.
+// (or span, or session) that matches this view as it arrives. A session task
+// asks the server to hand back a matching live task instead of saving a
+// second one, so two starts at once still save one; `matchedStatus` is that
+// task's status when one was handed back.
 export async function createContinuousTask({
   projectId,
   items,
   scopeFilters,
   unit = "traces",
+  userId,
 }) {
-  const { filters } = splitScopeFilters(scopeFilters);
+  const filters = liveViewFilters(scopeFilters, userId);
+  const rowType = liveRowType(unit);
   const response = await axios.post(endpoints.project.createEvalTask(), {
     name: `${LIVE_TASK_PREFIX} · ${items[0].question}`.slice(0, 255),
     project: projectId,
     evals: items.map((item) => item.configId),
     filters: filters.length ? { filters } : {},
     run_type: "continuous",
-    row_type: unit === "spans" ? "spans" : "traces",
+    row_type: rowType,
     sampling_rate: 100,
+    ...(rowType === "sessions" ? { reuse_existing: true } : {}),
   });
   // A task id is an acknowledgement of saving, not of workflow startup.
-  return response?.data?.status === true ? result(response)?.id : undefined;
+  if (response?.data?.status !== true) return undefined;
+  const saved = result(response);
+  return { id: saved?.id, matchedStatus: saved?.matched_status };
 }
 
 /**
@@ -474,6 +512,11 @@ async function liveTaskNames(projectId, items) {
 
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Two project ids name the same project: UUIDs, in any case.
+const sameProject = (a, b) =>
+  CANONICAL_UUID.test(String(a ?? "")) &&
+  String(a).toLowerCase() === String(b ?? "").toLowerCase();
 
 const isPlainObject = (value) =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -546,6 +589,79 @@ function filtersKey(filters = [], userId, keepBound = false) {
   );
 }
 
+// A live task answering new rows, or about to.
+const LIVE_TASK_STATUSES = new Set(["pending", "running"]);
+
+// Whether a task carries the name Instant eval gives its live tasks. The task
+// list matches names by substring, so a copy under another name is listed too.
+const hasLiveName = (task) =>
+  String(task?.name || "").startsWith(LIVE_TASK_PREFIX);
+
+// Whether a stopped task can be started again for this view as it is: one of
+// Instant eval's live tasks, saved in this project, answering every matching
+// row. A copy under another name, a lower sampling rate or a sampling policy
+// answers other rows than the view, so it is left as it is. A rate saved as
+// null is read as the server reads it, as every row; a row without a rate
+// can't be told, so it doesn't qualify.
+function resumableTask(task, projectId) {
+  const rate = task?.sampling_rate;
+  const everyRow =
+    rate === 100 || (rate === null && Object.hasOwn(task, "sampling_rate"));
+  return (
+    hasLiveName(task) &&
+    sameProject(task.filters_applied?.project_id, projectId) &&
+    everyRow &&
+    task.sampling_policy == null
+  );
+}
+
+// One page of the project's tasks named like live tasks, newest first.
+// `hasMore`: the page is full and, by the server's count, not the last.
+async function readLiveTaskPage(projectId, page, pageSize, signal) {
+  const response = await axios.get(endpoints.project.getEvalTaskList(), {
+    params: {
+      project_id: projectId,
+      name: LIVE_TASK_PREFIX,
+      page_number: page,
+      page_size: pageSize,
+    },
+    ...(signal ? { signal } : {}),
+  });
+  const data = result(response) || {};
+  const rows = data.table || [];
+  const total = data.metadata?.total_rows;
+  return {
+    rows,
+    hasMore:
+      rows.length >= pageSize &&
+      !(Number.isFinite(total) && (page + 1) * pageSize >= total),
+  };
+}
+
+// Saved keys a live task's selection doesn't read: it answers new rows as they
+// arrive, so the window the task editor saves with it narrows nothing.
+const LIVE_SCOPE_IGNORED_KEYS = [
+  "project_id",
+  "filters",
+  "date_range",
+  "date_preset",
+];
+
+// Whether a saved task is scoped by its project and view filters alone. A
+// task restricted any other way (to some sessions or traces, span attribute
+// filters) answers less than the view, so it isn't this view's live task; a
+// restriction this page doesn't know is treated the same way.
+function scopedByFiltersOnly(applied) {
+  if (applied == null) return true;
+  if (!isPlainObject(applied)) return false;
+  return Object.entries(applied).every(
+    ([key, value]) =>
+      LIVE_SCOPE_IGNORED_KEYS.includes(key) ||
+      value == null ||
+      (Array.isArray(value) && value.length === 0),
+  );
+}
+
 // One live task per set of questions and view: re-creating it would answer
 // every new trace twice and bill twice. The same questions over another
 // view's filters are another task.
@@ -563,46 +679,175 @@ export async function findContinuousTask({
   userId,
   bound = false,
   accept,
+  preferActive = false,
 }) {
+  // A saved run's filters were bound by the server to whoever started it, and
+  // are matched as they are; "My annotations" that doesn't say whose can't be
+  // matched. A view's own filters are matched as `userId`'s: the user whose
+  // annotations "My annotations" means there (liveViewFilters).
+  let filters;
+  if (bound) {
+    ({ filters } = splitScopeFilters(scopeFilters || []));
+    if (
+      filters.some(
+        (item) =>
+          item?.column_id === "my_annotations" &&
+          item?.filter_config?.user_id == null,
+      )
+    )
+      throw new LiveTaskUnchecked();
+  } else {
+    filters = liveViewFilters(scopeFilters, userId);
+  }
   const wanted = await liveTaskNames(projectId, items);
-  const { filters } = splitScopeFilters(scopeFilters || []);
-  const mine = filters.filter((item) => item?.column_id === "my_annotations");
-  // "My annotations" means this user's: without knowing who that is, a task
-  // over it can't be matched. A saved run's says whose it was, or can't be
-  // matched either.
-  if (
-    bound
-      ? mine.some((item) => item?.filter_config?.user_id == null)
-      : userId == null && mine.length > 0
-  )
-    throw new LiveTaskUnchecked();
   const view = filtersKey(filters, userId ?? null, bound);
-  const rowType = unit === "spans" ? "spans" : "traces";
+  const rowType = liveRowType(unit);
   const matches = (task) =>
     task.run_type === "continuous" &&
     task.row_type === rowType &&
     !["deleted", "failed"].includes(task.status) &&
     (task.evals_applied || []).length === wanted.size &&
     (task.evals_applied || []).every((name) => wanted.has(name)) &&
+    scopedByFiltersOnly(task.filters_applied) &&
     filtersKey(task.filters_applied?.filters) === view;
+  // `preferActive`: a matching task already answering wins over a stopped one
+  // listed before it, on any page. A stopped one is only a candidate, and only
+  // one this view can start again as it is (resumableTask); it is handed back
+  // once the list has been read to its end, never sooner.
+  let candidate;
   for (let page = 0; page < LIVE_TASK_MAX_PAGES; page += 1) {
     // eslint-disable-next-line no-await-in-loop
-    const response = await axios.get(endpoints.project.getEvalTaskList(), {
-      params: {
-        project_id: projectId,
-        name: LIVE_TASK_PREFIX,
-        page_number: page,
-        page_size: LIVE_TASK_PAGE_SIZE,
-      },
-    });
-    const rows = result(response)?.table || [];
-    const found = rows.find(
-      (task) => matches(task) && (!accept || accept(task)),
+    const { rows } = await readLiveTaskPage(
+      projectId,
+      page,
+      LIVE_TASK_PAGE_SIZE,
     );
-    if (found) return found;
-    if (rows.length < LIVE_TASK_PAGE_SIZE) return undefined;
+    for (const task of rows) {
+      if (!matches(task) || (accept && !accept(task))) continue;
+      if (!preferActive || LIVE_TASK_STATUSES.has(task.status)) return task;
+      if (
+        candidate === undefined &&
+        (task.status !== "paused" || resumableTask(task, projectId))
+      )
+        candidate = task;
+    }
+    // Only a short page ends the list: a count can't rule out a duplicate.
+    if (rows.length < LIVE_TASK_PAGE_SIZE) return candidate;
   }
   throw new LiveTaskUnchecked();
+}
+
+// Live tasks the rail lists: those still answering new rows.
+export const LIVE_TASKS_KEY = "instant-eval-live-tasks";
+const LIVE_TASK_COUNT_KEY = "instant-eval-live-task-count";
+// The rail reads the task list this many at a time: each card it shows reads
+// its own answer count, so a page bounds the reads at once.
+const LIVE_RAIL_PAGE_SIZE = 10;
+// While a card answers, its status and count are read again this often, so a
+// task stopped or failed elsewhere, and answers landing, show within a minute.
+const LIVE_REFRESH_MS = 60_000;
+// The list is read again this often while a task is still starting.
+const LIVE_STARTING_MS = 5000;
+
+/** Whether an eval task is one of Instant eval's live tasks, still answering. */
+export const isLiveTask = (task) =>
+  task?.run_type === "continuous" &&
+  hasLiveName(task) &&
+  LIVE_TASK_STATUSES.has(task?.status);
+
+/** A live task as the rail shows it: its first question and its row type. */
+export function liveQuestion(task) {
+  const name = String(task.name || "");
+  const question = name
+    .slice(LIVE_TASK_PREFIX.length)
+    .replace(/^\s*·\s*/, "")
+    .trim();
+  return {
+    taskId: String(task.id),
+    question: question || name,
+    status: task.status,
+    unit: task.row_type || "traces",
+    questions: (task.evals_applied || []).length || 1,
+    createdAt: task.created_at || null,
+  };
+}
+
+/**
+ * The project's live ("Keep answering") questions, newest first. One page of
+ * the task list, filtered here: the list matches names by substring.
+ * `hasMore` says the list goes on past this page, which may hold no live
+ * question while a later one does.
+ */
+export function useLiveQuestions(projectId, { enabled = true, page = 0 } = {}) {
+  const query = useQuery({
+    queryKey: [LIVE_TASKS_KEY, projectId, page],
+    enabled: Boolean(projectId) && enabled,
+    queryFn: async ({ signal }) => {
+      const { rows, hasMore } = await readLiveTaskPage(
+        projectId,
+        page,
+        LIVE_RAIL_PAGE_SIZE,
+        signal,
+      );
+      return { tasks: rows.filter(isLiveTask).map(liveQuestion), hasMore };
+    },
+    staleTime: 30_000,
+    refetchInterval: (current) => {
+      const tasks = current.state.data?.tasks || [];
+      if (tasks.some((task) => task.status === "pending"))
+        return LIVE_STARTING_MS;
+      return tasks.length ? LIVE_REFRESH_MS : false;
+    },
+    meta: { errorHandled: true },
+  });
+  return {
+    tasks: query.data?.tasks || [],
+    hasMore: Boolean(query.data?.hasMore),
+    isLoading: query.isLoading,
+    isError: query.isError,
+    refetch: query.refetch,
+  };
+}
+
+/**
+ * How many answers a live task has saved, or null until it is known. Read
+ * again every minute while enabled: the count comes with the task's logs.
+ */
+export function useLiveTaskCount(taskId, { enabled = true } = {}) {
+  const query = useQuery({
+    queryKey: [LIVE_TASK_COUNT_KEY, taskId],
+    enabled: Boolean(taskId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.get(endpoints.project.getEvalTaskLogs(), {
+        params: { eval_task_id: taskId },
+        signal,
+      });
+      const count = result(response)?.success_count;
+      return typeof count === "number" ? count : null;
+    },
+    staleTime: LIVE_REFRESH_MS,
+    refetchInterval: enabled ? LIVE_REFRESH_MS : false,
+    meta: { errorHandled: true },
+  });
+  return query.data ?? null;
+}
+
+/** Stop a live task answering new rows. Its answers so far are kept. */
+export async function stopLiveTask(taskId) {
+  // A body is required: a bodyless POST is dropped on the way out.
+  await axios.post(endpoints.project.pauseEvalTask(taskId), {});
+}
+
+/** Start a stopped live task answering new rows again. */
+export async function resumeLiveTask(taskId) {
+  await axios.post(endpoints.project.resumeEvalTask(taskId), {});
+}
+
+/** Delete a run: it leaves History, and its answers go with it. */
+export async function deleteAskRun(taskId) {
+  await axios.post(endpoints.project.markEvalsDeleted(), {
+    eval_task_ids: [taskId],
+  });
 }
 
 // The saved questions' query, read again once a start has saved new ones.

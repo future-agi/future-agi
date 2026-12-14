@@ -92,12 +92,14 @@ export function normalizeQuestion(question) {
   if (!question) return null;
   const configId = question.configId ?? question.config_id;
   if (!configId) return null;
+  const problem = question.problemAnswer ?? question.problem_answer;
   return {
     ...question,
     configId: String(configId),
     question: question.question || "",
     answerType: question.answerType ?? question.answer_type,
     labels: questionLabels(question),
+    ...(problem ? { problemAnswer: problem } : {}),
   };
 }
 

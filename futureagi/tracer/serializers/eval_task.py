@@ -35,6 +35,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.user_filter_capabilities import is_native_user_id_filter
 
 EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE
 EVAL_TASK_USAGE_MAX_PAGE_SIZE = settings.EVAL_TASK_USAGE_MAX_PAGE_SIZE
@@ -389,6 +390,15 @@ class EvalTaskDeleteRequestSerializer(StrictInputSerializer):
 
 class EvalTaskCreateResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    matched_status = serializers.ChoiceField(
+        choices=EvalTaskStatus.choices,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Set only when reuse_existing handed back a matching live task "
+            "instead of saving one: that task's status."
+        ),
+    )
 
 
 class EvalTaskCreateResponseSerializer(serializers.Serializer):
@@ -418,6 +428,27 @@ class EvalTaskUpdateResponseSerializer(serializers.Serializer):
     result = EvalTaskUpdateResultSerializer()
 
 
+def _reject_empty_user_selection(filters):
+    """A User ID filter that must match a user but names none is refused: read
+    as the Sessions view reads it, it would match every row."""
+
+    if not isinstance(filters, dict):
+        return
+    for key in ("filters", "span_attributes_filters"):
+        for item in filters.get(key) or []:
+            if not isinstance(item, dict) or not is_native_user_id_filter(item):
+                continue
+            config = item.get("filter_config") or {}
+            if (config.get("filter_op") or "in") not in ("in", "equals"):
+                continue
+            values = config.get("filter_value")
+            values = values if isinstance(values, list) else [values]
+            if all(value in (None, "") for value in values):
+                raise serializers.ValidationError(
+                    "A User ID filter needs at least one user."
+                )
+
+
 class EvalTaskSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.all(), many=False
@@ -445,10 +476,14 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # indefinitely and don't have a meaningful "expected" total.
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
+    # Create only, never stored: hand back a live task with the same row type,
+    # evaluators, filters and sampling instead of saving a second one.
+    reuse_existing = serializers.BooleanField(required=False, write_only=True)
 
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""
 
+        _reject_empty_user_selection(value)
         request = self.context.get("request")
         try:
             return bind_request_my_annotations_principal(request, value)
@@ -477,6 +512,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "evals",
             "failed_spans",
             "progress",
+            "reuse_existing",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -487,9 +523,11 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         # until a future time.
         validated_data.pop("start_time", None)
         validated_data.pop("end_time", None)
+        validated_data.pop("reuse_existing", None)
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
 
     def get_progress(self, obj):
@@ -645,6 +683,10 @@ class EditEvalTaskSerializer(serializers.Serializer):
             "row_type cannot be changed after task creation. "
             "Create a new evaluation task with the desired row_type instead."
         )
+
+    def validate_filters(self, value):
+        _reject_empty_user_selection(value)
+        return value
 
     def validate_evals(self, value):
         if not value:

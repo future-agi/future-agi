@@ -112,20 +112,45 @@ const quotesChecked = (summary) =>
         (f) => toEvidence(f?.evidence).length > 0,
       );
 
+// What the checks on a summary left out: findings dropped, and those that
+// could not be investigated.
+const checkCounts = (summary) => {
+  const verification = summary?.verification || {};
+  return {
+    dropped:
+      (Number(summary?.dropped_points) || 0) +
+      (Number(verification.request_evidence_discarded) || 0),
+    unchecked: Number(verification.investigations_failed) || 0,
+  };
+};
+
+// The contract of a run on the Insights agent's v2 engine (`result.engine`).
+const V2_CONTRACT = "insights-agent/v2";
+
+// The independent verifier's verdict on the findings shown, read the way the
+// engine that wrote the report records it: a v2 run in `verification.status`
+// ("verified" only when every one passed), any other run in
+// `verification.model_verifier`. "passed", another verdict, or null.
+const verifierVerdict = (verification, engine) => {
+  if (engine?.kind !== "omega" || engine?.contract !== V2_CONTRACT)
+    return verification?.model_verifier || null;
+  const status = verification?.status;
+  if (status === "verified") return "passed";
+  return status === "failed" ? "failed" : null;
+};
+
 /**
  * The line under the findings: what they were checked against and what was
  * left out. {text, checked, verifier} where checked is false when the
  * summary or the independent verifier says the findings did not hold up, and
  * verifier is true when an independent model re-checked them. It names only
  * the checks that ran (`summary.verification`): the built-in engine checks a
- * finding's numbers against the statistics and nothing else.
+ * finding's numbers against the statistics and nothing else. `engine` is the
+ * run's `result.engine`, which says where the verifier's verdict is recorded.
  */
-export function verificationNote(summary, count) {
+export function verificationNote(summary, count, engine) {
   const verification = summary?.verification || {};
-  const dropped =
-    (Number(summary?.dropped_points) || 0) +
-    (Number(verification.request_evidence_discarded) || 0);
-  const unchecked = Number(verification.investigations_failed) || 0;
+  const { dropped, unchecked } = checkCounts(summary);
   const tail = [
     dropped > 0 && `${dropped} dropped`,
     unchecked > 0 && `${unchecked} could not be investigated`,
@@ -133,7 +158,7 @@ export function verificationNote(summary, count) {
     .filter(Boolean)
     .map((part) => ` · ${part}`)
     .join("");
-  const verdict = verification.model_verifier;
+  const verdict = verifierVerdict(verification, engine);
   if (summary?.verified === false || (verdict && verdict !== "passed"))
     return {
       checked: false,
@@ -155,6 +180,57 @@ export function verificationNote(summary, count) {
     verifier: false,
     text: `${count} ${noun} checked against ${against}${tail}`,
   };
+}
+
+/**
+ * The short form of that line, for "How this report was made":
+ * "3 findings verified · 0 dropped". "Verified" only when the independent
+ * verifier passed them, read as `verificationNote` reads it. When the checks
+ * left no finding, what they dropped: "0 findings retained · 2 dropped", and
+ * when the verifier did not pass them, the findings it kept apart:
+ * "0 findings retained · 2 not confirmed · 0 dropped". Null when there is no
+ * summary, or no finding, no verdict against them and nothing left out.
+ */
+export function checksText(summary, engine) {
+  if (!summary || summary.error) return null;
+  const count = normalizeFindings(summary).length;
+  const { dropped, unchecked } = checkCounts(summary);
+  const verdict = verifierVerdict(summary.verification, engine);
+  const failed =
+    summary.verified === false || Boolean(verdict && verdict !== "passed");
+  if (!count && !dropped && !unchecked && !failed) return null;
+  const verb = !count
+    ? "retained"
+    : failed
+      ? "not confirmed"
+      : verdict === "passed"
+        ? "verified"
+        : "checked";
+  // Findings the verifier did not pass are never counted as retained.
+  const apart = normalizeFindings(summary.unverified).length;
+  return [
+    `${count} ${count === 1 ? "finding" : "findings"} ${verb}`,
+    !count && failed && (apart ? `${apart} not confirmed` : "not confirmed"),
+    `${dropped} dropped`,
+    unchecked > 0 && `${unchecked} could not be investigated`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Findings most severe first: high, medium, low, then those with no
+ * severity. Findings of the same severity keep their order.
+ */
+export function bySeverity(findings) {
+  const rank = (finding) => {
+    const at = SEVERITIES.indexOf(finding?.severity);
+    return at === -1 ? SEVERITIES.length : at;
+  };
+  return (findings || [])
+    .map((finding, index) => ({ finding, index }))
+    .sort((a, b) => rank(a.finding) - rank(b.finding) || a.index - b.index)
+    .map(({ finding }) => finding);
 }
 
 /** A highlight's card title: its own title, else its summary cut to 90 characters. */
