@@ -13,7 +13,7 @@ vi.mock("src/auth/context/jwt/utils", () => ({
   addToQueue: vi.fn(),
   clearTokens: vi.fn(),
   getIsRefreshing: vi.fn(),
-  getRefreshToken: vi.fn(),
+  hasRefreshCredential: vi.fn(),
   getRememberMe: vi.fn(),
   processQueue: vi.fn(),
   refreshTokenRequest: vi.fn(),

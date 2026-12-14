@@ -1188,11 +1188,6 @@ class AgentLoop:
                 "action_label": "Go to Error Feed alerts",
                 "path_prefix": "/dashboard/error-feed/alerts",
             },
-            "create_api_key": {
-                "title": "API key created",
-                "action_label": "Go to keys",
-                "path_prefix": "/dashboard/keys/",
-            },
             "create_workspace": {
                 "title": "Workspace created",
                 "action_label": "Go to settings",
