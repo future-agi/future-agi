@@ -2,6 +2,7 @@ from collections.abc import Iterator
 
 import pytest
 
+from model_hub.utils import prompt_sandbox
 from model_hub.views import run_prompt
 
 # Each over-limit template below emits at most two characters, so only the
@@ -219,7 +220,7 @@ def test_filter_result_must_fit(template: str, monkeypatch: pytest.MonkeyPatch) 
         pytest.fail("An over-limit result must be rejected before it is built.")
 
     for name in _FILTER_BUILDERS:
-        monkeypatch.setattr(run_prompt, name, build)
+        monkeypatch.setattr(prompt_sandbox, name, build)
     assert_over_limit(template)
 
 
