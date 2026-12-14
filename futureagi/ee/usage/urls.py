@@ -4,14 +4,8 @@ Cloud billing/admin and retention URLs live in ``ee.cloud.urls`` (the open app
 has no deletion worker, so retention controls are never mounted here).
 This module exposes ``custom-billing/``, ``v2/sandbox-entitlement/``, and the
 billing ledger routes under ``ledger/v1/``. Mounted at ``usage/`` (``tfc/urls.py``).
-
-``tfc/urls.py`` mounts this module at ``usage/`` before ``ee.cloud.urls``, and
-Django takes the first match. ``ee.cloud.urls`` serves its own
-``custom-billing/``, ``v2/sandbox-entitlement/`` and ``ledger/v1/events/``, so
-these three routes are left out when ``ee.cloud.control_plane`` is installed.
 """
 
-from django.apps import apps
 from django.urls import path
 
 from ee.usage.views.custom_billing import CustomBillingSummaryView
@@ -25,13 +19,6 @@ from ee.usage.views.ledger_read import (
     WorkspaceUsageView,
 )
 from ee.usage.views.sandbox_entitlement import SandboxEntitlementView
-
-# Routes that ee.cloud.urls also serves under usage/. The cloud views win there.
-CLOUD_OWNED_ROUTES: tuple[str, ...] = (
-    "custom-billing/",
-    "v2/sandbox-entitlement/",
-    "ledger/v1/events/",
-)
 
 urlpatterns: list[path] = [
     path(
@@ -60,8 +47,3 @@ urlpatterns: list[path] = [
         name="ledger-v1-workspace-entries",
     ),
 ]
-
-if apps.is_installed("ee.cloud.control_plane"):
-    urlpatterns = [
-        one for one in urlpatterns if str(one.pattern) not in CLOUD_OWNED_ROUTES
-    ]
