@@ -15,6 +15,7 @@ import {
   Switch,
   Autocomplete,
   Chip,
+  Alert,
   Divider,
   CircularProgress,
 } from "@mui/material";
@@ -24,6 +25,7 @@ import { logger } from "src/utils/logger";
 import {
   CHECK_ACTIONS,
   MASK_ACTION_WARNING,
+  isCloudFutureAgiBaseUrl,
   builtinConfigHelp,
   hasBuiltinConfigEditor,
   keywordConfigErrors,
@@ -268,7 +270,19 @@ const GuardrailCheckDialog = ({
     // Selected policies use lossless config editors; org/provider editors keep
     // their existing field contract without the selected-only strict validation.
     if (providerMeta?.fields && !editPolicyKeyword && !editPolicyBuiltin) {
+      const existingConfig =
+        initialData?.config &&
+        typeof initialData.config === "object" &&
+        !Array.isArray(initialData.config)
+          ? { ...initialData.config }
+          : {};
+      const managedKeys = new Set(providerMeta.fields.map(({ key }) => key));
       const cfg = {};
+      Object.entries(existingConfig).forEach(([k, v]) => {
+        if (!managedKeys.has(k) && v !== undefined) {
+          cfg[k] = v;
+        }
+      });
       providerMeta.fields.forEach(({ key, type }) => {
         const val = providerFields[key];
         if (
@@ -282,11 +296,19 @@ const GuardrailCheckDialog = ({
           if (parsed.length > 0) {
             cfg[key] = parsed;
           }
+        } else if (key === "remediation" && (!val || val === "none")) {
+          delete cfg.remediation;
         } else if (val !== undefined && val !== "") {
           cfg[key] = typeof val === "string" ? val.trim() : val;
         }
       });
-      if (Object.keys(cfg).length > 0) {
+      // An emptied config is sent as {} so the caller's
+      // `data.config ?? existing.config` does not restore removed keys
+      // (e.g. remediation set back to None).
+      if (
+        Object.keys(cfg).length > 0 ||
+        Object.keys(existingConfig).length > 0
+      ) {
         data.config = cfg;
       }
     }
@@ -348,12 +370,17 @@ const GuardrailCheckDialog = ({
             required={required}
             fullWidth
             size="small"
+            helperText={helperText}
           >
-            {(options || []).map((opt) => (
-              <MenuItem key={opt} value={opt}>
-                {opt}
-              </MenuItem>
-            ))}
+            {(options || []).map((opt) => {
+              const optValue = typeof opt === "object" ? opt.value : opt;
+              const optLabel = typeof opt === "object" ? opt.label : opt;
+              return (
+                <MenuItem key={optValue} value={optValue}>
+                  {optLabel}
+                </MenuItem>
+              );
+            })}
           </TextField>
         );
 
@@ -496,17 +523,29 @@ const GuardrailCheckDialog = ({
 
       default: // text
         return (
-          <TextField
-            key={key}
-            label={label}
-            value={value}
-            onChange={(e) => handleFieldChange(key, e.target.value)}
-            required={required}
-            fullWidth
-            size="small"
-            placeholder={placeholder || field.defaultValue}
-            helperText={helperText}
-          />
+          <Stack key={key} spacing={1}>
+            <TextField
+              label={label}
+              value={value}
+              onChange={(e) => handleFieldChange(key, e.target.value)}
+              required={required}
+              fullWidth
+              size="small"
+              placeholder={placeholder || field.defaultValue}
+              helperText={helperText}
+            />
+            {checkName === "futureagi-eval" &&
+              key === "base_url" &&
+              isCloudFutureAgiBaseUrl(value) && (
+                <Alert
+                  severity="warning"
+                  data-testid="selfhost-cloud-base-url-warning"
+                >
+                  This URL points to Future AGI Cloud (https://api.futureagi.com).
+                  Leave Base URL empty to evaluate locally on this platform.
+                </Alert>
+              )}
+          </Stack>
         );
     }
   };

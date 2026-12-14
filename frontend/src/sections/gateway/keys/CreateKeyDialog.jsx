@@ -17,8 +17,15 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useCreateApiKey } from "./hooks/useApiKeys";
+import { useGatewayContext } from "../context/useGatewayContext";
+import { resolveGatewayKeyBaseUrl } from "../utils/gatewayKeyBaseUrl";
 
-const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
+const CreateKeyDialog = ({ open, onClose, gatewayId, baseUrl: baseUrlProp, hosted = false }) => {
+  const gatewayCtx = useGatewayContext?.() || {};
+  const resolvedBaseUrl = resolveGatewayKeyBaseUrl(
+    baseUrlProp ?? gatewayCtx?.baseUrl ?? gatewayCtx?.gateway?.baseUrl ?? "",
+    { hosted },
+  );
   const [step, setStep] = useState("form"); // "form" | "success"
   const [name, setName] = useState("");
   const [owner, setOwner] = useState("");
@@ -26,6 +33,7 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
   const [allowedProviders, setAllowedProviders] = useState([]);
   const [createdKey, setCreatedKey] = useState("");
   const [copied, setCopied] = useState(false);
+  const [copiedBaseUrl, setCopiedBaseUrl] = useState(false);
 
   const createMutation = useCreateApiKey();
 
@@ -68,6 +76,12 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleCopyBaseUrl = () => {
+    navigator.clipboard.writeText(resolvedBaseUrl.url);
+    setCopiedBaseUrl(true);
+    setTimeout(() => setCopiedBaseUrl(false), 2000);
+  };
+
   if (step === "success") {
     return (
       <Dialog
@@ -94,6 +108,35 @@ const CreateKeyDialog = ({ open, onClose, gatewayId }) => {
                   <InputAdornment position="end">
                     <IconButton onClick={handleCopy} size="small">
                       {copied ? (
+                        <Iconify
+                          icon="solar:check-linear"
+                          sx={{ color: "success.main" }}
+                        />
+                      ) : (
+                        <Iconify icon="solar:copy-linear" />
+                      )}
+                    </IconButton>
+                  </InputAdornment>
+                ),
+              }}
+            />
+            <TextField
+              fullWidth
+              size="small"
+              label="Base URL (OpenAI-compatible)"
+              value={resolvedBaseUrl.url}
+              helperText={resolvedBaseUrl.note || undefined}
+              InputProps={{
+                readOnly: true,
+                sx: { fontFamily: "monospace", fontSize: "0.875rem" },
+                endAdornment: (
+                  <InputAdornment position="end">
+                    <IconButton
+                      aria-label="Copy base URL"
+                      onClick={handleCopyBaseUrl}
+                      size="small"
+                    >
+                      {copiedBaseUrl ? (
                         <Iconify
                           icon="solar:check-linear"
                           sx={{ color: "success.main" }}
@@ -233,6 +276,8 @@ CreateKeyDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   gatewayId: PropTypes.string,
+  baseUrl: PropTypes.string,
+  hosted: PropTypes.bool,
 };
 
 export default CreateKeyDialog;

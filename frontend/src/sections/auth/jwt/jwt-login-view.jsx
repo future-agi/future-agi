@@ -603,10 +603,13 @@ export default function JwtLoginView() {
   const nextStep = marketplaceRefusal ? null : shownDenial;
 
   const noAccount = errorMsg === NO_ACCOUNT;
-  const showPasskey = showSocial && browserSupportsWebAuthn();
+  const showPasskey = browserSupportsWebAuthn();
+  const showSso = showSocial;
   // Google and GitHub go when a Marketplace refusal is held; the rest fill
-  // the row.
-  const providerCount = (showSocialSignIn ? 2 : 0) + 1 + (showPasskey ? 1 : 0);
+  // the row. On OSS/self-hosted installs where social sign-in is off, passkey
+  // sign-in still stays available whenever the browser supports WebAuthn.
+  const providerCount =
+    (showSocialSignIn ? 2 : 0) + (showSso ? 1 : 0) + (showPasskey ? 1 : 0);
   const providerGrid =
     providerCount === 3
       ? "sg-grid3"
@@ -614,7 +617,7 @@ export default function JwtLoginView() {
         ? "sg-grid2"
         : undefined;
 
-  const renderProviders = showSocial && (
+  const renderProviders = (showSocial || showPasskey) && (
     <>
       <div className={providerGrid}>
         {showSocialSignIn && (
@@ -639,14 +642,16 @@ export default function JwtLoginView() {
             onClick={() => handleServiceProvider("github")}
           />
         )}
-        <Provider
-          icon={Ic.sso(16)}
-          label="SSO"
-          ariaLabel="Continue with SSO/SAML"
-          last={lastUsed === "sso"}
-          disabled={!!socialLoading || passkeyLoading}
-          onClick={handleSsoLogin}
-        />
+        {showSso && (
+          <Provider
+            icon={Ic.sso(16)}
+            label="SSO"
+            ariaLabel="Continue with SSO/SAML"
+            last={lastUsed === "sso"}
+            disabled={!!socialLoading || passkeyLoading}
+            onClick={handleSsoLogin}
+          />
+        )}
         {showPasskey && (
           <Provider
             icon={Ic.key(16)}

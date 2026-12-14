@@ -38,6 +38,10 @@ import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import { useGatewayContext } from "../context/useGatewayContext";
 
 import SetBudgetDialog from "./SetBudgetDialog";
+import {
+  canonicalBudgetPeriod,
+  useBudgetSpend,
+} from "./hooks/useBudgetSpend";
 import { val } from "../utils/analyticsHelpers";
 import {
   formatCost,
@@ -140,7 +144,67 @@ function extractRBAC(config) {
 // Budget Dashboard Tab
 // ---------------------------------------------------------------------------
 
-const BudgetDashboardTab = ({ budgets: rawBudgets, overview, gatewayId }) => {
+const ORG_BUDGET_LEVELS = new Set([
+  "org_limit",
+  "orgLimit",
+  "org",
+  "hard_limit",
+  "hardLimit",
+]);
+
+function resolveEnforcedBudgetSpend(budget, budgetConfig, spendByPeriod) {
+  const explicit = getBudgetValue(budget, "spent");
+  const explicitNum =
+    explicit !== undefined && explicit !== null && Number.isFinite(Number(explicit))
+      ? Number(explicit)
+      : null;
+
+  const period = canonicalBudgetPeriod(
+    getBudgetValue(budget, "period") ||
+      budgetConfig?.org_period ||
+      budgetConfig?.orgPeriod ||
+      budgetConfig?.default_period ||
+      budgetConfig?.defaultPeriod ||
+      "monthly",
+  );
+  const summary = spendByPeriod?.[period];
+  if (!summary) return explicitNum ?? 0;
+
+  const level = budget?.level || budget?.name || "";
+  if (ORG_BUDGET_LEVELS.has(level)) {
+    const live = Number(summary.total_spend ?? 0);
+    return explicitNum !== null ? Math.max(explicitNum, live) : live;
+  }
+  if (level === "per_key" || level === "keys") {
+    const live = Object.values(summary.per_key || {}).reduce(
+      (sum, v) => sum + Number(v || 0),
+      0,
+    );
+    return explicitNum !== null ? Math.max(explicitNum, live) : live;
+  }
+  if (level === "per_user" || level === "users") {
+    const live = Object.values(summary.per_user || {}).reduce(
+      (sum, v) => sum + Number(v || 0),
+      0,
+    );
+    return explicitNum !== null ? Math.max(explicitNum, live) : live;
+  }
+  if (level === "per_model" || level === "models") {
+    const live = Object.values(summary.per_model || {}).reduce(
+      (sum, v) => sum + Number(v || 0),
+      0,
+    );
+    return explicitNum !== null ? Math.max(explicitNum, live) : live;
+  }
+  return explicitNum ?? Number(summary.total_spend ?? 0);
+}
+
+const BudgetDashboardTab = ({
+  budgets: rawBudgets,
+  budgetConfig,
+  overview,
+  gatewayId,
+}) => {
   const navigate = useNavigate();
   const totalSpend = Number(val(overview?.total_cost) ?? 0);
   const totalRequests = Number(val(overview?.total_requests) ?? 0);
@@ -151,6 +215,21 @@ const BudgetDashboardTab = ({ budgets: rawBudgets, overview, gatewayId }) => {
     () => rawBudgets.filter((b) => !removedLevels.has(b.level || b.name)),
     [rawBudgets, removedLevels],
   );
+
+  const budgetPeriods = useMemo(
+    () =>
+      budgets.map(
+        (b) =>
+          getBudgetValue(b, "period") ||
+          budgetConfig?.org_period ||
+          budgetConfig?.orgPeriod ||
+          budgetConfig?.default_period ||
+          budgetConfig?.defaultPeriod ||
+          "monthly",
+      ),
+    [budgets, budgetConfig],
+  );
+  const { data: spendByPeriod } = useBudgetSpend(budgetPeriods);
 
   const handleRemoveBudget = (level) => {
     // Optimistic: hide immediately
@@ -205,7 +284,11 @@ const BudgetDashboardTab = ({ budgets: rawBudgets, overview, gatewayId }) => {
                   getBudgetValue(b, "hard_cap", "hardCap") ??
                   0,
               );
-              const spent = Number(getBudgetValue(b, "spent") ?? 0);
+              const spent = resolveEnforcedBudgetSpend(
+                b,
+                budgetConfig,
+                spendByPeriod,
+              );
               const pct = limit > 0 ? Math.min((spent / limit) * 100, 100) : 0;
               return (
                 <Box key={b.level || b.name || idx}>
@@ -705,6 +788,7 @@ const BudgetRBACSection = () => {
 
       {tab === 0 && (
         <BudgetDashboardTab
+              budgetConfig={config?.budgets || config?.budget}
           budgets={budgets}
           overview={overview}
           gatewayId={gatewayId}

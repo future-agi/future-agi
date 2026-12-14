@@ -203,6 +203,16 @@ func main() {
 		// Org budgets need it even when global budgets are off.
 		if cfg.ControlPlane.URL != "" {
 			startupRestore = budgetPlugin.NewStartupRestore()
+			startupRestore.SetReseedLoader(func(period string) *tenant.SpendSummary {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+				if err != nil {
+					slog.Warn("org budget startup reseed failed", "period", period, "error", err)
+					return nil
+				}
+				return summary
+			})
 			go func() {
 				period := budgetpkg.CanonicalPeriod(cfg.Budgets.DefaultPeriod)
 				load := func(period string) *tenant.SpendSummary {
@@ -568,7 +578,19 @@ func main() {
 			alertingPlugin.InvalidateOrg(orgID)
 		}
 		if startupRestore != nil {
-			startupRestore.ConfigChanged(orgID)
+			seededPeriod, restored := startupRestore.ConfigChangedWithRestoreState(orgID)
+			if restored && cfg.ControlPlane.URL != "" {
+				go budgetPlugin.ReseedOrg(orgID, seededPeriod, func(period string) *tenant.SpendSummary {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					summary, err := tenant.SyncSpendFromControlPlane(ctx, cfg.ControlPlane.URL, cfg.ControlPlane.AdminToken, period)
+					if err != nil {
+						slog.Warn("org budget reseed failed", "org_id", orgID, "period", period, "error", err)
+						return nil
+					}
+					return summary
+				})
+			}
 		}
 	}
 
@@ -621,6 +643,14 @@ func main() {
 	costPlugin.SetPriceTables(srv.ServedPriceTableName)
 	costPlugin.SetReportedCostVendors(srv.ReportedCostVendor)
 	srv.SetCatalogue(catalogue)
+	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
+	if metricsRegistry != nil {
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_log_flusher_dropped_records_total",
+			"Total request log records dropped by the webhook log flusher",
+			func() int64 { return loggingPlugin.Dropped() },
+		)
+	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
 	}

@@ -857,3 +857,7 @@ them needs a restart of `app` or `frontend`, not an image rebuild. Leave
 - [ ] The rest of the [production checklist](https://docs.futureagi.com/docs/self-hosting/production/checklist) holds: `ENV_TYPE=production`, public URLs, locked-down origins, email or share-by-link invites
 - [ ] `OSS_RETURN_PASSWORD_RESET_LINK` is unset or `false`
 - [ ] Telemetry decided: left on, or `FUTURE_AGI_TELEMETRY_DISABLED=true` ([what is sent](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry))
+
+### Passkeys / WebAuthn
+
+Passkey registration derives `WEBAUTHN_ORIGIN` from `WEBAUTHN_ORIGIN`, `FRONTEND_BASE_URL`, `FRONTEND_URL`, `APP_URL`, or defaults to `http://localhost:3000` (with RP ID derived from the hostname). If the UI is accessed through an additional reverse-proxy origin (such as `http://localhost:3080`), add it to `WEBAUTHN_ALLOWED_ORIGINS`.

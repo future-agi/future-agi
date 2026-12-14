@@ -1885,3 +1885,7 @@ for every option.
 ---
 
 Questions, bugs or contributions: <https://github.com/future-agi/future-agi/issues>.
+
+### Passkeys (WebAuthn)
+
+On a stock self-hosted install at `http://localhost:3000`, passkey registration derives `WEBAUTHN_ORIGIN` automatically (`WEBAUTHN_ORIGIN` -> `FRONTEND_BASE_URL` -> `FRONTEND_URL` -> `APP_URL` -> `http://localhost:3000`) and derives `WEBAUTHN_RP_ID` from its hostname. For public domains, set `FRONTEND_URL` (for example `https://app.example.com`). When exposing the UI behind an additional proxy origin (such as `http://localhost:3080`), set `WEBAUTHN_ALLOWED_ORIGINS=http://localhost:3080`.

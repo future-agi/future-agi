@@ -844,3 +844,41 @@ func TestMultimodalRemediation_CaseInsensitivePartKeys(t *testing.T) {
 		})
 	}
 }
+
+func TestPIIRemediationModesMutateForwardedSSN(t *testing.T) {
+	const syntheticSSN = "078-05-1120"
+	cases := []struct {
+		remediation string
+		wantSubstr  string
+	}{
+		{remediation: "mask", wantSubstr: "***"},
+		{remediation: "redact", wantSubstr: "[REDACTED:ssn]"},
+		{remediation: "hash", wantSubstr: "[SHA:"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.remediation, func(t *testing.T) {
+			g := New(map[string]interface{}{
+				"entities":    []interface{}{"ssn"},
+				"remediation": tc.remediation,
+			})
+			if !g.MutatesInput() {
+				t.Fatalf("MutatesInput() = false for remediation=%q, want true", tc.remediation)
+			}
+			in := makeInput("My SSN is " + syntheticSSN + " please verify")
+			res := g.Check(context.Background(), in)
+			if res.Pass {
+				t.Fatalf("Check() passed for SSN input with remediation=%q", tc.remediation)
+			}
+			var got string
+			if err := json.Unmarshal(in.Request.Messages[0].Content, &got); err != nil {
+				t.Fatalf("unmarshal mutated message: %v", err)
+			}
+			if strings.Contains(got, syntheticSSN) {
+				t.Fatalf("mutated message still contains raw SSN: %q", got)
+			}
+			if !strings.Contains(got, tc.wantSubstr) {
+				t.Fatalf("mutated message = %q, want substring %q", got, tc.wantSubstr)
+			}
+		})
+	}
+}

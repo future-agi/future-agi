@@ -217,7 +217,7 @@ describe("GuardrailConfigTab -> dialog Base URL", () => {
 
     expect(screen.getByRole("textbox", { name: "Base URL" })).toHaveValue("");
     expect(
-      screen.getByPlaceholderText("https://api.futureagi.com"),
+      screen.getByPlaceholderText("http://localhost:8000"),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
