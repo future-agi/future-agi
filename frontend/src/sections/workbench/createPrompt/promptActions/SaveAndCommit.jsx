@@ -17,6 +17,7 @@ import axios, { endpoints } from "src/utils/axios";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 
 import VersionStyle from "./VersionStyle";
+import { usePromptWorkbenchContext } from "../WorkbenchContext";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 
 // IT-R2 G4 P2: the message is optional (empty = the version name, `V1`);
@@ -24,6 +25,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 // current one, `Untitled prompt 1`) and saves it first.
 const SaveAndCommit = ({ open, onClose, data, promptName, askName }) => {
   const { id } = useParams();
+  const { markPromptTouched } = usePromptWorkbenchContext() || {};
   const queryClient = useQueryClient();
   const [messageType, setMessageType] = useState(null);
 
@@ -77,6 +79,7 @@ const SaveAndCommit = ({ open, onClose, data, promptName, askName }) => {
       );
     },
     onSuccess: () => {
+      markPromptTouched?.();
       enqueueSnackbar(
         <>
           Commit for {String(name ?? "").trim() || promptName}&nbsp;

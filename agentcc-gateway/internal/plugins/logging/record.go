@@ -183,11 +183,9 @@ func buildRecord(rc *models.RequestContext, cfg config.RequestLoggingConfig) Tra
 	}
 
 	if (rc.Metadata["call_end"] == "client_cancelled" || rc.Metadata["stream_outcome"] == "cancelled") &&
-		(rec.StatusCode == 0 || rec.StatusCode == http.StatusOK || rec.StatusCode == http.StatusGatewayTimeout) {
+		(rec.StatusCode == 0 || rec.StatusCode == http.StatusOK || rec.StatusCode == http.StatusBadGateway || rec.StatusCode == http.StatusGatewayTimeout) {
 		rec.StatusCode = 499
-		if rec.ErrorCode == "" {
-			rec.ErrorCode = "client_cancelled"
-		}
+		rec.ErrorCode = "client_cancelled"
 	}
 
 	if rc.Flags.Timeout && rec.StatusCode == 0 {

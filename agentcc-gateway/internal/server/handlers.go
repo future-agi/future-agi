@@ -1388,7 +1388,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.N != nil && *req.N > 1 && provider != nil && !providerSupportsMultipleChoices(provider.ID()) {
+	if req.N != nil && *req.N > 1 && provider != nil && !h.providerSupportsMultipleChoices(provider.ID(), orgCfg) {
 		models.WriteError(w, models.ErrBadRequest("unsupported_parameter", fmt.Sprintf("n > 1 is not supported by provider %q", provider.ID())))
 		return
 	}
@@ -1479,10 +1479,29 @@ func (h *Handlers) mirrorTargetCheck(rc *models.RequestContext) routing.MirrorTa
 // one of the org's own providers lists the model but cannot be built (its
 // base_url was refused, say) that is the reason to report: the generic
 // answer would send the caller looking at their API key instead.
-// providerSupportsMultipleChoices reports whether a provider honours chat n > 1.
-func providerSupportsMultipleChoices(providerID string) bool {
-	switch strings.ToLower(strings.TrimSpace(providerID)) {
-	case "openai", "azure", "azure_openai", "gemini", "vertex":
+// providerSupportsMultipleChoices reports whether a provider's API format
+// honours chat n > 1.
+func (h *Handlers) providerSupportsMultipleChoices(providerID string, orgCfg *tenant.OrgConfig) bool {
+	var tenantCfg *tenant.ProviderConfig
+	if orgCfg != nil {
+		tenantCfg = orgCfg.Providers[providerID]
+	}
+	var apiFormat string
+	if h.orgProviderCache != nil {
+		apiFormat = h.orgProviderCache.ConfiguredAPIFormat(providerID, tenantCfg)
+	}
+	if apiFormat == "" && tenantCfg != nil {
+		apiFormat = tenantCfg.APIFormat
+	}
+	if apiFormat == "" {
+		apiFormat = providerID
+	}
+	return apiFormatSupportsMultipleChoices(apiFormat)
+}
+
+func apiFormatSupportsMultipleChoices(apiFormat string) bool {
+	switch strings.ToLower(strings.TrimSpace(apiFormat)) {
+	case "openai", "azure", "azure_openai", "gemini", "google", "vertex":
 		return true
 	default:
 		return false
