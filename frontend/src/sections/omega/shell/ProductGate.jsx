@@ -17,14 +17,21 @@ import {
   OMEGA_PRODUCTS,
   PRODUCT_LABEL,
   PRODUCT_STATUS,
+  PUBLICLY_LISTED_PRODUCTS,
+  REQUEST_ACCESS_HREF,
 } from "./rollout";
 import { useOmegaProducts } from "./useOmegaProducts";
 
 // The route-level rollout gate (READINESS 3.13, RC-01). No route of a product
 // renders unless the server admits this org and workspace:
-//   - not admitted on hosted (or unknown deployment mode): Future AGI's
-//     standard 404, exactly as for an unknown URL, so a dark product does not
-//     reveal itself;
+//   - not admitted on hosted, for a product the public website already
+//     advertises with an Open button (Omega Console, Sandboxes): a "not
+//     enabled yet" state with a request-access link, never a 404, because a
+//     visitor who signed up from the site lands here on their first click
+//     (OME-1753). Nothing of the product renders and admission is unchanged;
+//   - not admitted on hosted (or unknown deployment mode) for any other
+//     product: Future AGI's standard 404, exactly as for an unknown URL, so a
+//     dark product does not reveal itself;
 //   - not admitted on a confirmed self-hosted install (oss / oss_locked /
 //     enterprise): a clear FeatureOffState explaining what is missing and how
 //     an admin admits the organization (matching SandboxesNotAdmitted);
@@ -102,6 +109,33 @@ ProductNotAdmittedView.propTypes = {
   product: PropTypes.oneOf(OMEGA_PRODUCTS).isRequired,
 };
 
+// Hosted, not admitted, publicly listed product: say it is not on for this
+// workspace yet and offer one real step (request access). No operator
+// details: on hosted only Future AGI staff admit an organization.
+function ProductNotEnabledYetView({ product }) {
+  const label = PRODUCT_LABEL[product] || product;
+  const verb = PLURAL_PRODUCTS.has(product) ? "aren't" : "isn't";
+  return (
+    <>
+      <Helmet>
+        <title>{label}</title>
+      </Helmet>
+      <FeatureOffState
+        testId={`product-not-enabled-yet-${product}`}
+        title={label}
+        status={`${label} ${verb} enabled for this workspace yet`}
+        adminLine={`${label} is opening to workspaces in stages. Request access and Future AGI will let you know when it is turned on for your organization.`}
+        docsHref={REQUEST_ACCESS_HREF}
+        docsLabel="Request access"
+      />
+    </>
+  );
+}
+
+ProductNotEnabledYetView.propTypes = {
+  product: PropTypes.oneOf(OMEGA_PRODUCTS).isRequired,
+};
+
 export function ProductPausedView({ product }) {
   return (
     <OmegaEmptyState
@@ -151,7 +185,7 @@ ProductUnavailableView.propTypes = {
 };
 
 export default function ProductGate({ product, children }) {
-  const { statusOf, isSelfHosted } = useOmegaProducts();
+  const { statusOf, isSelfHosted, isHosted } = useOmegaProducts();
   const status = statusOf(product);
   if (status === PRODUCT_STATUS.ADMITTED) return children;
   if (status === PRODUCT_STATUS.LOADING)
@@ -164,6 +198,9 @@ export default function ProductGate({ product, children }) {
   }
   if (isSelfHosted) {
     return <ProductNotAdmittedView product={product} />;
+  }
+  if (isHosted && PUBLICLY_LISTED_PRODUCTS.has(product)) {
+    return <ProductNotEnabledYetView product={product} />;
   }
   return <Navigate to="/404" replace />;
 }
