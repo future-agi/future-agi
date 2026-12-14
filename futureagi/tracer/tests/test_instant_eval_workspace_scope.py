@@ -14,8 +14,8 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from tfc.constants.levels import Level
-from tfc.middleware.workspace_context import clear_workspace_context
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
 from tracer.models.instant_eval import InstantEvalAnswer, InstantEvalRow, InstantEvalRun
 from tracer.models.project import Project
