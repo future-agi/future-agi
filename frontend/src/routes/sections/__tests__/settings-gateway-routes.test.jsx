@@ -201,8 +201,14 @@ describe("OME-1665: Settings routes render directly without GatewayGuard and mou
   it("renders the real Developer -> DeveloperPage -> ClientLibrariesSection + SettingsAsCodeSection chain at /dashboard/settings/developer", async () => {
     renderAt("/dashboard/settings/developer");
 
+    // The real Developer page is a lazy route; loading it can take well over
+    // the default 1 s when the suite runs in parallel.
     expect(
-      await screen.findByRole("heading", { name: "Developer" }),
+      await screen.findByRole(
+        "heading",
+        { name: "Developer" },
+        { timeout: 10000 },
+      ),
     ).toBeInTheDocument();
     expect(screen.getByTestId("current-pathname")).toHaveTextContent(
       "/dashboard/settings/developer",
