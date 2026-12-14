@@ -18,7 +18,7 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ def session(user):
     clear_workspace_context()
 
 
-def test_warm_request_skips_database_writes(session, user):
+def test_warm_request_uses_one_read_and_no_writes(session, user):
     row, authenticate = session
     before = row.last_used_at
     authenticate()
@@ -56,12 +56,8 @@ def test_warm_request_skips_database_writes(session, user):
     touched = row.last_used_at
     with CaptureQueriesContext(connection) as queries:
         assert authenticate().user.pk == user.pk
-    writes = [
-        q["sql"]
-        for q in queries
-        if q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
-    ]
-    assert writes == []
+    assert len(queries) == 1
+    assert queries[0]["sql"].lstrip().upper().startswith("SELECT")
     row.refresh_from_db()
     assert row.last_used_at == touched
 
@@ -87,14 +83,18 @@ def test_membership_queries_are_request_scoped(
     with django_assert_num_queries(0):
         assert request.user.get_membership(organization).is_active
         assert request.user.can_access_organization(organization)
-    OrganizationMembership.no_workspace_objects.filter(user=user).update(is_active=False)
+    OrganizationMembership.no_workspace_objects.filter(user=user).update(
+        is_active=False
+    )
     with pytest.raises(PermissionDenied):
         authenticate()
 
 
-def test_revoked_warm_token_is_refused(session):
+def test_bulk_revoked_warm_token_is_refused(session, django_assert_num_queries):
     row, authenticate = session
     authenticate()
+    with django_assert_num_queries(1):
+        authenticate()
     AuthToken.objects.filter(pk=row.pk).update(is_active=False)
     with pytest.raises(AuthenticationFailed):
         authenticate()
@@ -133,6 +133,39 @@ def test_workspace_role_and_removal_take_effect(session, user, workspace):
     seats.update(is_active=False)
     with pytest.raises(PermissionDenied):
         authenticate(**select)
+
+
+def test_bulk_deleted_workspace_seat_is_refused_without_model_signals(
+    session, user, workspace, django_assert_num_queries
+):
+    _, authenticate = session
+    OrganizationMembership.no_workspace_objects.filter(user=user).update(
+        role=OrganizationRoles.MEMBER, level=Level.MEMBER
+    )
+    select = {"HTTP_X_WORKSPACE_ID": str(workspace.pk)}
+    authenticate(**select)
+    with django_assert_num_queries(1):
+        assert authenticate(**select).workspace.pk == workspace.pk
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM accounts_workspacemembership WHERE user_id = %s AND workspace_id = %s",
+            [user.pk, workspace.pk],
+        )
+    with pytest.raises(PermissionDenied):
+        authenticate(**select)
+
+
+def test_preference_change_replaces_cached_default(session, workspace, user):
+    _, authenticate = session
+    assert authenticate().workspace.pk == workspace.pk
+    other = Workspace.no_workspace_objects.create(
+        name="Another workspace", organization=workspace.organization
+    )
+    type(user).objects.filter(pk=user.pk).update(
+        config={"currentWorkspaceId": str(other.pk)}
+    )
+    assert authenticate().workspace.pk == other.pk
 
 
 def test_warm_request_checks_scope_selectors_and_workspace_state(session, workspace):

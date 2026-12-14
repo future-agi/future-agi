@@ -68,7 +68,9 @@ def run_load(token_file, rate=2000, seconds=900, workers=128):
                     connection.request(
                         "GET",
                         "/simulate/run-tests/",
-                        headers={"Authorization": "Bearer " + tokens[seq % len(tokens)]},
+                        headers={
+                            "Authorization": "Bearer " + tokens[seq % len(tokens)]
+                        },
                     )
                     response = connection.getresponse()
                     response.read()

@@ -1,14 +1,14 @@
 # TH-14726 VM checks
 
-Run from `futureagi/` on the review VM with its configured database and cache.
+Run from `futureagi/` on the review VM with its configured database and cache. Apply the accounts migration on the load-test database before starting the timing endpoint.
 
 ```sh
 .venv/bin/pytest -q accounts/tests/test_rest_auth_cache.py accounts/tests/test_token_cache_fallback.py accounts/tests/test_session_security.py accounts/tests/test_multi_org_auth.py accounts/tests/test_workspace_write_guards.py saml2_auth/tests/test_session.py
-.venv/bin/ruff check accounts/authentication.py accounts/models/user.py tfc/middleware/workspace_context.py accounts/tests/test_rest_auth_cache.py saml2_auth/tests/test_session.py scripts/auth_load_wsgi.py
+.venv/bin/ruff check accounts/authentication.py accounts/models/__init__.py accounts/models/auth_scope_revision.py accounts/models/user.py tfc/middleware/workspace_context.py accounts/tests/test_rest_auth_cache.py saml2_auth/tests/test_session.py scripts/auth_load_wsgi.py
 make mypy
 ```
 
-The warm GET regression counts SQL writes. The membership regression counts SQL queries for repeated membership checks on the authenticated request. A zero-query warm GET remains outstanding.
+The warm GET regression requires exactly one SELECT. The membership regression requires zero additional queries for repeated membership checks. The bulk-revocation regressions warm the cache, update the token or delete a workspace seat directly, and check refusal on the next request.
 
 ## Load test
 
