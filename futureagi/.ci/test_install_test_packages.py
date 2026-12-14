@@ -310,6 +310,75 @@ class InstallTestPackagesTest(unittest.TestCase):
                 )
                 self.assertNotIn("::warning::", result.stdout)
 
+    def test_merge_queue_retry_waits_for_transient_dpkg_lock(self):
+        lock_count = self.root / "dpkg-locks"
+        lock_count.write_text("2\n")
+        self.tool(
+            "dpkg",
+            f"""#!/bin/sh
+printf "dpkg %s\n" "$*" >> "$CALLS"
+n=$(cat "{lock_count}")
+if [ "$n" -gt 0 ]; then
+  echo $((n - 1)) > "{lock_count}"
+  echo "dpkg: error: dpkg frontend lock was locked by another process with pid 4242" >&2
+  exit 2
+fi
+exit 0
+""",
+        )
+        result = self.cache_hit_run("runner:install:124", event="merge_group")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log().count("dpkg --configure -a"), 3)
+        self.assertEqual(self.log().count("sleep 2"), 2)
+        self.assertEqual(self.log().count("runner install lists=runner-index,"), 2)
+        self.assertIn("ffmpeg stand-in", result.stdout)
+        self.assertIn("DPkg::Lock::Timeout=60", (self.root / "args").read_text())
+
+    def test_merge_queue_retry_does_not_retry_non_lock_dpkg_errors(self):
+        self.tool(
+            "dpkg",
+            """#!/bin/sh
+printf "dpkg %s\n" "$*" >> "$CALLS"
+echo "dpkg: error processing package broken-pkg (--configure): subprocess error" >&2
+exit 1
+""",
+        )
+        result = self.cache_hit_run("runner:install:124", event="merge_group")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.log().count("dpkg --configure -a"), 1)
+        self.assertEqual(self.log().count("sleep 2"), 0)
+        self.assertEqual(self.log().count("runner install lists=runner-index,"), 1)
+
+    def test_merge_queue_retry_stops_when_dpkg_stays_locked_past_bound(self):
+        self.tool(
+            "dpkg",
+            """#!/bin/sh
+printf "dpkg %s\n" "$*" >> "$CALLS"
+echo "dpkg: error: dpkg status database is locked by another process" >&2
+exit 2
+""",
+        )
+        env = dict(
+            self.env,
+            GITHUB_EVENT_NAME="merge_group",
+            DPKG_LOCK_WAIT_MAX_ATTEMPTS="3",
+        )
+        self.assertEqual(self.run_script().returncode, 0)
+        self.calls.unlink()
+        self.fail.write_text("runner:install:124\n")
+        result = subprocess.run(
+            ["bash", str(self.script), str(self.cache)],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(self.log().count("dpkg --configure -a"), 3)
+        self.assertEqual(self.log().count("sleep 2"), 2)
+        self.assertNotIn("ffmpeg stand-in", result.stdout)
+
     def test_package_signatures_stay_checked(self):
         # Both sources are Ubuntu archives checked against the same keyring.
         # No call and no line of the script may switch that check off.

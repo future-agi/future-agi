@@ -170,8 +170,9 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
         ({ observation_span: span }) =>
           span?.observation_type === "conversation" && !span.parent_span_id,
       ));
-  const changed =
-    (query.isError && (status === 400 || status === 404)) || mismatched;
+  // A missing or out-of-scope trace answers 404; older servers answered 400.
+  const gone = query.isError && (status === 404 || status === 400);
+  const changed = gone || mismatched;
   const validation = useSourceRevalidation(
     query,
     changed,
@@ -181,7 +182,7 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
 
   useEffect(() => {
     if (query.isPending) return;
-    if (changed) onState({ nav: validation || temporary });
+    if (gone || mismatched) onState({ nav: validation || temporary });
     else if (query.isError) onState({ isError: true, error: query.error });
     else onState({ nav: query.data ? pinned : temporary });
   }, [
@@ -189,7 +190,8 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
     query.isError,
     query.error,
     query.data,
-    changed,
+    gone,
+    mismatched,
     validation,
     pinned,
     onState,
@@ -202,7 +204,7 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
     onViewerReady();
   }, [viewerVisible, onViewerReady]);
 
-  if (changed) {
+  if (gone || mismatched) {
     return (
       <SourceNavigationRow
         nav={validation}

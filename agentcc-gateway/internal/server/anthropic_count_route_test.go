@@ -108,6 +108,9 @@ func TestAnthropicCountRouteIdenticalToMessages(t *testing.T) {
 			}
 			cfg.Auth.Enabled = true
 			cfg.Auth.Keys = []config.AuthKeyConfig{{Name: "route-test", Key: "sk-synthetic-route", Owner: "synthetic-user", KeyType: "internal"}}
+			if tc.lock != "" {
+				cfg.Routing.ProviderLock.Enabled = true
+			}
 			if tc.fallback {
 				cfg.Routing.ModelFallbacks = map[string][]string{tc.model: {"beta/route-model"}}
 			}

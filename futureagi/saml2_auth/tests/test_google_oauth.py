@@ -481,6 +481,20 @@ def test_personal_email_signup_redirects_with_work_email_message(
     assert not User.objects.filter(email=personal).exists()
 
 
+@pytest.mark.django_db
+def test_google_login_includes_select_account_prompt_when_requested(identity_server):
+    client = APIClient()
+
+    default_query = start_oauth_login(client, "google")
+    assert "prompt" not in default_query
+
+    chooser_query = start_oauth_login(client, "google", select_account="1")
+    assert chooser_query["prompt"] == "select_account"
+
+    github_query = start_oauth_login(client, "github", select_account="1")
+    assert "prompt" not in github_query
+
+
 def _assert_signed_in(response, user, before):
     assert response.status_code == 302
     # Only a one-time code, in the fragment; its session signs this user in.
@@ -1447,5 +1461,6 @@ def test_github_callback_prefers_verified_primary_email_over_profile_email(
     state = start_oauth_login(client, "github")["state"]
     before = AuthToken.objects.count()
     response = client.get(reverse("github-callback"), {"code": CODE, "state": state})
-    assert "sso_token=" in response["Location"]
+    assert "#handoff=" in response["Location"]
+    assert "kind=sso" in response["Location"]
     assert AuthToken.objects.filter(user=google_user).count() == before + 1

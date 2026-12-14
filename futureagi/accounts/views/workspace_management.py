@@ -765,18 +765,37 @@ class WorkspaceInviteAPIView(APIView):
                     )
 
                 except User.DoesNotExist:
-                    # User doesn't exist in organization
-                    # Check if user exists in another organization
+                    # User doesn't exist in organization.
+                    first_workspace = workspaces.first()
+                    if not first_workspace:
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": "No valid workspace found for invitation",
+                            }
+                        )
+                        continue
+
+                    # Answer identically whether the address belongs to another
+                    # organization or is unknown, without modifying the other
+                    # organization's account.
                     user_in_other_org = (
-                        User.objects.filter(email=email, is_active=True)
+                        User.objects.filter(email__iexact=email)
                         .exclude(organization=organization)
-                        .first()
+                        .exists()
                     )
 
                     if user_in_other_org:
-                        return self._gm.bad_request(
-                            "User already exists in another organization"
+                        results.append(
+                            {
+                                "email": email,
+                                "status": "invited",
+                                "workspaces": [str(w.id) for w in workspaces],
+                                "select_all": select_all,
+                                "total_workspaces": workspaces.count(),
+                            }
                         )
+                        continue
                     else:
                         # Create new user for this organization
                         try:
@@ -789,17 +808,6 @@ class WorkspaceInviteAPIView(APIView):
                             # Temporary password for the new user, mailed in
                             # the invite email below
                             password = generate_password()
-
-                            # Use first workspace as default workspace for user config
-                            first_workspace = workspaces.first()
-                            if not first_workspace:
-                                errors.append(
-                                    {
-                                        "email": email,
-                                        "error": "No valid workspace found for invitation",
-                                    }
-                                )
-                                continue
 
                             # Determine organization role
                             if role in organization_level_roles:

@@ -339,7 +339,7 @@ def _signup_email_domain(email: str) -> str:
     return normalize_email_domain(email.rsplit("@", 1)[-1])
 
 
-def _reserve_signup_slots(request, email):
+def _reserve_signup_slots(request, email, *, recaptcha_verified: bool):
     """Count this signup against the caps on its client IP and email domain.
 
     Returns ``(refusal, reserved_keys)``. ``refusal`` is the response to send
@@ -353,6 +353,8 @@ def _reserve_signup_slots(request, email):
     client_ip, routable = get_client_ip(request)
     domain = _signup_email_domain(email)
     ip_limit = getattr(settings, "SIGNUP_MAX_PER_IP_PER_DAY", 3)
+    if recaptcha_verified and ip_limit > 0:
+        ip_limit = settings.SIGNUP_VERIFIED_MAX_PER_IP_PER_DAY
     domain_limit = (
         settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY
         if classify_email_domain(domain) is EmailDomainKind.SHARED_PROVIDER
@@ -584,6 +586,9 @@ def user_signup(request):
                 email_domain_kind=domain_kind,
             )
             return _gm.bad_request("reCAPTCHA verification failed")
+        recaptcha_verified = bool(RECAPTCHA_ENABLED)
+        if recaptcha_verified:
+            logger.info("recaptcha verification passed")
 
         oss_mode = is_oss()
         oss_open_mode = oss_mode and _oss_public_signup_open()
@@ -659,6 +664,17 @@ def user_signup(request):
 
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
+        # Local and OSS installs often serve their users from one address.
+        is_local = os.getenv("ENV_TYPE") == "local"
+        reserved_slots = []
+        if not (is_local or is_oss()):
+            refused, reserved_slots = _reserve_signup_slots(
+                request,
+                email,
+                recaptcha_verified=recaptcha_verified,
+            )
+            if refused is not None:
+                return refused
         try:
             user = first_signup(sanitized_data)
         except Exception:
@@ -1553,12 +1569,15 @@ def accept_invitation_mail(request, uidb64, token):
             status=status.HTTP_200_OK,
         )
 
-    except (binascii.Error, TypeError, UnicodeDecodeError, ValueError, ValidationError):
+    except (
+        binascii.Error,
+        TypeError,
+        UnicodeDecodeError,
+        ValueError,
+        ValidationError,
+        User.DoesNotExist,
+    ):
         return _gm.bad_request("Invitation link is invalid or has expired.")
-    except User.DoesNotExist:
-        return _gm.bad_request(
-            "An Error Occured! Please ask your Administrator to Resend Invitation Link"
-        )
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(

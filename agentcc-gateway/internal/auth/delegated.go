@@ -27,7 +27,7 @@ func WithDelegatedPrincipal(ctx context.Context, c EnvelopeClaims, grant string)
 	}
 	// Create currently leaves KeyType empty; keep the exact same default rather
 	// than silently elevating a delegation to an internal or managed credential.
-	principal := &APIKey{ID: "dlg_" + c.ID, Name: "delegated-" + c.Kind, Owner: c.User, Source: "delegated", Status: "active", Metadata: metadata, ExpiresAt: &exp}
+	principal := &APIKey{keyUsage: &keyUsage{}, ID: "dlg_" + c.ID, Name: "delegated-" + c.Kind, Owner: c.User, Source: "delegated", Status: "active", Metadata: metadata, ExpiresAt: &exp}
 	return context.WithValue(ctx, delegatedContextKey{}, delegatedContext{principal, grant, c})
 }
 func DelegatedPrincipal(ctx context.Context) *APIKey {

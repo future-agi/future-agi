@@ -17,6 +17,7 @@ from django.db.models import BooleanField, ExpressionWrapper, Q, QuerySet
 from django.utils import timezone
 
 from simulate.models import (
+    AgentFixRun,
     AgentVersion,
     CallExecution,
     EvidenceImport,
@@ -577,6 +578,16 @@ def create_selected_harness_run(
             "environment has no durable validated snapshot",
             status_code=409,
         )
+    from simulate.services.harness_provider import _refuse_paused_run
+
+    # Every caller, before any lookup or write: a paused run would only fail at launch.
+    _refuse_paused_run(
+        environment,
+        picks=picks,
+        rerun_of=rerun_of,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     if coding_agent_key_id is not None:
         idempotency_key = f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
     child_idempotency_key = run_idempotency_key(environment, idempotency_key)
@@ -4296,12 +4307,20 @@ def delete_environment(
 ) -> None:
     """Hide an environment and request cleanup for every live hosted sandbox. One still
     waiting for its design to be approved, or held for its version's check, never
-    started, so it is closed in place."""
+    started, so it is closed in place. Its active Epoch is asked to stop, so its
+    engine makes no more billed model calls."""
     from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
 
     jobs_to_cancel = []
     parent_cancel_id = None
     with transaction.atomic():
+        # The Epochs before the environment: an engine's check run locks its Epoch, then
+        # the environment, and the same order here cannot deadlock with it.
+        active_fixes = list(
+            AgentFixRun.no_workspace_objects.select_for_update()
+            .filter(environment_id=job.id, state__in=AgentFixRun.ACTIVE_STATES)
+            .order_by("id")
+        )
         locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
             id=job.id
         )
@@ -4326,6 +4345,11 @@ def delete_environment(
             code="environment_deleted",
             message="The environment was deleted",
         )
+        # Once the environment is gone its Epoch can no longer be reached to stop it.
+        from simulate.services.agent_fix_runs import request_stop
+
+        for fix_run in active_fixes:
+            request_stop(fix_run)
 
         # Its evidence imports go with it, and a transcript's stored text with them.
         # One still drafting keeps its drafting chat until that is forgotten too.
@@ -4618,7 +4642,11 @@ def request_cancellation(job: HostedHarnessJob, reason: str) -> HostedHarnessJob
                 )
                 return locked
         locked.cancel_requested_at = timezone.now()
-        locked.cancel_reason = reason
+        # Once a delete has claimed the job, later cancellations (such as an Epoch
+        # closing its open check runs) must not clear DELETE_CANCEL_REASON or
+        # finish_deferred_delete will skip hiding the finished child.
+        if locked.cancel_reason != DELETE_CANCEL_REASON:
+            locked.cancel_reason = reason
         locked.cancel_confirmed_at = None
         locked.cancel_confirmed_by = ""
         locked.state = HostedHarnessJob.State.CLEANING_UP

@@ -17,6 +17,7 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft
 from model_hub.services.skills_hub.checks import (
@@ -30,7 +31,11 @@ from model_hub.services.skills_hub.packages import manifest_digest
 from model_hub.services.skills_hub.types import FileInput
 
 if TYPE_CHECKING:
-    from model_hub.models.skills_hub_v11 import HubSkillAssistProposal
+    from model_hub.models.skills_hub_v11 import (
+        HubSkillAssistProposal,
+        HubSkillTestAttempt,
+        HubSkillTestRun,
+    )
     from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
 
 from model_hub.services.skills_hub.v11.limits import (
@@ -68,7 +73,19 @@ PROMPTS = {
         "Describe only visible changes. Do not invent tests, outcomes, approvals or\n"
         "security guarantees. Return JSON {summary}; maximum 2000 characters."
     ),
+    "revise": (
+        "Propose a minimal revision of this Agent Skills text bundle for the supplied\n"
+        "failing examples. Change only what those failures need. Return only changed\n"
+        "or added files, at most 3, each with its complete content. Keep the supplied\n"
+        "immutable name in SKILL.md. Do not add test answer keys, copied expected\n"
+        "outputs, executable files, credentials or hidden files. Do not invent company\n"
+        "policy or claim verified improvement; list open questions instead.\n"
+        "Return JSON {files:[{path,content}],reason,missing_information:[]}.\n"
+        "The proposal is for review, not publication."
+    ),
 }
+
+MAX_REVISE_CASES = 10
 
 
 def _json(value: object) -> str:
@@ -172,8 +189,95 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
     return output
 
 
+def _questions(value: object) -> list:
+    if (
+        not isinstance(value, list)
+        or len(value) > 20
+        or any(not _bounded_text(question, 2000) for question in value)
+    ):
+        raise _output_error()
+    return value
+
+
+def _revision_files(value: object) -> list[FileInput]:
+    from model_hub.services.skills_hub.v11.limits import MAX_ASSIST_FILES
+
+    if not isinstance(value, list) or not 1 <= len(value) <= MAX_ASSIST_FILES:
+        raise _output_error()
+    for file in value:
+        if (
+            not isinstance(file, dict)
+            or set(file) != {"path", "content"}
+            or not isinstance(file["path"], str)
+            or not isinstance(file["content"], str)
+            or not text_is_valid(file["path"])
+            or not text_is_valid(file["content"])
+            or any(part.startswith(".") for part in file["path"].split("/"))
+        ):
+            raise _output_error()
+    total = sum(len(file["content"].encode("utf-8")) for file in value)
+    if len({file["path"] for file in value}) != len(value) or total > MAX_OUTPUT_BYTES:
+        raise _output_error()
+    return value
+
+
+def _inventory_flags(
+    *, name: str, files: list[FileInput], cases: list[dict]
+) -> dict[str, set[str]]:
+    from model_hub.services.skills_hub.v11.inventory import build_inventory
+
+    bundle = {"skill_id": name, "digest": manifest_digest(files), "files": files}
+    try:
+        inventory = build_inventory(bundles=[bundle], cases=cases)
+    except SkillsHubError as exc:
+        raise _output_error() from exc
+    items = inventory["inventory"][0]["files"]
+    return {item["path"]: set(item["flags"]) for item in items}
+
+
+def _validate_revision(
+    *, output: dict, name: str, files: list[FileInput], cases: list[dict]
+) -> tuple[dict, list, dict]:
+    """Overlay only changed files; reject anything that adds risk to a changed path."""
+    from model_hub.services.skills_hub.v11.revise import changed_paths, merge_revision
+
+    if set(output) != {"files", "reason", "missing_information"} or not _bounded_text(
+        output["reason"], 2000
+    ):
+        raise _output_error()
+    questions = _questions(output["missing_information"])
+    merged = merge_revision(files, _revision_files(output["files"]))
+    paths = changed_paths(files, merged)
+    if not paths:
+        raise _output_error()
+    checks = run_checks(merged, expected_name=name, strict_paths=set(paths))
+    if checks["summary"]["errors"]:
+        raise _output_error()
+    flags = _inventory_flags(name=name, files=merged, cases=cases)
+    existing = {file["path"] for file in files}
+    if any(
+        flags[path] & {"case_overlap", "secret_suspected"}
+        or ("evaluation_artifact" in flags[path] and path not in existing)
+        for path in paths
+    ):
+        raise _output_error()
+    proposed = {
+        "files": merged,
+        "reason": output["reason"],
+        "changed_paths": paths,
+        "description": None,
+        "summary": None,
+    }
+    return proposed, questions, checks
+
+
 def validate_assist_output(
-    *, kind: str, content: object, name: str, files: list[FileInput]
+    *,
+    kind: str,
+    content: object,
+    name: str,
+    files: list[FileInput],
+    cases: list[dict] | tuple = (),
 ) -> dict:
     """Strictly validate the single completion; never issue a repair completion."""
     if (
@@ -278,6 +382,10 @@ def validate_assist_output(
         if set(output) != {"summary"} or not _bounded_text(output["summary"], 2000):
             raise _output_error()
         proposed["summary"] = output["summary"]
+    elif kind == "revise":
+        proposed, questions, checks = _validate_revision(
+            output=output, name=name, files=files, cases=list(cases)
+        )
     else:
         raise _output_error()
     return {"proposal": proposed, "missing_information": questions, "checks": checks}
@@ -304,6 +412,15 @@ def _request_input(request: dict, *, creation: bool = False) -> dict:
             "max_estimated_cost_usd",
         },
         "summary": {"kind", "from_version", "to", "model", "max_estimated_cost_usd"},
+        "revise": {
+            "kind",
+            "revision",
+            "expected_digest",
+            "source_run_id",
+            "case_ids",
+            "model",
+            "max_estimated_cost_usd",
+        },
     }
     kind = request.get("kind")
     if not isinstance(kind, str):
@@ -344,7 +461,7 @@ def _request_input(request: dict, *, creation: bool = False) -> dict:
         or not _bounded_text(request["context_text"], MAX_INPUT_BYTES, nonempty=False)
     ):
         raise _invalid("Provide the task and bounded plain-text context.")
-    if kind in {"draft", "description"} and (
+    if kind in {"draft", "description", "revise"} and (
         type(request["revision"]) is not int
         or request["revision"] < 1
         or not isinstance(request["expected_digest"], str)
@@ -356,7 +473,22 @@ def _request_input(request: dict, *, creation: bool = False) -> dict:
         or len(set(map(str, request["case_ids"]))) != len(request["case_ids"])
     ):
         raise _invalid("Select reviewed positive and near-miss examples.")
+    if kind == "revise":
+        _revise_selection(request["source_run_id"], request["case_ids"])
     return {field: request[field] for field in required}
+
+
+def _revise_selection(source_run_id: object, case_ids: object) -> None:
+    message = f"Choose 1 to {MAX_REVISE_CASES} distinct failing examples from a run."
+    if not isinstance(case_ids, list) or not 1 <= len(case_ids) <= MAX_REVISE_CASES:
+        raise _invalid(message)
+    try:
+        UUID(str(source_run_id))
+        identities = {str(UUID(str(value))) for value in case_ids}
+    except ValueError as exc:
+        raise _invalid(message) from exc
+    if len(identities) != len(case_ids):
+        raise _invalid(message)
 
 
 def _skill(*, scope: SkillScope, skill_id: UUID, lock: bool = False) -> HubSkill:
@@ -419,7 +551,8 @@ def _resolve_inputs(
     kind = request["kind"]
     source_run_id, cases = None, []
     draft = None
-    if kind in {"draft", "description"}:
+    extra: dict = {}
+    if kind in {"draft", "description", "revise"}:
         draft = _draft(
             skill=skill,
             principal=principal,
@@ -498,6 +631,17 @@ def _resolve_inputs(
             {key: case[key] for key in ("id", "prompt", "fixtures", "expected_trigger")}
             for case in cases
         ]
+    elif kind == "revise":
+        run, cases, payload["failures"] = _revise_failures(
+            principal=principal, skill=skill, request=request, files=files
+        )
+        source_run_id = str(run.pk)
+        expires = run.payload_expires_at
+        # The full cases detect copied expectations locally and are never sent.
+        extra = {
+            "overlap_cases": cases,
+            "source_payload_expires_at": expires.isoformat() if expires else None,
+        }
     else:
         from model_hub.services.skills_hub.compare import compare_file_sets
 
@@ -521,7 +665,108 @@ def _resolve_inputs(
         "source_run_id": source_run_id,
         "case_ids": [str(case["id"]) for case in cases],
         "source_group_ids": sorted({case["source_group_id"] for case in cases}),
+        **extra,
     }
+
+
+def _failed_checks(case: dict, attempt: HubSkillTestAttempt) -> list[dict]:
+    """Verdicts and reasons only: deterministic expected/actual values stay local."""
+    definitions = {str(check["id"]): check for check in case["checks"]}
+    failed = []
+    for result in attempt.check_results:
+        check = definitions.get(str(result.get("check_id")))
+        if check is None or result.get("verdict") != "fail":
+            continue
+        item = {
+            "check_id": str(check["id"]),
+            "kind": check["kind"],
+            "category": result.get("category"),
+            "verdict": "fail",
+            "reason": result.get("reason"),
+        }
+        if check["kind"] == "semantic":
+            item["requirement"] = check["config"]["requirement"]
+        failed.append(item)
+    return failed
+
+
+def _revise_failures(
+    *, principal: SkillPrincipal, skill: HubSkill, request: dict, files: list
+) -> tuple[HubSkillTestRun, list[dict], list[dict]]:
+    from model_hub.models.skills_hub_v11 import HubSkillTestAttempt
+    from model_hub.selectors.skills_hub_v11 import get_visible_run
+    from model_hub.services.skills_hub.v11.types import TERMINAL_JOB_STATUSES
+
+    run = get_visible_run(
+        principal=principal, skill_id=skill.pk, run_id=request["source_run_id"]
+    )
+    if (
+        run.payload_purged_at
+        or run.snapshot is None
+        or (run.payload_expires_at and run.payload_expires_at <= timezone.now())
+    ):
+        raise _invalid(
+            "Detailed evidence expired.", code="evidence_expired", status=410
+        )
+    if run.candidate_digest != manifest_digest(files):
+        raise _invalid(
+            "The source run tested different files.",
+            code="candidate_changed",
+            status=409,
+        )
+    selection = (run.snapshot.get("configuration") or {}).get("cases") or {}
+    if run.job.status not in TERMINAL_JOB_STATUSES or selection.get("kind") != "saved":
+        raise _invalid("Choose a finished run of saved examples.")
+    selected = {str(UUID(str(value))) for value in request["case_ids"]}
+    cases = [case for case in run.snapshot["cases"] if str(case["id"]) in selected]
+    attempts: dict[str, HubSkillTestAttempt] = {}
+    rows = HubSkillTestAttempt.objects.filter(
+        run=run, variant="candidate", case_id__in=selected
+    )
+    for attempt in rows.order_by("case_id", "repeat_index"):
+        verdicts = (
+            attempt.routing_verdict,
+            attempt.delivery_verdict,
+            attempt.answer_verdict,
+        )
+        if "fail" in verdicts:
+            attempts.setdefault(str(attempt.case_id), attempt)
+    if len(cases) != len(selected) or set(attempts) != selected:
+        raise _invalid("Select examples whose tested draft failed in this run.")
+    failures = []
+    for case in cases:
+        attempt = attempts[str(case["id"])]
+        failures.append(
+            {
+                "id": str(case["id"]),
+                "prompt": case["prompt"],
+                "fixtures": case["fixtures"],
+                "expected_trigger": case["expected_trigger"],
+                "observed": {
+                    "routing_verdict": attempt.routing_verdict,
+                    "delivery_verdict": attempt.delivery_verdict,
+                    "answer_verdict": attempt.answer_verdict,
+                },
+                "answer": attempt.answer,
+                "failed_checks": _failed_checks(case, attempt),
+            }
+        )
+    return run, cases, failures
+
+
+def _failure_location(payload: dict, parts: list[str]) -> dict | None:
+    """Case coordinates for failing-example input; other fields stay pointers."""
+    case = payload["failures"][int(parts[1])]
+    case_id = str(case["id"])
+    if len(parts) == 3 and parts[2] == "prompt":
+        return {"kind": "case_prompt", "case_id": case_id}
+    if len(parts) == 5 and parts[2] == "fixtures" and parts[4] == "text":
+        fixture_id = str(case["fixtures"][int(parts[3])]["id"])
+        return {"kind": "fixture", "case_id": case_id, "fixture_id": fixture_id}
+    if len(parts) == 5 and parts[2] == "failed_checks" and parts[4] == "requirement":
+        check = case["failed_checks"][int(parts[3])]
+        return {"kind": "check", "case_id": case_id, "check_id": check["check_id"]}
+    return None
 
 
 def _outbound_findings(
@@ -589,6 +834,8 @@ def _outbound_findings(
                     "case_id": str(case["id"]),
                     "fixture_id": str(case["fixtures"][int(parts[3])]["id"]),
                 }
+            elif len(parts) >= 3 and parts[0] == "failures":
+                location = _failure_location(payload, parts) or location
             for finding in secret_findings(value, location=location):
                 # Location is a discriminated union, not nullable unrelated coordinates.
                 finding["location"] = {**location, "line": finding["location"]["line"]}
@@ -862,6 +1109,7 @@ def create_assist_proposal(
             },
         )
         resolved = snapshot["resolved"]
+        source_cap = resolved.get("source_payload_expires_at")
         proposal = HubSkillAssistProposal.objects.create(
             job=job,
             skill=skill,
@@ -869,6 +1117,7 @@ def create_assist_proposal(
             base_revision=resolved["base_revision"],
             base_digest=resolved["base_digest"],
             input=snapshot,
+            payload_expires_at=parse_datetime(source_cap) if source_cap else None,
             input_fingerprint=plan["input_fingerprint"],
             prompt_version=snapshot["prompt_version"],
             model_config=configuration["model"],
@@ -1024,6 +1273,7 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
     )
     from model_hub.services.skills_hub.v11.model_calls import (
         call_allowance,
+        require_live_evidence,
         resolve_test_connection,
     )
     from model_hub.services.skills_hub.v11.types import TERMINAL_JOB_STATUSES
@@ -1048,12 +1298,30 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
         ):
             return None
         check_job_running(job)
-        proposal = HubSkillAssistProposal.objects.get(job=job, skill_id=job.skill_id)
+        proposal = HubSkillAssistProposal.objects.filter(
+            job=job,
+            skill_id=job.skill_id,
+            skill__workspace_id=scope.workspace_id,
+            skill__organization_id=scope.organization_id,
+            skill__deleted=False,
+        ).first()
+        if proposal is None:
+            raise _invalid("Resource not found.", code="resource_not_found", status=404)
         proposal.job = job
         if proposal.input is None or proposal.payload_purged_at:
             raise _invalid(
                 "This proposal expired.", code="evidence_expired", status=410
             )
+        expires_at = proposal.payload_expires_at
+        source_cap = proposal.input["resolved"].get("source_payload_expires_at")
+        if source_cap is not None:
+            cap = parse_datetime(source_cap)
+            if cap is None or timezone.is_naive(cap):
+                raise _invalid(
+                    "Detailed evidence expired.", code="evidence_expired", status=410
+                )
+            expires_at = min(cap, expires_at) if expires_at else cap
+        require_live_evidence(expires_at)
         if job.started_at is None:
             job.started_at, job.claim_generation = (
                 timezone.now(),
@@ -1086,13 +1354,14 @@ def _prepare_generation(*, scope: SkillScope, proposal_id: UUID) -> tuple | None
             token_allowance=tokens,
             estimated_allowance=estimate,
         )
-        return proposal, call, connection
+        return proposal, call, connection, expires_at
 
 
 def _store_generated(
     *, scope: SkillScope, proposal_id: UUID, generation: int, output: dict
 ) -> bool:
     from model_hub.models.skills_hub_v11 import HubSkillAssistProposal, HubSkillJob
+    from model_hub.services.skills_hub.v11.revise import capped_expiry
 
     with transaction.atomic():
         job = HubSkillJob.objects.select_for_update().get(
@@ -1114,8 +1383,10 @@ def _store_generated(
         proposal.missing_information = output["missing_information"]
         proposal.checks = output["checks"]
         # Freeze retention at acceptance, even if deployment settings change mid-job.
-        proposal.payload_expires_at = timezone.now() + timedelta(
-            days=proposal.input["retention_days"]
+        # Failure evidence copied from a run never outlives that run's payload.
+        proposal.payload_expires_at = capped_expiry(
+            timezone.now() + timedelta(days=proposal.input["retention_days"]),
+            proposal.input["resolved"].get("source_payload_expires_at"),
         )
         proposal.save(
             update_fields=[
@@ -1135,14 +1406,18 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
         mark_in_flight,
         settle_call,
     )
-    from model_hub.services.skills_hub.v11.model_calls import complete_skill_turn
+    from model_hub.services.skills_hub.v11.model_calls import (
+        EvidenceExpiredBeforeSendError,
+        complete_skill_turn,
+    )
 
     prepared = await sync_to_async(_prepare_generation)(
         scope=scope, proposal_id=proposal_id
     )
     if prepared is None:
         return {"id": str(proposal_id), "already_claimed": True}
-    proposal, call, connection = prepared
+    proposal, call, connection, expires_at = prepared
+    expired_before_send = False
     result = None
     error: dict | None = None
     try:
@@ -1167,6 +1442,7 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
                 "max_output_tokens": proposal.model_config["max_output_tokens"],
             },
             timeout_ms=min(45000, remaining),
+            evidence_expires_at=expires_at,
         )
         if result.finish_reason != "stop" or result.assistant_message.get("tool_calls"):
             raise _output_error()
@@ -1175,6 +1451,7 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
             content=result.assistant_message.get("content"),
             name=proposal.input["resolved"]["payload"]["name"],
             files=proposal.input["resolved"]["files"],
+            cases=proposal.input["resolved"].get("overlap_cases", []),
         )
         await sync_to_async(_store_generated)(
             scope=scope,
@@ -1183,6 +1460,7 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
             output=output,
         )
     except SkillsHubError as exc:
+        expired_before_send = isinstance(exc, EvidenceExpiredBeforeSendError)
         # Domain messages are sanitized; raw provider exceptions never enter evidence.
         error = {
             "code": exc.code,
@@ -1204,7 +1482,11 @@ async def generate_assist_proposal(*, scope: SkillScope, proposal_id: UUID) -> d
         )
         raise
     await sync_to_async(settle_call)(
-        call_id=call.pk, generation=call.claim_generation, result=result, error=error
+        call_id=call.pk,
+        generation=call.claim_generation,
+        result=result,
+        error=error,
+        expired_before_send=expired_before_send,
     )
     return await sync_to_async(finish_job)(
         scope=scope, job_id=proposal_id, failure_code=error["code"] if error else None

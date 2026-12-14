@@ -2918,6 +2918,10 @@ export interface APIKeyBulkItemApi {
 export interface APIKeyBulkResponseApi {
   status: boolean;
   result: APIKeyBulkItemApi[];
+  /** True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes. */
+  complete?: boolean;
+  /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
+  next_after_id?: string;
 }
 
 export type AgentccErrorResponseApiType =
@@ -19996,6 +20000,8 @@ export interface SkillsContextRunSummaryApi {
   candidate: SkillsHubV11SnapshotIdentityApi;
   production: SkillsHubV11SnapshotIdentityApi;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   suite_revision: number | null;
   selected_case_ids: string[];
   full_suite: boolean;
@@ -20353,6 +20359,8 @@ export interface SkillsHubV11ContextTestPreviewApi {
   production_event_id: string | null;
   release_revision: number;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   case_count: number;
   variant_count: number;
   repetitions: number;
@@ -23528,6 +23536,7 @@ export const SkillsHubV11CreateAssistRequestApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11SecretReviewApi {
@@ -23599,6 +23608,7 @@ export const SkillsHubV11AssistAckApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11AssistAckApi {
@@ -23627,6 +23637,7 @@ export const SkillsHubV11AssistInputApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11AssistInputApi {
@@ -23707,6 +23718,7 @@ export const SkillsHubV11AssistProposalOutApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export type SkillsHubV11AssistProposedContentApi = {
@@ -23714,11 +23726,102 @@ export type SkillsHubV11AssistProposedContentApi = {
   reason?: string;
   /** @maxItems 20 */
   tradeoffs?: string[];
+  /**
+   * Revision only: paths whose content differs from the base draft.
+   * @maxItems 3
+   */
+  changed_paths?: string[];
   files: SkillsHubFileInputApi[] | null;
   /** @minLength 1 */
   description: string | null;
   /** @minLength 1 */
   summary: string | null;
+} | null;
+
+export type SkillsHubV11CapabilityChangeApiChange =
+  (typeof SkillsHubV11CapabilityChangeApiChange)[keyof typeof SkillsHubV11CapabilityChangeApiChange];
+
+export const SkillsHubV11CapabilityChangeApiChange = {
+  added: "added",
+  removed: "removed",
+  modified: "modified",
+} as const;
+
+export interface SkillsHubV11CapabilityChangeApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minLength 1 */
+  category: string;
+  /** @minLength 1 */
+  name: string | null;
+  change: SkillsHubV11CapabilityChangeApiChange;
+  /** @minLength 1 */
+  before: string | null;
+  /** @minLength 1 */
+  after: string | null;
+}
+
+export interface SkillsHubV11CapabilityChangesApi {
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  before_digest: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  after_digest: string;
+  changes: SkillsHubV11CapabilityChangeApi[];
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  notice: string;
+  /** @minLength 1 */
+  fingerprint: string;
+}
+
+export type SkillsHubV11RevisionComparisonApi = {
+  diff: SkillsHubCompareResultApi | null;
+  capabilities: SkillsHubV11CapabilityChangesApi;
+} | null;
+
+export interface SkillsHubV11RevisionArmCountsApi {
+  planned: number;
+  completed: number;
+  routing_passed: number;
+  routing_graded: number;
+  delivery_passed: number;
+  delivery_graded: number;
+  answer_passed: number;
+  answer_graded: number;
+}
+
+export interface SkillsHubV11RevisionDecisionApi {
+  improved_cases: number;
+  regressed_cases: number;
+  unchanged_cases: number;
+  unmatched_cases: number;
+}
+
+export type SkillsHubV11RevisionVerificationApi = {
+  run_id: string;
+  status:
+    | "cancelled"
+    | "cancelling"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "queued"
+    | "running"
+    | "timed_out";
+  validity: "reviewed" | "diagnostic";
+  validity_reasons: string[];
+  proposal: SkillsHubV11RevisionArmCountsApi;
+  base: SkillsHubV11RevisionArmCountsApi;
+  decision: SkillsHubV11RevisionDecisionApi;
+  /** Null for diagnostic or incomplete checks. */
+  delta_percentage_points: number | null;
 } | null;
 
 export interface SkillsHubV11AssistProposalOutApi {
@@ -23743,6 +23846,8 @@ export interface SkillsHubV11AssistProposalOutApi {
   metrics: SkillsHubV11MetricsApi;
   error: SkillsHubV11ErrorOutApi | null;
   payload_expired: boolean;
+  comparison: SkillsHubV11RevisionComparisonApi | null;
+  verification: SkillsHubV11RevisionVerificationApi | null;
 }
 
 export interface SkillsAssistProposalOutResponseApi {
@@ -24186,6 +24291,7 @@ export type SkillsHubV11AnswerComparisonApiBaseline =
 export const SkillsHubV11AnswerComparisonApiBaseline = {
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export interface SkillsHubV11AnswerComparisonApi {
@@ -24222,6 +24328,8 @@ export interface SkillsHubV11RunSummaryApi {
   candidate: SkillsHubV11SnapshotIdentityApi;
   production: SkillsHubV11SnapshotIdentityApi;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   suite_revision: number | null;
   selected_case_ids: string[];
   full_suite: boolean;
@@ -24251,6 +24359,29 @@ export interface SkillsRunSummaryPageResponseApi {
   result: SkillsHubV11RunSummaryPageApi;
 }
 
+export type SkillsHubV11RunCandidateRefApiKind =
+  (typeof SkillsHubV11RunCandidateRefApiKind)[keyof typeof SkillsHubV11RunCandidateRefApiKind];
+
+export const SkillsHubV11RunCandidateRefApiKind = {
+  draft: "draft",
+  version: "version",
+  assist_proposal: "assist_proposal",
+} as const;
+
+export interface SkillsHubV11RunCandidateRefApi {
+  kind: SkillsHubV11RunCandidateRefApiKind;
+  /** @minimum 1 */
+  revision?: number;
+  /** @minimum 1 */
+  version?: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  digest: string;
+  proposal_id?: string;
+}
+
 export type SkillsHubV11CaseSelectionApiKind =
   (typeof SkillsHubV11CaseSelectionApiKind)[keyof typeof SkillsHubV11CaseSelectionApiKind];
 
@@ -24277,6 +24408,7 @@ export type SkillsHubV11RunConfigApiBaselinesItem =
 export const SkillsHubV11RunConfigApiBaselinesItem = {
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11RunConfigApiProfile =
@@ -24304,9 +24436,10 @@ export const SkillsHubV11RunConfigApiPurpose = {
 } as const;
 
 export interface SkillsHubV11RunConfigApi {
-  candidate: SkillsHubV11CandidateRefApi;
+  candidate: SkillsHubV11RunCandidateRefApi;
   cases: SkillsHubV11CaseSelectionApi;
   /**
+   * base is accepted only, and alone, for an assist_proposal.
    * @minItems 1
    * @maxItems 2
    */
@@ -24392,6 +24525,8 @@ export interface SkillsHubV11TestRunPreviewApi {
   production_event_id: string | null;
   release_revision: number;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   case_count: number;
   variant_count: number;
   repetitions: number;
@@ -24469,6 +24604,7 @@ export const SkillsHubV11AttemptDetailApiVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11ReceiptApiOutcome =
@@ -24573,6 +24709,7 @@ export const SkillsHubV11VariantResultApiVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11AttemptSummaryApiStatus =
@@ -67372,6 +67509,17 @@ export type AgentccApiKeysList200 = {
   results: AgentccAPIKeyApi[];
 };
 
+export type AgentccApiKeysBulkListParams = {
+  /**
+   * Optional page size (1 to 5000) for keyset pagination.
+   */
+  limit?: number;
+  /**
+   * Optional UUID cursor returning keys with id strictly greater than after_id.
+   */
+  after_id?: string;
+};
+
 export type AgentccBlocklistsListParams = {
   /**
    * A page number within the paginated result set.
@@ -70230,6 +70378,7 @@ export const ModelHubSkillsTestRunsFilesListVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type ModelHubSkillsTestRunsResultsListParams = {
@@ -70809,6 +70958,7 @@ export type Saml2AuthIdpUploadsUpdateBodyTwo = {
 export type Saml2AuthLoginListParams = {
   provider: Saml2AuthLoginListProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthLoginListProvider =
@@ -70823,6 +70973,7 @@ export const Saml2AuthLoginListProvider = {
 export type Saml2AuthReadParams = {
   provider: Saml2AuthReadProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthReadProvider =

@@ -129,6 +129,12 @@ def _result_carrying(data, name):
     return data["result"]
 
 
+HEADER_RESAVE_REQUIRED = (
+    "This connector's credential header name is not allowed. "
+    "Re-save the connector with an allowed API key header."
+)
+
+
 class MCPConnectorProxy:
     """Proxy for calling tools on external MCP servers.
 
@@ -700,6 +706,12 @@ class MCPConnectorProxy:
         except TokenRefreshTimeout:
             logger.warning("mcp_token_refresh_timeout", connector=connector.name)
             return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
+        except AttemptRefused as refused:
+            from channels.db import database_sync_to_async
+
+            message = str(refused)
+            await database_sync_to_async(self._save_error)(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             from channels.db import database_sync_to_async
 
@@ -741,6 +753,10 @@ class MCPConnectorProxy:
             tools = _result_carrying(data, "tools")["tools"]
             self._save_discovery(connector, tools)
             return {"success": True, "tools": tools, "count": len(tools)}
+        except AttemptRefused as refused:
+            message = str(refused)
+            self._save_error(connector, message)
+            return {"success": False, "error": message}
         except FalconCredentialError:
             self._save_error(connector, AUTH_REQUIRED)
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
@@ -955,6 +971,8 @@ class MCPConnectorProxy:
             )
             _result_carrying(data, "tools")
             return {"success": True, "status_code": 200}
+        except AttemptRefused as refused:
+            return {"success": False, "error": str(refused)}
         except FalconCredentialError:
             return {"success": False, "error": AUTH_REQUIRED, "code": AUTH_REQUIRED}
         except NotAConnectorAnswer:
@@ -1000,7 +1018,8 @@ class MCPConnectorProxy:
             if connector.auth_type == "api_key" and not outbound.header_name_allowed(
                 connector.auth_header_name
             ):
-                return headers
+                logger.warning("mcp_connector_header_refused", connector=connector.name)
+                raise AttemptRefused(HEADER_RESAVE_REQUIRED)
             value = (
                 decrypt_token(connector.auth_header_value)
                 if decrypt_token is not _DEFAULT_DECRYPT_TOKEN
