@@ -1,6 +1,9 @@
+from typing import cast
+
 from django.db.models import Q
 from rest_framework import serializers
 
+from model_hub.models.develop_annotations import Annotations
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.serializers.filters import (
@@ -61,6 +64,14 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
         project_manager = getattr(Project, "no_workspace_objects", Project.objects)
         self.fields["project"].queryset = project_manager.filter(
             project_scope, deleted=False
+        )
+        # A run may only point at an annotation of the request organization and
+        # workspace; annotations use the same field names as projects.
+        annotations_field = cast(
+            serializers.PrimaryKeyRelatedField, self.fields["annotations"]
+        )
+        annotations_field.queryset = Annotations.no_workspace_objects.filter(
+            project_scope
         )
 
 

@@ -7,7 +7,12 @@ from io import StringIO
 import pytest
 from django.core.management import call_command
 
-from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    HarnessAgentVersionRuntime,
+    HostedHarnessJob,
+)
 from simulate.models.agent_setup import AgentVersionSetup
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
 from simulate.services import agent_reading_sandbox, harness_provider
@@ -24,7 +29,7 @@ from simulate.services.harness_agent_versions import (
     reading_required_names,
 )
 from simulate.services.harness_versioning.run_warnings import _credential_warnings
-from simulate.services.hosted_harness import create_hosted_job
+from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.tests.test_agent_setup_service import source_agent
 from simulate.tests.test_code_archives import storage as storage  # noqa: F401
 from simulate.tests.test_harness_agent_creation import _vapi
@@ -420,6 +425,40 @@ def _create_environment(user, workspace, check, key):
         on_create=make,
     )
     return job
+
+
+def test_a_creation_that_reused_an_agent_now_gone_makes_no_agent(user, workspace):
+    # Its credentials went unchecked because it reused a connected agent; with that
+    # agent gone, no agent is made from its source and the creation is undone.
+    payload = HarnessJobCreateSerializer(data=_vapi()).run_validation(_vapi())
+    payload.pop("credential_values")
+    submitted = SubmittedCredentials(
+        secret_set=service.CredentialSet(), provider_secrets={}
+    )
+    definitions = AgentDefinition.no_workspace_objects.count()
+    jobs = HostedHarnessJob.no_workspace_objects.count()
+
+    def make(job):
+        ensure_environment_agent(
+            job,
+            submitted=submitted,
+            check=CreationCheck(report={}, required_variable_names=None),
+            agent_reused=True,
+        )
+
+    with pytest.raises(HostedHarnessError) as refused:
+        create_hosted_job(
+            user.organization,
+            payload,
+            idempotency_key="reused-agent-gone",
+            workspace=workspace,
+            on_create=make,
+        )
+
+    assert refused.value.code == "agent_not_found"
+    assert refused.value.status_code == 409
+    assert AgentDefinition.no_workspace_objects.count() == definitions
+    assert HostedHarnessJob.no_workspace_objects.count() == jobs
 
 
 def _environment_version(job):

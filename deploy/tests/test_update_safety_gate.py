@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -672,6 +673,14 @@ class ClickHouseRegistryTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.source_registry({**self.sources, 'unknown': True})
 
+    def test_placeholder_reviewer_in_review_row_refuses(self):
+        self.write('DROP TABLE spans')
+        self.review()
+        gate.review_rows(self.reviews, registry(), 'reviews.json')
+        self.reviews['changes'][0]['declaration']['reviewer'] = 'PENDING-OWNER'
+        with self.assertRaisesRegex(gate.GateError, 'placeholder'):
+            gate.review_rows(self.reviews, registry(), 'reviews.json')
+
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
         sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
         covered = gate.check_source_coverage(ROOT, sources)
@@ -703,14 +712,16 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
     """
 
     pins = {
+        'fi-collector/pkg/auth/billingmode_pg_test.go':
+            ('9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1', 'CREATE VIEW', 14),
         'fi-collector/pkg/ingestbench/bench_test.go':
             ('2863c35e9934d5fe3cf3f0403fff2fac077a821ca5f94ad40fc43cc63bb445b0', 'DROP TABLE', 51),
         'fi-collector/pkg/ingestbench/integration_test.go':
-            ('3cbb292f8fdadcd6fa35039c97953ebe204a40d1035a642c95405f1438058ae9', 'CREATE TABLE', 159),
+            ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('b74ce57a9a4cefeb8010898f4d26e925d9e0f89902eb5be1570c593d8fd6147e', 'CREATE USER', 357),
+            ('df21ba27f793538fadacf185826f093eaccb41803d122657e7461ef69d2da868', 'CREATE USER', 363),
         'futureagi/tracer/services/instant_eval_answers.py':
-            ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
+            ('043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7', 'DELETE FROM', 184),
     }
 
     def setUp(self):
@@ -1029,7 +1040,11 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/backend-ci.yml").read_text()
         self.assertIn('git show "$policy:$file"', text)
         self.assertIn('update_safety: ${{ steps.filter.outputs.update_safety }}', text)
-        self.assertIn("if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true'", text)
+        self.assertIn(
+            "if: ${{ !cancelled() && needs.changes.result == 'success' && "
+            "(needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true') }}",
+            text,
+        )
         # Shebang, not suffix, makes this a scanned input. The planner's complete
         # diff fixtures exercise this source outside the old backend roots.
         content = b'#!/usr/bin/env bash\nclickhouse-client --query "DROP TABLE spans"\n'
@@ -1056,11 +1071,17 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/update-ci.yml").read_text()
         triggers = text.split("permissions:", 1)[0]
         # Both triggers list each path (pull requests on dev's list, pushes on
-        # the push list), and the same list in ci_scope.py selects the jobs.
-        policy = (ROOT / ".github/scripts/ci_scope.py").read_text()
-        for path in ('"futureagi/**"', '"bin/lib/**"', '"scripts/check_update_safety.py"'):
-            self.assertEqual(triggers.count(path), 2)
-            self.assertEqual(policy.count("\n    " + path + ",\n"), 1)
+        # the push list), and a merge group selects the jobs on the push list
+        # in ci_scope.py. A pull request that changes only backend source
+        # leaves this gate to Backend CI's update-safety job (above).
+        policy = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))
+        for path in ("futureagi/**", "bin/lib/**", "scripts/check_update_safety.py"):
+            self.assertEqual(triggers.count('"' + path + '"'), 2)
+            self.assertIn(path, policy["UPDATE_CI_PATHS"])
+        for path, relevant in ((b"scripts/check_update_safety.py", True), (b"bin/lib/env.sh", True),
+                               (b"futureagi/tracer/views/x.py", False)):
+            self.assertIs(policy["update_ci_relevant"]({path}), relevant, path)
+            self.assertTrue(policy["update_ci_group_relevant"]({path}), path)
         job = text.split("  safety:\n", 1)[1].split("\n  unit:", 1)[0]
         self.assertIn("--static --base", job)
         self.assertNotIn("up -d", job)
@@ -1076,6 +1097,86 @@ class GitComparisonTests(unittest.TestCase):
                                  ("A", "futureagi/example/migrations/untracked.py")])
         self.assertEqual(command.call_args_list[1].args[1:], ("merge-base", "pr-base", "HEAD"))
         self.assertIn("merge-base", command.call_args_list[2].args)
+
+
+class ShippedReleaseRestoreTests(unittest.TestCase):
+    """Release-tag restoration: a changed migration may only carry the latest release's exact text."""
+
+    path = "futureagi/example/migrations/0001_seed.py"
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="gate-shipped-restore-")
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.run_git("init", "-q", "-b", "main")
+        self.commit("v1 text\n", tag="v1.0.0")
+        self.commit("v1.1 text\n", tag="v1.1.0")
+        self.commit("release candidate text\n", tag="v1.2.0-rc1")
+        self.run_git("checkout", "-q", "-b", "side")
+        self.commit("unreachable text\n", tag="v9.0.0")
+        self.run_git("checkout", "-q", "main")
+        self.commit("developer edit\n")
+
+    def run_git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), "-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
+                        "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args], check=True, capture_output=True)
+
+    def commit(self, text, tag=None):
+        target = self.root / self.path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        self.run_git("add", "-A")
+        self.run_git("commit", "-q", "-m", text.strip())
+        if tag:
+            self.run_git("tag", tag)
+
+    def restore(self, text):
+        (self.root / self.path).write_text(text)
+        return gate.shipped_release_restore(self.root, self.path)
+
+    def test_latest_reachable_plain_release_is_the_baseline(self):
+        self.assertEqual(gate.latest_release_tag(self.root), "v1.1.0")
+
+    def test_restoring_the_latest_release_text_is_allowed_and_named(self):
+        tag, blob = self.restore("v1.1 text\n")
+        self.assertEqual(tag, "v1.1.0")
+        self.assertRegex(blob, r"^[0-9a-f]{40}$")
+
+    def test_other_texts_are_refused(self):
+        for text in ("developer edit, changed again\n", "v1 text\n", "release candidate text\n",
+                     "unreachable text\n", "v1.1 text"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.restore(text))
+
+    def test_versions_order_numerically_not_lexically(self):
+        for tag in ("v1.2.0", "v1.10.0", "v1.9.0"):
+            self.commit(f"{tag} text\n", tag=tag)
+        self.assertEqual(gate.latest_release_tag(self.root), "v1.10.0")
+        self.assertEqual(self.restore("v1.10.0 text\n")[0], "v1.10.0")
+        self.assertIsNone(self.restore("v1.9.0 text\n"))
+
+    def test_the_gate_module_binds_each_top_level_name_once(self):
+        import ast
+        import collections
+        tree = ast.parse((ROOT / "scripts/check_update_safety.py").read_text())
+        names = collections.Counter()
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                names[node.name] += 1
+            elif isinstance(node, ast.Assign):
+                names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                names[node.target.id] += 1
+        self.assertEqual([name for name, count in names.items() if count > 1], [])
+
+    def test_a_tree_git_cannot_read_has_no_release(self):
+        with tempfile.TemporaryDirectory(prefix="gate-not-a-repo-") as other:
+            self.assertIsNone(gate.latest_release_tag(Path(other)))
+
+    def test_no_reachable_release_fails_closed(self):
+        for tag in ("v1.0.0", "v1.1.0"):
+            self.run_git("tag", "-d", tag)
+        self.assertIsNone(self.restore("v1.1 text\n"))
 
 
 class DeclarationTests(unittest.TestCase):
@@ -1124,6 +1225,21 @@ class DeclarationTests(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(gate.GateError):
                 gate.validate_declaration({**self.value, key: value}, self.risks, registry(), 'migration.py')
 
+    def test_placeholder_reviewer_fails(self):
+        for name in ("PENDING-OWNER", "Pending", "pending-review", "tbd", "TODO",
+                     "Owner", "REVIEWER", "none", "NA", "n-a", "Unknown",
+                     "placeholder", "xxx", "someone", "reviewer-login"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, "placeholder"):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+
+    def test_real_looking_reviewer_passes(self):
+        for name in ("nik13", "NVJKKartik", "reviewer-ops", "owner-ops", "nathan",
+                     "tbd-team"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+
     def test_duplicate_and_unknown_registry_fail(self):
         duplicate = registry()
         duplicate["tables"].append(copy.deepcopy(duplicate["tables"][0]))
@@ -1155,6 +1271,143 @@ class DeclarationTests(unittest.TestCase):
     def test_migration_filename_not_limited_to_numbers(self):
         self.assertTrue(gate.migration_path("futureagi/new/migrations/feature_name.py"))
         self.assertFalse(gate.migration_path("futureagi/new/migrations/__init__.py"))
+
+
+class LoaderChildTests(unittest.TestCase):
+    """The EE loader pass's env and launcher. This job has no Django: subprocess.run is patched."""
+
+    PATH = "futureagi/ee_only/migrations/0001_initial.py"
+    PLACEHOLDER = "update-safety-gate-not-a-license"
+    # One name from each license/cloud family the backend reads, plus an unrelated one.
+    PARENT = {"CLOUD_DEPLOYMENT": "US", "CLOUD_DEPLOYMENT_SECRET": "parent-cloud-secret",
+              "EE_LICENSE_KEY": "parent-license", "EE_LICENSE_PUBLIC_KEYS": "parent-public-keys",
+              "EE_LICENSE_PRIVATE_KEY": "parent-private-key", "FUTUREAGI_CLOUD_API_KEY": "parent-cloud-key",
+              "ACTIVATION_PRIVATE_KEY": "parent-activation-key", "ACTIVATION_SIGNING_SERVICE_URL": "https://signer.example",
+              "FUTURE_AGI_LICENSE_URL": "https://license.example", "FUTURE_AGI_TELEMETRY_URL": "https://telemetry.example",
+              "FUTUREAGI_CLOUD_GATEWAY_URL": "https://gateway.example", "AGENTCC_INTERNAL_URL": "http://gateway.internal",
+              "AGENTCC_INTERNAL_API_KEY": "parent-internal-key", "AGENTCC_GATEWAY_INTERNAL_URL": "http://gw.internal",
+              "AGENTCC_GATEWAY_URL": "https://gw.example", "AGENTCC_API_KEY": "parent-gateway-key",
+              "AGENTCC_HARNESS_API_KEY": "parent-harness-key", "UNRELATED_SETTING": "kept"}
+    OK = {"real_django_loader": True, "installed": ["falcon_ai"], "linted": [PATH], "migrations": [],
+          "requirements": [], "deferred_ee": []}
+
+    def env(self, inventory):
+        from unittest.mock import patch
+        with patch.dict(os.environ, self.PARENT):
+            return gate.gate_env(inventory)
+
+    def test_child_env_drops_every_parent_license_and_cloud_setting(self):
+        import re
+        ee, oss = self.env("ee"), self.env("oss")
+        self.assertEqual(ee["EE_LICENSE_KEY"], self.PLACEHOLDER)
+        self.assertEqual(oss["EE_LICENSE_KEY"], "")
+        for env in (ee, oss):
+            with self.subTest(key=env["EE_LICENSE_KEY"]):
+                # Only the gate's own fixed values remain; no parent value survives.
+                self.assertEqual(sorted(k for k in env if re.search("LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_", k, re.I)),
+                                 ["AGENTCC_GATEWAY_INTERNAL_URL", "AGENTCC_GATEWAY_URL", "AGENTCC_INTERNAL_URL",
+                                  "EE_LICENSE_KEY", "FUTUREAGI_CLOUD_GATEWAY_URL", "FUTURE_AGI_LICENSE_URL"])
+                self.assertEqual([k for k, v in self.PARENT.items() if env.get(k) == v], ["UNRELATED_SETTING"])
+                self.assertEqual(env["UNRELATED_SETTING"], "kept")
+                self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "tfc.settings.settings")
+                self.assertEqual(env["FUTURE_AGI_TELEMETRY_DISABLED"], "true")
+        # A source literal, never read from the environment or a secret.
+        self.assertIn(f'EE_GATE_LICENSE = "{self.PLACEHOLDER}"', (ROOT / "scripts/check_update_safety.py").read_text())
+
+    def test_child_license_and_telemetry_urls_are_a_refused_loopback_port(self):
+        import socket
+        from urllib.parse import urlsplit
+        for inventory in ("ee", "oss"):
+            env = self.env(inventory)
+            for name in ("FUTURE_AGI_LICENSE_URL", "FUTURE_AGI_TELEMETRY_URL", "FUTUREAGI_CLOUD_GATEWAY_URL",
+                         "AGENTCC_GATEWAY_INTERNAL_URL", "AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_URL"):
+                parts = urlsplit(env[name])
+                with self.subTest(inventory=inventory, name=name):
+                    self.assertEqual((parts.scheme, parts.hostname, parts.port), ("http", "127.0.0.1", 9))
+                    # Loopback only: the configured endpoint refuses, so the child has no egress.
+                    with self.assertRaises(OSError):
+                        socket.create_connection((parts.hostname, parts.port), timeout=5).close()
+
+    def launch(self, outcome, strict):
+        from unittest.mock import patch
+        effect = {"side_effect": outcome} if isinstance(outcome, BaseException) else {"return_value": outcome}
+        with patch.dict(os.environ, self.PARENT), patch.object(gate.subprocess, "run", **effect) as run:
+            try:
+                return gate.loader_child(ROOT, "ee", [self.PATH], {"apps": []}, registry(), strict=strict, timeout=7)
+            finally:
+                command = run.call_args.args[0]
+                self.assertEqual(command[:4], [sys.executable, "-I", "-B", "-c"])
+                self.assertEqual(command[-2:], ["ee", "strict" if strict else "report"])
+                self.assertEqual(run.call_args.kwargs["env"]["EE_LICENSE_KEY"], self.PLACEHOLDER)
+                self.assertNotIn("CLOUD_DEPLOYMENT", run.call_args.kwargs["env"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 7)
+
+    def test_loaded_result_is_returned_in_both_modes(self):
+        for strict in (True, False):
+            with self.subTest(strict=strict):
+                self.assertEqual(self.launch(subprocess.CompletedProcess([], 0, json.dumps(self.OK), ""), strict), self.OK)
+
+    def test_crash_exit_timeout_and_unreadable_output_fail_closed_when_strict(self):
+        failures = (
+            (subprocess.CompletedProcess([], 1, "", "Traceback\nImportError: no falcon"), "ImportError: no falcon"),
+            (subprocess.CompletedProcess([], 1, json.dumps({"error": "x.py: reviewed declaration required"}), ""),
+             "reviewed declaration required"),
+            (subprocess.CompletedProcess([], -9, "", ""), "exit -9 without a result"),
+            (subprocess.TimeoutExpired(["python"], 7), "timed out after 7 s"),
+            (subprocess.CompletedProcess([], 0, "not json", ""), "JSONDecodeError"),
+            (subprocess.CompletedProcess([], 0, "", ""), "exit 0 without a result"),
+            (subprocess.CompletedProcess([], 0, json.dumps({"real_django_loader": True}), ""), "exit 0 without a result"),
+            (subprocess.CompletedProcess([], 0, json.dumps({**self.OK, "real_django_loader": False}), ""), "exit 0"),
+            (OSError("no interpreter"), "no interpreter"),
+        )
+        for outcome, message in failures:
+            with self.subTest(outcome=outcome):
+                with self.assertRaisesRegex(gate.GateError, "(?s)EE loader child: .*" + message):
+                    self.launch(outcome, strict=True)
+                result = self.launch(outcome, strict=False)
+                self.assertIs(result["real_django_loader"], False)
+                self.assertIn(message, result["loader_error"])
+
+    def test_calibration_ee_pass_is_report_only_within_its_budget(self):
+        import io
+        import itertools
+        import tarfile
+        from unittest.mock import patch
+
+        def archive(command, **kwargs):
+            data = b"from django.db import migrations\n"
+            member = tarfile.TarInfo(self.PATH)
+            member.size = len(data)
+            with tarfile.open(command[command.index("--output") + 1], "w") as stream:
+                stream.addfile(member, io.BytesIO(data))
+            return subprocess.CompletedProcess(command, 0)
+
+        calls = []
+
+        def child(source, inventory, paths, mapping, registry, *, strict, timeout):
+            calls.append((inventory, paths, strict, timeout))
+            if inventory == "oss":
+                return {**self.OK, "installed": [], "linted": [], "deferred_ee": list(paths),
+                        "migrations": [{"path": p, "status": "deferred_ee", "requirements": []} for p in paths]}
+            return {"real_django_loader": False, "loader_error": "EE loader child: timed out"}
+
+        clock = itertools.count(0, 100)  # each EE child "takes" 100 s
+        with patch.object(gate, "changed_paths", return_value=[("A", self.PATH)]), \
+                patch.object(gate, "clickhouse_review_candidates", return_value=[]), \
+                patch.object(gate.subprocess, "run", side_effect=archive), \
+                patch.object(gate.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(gate, "loader_child", side_effect=child):
+            result = gate.calibrate_releases(ROOT)
+        # A failed EE child never turns calibration red; deferred paths are not "passed".
+        self.assertEqual(result["status"], "calibrated")
+        releases = result["releases"]
+        self.assertEqual([r["migrations"][0]["status"] for r in releases], ["deferred_ee"] * len(releases))
+        self.assertTrue(all(r["developer_cost"]["exact_migration_cost_verified"] for r in releases))
+        self.assertEqual([c for c in calls if c[0] == "oss"], [("oss", [self.PATH], False, 180)] * len(releases))
+        # 180 s in total: 90 s, then the 80 s left, then no more children.
+        self.assertEqual([c for c in calls if c[0] == "ee"], [("ee", [self.PATH], False, 90), ("ee", [self.PATH], False, 80)])
+        self.assertEqual(releases[0]["ee"]["loader_error"], "EE loader child: timed out")
+        self.assertEqual([r["ee"] for r in releases[2:]], [{"skipped": "budget"}] * (len(releases) - 2))
 
 
 if __name__ == "__main__":

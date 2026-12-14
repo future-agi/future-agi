@@ -108,14 +108,20 @@ export const ENVIRONMENT_RUN = {
   outcome_errored: 0,
   outcome_no_score: 0,
   outcome_skipped: 0,
+  outcome_cancelled: 1,
   outcome_status: "failed",
   pass_rate: 30,
   scored: 10,
-  // The run's trial pass as its header and the environment's runs list read it: one trial errored.
+  // The run's pass rate as its run page and compare read it: 3 of the 10 calls that passed or failed.
+  graded_passed: 3,
+  graded_measured: 10,
+  graded_pass_rate: 30,
+  // The run's trial reliability: one trial was inconclusive, and one failed trial that did not start from the seed is
+  // left out, so it reads 3 of 9.
   trials_passed: 3,
   trials_evaluated: 9,
   trials_inconclusive: 1,
-  trials_excluded_not_comparable: 0,
+  trials_excluded_not_comparable: 1,
   trial_pass_rate: 33.33,
   started_at: "2026-10-14T11:58:53.368130+00:00",
   completed_at: "2026-10-14T12:27:36.569945+00:00",
@@ -138,6 +144,9 @@ export const SIMULATE_RUN = {
   outcome_status: "running",
   pass_rate: null,
   scored: 0,
+  graded_passed: 0,
+  graded_measured: 0,
+  graded_pass_rate: null,
   trials_passed: 0,
   trials_evaluated: 0,
   trials_inconclusive: 0,
@@ -209,6 +218,71 @@ export const STORED_AGENT = {
   sdk_version: "0.2.3",
   stored_at: "2026-10-14T11:50:22.212003Z",
   setup_stale: false,
+};
+
+export const MULTI_AGENT_STORED_AGENT = {
+  ...STORED_AGENT,
+  agent: {
+    ...STORED_AGENT.agent,
+    type: "chat",
+    name: "research_team",
+    behaviour: [
+      {
+        id: "main",
+        shape: "external",
+        instructions: "You coordinate a research team. Route each question.",
+        tools: [],
+        transitions: ["researcher", "data-analyst", "seat_booking_agent"],
+      },
+      {
+        id: "researcher",
+        shape: "external",
+        instructions: "Find sources for the question.",
+        tools: ["web_search"],
+        transitions: ["main", "data-analyst"],
+      },
+      {
+        id: "data-analyst",
+        shape: "external",
+        instructions: "Turn the sources into numbers.",
+        tools: ["run_sql", "make_chart"],
+        transitions: ["researcher", "unknown_unit"],
+      },
+      {
+        id: "seat_booking_agent",
+        shape: "external",
+        instructions: null,
+        tools: [],
+        transitions: [],
+      },
+    ],
+    tools: [
+      {
+        name: "web_search",
+        description: "Search the web.",
+        kind: "builtin",
+        parameters: null,
+        endpoint: null,
+      },
+      {
+        name: "run_sql",
+        description: "Run a query.",
+        kind: "builtin",
+        parameters: null,
+        endpoint: null,
+      },
+      {
+        name: "make_chart",
+        description: "Draw a chart.",
+        kind: "builtin",
+        parameters: null,
+        endpoint: null,
+      },
+    ],
+    telephony: [],
+    voice: null,
+    gaps: [],
+  },
 };
 
 export const CODE_VERSION_DETAIL = {

@@ -50,6 +50,7 @@ from tracer.models.derived_metric import (
     MetricFencingError,
     MetricProjectRefresh,
     MetricRefreshAttempt,
+    MetricStateConflict,
 )
 from tracer.models.project import Project
 from tracer.services.derived_metrics.deletion_protocol import (
@@ -65,6 +66,10 @@ from tracer.services.derived_metrics.lease import (
 )
 from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.services.derived_metrics.retention import expiry_interval
+from tracer.services.derived_metrics.schema_install import (
+    MetricSchemaNotInstalled,
+    ensure_installed,
+)
 from tracer.services.private_boundary_log import PrivateBoundaryLogger
 
 private_logger = PrivateBoundaryLogger(__name__)
@@ -357,7 +362,7 @@ def reserve_projects(*, clock: Callable = timezone.now) -> list[Reservation]:
             limit
             - MetricProjectRefresh.objects.filter(lease_expires_at__gt=now).count(),
         )
-        reservations = []
+        reservations: list[Reservation] = []
         # Never hold a refresh row then acquire its project serialization lock:
         # the publication protocol acquires these locks in the opposite order.
         for state in eligible_projects(now).iterator(chunk_size=100):
@@ -463,7 +468,11 @@ def request_refresh(project_id: UUID, *, clock: Callable = timezone.now) -> bool
 
 def record_failure(reservation: Reservation, *, now: datetime, code: str) -> None:
     # Only fixed internal codes, never exception messages or private payloads.
-    if code not in {"metric_dispatch_failed", "metric_refresh_failed"}:
+    if code not in {
+        "metric_dispatch_failed",
+        "metric_refresh_failed",
+        MetricSchemaNotInstalled.code,
+    }:
         raise ValueError("unsupported metric failure code")
     grant = reservation.grant
     fenced = MetricProjectRefresh.objects.filter(
@@ -721,6 +730,14 @@ def execute_reservation(
             return False
         except MetricFencingError:
             return False
+        except MetricSchemaNotInstalled:
+            # Checked before any attempt is prepared: a stable, named failure
+            # rather than a refresh that never publishes.
+            if claimed:
+                record_failure(
+                    reservation, now=clock(), code=MetricSchemaNotInstalled.code
+                )
+            raise
         except Exception:
             if claimed:
                 record_failure(reservation, now=clock(), code="metric_refresh_failed")
@@ -831,6 +848,34 @@ class _ScheduledRefreshWriter(RefreshWriter):
         return super().refresh(*args, **kwargs)
 
 
+def publication_workspace_id(project) -> UUID:
+    """The workspace a project's metrics are scoped to.
+
+    Legacy projects have no workspace. The save path authorizes their metrics
+    under the organization's default workspace (``service`` admission: a NULL
+    project workspace requires ``metric.workspace.is_default``), so the
+    scheduled pass must use that same workspace or the writer refuses every
+    pass as a scope mismatch. No single active default workspace fails closed.
+    """
+    if project.workspace_id is not None:
+        return UUID(str(project.workspace_id))
+    from accounts.models.workspace import Workspace
+
+    defaults = list(
+        Workspace.objects.filter(
+            organization_id=project.organization_id,
+            is_default=True,
+            is_active=True,
+            deleted=False,
+        ).values_list("id", flat=True)[:2]
+    )
+    if len(defaults) != 1:
+        raise MetricStateConflict(
+            "a workspace-less project needs one active default workspace"
+        )
+    return UUID(str(defaults[0]))
+
+
 def run_project_pass(lease: ProjectLease, purpose: str) -> None:
     """One bounded history page or one incremental/due-settle publication."""
     from clickhouse_driver import Client
@@ -849,8 +894,12 @@ def run_project_pass(lease: ProjectLease, purpose: str) -> None:
     state = MetricProjectRefresh.objects.select_related("project").get(
         project_id=lease.project_id
     )
+    # Legacy projects have no workspace: scope them to the organization's
+    # default workspace, as their metrics were authorized when saved.
     scope = Scope(
-        state.project.organization_id, state.project.workspace_id, lease.project_id
+        state.project.organization_id,
+        publication_workspace_id(state.project),
+        lease.project_id,
     )
     config = get_v2_config()
     client = Client(
@@ -863,6 +912,9 @@ def run_project_pass(lease: ProjectLease, purpose: str) -> None:
         send_receive_timeout=60,
     )
     try:
+        # Before the due hint or any attempt: without the Metrics schema a
+        # refresh would prepare an attempt it can never publish.
+        ensure_installed(client.execute)
         store = ClickHousePublicationStore(client, lease=lease)
         writer = _ScheduledRefreshWriter(
             lease,

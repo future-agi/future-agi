@@ -104,6 +104,10 @@ def builder_for(config, mode):
     return builder
 
 
+def membership_key(family):
+    return "(project_id, trace_id)"
+
+
 def compact(sql):
     return " ".join(sql.split())
 
@@ -173,24 +177,51 @@ def assert_annotation_scope(sql, params, mode, prefix="s_", index=0):
     ):
         assert f"{alias}.{predicate}" in sql
     assert f"{alias}.is_deleted" not in sql  # Score retains the legacy CDC schema.
-    assert "SELECT DISTINCT annotation_membership.trace_id" in sql
+    assert f"{alias}.tracer_project_id AS tracer_project_id" in sql
+    assert (
+        "SELECT DISTINCT annotation_membership.project_id, "
+        "annotation_membership.trace_id"
+    ) in sql
     assert "WHERE annotation_membership.trace_id != ''" in sql
+    assert (
+        "AND annotation_membership.project_id != "
+        "toUUID('00000000-0000-0000-0000-000000000000')"
+    ) in sql
     scan = f"annotation_{prefix}span_filter_scan_{index}"
     latest = f"annotation_{prefix}span_filter_latest_{index}"
     assert f"{scan}.project_id IN %(project_ids)s" in sql
     assert f"GROUP BY {scan}.id" in sql
     assert f"{latest}.identity_count = 1" in sql
     assert f"tupleElement( {latest}.latest_state, 2 ) = 0" in sql
+    assert (
+        "nullIf(span_annotation.tracer_project_id, "
+        "toUUID('00000000-0000-0000-0000-000000000000'))"
+    ) in sql
     assert "UNION ALL" in sql  # Trace-attached and child-span-attached Scores.
     if mode == "base":
+        assert "dictHas('trace_dict', direct_annotation.trace_id)" in sql
+        assert (
+            "nullIf(direct_annotation.tracer_project_id, "
+            "toUUID('00000000-0000-0000-0000-000000000000'))"
+        ) in sql
         assert "'trace_dict', 'project_id', direct_annotation.trace_id" in sql
         assert ") IN %(project_ids)s" in sql
         assert f"{scan}._peerdb_is_deleted" in sql
         assert f"{scan}._peerdb_version" in sql
     else:
         assert "trace_project_scan.project_id IN %(project_ids)s" in sql
-        assert "WHERE project_identity_count = 1" in sql
-        assert "AND tupleElement(latest_state, 2) = 0" in sql
+        assert "GROUP BY GROUPING SETS" in sql
+        assert (
+            "HAVING argMax(trace_project_scan.is_deleted, "
+            "trace_project_scan._version) = 0"
+        ) in sql
+        assert "OR uniqExact(trace_project_scan.project_id) = 1" in sql
+        assert (
+            "project_scoped_trace.recorded_project_id = "
+            "ifNull(direct_annotation.tracer_project_id, "
+            "toUUID('00000000-0000-0000-0000-000000000000'))"
+        ) in sql
+        assert "project_scoped_trace.owner_project_id AS project_id" in sql
         assert f"{scan}.is_deleted" in sql
         assert f"{scan}._version" in sql
 
@@ -314,7 +345,7 @@ def test_presence_compiles_typed_scoped_membership(
     config = config_for(membership_filter(family, kind, operator), placement)
     sql, params = compile_metric(config, mode)
     membership = "NOT IN" if operator == "is_not_set" else "IN"
-    assert f"trace_id {membership} (" in sql
+    assert f"{membership_key(family)} {membership} (" in sql
     assert "project_id IN %(project_ids)s" in sql
     assert "start_time >= %(start_date)s" in sql
     assert "start_time < %(end_date)s" in sql
@@ -344,11 +375,12 @@ def test_not_set_is_complement_of_present_trace_membership(mode, family, kind):
     absent, absent_params = compile_metric(
         config_for(membership_filter(family, kind, "is_not_set")), mode
     )
-    assert "trace_id IN (" in present
-    assert "trace_id NOT IN (" in absent
+    key = membership_key(family)
+    assert f"{key} IN (" in present
+    assert f"{key} NOT IN (" in absent
     # The complete scoped latest-live present-value relation is identical.
     # A row-level IS NULL cannot admit traces with no Score/eval row at all.
-    assert absent == present.replace("trace_id IN (", "trace_id NOT IN (", 1)
+    assert absent == present.replace(f"{key} IN (", f"{key} NOT IN (", 1)
     assert absent_params == present_params
 
 
@@ -378,8 +410,13 @@ def test_global_and_metric_presence_conjoin_without_alias_or_parameter_collision
         ]
     sql, params = compile_metric(config, mode)
     outer = "s.trace_id" if grouped else "trace_id"
-    assert f"{outer} IN ( SELECT usage_s_eval_filter_latest_0.eval_trace_id" in sql
-    assert f"{outer} NOT IN ( WITH annotation_s_candidates_1 AS" in sql
+    project = "s.project_id" if grouped else "project_id"
+    latest = "usage_s_eval_filter_latest_0"
+    assert (
+        f"({project}, {outer}) IN ( SELECT {latest}.eval_project_id, "
+        f"{latest}.eval_trace_id" in sql
+    )
+    assert f"({project}, {outer}) NOT IN ( WITH annotation_s_candidates_1 AS" in sql
     assert_eval_presence(sql, "PASS_FAIL")
     assert_eval_scope(sql, params)
     assert_annotation_presence(sql, "text", index=1)
@@ -450,7 +487,7 @@ def test_numeric_range_binds_both_finite_endpoints_without_dropping_filter(
         membership_filter(family, kind, operator, value=["0", "5"]), placement
     )
     sql, params = compile_metric(config, mode)
-    assert "trace_id IN (" in sql
+    assert f"{membership_key(family)} IN (" in sql
     lower = [key for key, value in params.items() if value == 0]
     upper = [key for key, value in params.items() if value == 5]
     assert lower and upper, "both range endpoints must be separate bound values"
@@ -580,14 +617,18 @@ def test_membership_helper_ignores_unrelated_filters_and_preserves_all_inputs(mo
             unrelated, params, "probe_"
         )
         clauses, extra = builder._build_subquery_filters(
-            filters, params, "probe_", trace_id_expr="subject.trace_id"
+            filters,
+            params,
+            "probe_",
+            trace_id_expr="subject.trace_id",
+            project_id_expr="subject.project_id",
         )
     finally:
         assert (config, filters, params) == before
     assert (ignored, ignored_params) == ([], {})
     assert len(clauses) == 2
-    assert clauses[0].startswith("subject.trace_id IN (")
-    assert clauses[1].startswith("subject.trace_id NOT IN (")
+    assert clauses[0].startswith("(subject.project_id, subject.trace_id) IN (")
+    assert clauses[1].startswith("(subject.project_id, subject.trace_id) NOT IN (")
     assert extra == {
         "probe_label_id_0": LABEL,
         "probe_ann_org_id_0": ORGANIZATION,
@@ -620,7 +661,7 @@ def test_output_type_aliases_preserve_presence_sql_and_bindings(
     canonical_sql, canonical_params = compile_metric(
         config_for(membership_filter(family, canonical, "is_not_set")), mode
     )
-    assert "trace_id NOT IN (" in alias_sql
+    assert f"{membership_key(family)} NOT IN (" in alias_sql
     assert alias_sql == canonical_sql
     assert alias_params == canonical_params
 
@@ -639,7 +680,7 @@ def test_null_operator_aliases_match_canonical_presence_without_binding_values(
         config_for(membership_filter(family, kind, canonical)), mode
     )
     membership = "NOT IN" if canonical == "is_not_set" else "IN"
-    assert f"trace_id {membership} (" in alias_sql
+    assert f"{membership_key(family)} {membership} (" in alias_sql
     assert alias_sql == canonical_sql
     assert alias_params == canonical_params
     assert not any(key.endswith("_val") for key in alias_params)
@@ -656,7 +697,7 @@ def test_null_operator_aliases_match_canonical_presence_without_binding_values(
         ("PASS_FAIL", "equal_to", "Failed", "="),
     ),
 )
-def test_ordinary_eval_comparisons_do_not_project_or_read_config(
+def test_ordinary_eval_comparisons_read_config_only_for_recorded_project(
     mode, placement, kind, operator, value, comparison
 ):
     config = config_for(
@@ -665,7 +706,10 @@ def test_ordinary_eval_comparisons_do_not_project_or_read_config(
     sql, params = compile_metric(config, mode)
     scan = "usage_s_eval_filter_scan_0"
     latest = "usage_s_eval_filter_latest_0"
-    assert f"trace_id IN ( SELECT {latest}.eval_trace_id" in sql
+    assert (
+        f"(project_id, trace_id) IN ( SELECT {latest}.eval_project_id, "
+        f"{latest}.eval_trace_id" in sql
+    )
     projection = sql.split(f"FROM usage_apicalllog AS {scan}", 1)[0].rsplit(
         "SELECT ", 1
     )[1]
@@ -673,7 +717,12 @@ def test_ordinary_eval_comparisons_do_not_project_or_read_config(
     assert {f"{scan}.eval_score", f"{scan}.eval_output_str"} <= projected
     assert f"{scan}.config" not in projected
     assert "*" not in projection  # A wildcard would silently read config too.
-    assert re.search(r"\bconfig\b", sql, flags=re.IGNORECASE) is None
+    assert "JSONExtractString(JSONExtractString(config), 'project_id')" in projection
+    assert f"{latest}.config" not in sql
+    assert (
+        f"{latest}.eval_project_id != toUUID('00000000-0000-0000-0000-000000000000')"
+        in sql
+    )
     assert params["s_0_val"] == value
     assert "s_0_val_low" not in params and "s_0_val_high" not in params
     assert params["s_eval_id_0"] == TEMPLATE

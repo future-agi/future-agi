@@ -37,6 +37,8 @@ CREATE TABLE tracer_project (
     model_type varchar(50) NOT NULL,
     source varchar(20) NOT NULL,
     tags jsonb NOT NULL,
+    -- Nullable as in the platform; the project lookup reads its PII setting.
+    metadata jsonb,
     deleted boolean NOT NULL,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL

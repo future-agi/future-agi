@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
+from django.test import override_settings
 
 pytest.importorskip("ee.evals.llm.jev_evaluator.evaluator")
 
@@ -48,7 +49,15 @@ def template(model="gpt-4o", **config):
 def version(model="jev-latest", **snapshot):
     return SimpleNamespace(
         model=model,
-        config_snapshot=snapshot,
+        config_snapshot={
+            "eval_type_id": "CustomPromptEvaluator",
+            "model": model,
+            "rule_prompt": "Judge {{input}}",
+            "output": "Pass/Fail",
+            "required_keys": ["input"],
+            **snapshot,
+        },
+        criteria="Judge {{input}}",
         prompt_messages=[],
         pass_threshold=0.7,
         choice_scores=None,
@@ -62,9 +71,13 @@ def test_r05_c22_version_jev_uses_org_typesafe_key_not_chat_key(
     tpl = template(eval_type_id=eval_type, agent_mode="quick")
     before = deepcopy(tpl.config)
     with (
-        patch("evaluations.engine.instance.resolve_version", return_value=version()),
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1),
         patch(
-            "evaluations.engine.instance._get_api_key",
+            "evaluations.engine.instance.resolve_version",
+            return_value=version(eval_type_id=eval_type, agent_mode="quick"),
+        ),
+        patch(
+            "evaluations.engine.instance._get_credentials",
             side_effect=AssertionError("BYOK must not run"),
         ),
         patch("tfc.capabilities.service.check_or_raise") as capability,
@@ -85,10 +98,11 @@ def test_r05_c22_version_jev_uses_org_typesafe_key_not_chat_key(
 
 def test_r04_c22_default_argument_does_not_hide_jev_version():
     with (
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1),
         patch("evaluations.engine.instance.resolve_version", return_value=version()),
         patch("tfc.capabilities.service.check_or_raise"),
         patch(
-            "evaluations.engine.instance._get_api_key",
+            "evaluations.engine.instance._get_credentials",
             side_effect=AssertionError("BYOK"),
         ),
     ):
@@ -109,6 +123,7 @@ def test_r04_version_mapping_snapshot_and_runtime_precedence():
         }
     }
     with (
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1),
         patch("evaluations.engine.instance.resolve_version", return_value=resolved),
         patch("tfc.capabilities.service.check_or_raise"),
     ):
@@ -182,13 +197,16 @@ def test_r06_unknown_jev_rejected_before_key_lookup():
     ]
     for case in cases:
         with (
+            override_settings(
+                EVAL_BUILD_FROM_VERSION_ENABLED=1 if case["version_model"] else 0
+            ),
             patch(
                 "evaluations.engine.instance.resolve_version",
                 return_value=(
                     version(case["version_model"]) if case["version_model"] else None
                 ),
             ),
-            patch("evaluations.engine.instance._get_api_key") as key_lookup,
+            patch("evaluations.engine.instance._get_credentials") as key_lookup,
             patch("ee.jev.client.JevSystemOneClient.evaluate") as client,
         ):
             with pytest.raises(JevMappingError, match="JEV_MODEL_UNKNOWN"):
@@ -205,6 +223,7 @@ def test_r06_unknown_jev_rejected_before_key_lookup():
 def test_r18_c21_turing_binding_over_jev_version_uses_turing():
     cls = Mock()
     with (
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1),
         patch("evaluations.engine.instance.resolve_version", return_value=version()),
         patch("tfc.capabilities.service.check_or_raise") as capability,
     ):
@@ -227,7 +246,8 @@ def test_r18_existing_provider_path(model):
     with (
         patch("evaluations.engine.instance.resolve_version", return_value=None),
         patch(
-            "evaluations.engine.instance._get_api_key", return_value="fixture-key"
+            "evaluations.engine.instance._get_credentials",
+            return_value=("fixture-key", "openai"),
         ) as key,
         patch(
             "model_hub.utils.llm_providers.get_provider_for_model",
@@ -251,8 +271,12 @@ def test_r05_registry_has_jev_without_template_migration():
 def test_r04_explicit_model_equal_to_template_still_beats_jev_version():
     cls = Mock()
     with (
+        override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=1),
         patch("evaluations.engine.instance.resolve_version", return_value=version()),
-        patch("evaluations.engine.instance._get_api_key", return_value="fixture-key"),
+        patch(
+            "evaluations.engine.instance._get_credentials",
+            return_value=("fixture-key", "openai"),
+        ),
         patch(
             "model_hub.utils.llm_providers.get_provider_for_model",
             return_value="openai",

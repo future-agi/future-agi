@@ -99,11 +99,11 @@ En ambos casos, abre **Keys** en la barra lateral, selecciona **Add API Key** y 
 **2. Instala el SDK y configura tus claves.**
 
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
 # Solo para instalaciones propias: envía las trazas al recolector de tu instalación
-export FI_BASE_URL="http://localhost:4318"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
 **3. Ejecuta tu aplicación con trazado automático.** No necesitas importar módulos de trazado en tu código. Inicia la aplicación con `fi-instrument` y se registrarán las trazas de las bibliotecas que tengan instalado su paquete de traceAI:

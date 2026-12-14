@@ -7,9 +7,12 @@ and bounded delta chain. Replacement collapse precedes deletion predicates.
 
 import json
 import math
+from collections.abc import Sequence
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from typing import Any
+from uuid import UUID
 
 from django.conf import settings
 from django.core import signing
@@ -119,8 +122,8 @@ class MetricReadStore(ClickHousePublicationStore):
                 # still consumed 100 ms in a bounded read with scalar JIT off.
                 "compile_aggregate_expressions": 0,
                 "compile_sort_description": 0,
-                # The scalar compiler uses legacy-compatible SQL. Avoid repeated
-                # analyzer expansion of its nested support/interval expressions.
+                # The scalar compiler uses legacy-compatible SQL. The new analyzer
+                # still plans its layered subqueries several times slower.
                 "enable_analyzer": 0,
                 # All source pruning is explicit on immutable keys; recursively
                 # pushing predicates through the statistical expression tree adds
@@ -221,7 +224,8 @@ def metric_read(metric, *, store=None):
             .values_list("head_manifest_id", "paused_reason")
             .first()
         )
-        if state == (None, "too_large"):
+        # head_manifest is a nullable FK; the stubs type its _id as non-null.
+        if state == (None, "too_large"):  # type: ignore[comparison-overlap]
             raise MetricUnavailableError(
                 "window_not_calculated_yet",
                 "Metrics are paused because this project exceeds the size limit. No values have been calculated.",
@@ -581,10 +585,13 @@ def bucket_select(
 def _aggregate_select(sql, definition, params, *, grouped=False, per_period=False):
     recipe = field_recipe(definition)
     if definition.kind not in {"unique_count", "percentile"}:
-        params.update(recipe.formula.parameters)
+        # field_recipe compiles a formula for every kind except unique_count.
+        formula = recipe.formula
+        assert formula is not None
+        params.update(formula.parameters)
         return combine_parts_select(
             sql,
-            recipe.formula,
+            formula,
             rollup="cohort" if grouped else "overall",
             per_period=per_period,
             packed_uncertainty=True,
@@ -607,6 +614,8 @@ def _aggregate_select(sql, definition, params, *, grouped=False, per_period=Fals
     group = "period_key" if per_period else ("group_key" if grouped else "''")
     group_clause = f"GROUP BY {group}" if grouped or per_period else ""
     scope_partition = "PARTITION BY period_key" if per_period else ""
+    # The scope guard stays inline: it is used once here (nothing to hoist), and reads run
+    # the legacy planner, so rewriting it would need a new parity run for no planning gain.
     return f"""SELECT group_key, if(status = 'ok', raw_value, NULL) AS value,
         value AS numerator, CAST(NULL, 'Nullable(Float64)') AS denominator,
         status, unit_count, valid_count, missing_count, invalid_probability_count,
@@ -1221,7 +1230,7 @@ def read_units(metric, data, *, drivers=False, store=None, retention_days=None):
     ids = None if drivers else tuple(dict.fromkeys(data["unit_ids"]))
     if ids is not None and not 1 <= len(ids) <= 100:
         raise MetricInputError({"unit_ids": "Use 1 to 100 unit ids."})
-    limit = data.get("limit", 20) if drivers else len(ids)
+    limit = data.get("limit", 20) if ids is None else len(ids)
     if not 1 <= limit <= 100:
         raise MetricInputError({"limit": "Use 1 to 100 rows."})
     with metric_read(metric, store=store) as (store, manifest, definition):
@@ -1231,7 +1240,8 @@ def read_units(metric, data, *, drivers=False, store=None, retention_days=None):
                 "Exact leave-one-out drivers cannot be recovered from distinct or percentile sketches.",
             )
         through = calculated_through(manifest, definition)
-        requested, finality, exclude = window, None, ()
+        requested, finality = window, None
+        exclude: Sequence[Any] = ()
         if drivers:
             # Drivers rank units of the window's final buckets only.
             finality = require_calculated_window(
@@ -1335,6 +1345,7 @@ def read_units(metric, data, *, drivers=False, store=None, retention_days=None):
                 )
             results = [_unit_value(row) for row in rows[:limit]]
         else:
+            assert ids is not None  # ids is None only for drivers
             by_id = {row["unit_id"]: row for row in rows}
             results = [_unit_value(by_id.get(unit), unit) for unit in ids]
         return {
@@ -1377,7 +1388,8 @@ def read_history(metric, data):
     limit = data.get("limit", 30)
     if not 1 <= limit <= 100:
         raise MetricInputError({"limit": "Use 1 to 100 history entries."})
-    rows = [
+    # One keyset over versions, attempts and snapshots; obj's model follows kind.
+    rows: list[tuple[datetime, UUID, str, Any]] = [
         (v.created_at, v.id, "version", v)
         for v in versions.order_by("-created_at", "-id")[: limit + 1]
     ]

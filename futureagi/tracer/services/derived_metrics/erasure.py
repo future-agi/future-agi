@@ -15,7 +15,7 @@ from datetime import timedelta
 from uuid import uuid4, uuid5
 
 from django.db import connections, transaction
-from django.db.models import Q
+from django.db.models import Case, F, Q, When
 from django.utils import timezone
 
 from tracer.models.derived_metric import (
@@ -27,6 +27,7 @@ from tracer.services.derived_metrics.deletion_protocol import (
     _intent,
     serialized_project,
 )
+from tracer.services.derived_metrics.erasure_install import absence_proof, writer_fences
 from tracer.services.derived_metrics.snapshot_sketches import (
     BUCKET_TABLE,
     UNIT_TABLE,
@@ -105,8 +106,7 @@ def pending_requests():
 
 def capture_blocked(metric):
     return (
-        MetricErasureRequest.objects.filter(organization_key=metric.organization_id)
-        .exclude(status="done")
+        writer_fences(metric.organization_id)
         .filter(
             Q(scope_kind="organization")
             | Q(
@@ -642,7 +642,9 @@ def _purge_snapshots(store, request):
             delete_rows(store, table, predicate, params)
 
 
-_held_erasure_mutexes = ContextVar("metric_erasure_mutexes", default=frozenset())
+_held_erasure_mutexes: ContextVar[frozenset] = ContextVar(
+    "metric_erasure_mutexes", default=frozenset()
+)
 
 
 @contextmanager
@@ -720,6 +722,20 @@ def _process_erasure(request_id, *, store=None, writer=None):
             } and not request.store_payload.get("protocol"):
                 invalidate_scope(request.organization_key, request.project_key)
             phase = "snapshot_cleanup"
+            proof = absence_proof(connection, request)
+            if proof is not None:
+                # Replace the outstanding fence with its tombstone atomically;
+                # a lost claim cannot leave partial receipts or refund a retry.
+                with transaction.atomic():
+                    for name in MetricErasureRequest.Store.values:
+                        MetricErasureRequest.record_receipt(
+                            request.id, token=token, store=name, counts=proof
+                        )
+                    MetricErasureRequest.objects.filter(
+                        pk=request.id, claim_token=token
+                    ).update(attempt_count=F("attempt_count") - 1)
+                    MetricErasureRequest.finish(request.id, token=token)
+                return True
             if request.store_payload.get("protocol") == "metric_snapshot_redaction":
                 _redact(connection, request, token)
                 request.refresh_from_db()
@@ -851,7 +867,14 @@ def sweep(limit=10):
         private_logger.exception("metric_erasure_scrub_pending", exc)
     ids = list(
         pending_requests()
-        .order_by("updated_at", "requested_at")
+        .annotate(
+            blocked=Case(
+                When(scope_kind__in=["users", "sessions"], then=0),
+                When(scope_kind__in=["project", "organization"], then=1),
+                default=2,
+            )
+        )
+        .order_by("blocked", "updated_at", "requested_at")
         .values_list("id", flat=True)[:limit]
     )
     return sum(process_erasure(job_id) for job_id in ids)

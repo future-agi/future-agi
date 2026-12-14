@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import structlog
 from clickhouse_driver.errors import ErrorCodes
 
 from tracer.selectors.eval_tasks import continuous_candidates as arrivals
@@ -39,6 +40,8 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     bounded_survivor_map_subquery,
 )
 
+logger = structlog.get_logger(__name__)
+
 OVERLAP = timedelta(minutes=5)
 PROPOSED_REPAIR_BOUND = timedelta(hours=24)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -52,6 +55,10 @@ MAX_DAYS_PER_PAGE = 31
 # ClickHouse stops a read-in-order LIMIT only at a block boundary. With the
 # default 65,409-row block a 1,000-key page reads 65k rows per part (probe).
 MAX_BLOCK_ROWS = 65_409
+# Wall budget of the legacy undated-eval probe, taken from (never added to) the
+# proposal's deadline: a slow probe costs the paged arrival read at most this,
+# and running out of it requests paged repair instead of failing the read.
+LEGACY_PROBE_SECONDS = 5.0
 SOURCE_ORDER = (
     "observation_type",
     "service_name",
@@ -72,11 +79,16 @@ def memory_limit_exceeded(exc: BaseException) -> bool:
     is evidence that the window holds more keys than one pass can buffer.
     """
     seen = set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc))
-        if _clickhouse_error_code(exc) == ErrorCodes.MEMORY_LIMIT_EXCEEDED:
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        # Only Exception subclasses can carry a ClickHouse error code.
+        if (
+            isinstance(current, Exception)
+            and _clickhouse_error_code(current) == ErrorCodes.MEMORY_LIMIT_EXCEEDED
+        ):
             return True
-        exc = exc.__cause__
+        current = current.__cause__
     return False
 
 
@@ -125,6 +137,8 @@ class MetricReadBudget(arrivals._ReadBudget):
         self.max_queries = min(max_queries, 128)
         self.max_rows = max_rows
         self.max_result_bytes = max_result_bytes
+        self.max_memory_bytes = max_memory_bytes
+        self.max_read_bytes = max_read_bytes
         self.rows = 0
         self.settings = {
             "max_threads": 2,
@@ -326,7 +340,7 @@ def _nonempty(value):
 
 
 def _dependencies(analytics, keys, params, budget):
-    result = {}
+    result: dict[SourceKey, Dependency] = {}
     if not params["committed_attempts"]:
         return result
     for batch in _chunks(keys):
@@ -425,7 +439,7 @@ def _physical_units(analytics, keys, params, budget):
     These are opportunistic preimages; committed dependencies and full repair
     remain necessary when source merges have already removed old revisions.
     """
-    sessions = set()
+    sessions: set[str] = set()
     for batch in _chunks(keys):
         rows = read(
             analytics,
@@ -497,7 +511,7 @@ def _remap_aliases(analytics, table, values, budget):
 def _dependency_keys_for_aliases(analytics, params, sessions, users, budget):
     if not params["committed_attempts"] or not (sessions or users):
         return ()
-    keys = set()
+    keys: set[SourceKey] = set()
     for kind, ids in (("session", sessions), ("user", users)):
         for batch in _chunks(ids):
             rows = read(
@@ -526,7 +540,7 @@ def _batch(
     *,
     extra_units: Iterable[UnitKey] = (),
     divergent_only: bool = False,
-):
+) -> ChangeBatch:
     keys = _limit(keys)
     before = _dependencies(analytics, keys, params, budget)
     after = _latest_membership(analytics, keys, params, budget)
@@ -578,6 +592,27 @@ def _arrival_floor(cursor):
     return max(EPOCH, from_ns(cursor) - OVERLAP)
 
 
+def _probe_budget(budget: MetricReadBudget) -> MetricReadBudget:
+    """A one-statement sub-budget for the legacy probe, inside ``budget``.
+
+    Its wall is the smaller of LEGACY_PROBE_SECONDS and what ``budget`` has
+    left, and it is also the probe's server cap. Every other cap is copied from
+    ``budget``, so the probe can never loosen the caller's limits. The probe's
+    statement and rows are not counted against ``budget``.
+    """
+    remaining = budget.deadline - time.monotonic()
+    if remaining <= 0:
+        raise MetricChangeReadError("metric read deadline exceeded")
+    return MetricReadBudget(
+        deadline_seconds=min(LEGACY_PROBE_SECONDS, remaining),
+        max_queries=1,
+        max_rows=budget.max_rows,
+        max_result_bytes=budget.max_result_bytes,
+        max_memory_bytes=budget.max_memory_bytes,
+        max_read_bytes=budget.max_read_bytes,
+    )
+
+
 def _relation_refs(
     analytics,
     source,
@@ -598,14 +633,60 @@ def _relation_refs(
     refs = []
     configs = tuple(str(UUID(str(v))) for v in eval_config_ids)
     if configs:
-        table, _ = eval_logger_source()
+        table, live = eval_logger_source(include_cdc_tombstone_guard=True)
         v2 = table.endswith("_v2")
         arrival_column = "_version" if v2 else "_peerdb_synced_at"
+        config_filter = "custom_eval_config_id IN %(metric_eval_config_ids)s"
         floor = _arrival_floor(eval_watermark_ns)
+        # Only an exhaustive window (floor at the epoch) needs to know about
+        # undated legacy rows: a dated window already leaves them out by its
+        # lower bound, and retained-history repair covers them. Probing only
+        # here keeps the scan off every incremental pass. The probe runs on its
+        # own small sub-budget, so a slow probe cannot use up the paged read's
+        # time and turn into a hard read error below.
+        if not v2 and floor == EPOCH:
+            try:
+                undated = read(
+                    analytics,
+                    f"""SELECT 1 FROM {table} FINAL
+                    WHERE {config_filter} AND {live}
+                        AND _peerdb_synced_at = toDateTime64(0, 6, 'UTC')
+                    LIMIT 1""",
+                    {"metric_eval_config_ids": configs},
+                    _probe_budget(budget),
+                )
+            except arrivals.ContinuousCandidateReadError as exc:
+                # An inconclusive probe, including one that ran out of its
+                # sub-budget, cannot consume cursors, but must not prevent the
+                # caller from publishing a paged repair either.
+                logger.warning(
+                    "metric_eval_arrival_probe_unavailable",
+                    project_id=params["project_id"],
+                    fallback="paged_repair",
+                )
+                raise arrivals.ContinuousCandidateOverflow(
+                    "legacy eval arrival probe could not finish"
+                ) from exc
+            if undated:
+                logger.warning(
+                    "metric_eval_arrival_rows_skipped",
+                    project_id=params["project_id"],
+                    reason="epoch_sync_time",
+                    fallback="paged_initial_coverage",
+                )
+                # An exhaustive window must not silently omit undated rows or
+                # page through every one as if it just arrived. Use the paged
+                # history proof; dated siblings still page normally later.
+                raise arrivals.ContinuousCandidateOverflow(
+                    "undated eval rows require paged initial coverage"
+                )
+        # A bound datetime loses its microseconds; DateTime64 arrivals compare
+        # as integer epoch microseconds, like the pager's keyset.
+        order_sql = arrivals._arrival_order_sql(arrival_column)
         bounds = {
             "metric_eval_config_ids": configs,
-            "metric_floor": ns(floor) if v2 else floor,
-            "metric_ceiling": end if v2 else ceiling,
+            "metric_floor": ns(floor) if v2 else arrivals._epoch_microseconds(floor),
+            "metric_ceiling": end if v2 else arrivals._epoch_microseconds(ceiling),
         }
         refs.extend(
             arrivals._read_relation_refs_paged(
@@ -614,14 +695,16 @@ def _relation_refs(
                 table=table,
                 arrival_column=arrival_column,
                 arrival_predicate=(
-                    f"{arrival_column} >= %(metric_floor)s "
-                    f"AND {arrival_column} < %(metric_ceiling)s"
+                    f"{order_sql} >= %(metric_floor)s "
+                    f"AND {order_sql} < %(metric_ceiling)s"
                 ),
                 bounds=bounds,
-                project_predicate="AND custom_eval_config_id IN %(metric_eval_config_ids)s",
+                project_predicate=f"AND {config_filter}",
                 budget=budget,
             )
         )
+    sessions: list[str]
+    users: list[str]
     sessions, users = [], []
     for table, target in (
         ("trace_session_id_remap", sessions),
@@ -761,9 +844,10 @@ def arrival_window(
     by discovery's own reads and dated by their latest physical and committed
     start. A source sweep visiting every physical span from the returned
     instant onward therefore nominates every key discovery would have, so it
-    can consume the same windows. A None start_floor means nothing arrived. Raises
-    ContinuousCandidateOverflow when the eval/remap keys exceed discovery's cap
-    or a nominated key has no physical span row (only a full sweep visits it).
+    can consume the same windows. A None start_floor means no dated arrivals.
+    ContinuousCandidateOverflow requests a full sweep when the eval/remap keys
+    exceed discovery's cap, a nominated key has no physical span row, or the
+    legacy eval probe cannot support an exhaustive window.
     """
     budget = budget or MetricReadBudget()
     params = _scope(org_id, project_id, committed_attempts)
@@ -1139,7 +1223,7 @@ def reconcile_page(
             covered_through=cp.covered_through,
         )
     burst = cp.floor is not None
-    if burst:
+    if cp.floor is not None:  # i.e. burst, written so mypy narrows cp.floor
         # Version-bounded arrivals may move an existing key before coverage.
         # Nominate that key too; the writer, not discovery, owns eligibility.
         floor = (

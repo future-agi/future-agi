@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol, TypedDict
 import structlog
 
 from simulate.models import HostedHarnessJob
-from simulate.selectors.environment_documents import contract_data
+from simulate.selectors.environment_documents import version_contract
 from simulate.selectors.stage_outputs import stage_output
 from simulate.services.harness_actor_rules import (
     ActorRecord,
@@ -26,6 +26,7 @@ from simulate.services.scenario_faults import (
     scenario_key,
     target_of,
 )
+from simulate.services.scenario_refs import arrives_on_tool, step_tools
 
 if TYPE_CHECKING:
     from simulate.models import HarnessEnvironmentVersion
@@ -36,14 +37,14 @@ logger = structlog.get_logger(__name__)
 READ_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
-def door_reach(contract: Any) -> dict[str, bool]:
-    """Whether the world's door can stand in front of each contract tool, by tool name.
+def door_reach(contract: Any, *, include_routes: bool = False) -> dict[str, bool]:
+    """Whether the world's door can stand in front of each contract tool, by tool name
+    (and by dotted route when ``include_routes`` is true).
 
     Only tools-service tools and a Python agent's module-level callables are reachable, unless `door_unreached`."""
-    contract = contract if isinstance(contract, dict) else {}
-    runtime = (
-        contract.get("runtime") if isinstance(contract.get("runtime"), dict) else {}
-    )
+    contract = contract if isinstance(contract, Mapping) else {}
+    raw_runtime = contract.get("runtime")
+    runtime: Mapping[str, Any] = raw_runtime if isinstance(raw_runtime, Mapping) else {}
     python = str(runtime.get("language") or "python").strip().lower() in (
         "",
         "python",
@@ -51,11 +52,12 @@ def door_reach(contract: Any) -> dict[str, bool]:
     )
     reach: dict[str, bool] = {}
     for entry in contract.get("tool_entrypoints") or []:
-        if not isinstance(entry, dict) or not entry.get("tool"):
+        if not isinstance(entry, Mapping) or not entry.get("tool"):
             continue
         mode = str(entry.get("mode") or "")
-        reach[str(entry["tool"])] = bool(
-            (mode == "service" and str(entry.get("endpoint") or "").strip("/"))
+        route = str(entry.get("endpoint") or "").strip("/")
+        reachable = bool(
+            (mode == "service" and route)
             or (
                 python
                 and mode in ("import", "construct")
@@ -64,6 +66,9 @@ def door_reach(contract: Any) -> dict[str, bool]:
                 and not entry.get("door_unreached")
             )
         )
+        reach[str(entry["tool"])] = reachable
+        if include_routes and route:
+            reach[route.replace("/", ".")] = reachable
     return reach
 
 
@@ -120,6 +125,8 @@ def production_only(contract: Any) -> list[str]:
             and _reaches_someone_elses_api(dependency, served_tools)
             and str(dependency.get("name") or "") not in served
             for tool in dependency.get("used_by") or []
+            # A tool the agent's own tools service serves never reaches it, whichever tools share the dependency.
+            if str(tool) not in served_tools
         }
     )
 
@@ -127,20 +134,17 @@ def production_only(contract: Any) -> list[str]:
 PRODUCTION_ONLY_FIX = "serve it from the agent's tools service or remove it"
 
 
+def production_only_reason(tool: str) -> str:
+    """Why a production-only tool is blocked, as the run's refusal says it."""
+    return f"{tool} reaches production and is blocked in this controlled test: {PRODUCTION_ONLY_FIX}."
+
+
 def needed_production_tools(scenario: Any, blocked: list[str]) -> list[str]:
     """The production-only tools a scenario cannot pass without: those its solution calls, unless one of its
     alternative paths calls none of them."""
 
     def calls(steps: Any) -> set[str]:
-        return (
-            {
-                str(step.get("tool"))
-                for step in steps
-                if isinstance(step, dict) and step.get("tool") in blocked
-            }
-            if isinstance(steps, list)
-            else set()
-        )
+        return {tool for tool in step_tools(steps) if tool in blocked}
 
     if any(
         isinstance(path, list) and path and not calls(path)
@@ -161,23 +165,28 @@ class BlockedTool(TypedDict):
 
 
 class PinnedEnvironment(Protocol):
-    """A run's pins as far as the production-only rule reads them: the environment version, if any."""
+    """A run's pins as far as the production-only rule reads them: the environment and suite versions, if any.
+    The bundle the run replays is read from the rest of the pins as launch reads it (``pins_bundle_key``)."""
 
     @property
     def environment_version(self) -> HarnessEnvironmentVersion | None: ...
+
+    @property
+    def suite_version(self) -> Any: ...
 
 
 def _version_documents(
     environment: HostedHarnessJob, pins: PinnedEnvironment | None
 ) -> dict[str, Any]:
-    version = pins.environment_version if pins is not None else None
+    """The documents of the suite version the run is pinned to, where its scenarios are; else the default's."""
+    version = pins.suite_version if pins is not None else environment.suite_version
     return (version.documents if version is not None else None) or {}
 
 
 def _version_scenarios(
     environment: HostedHarnessJob, documents: dict[str, Any]
 ) -> list[dict[str, Any]]:
-    """The scenarios of the run's version, else the environment's own."""
+    """The scenarios of the run's suite version, else the environment's own."""
     scenarios = documents.get("scenarios")
     if not isinstance(scenarios, list):
         scenarios = stage_output(environment, "scenarios")
@@ -189,7 +198,16 @@ def blocked_tools(
 ) -> list[BlockedTool]:
     """Each production-only tool of the run's environment version, with the scenarios that need it."""
     documents = _version_documents(environment, pins)
-    contract = documents.get("contract") or contract_data(environment)
+    # The run's version's contract, the one its bundle is sealed with; a run with no pin runs the default version.
+    from simulate.services.harness_versioning.assembly import pins_bundle_key
+
+    contract = (
+        version_contract(
+            environment, pins.environment_version, key=pins_bundle_key(pins)
+        )
+        if pins is not None and pins.environment_version is not None
+        else version_contract(environment)
+    )
     blocked = production_only(contract)
     if not blocked:
         return []
@@ -290,7 +308,7 @@ NO_WORLD_DOOR = (
 )
 
 
-ToolState = Literal["simulated", "in_process", "unsupported", "unknown"]
+ToolState = Literal["simulated", "in_process", "surface", "unsupported", "unknown"]
 DoorProblemCode = Literal["fault_unreachable", "actor_no_door"]
 ToolEffect = Literal["read", "write", "unknown"]
 TABLES_NOT_RECORDED = (
@@ -302,6 +320,10 @@ class ToolArgument(TypedDict):
     name: str
     type: str | None
     unit: str | None
+    values: list[Any] | None
+    required: bool | None
+    min: float | None
+    max: float | None
 
 
 class ToolReturn(TypedDict):
@@ -327,6 +349,8 @@ class ToolStatus(TypedDict):
     # reaches a system the test world has no copy of; unknown: the build read nothing about where it runs.
     status: ToolState
     status_label: str
+    # Why a test cannot run it, in the words the run's own refusal uses; None for a tool a test can run.
+    status_reason: str | None
     # Whether the world restores what it changes before each trial; None when where it runs is not known.
     reset_between_trials: bool | None
     # Where it runs: the agent's callable, or the tools service route; None when the contract names neither.
@@ -442,15 +466,22 @@ def _tables(spec: Mapping[str, Any]) -> ToolTables:
 STATUS_LABELS: dict[ToolState, str] = {
     "simulated": "Simulated",
     "in_process": "Runs inside the agent",
+    "surface": "Runs on simulated surface",
     "unsupported": "Unsupported",
     "unknown": "Where it runs is not known",
 }
 
 
-def _arguments(spec: Mapping[str, Any]) -> list[ToolArgument]:
+def tool_arguments(spec: Mapping[str, Any]) -> list[ToolArgument]:
     """A tool's arguments with their type and unit as the contract writes them: by name in `arg_types` and
     `arg_units`, or on an argument written as an object (`{name, type, unit}`)."""
     types, units = _words(spec.get("arg_types")), _words(spec.get("arg_units"))
+    raw_values, raw_bounds = spec.get("arg_values"), spec.get("arg_bounds")
+    values: dict[str, Any] = raw_values if isinstance(raw_values, dict) else {}
+    bounds: dict[str, Any] = raw_bounds if isinstance(raw_bounds, dict) else {}
+    raw_required = spec.get("arg_required")
+    required: list[Any] = raw_required if isinstance(raw_required, list) else []
+    recorded = bool(required)
     arguments: list[ToolArgument] = []
     args = spec.get("args")
     for arg in args if isinstance(args, list) else []:
@@ -468,26 +499,52 @@ def _arguments(spec: Mapping[str, Any]) -> list[ToolArgument]:
                 "unit": (unit if isinstance(unit, str) and unit else None)
                 or units.get(name)
                 or None,
+                "values": values.get(name)
+                if isinstance(values.get(name), list)
+                else None,
+                "required": (name in required) if recorded else None,
+                "min": _bound(bounds.get(name), "min"),
+                "max": _bound(bounds.get(name), "max"),
             }
         )
     return arguments
 
 
+def _bound(bound: object, side: str) -> float | None:
+    if not isinstance(bound, dict):
+        return None
+    limit = bound.get(side)
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)):
+        return None
+    return limit
+
+
 def tool_status(contract: object) -> list[ToolStatus]:
     """Each contract tool as the Tools card shows it: its arguments, what it returns, when it refuses, where it runs
     in a test, whether the world resets it between trials and what it changes."""
+    from simulate.services.browser_sites import needs_browser, needs_computer
+
     contract = contract if isinstance(contract, dict) else {}
     reach = door_reach(contract)
     unsupported = set(production_only(contract))
     entries = {str(entry["tool"]): entry for entry in _entrypoints(contract)}
+    is_surface_contract = needs_browser(contract) or needs_computer(contract)
     statuses: list[ToolStatus] = []
     for name, spec in _tool_specs(contract).items():
         known = name not in unsupported and name in reach
+        entry = entries.get(name)
+        entry_mode = str((entry or {}).get("mode") or "").strip().lower()
         status: ToolState
         if name in unsupported:
             status = "unsupported"
+        elif known and reach[name]:
+            status = "simulated"
+        elif entry_mode in ("surface", "browser", "desktop") or (
+            is_surface_contract and not (known and reach[name])
+        ):
+            status = "surface"
         elif known:
-            status = "simulated" if reach[name] else "in_process"
+            status = "in_process"
         else:
             status = "unknown"
         statuses.append(
@@ -495,18 +552,23 @@ def tool_status(contract: object) -> list[ToolStatus]:
                 "tool": name,
                 "status": status,
                 "status_label": STATUS_LABELS[status],
-                "reset_between_trials": reach[name] if known else None,
-                "runs_at": _runs_at(entries.get(name)),
-                "writes": _writes(entries.get(name)),
+                "status_reason": production_only_reason(name)
+                if status == "unsupported"
+                else None,
+                "reset_between_trials": (
+                    True if status == "surface" else (reach[name] if known else None)
+                ),
+                "runs_at": _runs_at(entry),
+                "writes": _writes(entry),
                 "description": str(spec.get("description") or ""),
-                "arguments": _arguments(spec),
+                "arguments": tool_arguments(spec),
                 "returns": [
                     {"name": field, "kind": kind}
                     for field, kind in _words(spec.get("returns")).items()
                 ],
                 "requires": _texts(spec.get("requires")),
                 "refuses": str(spec.get("refuses") or ""),
-                "effect": _effect(entries.get(name)),
+                "effect": _effect(entry),
                 "effects": str(spec.get("effects") or ""),
                 "tables": _tables(spec),
             }
@@ -587,10 +649,7 @@ def _acts(actor: object) -> bool:
     """Whether a scenario's actor acts in the world: it has actions, or one of the agent's tool calls brings it in."""
     if not isinstance(actor, dict):
         return False
-    trigger = actor.get("trigger")
-    return bool(actor.get("actions")) or (
-        isinstance(trigger, dict) and trigger.get("kind") == "on_tool"
-    )
+    return bool(actor.get("actions")) or arrives_on_tool(actor) is not None
 
 
 def door_problem(

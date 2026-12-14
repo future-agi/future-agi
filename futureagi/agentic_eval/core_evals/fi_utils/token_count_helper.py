@@ -1,7 +1,7 @@
-from typing import Any, Optional
+from typing import Any
 
-import tiktoken
 import structlog
+import tiktoken
 
 logger = structlog.get_logger(__name__)
 
@@ -181,7 +181,11 @@ DEFAULT_STT_FALLBACK_PRICING = {"input_per_minute": 0.006}
 
 
 def calculate_total_cost(
-    model_name: str, token_usage: dict, fallback_pricing: Optional[dict] = None
+    model_name: str,
+    token_usage: dict,
+    fallback_pricing: dict | None = None,
+    *,
+    custom_endpoint: bool = False,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -198,6 +202,9 @@ def calculate_total_cost(
             For TTS: {"input_characters": int, "prompt_tokens": int, "completion_tokens": int}
             For STT: {"audio_seconds": float}
         fallback_pricing: Optional custom fallback pricing dict
+        custom_endpoint: The caller resolved a custom endpoint, so
+            fallback_pricing is that endpoint's configured rate and wins over
+            a catalogue entry that only matches the endpoint's name.
 
     Returns:
         Dict with keys:
@@ -214,9 +221,14 @@ def calculate_total_cost(
 
         return calculate_decision_cost(model_name, token_usage)
 
-    # Try to get pricing from available_models.py
-    pricing = get_model_pricing(model_name)
-    pricing_source = "available_models"
+    pricing: dict | None
+    if custom_endpoint and fallback_pricing:
+        pricing = fallback_pricing
+        pricing_source = "fallback"
+    else:
+        # Try to get pricing from available_models.py
+        pricing = get_model_pricing(model_name)
+        pricing_source = "available_models"
 
     # Fallback chain
     if pricing is None:

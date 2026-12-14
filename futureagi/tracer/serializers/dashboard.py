@@ -1,4 +1,8 @@
+import json
+from copy import deepcopy
+
 from django.conf import settings
+from django.core.serializers.json import DjangoJSONEncoder
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
@@ -12,12 +16,14 @@ from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.derived_metric import DerivedMetricVersion
 from tracer.serializers.derived_metric import DerivedMetricDashboardContextSerializer
 from tracer.serializers.filters import (
+    FilterItemField,
     JsonValueField,
     StrictInputSerializer,
-    filter_list_field,
+    skill_filter_list_field,
 )
 from tracer.services.clickhouse.query_builders.dataset_dashboard import (
     DATASET_BREAKDOWN_COLUMNS,
+    DATASET_DIMENSION_SOURCES,
     DATASET_FILTER_COLUMNS,
 )
 from tracer.services.clickhouse.query_builders.simulation_dashboard import (
@@ -71,6 +77,22 @@ PROPERTY_CATALOG_METRIC_SOURCES = (
     "all",
 )
 DASHBOARD_GRANULARITIES = ("minute", "hour", "day", "week", "month")
+DASHBOARD_QUERY_MODES = ("time_series", "distribution")
+DISTRIBUTION_CHART_NEEDS_QUERY = (
+    "chart_type distribution needs a query_config with query_mode distribution."
+)
+DASHBOARD_CHART_TYPES = (
+    "line",
+    "stacked_line",
+    "column",
+    "stacked_column",
+    "bar",
+    "stacked_bar",
+    "pie",
+    "table",
+    "metric",
+    "distribution",
+)
 DASHBOARD_TIME_RANGE_PRESETS = (
     "30m",
     "6h",
@@ -93,7 +115,6 @@ DASHBOARD_DATA_TYPES = (
     "date",
 )
 
-_DATASET_DIMENSION_SOURCES = frozenset({"datasets", "all", "both"})
 _DATASET_FILTER_DIMENSIONS = frozenset(DATASET_FILTER_COLUMNS)
 _DATASET_BREAKDOWN_DIMENSIONS = frozenset(DATASET_BREAKDOWN_COLUMNS)
 _SIMULATION_FILTER_DIMENSIONS = frozenset(SIMULATION_FILTER_COLUMNS)
@@ -146,6 +167,10 @@ class DashboardTimeRangeSerializer(StrictInputSerializer):
             raise serializers.ValidationError(
                 "custom_start and custom_end must be provided together."
             )
+        if has_custom_start and attrs["custom_start"] > attrs["custom_end"]:
+            raise serializers.ValidationError(
+                "custom_start must not be after custom_end."
+            )
         if not attrs.get("preset") and not (has_custom_start and has_custom_end):
             raise serializers.ValidationError(
                 "Provide either preset or custom_start/custom_end."
@@ -193,6 +218,17 @@ class _ExactAttributeCharField(serializers.CharField):
             raise serializers.ValidationError(str(exc)) from exc
 
 
+class _DashboardMetricFilterItemField(FilterItemField):
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and "source" in data:
+            source = data["source"]
+            if not isinstance(source, str):
+                raise serializers.ValidationError("Filter source must be a string.")
+            if source == "dataset":
+                data = {**data, "source": "datasets"}
+        return super().to_internal_value(data)
+
+
 class DashboardMetricSerializer(StrictInputSerializer):
     id = serializers.CharField(required=False, allow_blank=True)
     name = _ExactAttributeCharField(required=True, allow_blank=False)
@@ -222,7 +258,9 @@ class DashboardMetricSerializer(StrictInputSerializer):
         required=False,
         default="string",
     )
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(
+        child=_DashboardMetricFilterItemField(), required=False, default=list
+    )
 
     class Meta:
         swagger_schema_fields = {"additionalProperties": False}
@@ -352,6 +390,23 @@ class DashboardBreakdownSerializer(StrictInputSerializer):
         return attrs
 
 
+def stored_dashboard_query_for_read(config):
+    """A null metric filter source in storage inherits the workflow."""
+    if not isinstance(config, dict) or not isinstance(config.get("metrics"), list):
+        return config
+    restored = deepcopy(config)
+    for metric in restored["metrics"]:
+        if not isinstance(metric, dict) or not isinstance(metric.get("filters"), list):
+            continue
+        for item in metric["filters"]:
+            if not isinstance(item, dict):
+                continue
+            for selection in (item, item.get("canonical_filter")):
+                if isinstance(selection, dict) and selection.get("source") is None:
+                    selection.pop("source", None)
+    return restored
+
+
 class DashboardWidgetSerializer(serializers.ModelSerializer):
     class Meta:
         model = DashboardWidget
@@ -382,10 +437,17 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
                 "help_text": (
                     "Chart presentation. chart_type must be one of line, "
                     "stacked_line, column, stacked_column, bar, stacked_bar, pie, "
-                    "table, or metric."
+                    "table, metric, or distribution (a score histogram for a "
+                    "query_config with query_mode distribution)."
                 ),
             },
         }
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if "query_config" in data:
+            data["query_config"] = stored_dashboard_query_for_read(data["query_config"])
+        return data
 
     def validate_width(self, value):
         if value < 1 or value > 12:
@@ -409,22 +471,37 @@ class DashboardWidgetSerializer(serializers.ModelSerializer):
     def validate_chart_config(self, value):
         if not isinstance(value, dict):
             raise serializers.ValidationError("chart_config must be a JSON object.")
-        valid_types = (
-            "line",
-            "stacked_line",
-            "column",
-            "stacked_column",
-            "bar",
-            "stacked_bar",
-            "pie",
-            "table",
-            "metric",
-        )
-        if "chart_type" in value and value["chart_type"] not in valid_types:
+        if "chart_type" in value and value["chart_type"] not in DASHBOARD_CHART_TYPES:
             raise serializers.ValidationError(
-                f"chart_type must be one of: {', '.join(valid_types)}"
+                f"chart_type must be one of: {', '.join(DASHBOARD_CHART_TYPES)}"
             )
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        # A distribution chart draws the histogram a distribution query
+        # returns; with any other query the card would draw a line of
+        # averages. A partial update is checked against the stored side.
+        if "chart_config" not in attrs and "query_config" not in attrs:
+            return attrs
+        instance = self.instance
+        chart_config = attrs.get(
+            "chart_config", getattr(instance, "chart_config", None)
+        )
+        query_config = attrs.get(
+            "query_config", getattr(instance, "query_config", None)
+        )
+        chart_type = (
+            chart_config.get("chart_type") if isinstance(chart_config, dict) else None
+        )
+        query_mode = (
+            query_config.get("query_mode") if isinstance(query_config, dict) else None
+        )
+        if chart_type == "distribution" and query_mode != "distribution":
+            raise serializers.ValidationError(
+                {"chart_config": DISTRIBUTION_CHART_NEEDS_QUERY}
+            )
+        return attrs
 
 
 class DashboardSerializer(serializers.ModelSerializer):
@@ -514,8 +591,17 @@ class DashboardQuerySerializer(StrictInputSerializer):
     granularity = serializers.ChoiceField(
         choices=DASHBOARD_GRANULARITIES, required=False, default="day"
     )
+    # No default: an omitted mode keeps existing widgets' cache identity.
+    query_mode = serializers.ChoiceField(
+        choices=DASHBOARD_QUERY_MODES,
+        required=False,
+        help_text=(
+            "time_series when omitted. distribution returns ten score buckets for "
+            "one numeric trace eval plus unscored_count, from the same filters."
+        ),
+    )
     metrics = DashboardMetricSerializer(many=True)
-    filters = filter_list_field(required=False, default=list)
+    filters = skill_filter_list_field(required=False, default=list)
     breakdowns = DashboardBreakdownSerializer(many=True, required=False, default=list)
     allow_sampled = serializers.BooleanField(
         required=False,
@@ -537,7 +623,17 @@ class DashboardQuerySerializer(StrictInputSerializer):
             raise serializers.ValidationError("At least one metric is required.")
         if len(value) > 5:
             raise serializers.ValidationError("At most 5 metrics are allowed.")
-        return value
+        if len(value) == 1:
+            return value
+        seen = set()
+        unique = []
+        for metric in value:
+            # Compare every field, including the JSON types of filter operands.
+            key = json.dumps(metric, sort_keys=True, cls=DjangoJSONEncoder)
+            if key not in seen:
+                seen.add(key)
+                unique.append(metric)
+        return unique
 
     @staticmethod
     def _validate_dataset_filter(filter_item):
@@ -571,6 +667,24 @@ class DashboardQuerySerializer(StrictInputSerializer):
             self, "legacy_annotation_compatibility", False
         ):
             raise serializers.ValidationError({"breakdowns": annotation_error})
+        if attrs.get("query_mode") == "distribution":
+            only = metrics[0] if len(metrics) == 1 else {}
+            output_type = (only.get("output_type") or "SCORE").upper()
+            if (
+                only.get("type") != "eval_metric"
+                or only.get("source", "traces") not in ("traces", "both", "all")
+                or output_type not in ("SCORE", "NUMERIC")
+                or only.get("aggregation") != "count"
+                or attrs.get("breakdowns")
+            ):
+                raise serializers.ValidationError(
+                    {
+                        "query_mode": (
+                            "distribution needs exactly one numeric trace eval "
+                            "metric with count aggregation and no breakdowns."
+                        )
+                    }
+                )
         dataset_metrics = [
             metric for metric in metrics if metric.get("source") == "datasets"
         ]
@@ -604,13 +718,15 @@ class DashboardQuerySerializer(StrictInputSerializer):
         for filter_item in attrs.get("filters") or []:
             if (
                 dataset_workflow
-                or filter_item.get("source") in _DATASET_DIMENSION_SOURCES
+                or filter_item.get("source") in DATASET_DIMENSION_SOURCES
             ):
                 self._validate_dataset_filter(filter_item)
 
         for metric in dataset_metrics:
             for filter_item in metric.get("filters") or []:
-                self._validate_dataset_filter(filter_item)
+                source = filter_item.get("source")
+                if not source or source in DATASET_DIMENSION_SOURCES:
+                    self._validate_dataset_filter(filter_item)
 
         for filter_item in attrs.get("filters") or []:
             source = filter_item.get("source")
@@ -623,8 +739,7 @@ class DashboardQuerySerializer(StrictInputSerializer):
 
         for breakdown in attrs.get("breakdowns") or []:
             if (
-                dataset_workflow
-                or breakdown.get("source") in _DATASET_DIMENSION_SOURCES
+                dataset_workflow or breakdown.get("source") in DATASET_DIMENSION_SOURCES
             ) and (
                 breakdown.get("type") != "system_metric"
                 or breakdown.get("name") not in _DATASET_BREAKDOWN_DIMENSIONS
@@ -654,8 +769,31 @@ class DashboardQuerySerializer(StrictInputSerializer):
         return attrs
 
 
+class DashboardReadFilterQuerySerializer(DashboardQuerySerializer):
+    """Accept scalar operands for global membership filters on reads only."""
+
+    @staticmethod
+    def _normalize_global_filter(item):
+        config = item.get("filter_config") if isinstance(item, dict) else None
+        if isinstance(config, dict) and config.get("filter_op") in ("in", "not_in"):
+            value = config.get("filter_value")
+            if isinstance(value, (str, int, float)):
+                return {**item, "filter_config": {**config, "filter_value": [value]}}
+        return item
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and isinstance(data.get("filters"), list):
+            data = {
+                **data,
+                "filters": [
+                    self._normalize_global_filter(item) for item in data["filters"]
+                ],
+            }
+        return super().to_internal_value(data)
+
+
 class DashboardPreviewQuerySerializer(StrictInputSerializer):
-    query_config = DashboardQuerySerializer(required=True)
+    query_config = DashboardReadFilterQuerySerializer(required=True)
     allow_sampled = serializers.BooleanField(
         required=False,
         default=False,
@@ -693,7 +831,10 @@ class DashboardRefreshQuerySerializer(StrictInputSerializer):
 
 
 class DashboardQuerySeriesPointSerializer(serializers.Serializer):
-    timestamp = serializers.CharField()
+    # Distribution points carry bucket bounds instead of a timestamp.
+    timestamp = serializers.CharField(required=False)
+    bucket_start = serializers.FloatField(required=False)
+    bucket_end = serializers.FloatField(required=False)
     value = serializers.FloatField(allow_null=True)
     # Derived-metric points only: the persisted 95% interval of the run's window
     # value. Null bounds mean no interval exists; ci_reason says why.
@@ -721,6 +862,8 @@ class DashboardQueryMetricResultSerializer(serializers.Serializer):
     # cache; every response this build formats carries both.
     series_total = serializers.IntegerField(min_value=0, required=False)
     series_truncated = serializers.BooleanField(required=False)
+    # Distribution only: rows from the same filters that carry no numeric score.
+    unscored_count = serializers.IntegerField(min_value=0, required=False)
     query_complete = serializers.BooleanField(required=False)
     query_sampled = serializers.BooleanField(required=False)
     query_status = serializers.ChoiceField(
@@ -992,7 +1135,8 @@ class DashboardMetricsCatalogQuerySerializer(StrictInputSerializer):
         allow_blank=True,
         default="",
     )
-    context = serializers.ChoiceField(
+    # DRF's metaclass pops declared fields, so Field.context stays intact.
+    context = serializers.ChoiceField(  # type: ignore[assignment]
         choices=(
             "sessions",
             "spans",

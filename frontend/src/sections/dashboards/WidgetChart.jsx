@@ -28,6 +28,7 @@ import {
   isDenseChartSeries,
   getChartMarkerSizes,
   isAbsentChartPoint,
+  isDistributionQuery,
   getSeriesScalar,
   getSuggestedUnitConfig,
   getUnitRendering,
@@ -39,6 +40,7 @@ import {
   seriesHasDataPoints,
 } from "./widgetUtils";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DerivedMetricCardContext from "./DerivedMetricCardContext";
 import {
   isPinnedWindowExcluded,
@@ -58,41 +60,13 @@ import { NO_DATA_FOR_RANGE_MESSAGE } from "./constants";
 import useClampedChartTooltips from "./hooks/useClampedChartTooltips";
 import ContentSkeleton from "src/components/content-skeleton";
 import { seriesColors } from "src/theme/data-colors";
+import {
+  buildChartSeriesColorMap,
+  buildSeriesColorMap,
+  getSeriesColor,
+} from "./chartColors";
 
 const CHART_HEIGHT_FALLBACK = 280;
-const hashSeriesName = (name) => {
-  const s = String(name || "");
-  let h = 0;
-  for (let i = 0; i < s.length; i += 1) {
-    h = (h * 31 + s.charCodeAt(i)) | 0;
-  }
-  return Math.abs(h);
-};
-// Name-hash gives cross-reload stability, but a bare hash % palette collides ~50%
-// at 4 series. Walk each name once and, on a taken slot, advance to the next
-// free one — distinct up to palette size, stable for the common non-colliding case.
-// `palette` is the theme's data palette (seriesColors(theme)).
-const buildSeriesColorMap = (names, palette) => {
-  const map = {};
-  const used = new Set();
-  (names || []).forEach((name) => {
-    const start = hashSeriesName(name) % palette.length;
-    let picked = start;
-    for (let i = 0; i < palette.length; i += 1) {
-      const candidate = (start + i) % palette.length;
-      if (!used.has(candidate)) {
-        picked = candidate;
-        break;
-      }
-    }
-    used.add(picked);
-    map[name] = palette[picked];
-  });
-  return map;
-};
-const getSeriesColorFromMap = (map, name, palette) =>
-  (map && map[name]) || palette[hashSeriesName(name) % palette.length];
-
 function getApexType(chartType) {
   const map = {
     line: "line",
@@ -186,6 +160,9 @@ export default function WidgetChart({
   const isTable = chartType === "table";
   const isMetricCard = chartType === "metric";
   const isLineChart = apexType === "line";
+  // The query mode decides the response shape (score buckets, not time
+  // buckets), so it decides the render path whatever chart type is saved.
+  const isDistribution = isDistributionQuery(queryConfig);
 
   // Measure container height so charts fill available space
   const containerRef = useRef(null);
@@ -213,6 +190,13 @@ export default function WidgetChart({
     () => JSON.stringify(queryConfig || {}),
     [queryConfig],
   );
+  const queryStructureSignature = useMemo(
+    () =>
+      JSON.stringify(
+        queryConfig ? { ...queryConfig, time_range: undefined } : {},
+      ),
+    [queryConfig],
+  );
   // Mutation data can be pre-seeded by a caller/query cache on first mount.
   // Subsequent responses are accepted only through the exactness gate below.
   const initialSnapshot = getDashboardSnapshot(
@@ -221,6 +205,34 @@ export default function WidgetChart({
   );
   const [lastRenderableSnapshot, setLastRenderableSnapshot] =
     useState(initialSnapshot);
+  const [lastRequestIdentity, setLastRequestIdentity] = useState(() => ({
+    signature: querySignature,
+    structureSignature: queryStructureSignature,
+    refreshRequestId,
+  }));
+  if (
+    lastRequestIdentity.signature !== querySignature ||
+    lastRequestIdentity.refreshRequestId !== refreshRequestId
+  ) {
+    const isRelativeManualRefresh =
+      refreshRequestId > lastRequestIdentity.refreshRequestId &&
+      queryStructureSignature === lastRequestIdentity.structureSignature;
+    if (
+      isRelativeManualRefresh &&
+      lastRenderableSnapshot &&
+      lastRenderableSnapshot.signature === lastRequestIdentity.signature
+    ) {
+      setLastRenderableSnapshot({
+        ...lastRenderableSnapshot,
+        signature: querySignature,
+      });
+    }
+    setLastRequestIdentity({
+      signature: querySignature,
+      structureSignature: queryStructureSignature,
+      refreshRequestId,
+    });
+  }
   const [latestOutcome, setLatestOutcome] = useState(() => ({
     signature: querySignature,
     unavailable: Boolean(queryMutation.data && !initialSnapshot),
@@ -230,7 +242,6 @@ export default function WidgetChart({
   const [acknowledgedRequest, setAcknowledgedRequest] = useState(() =>
     queryMutation.data ? { signature: querySignature, refreshRequestId } : null,
   );
-  const previousSignatureRef = useRef(null);
   const previousRefreshRequestRef = useRef(refreshRequestId);
   const onQuerySettledRef = useRef(onQuerySettled);
   onQuerySettledRef.current = onQuerySettled;
@@ -238,10 +249,10 @@ export default function WidgetChart({
   useEffect(() => {
     if (!queryConfig?.metrics?.length) return undefined;
 
-    const signatureChanged = previousSignatureRef.current !== querySignature;
+    // Refresh can also move the dashboard window, so a new request id counts
+    // as a manual refresh even when the query signature changed with it.
     const isManualRefresh =
-      !signatureChanged && refreshRequestId > previousRefreshRequestRef.current;
-    previousSignatureRef.current = querySignature;
+      refreshRequestId > previousRefreshRequestRef.current;
     previousRefreshRequestRef.current = refreshRequestId;
     let active = true;
     let pollTimer = null;
@@ -452,8 +463,11 @@ export default function WidgetChart({
       : null;
   const result = renderableSnapshot?.result;
   const { renderableMetrics, series } = useMemo(
-    () => getDashboardMetricSeriesState(result?.metrics),
-    [result?.metrics],
+    () =>
+      getDashboardMetricSeriesState(result?.metrics, {
+        distribution: isDistribution,
+      }),
+    [result?.metrics, isDistribution],
   );
   const hasRunnableQuery = Boolean(queryConfig?.metrics?.length);
   // Until a complete renderable snapshot exists, the query is unresolved—not empty. This
@@ -515,8 +529,9 @@ export default function WidgetChart({
     return series.filter((_, i) => visibleSeries.has(i));
   }, [series, visibleSeries]);
 
-  // chartSeries[i] came from series[chartSeriesIndices[i]]. series_axis is keyed
-  // by that original index, so the dual-axis branch must map through this.
+  // chartSeries[i] came from series[chartSeriesIndices[i]]. A saved side is read
+  // by stable series key (getSeriesAxisKey); a series_axis map with only numeric
+  // keys, as older widgets carry, is read by this unfiltered index instead.
   const chartSeriesIndices = useMemo(
     () => getVisibleIndices(series, visibleSeries),
     [series, visibleSeries],
@@ -536,14 +551,10 @@ export default function WidgetChart({
   const palette = seriesColors(theme);
   const seriesColorMap = useMemo(
     () =>
-      buildSeriesColorMap(
-        series.map((s) => s.name),
-        palette,
-      ),
-    [series, palette],
+      buildChartSeriesColorMap(series, palette, theme.palette.mode, chartType),
+    [series, palette, theme.palette.mode, chartType],
   );
-  const colorFor = (name) =>
-    getSeriesColorFromMap(seriesColorMap, name, palette);
+  const colorFor = (name) => getSeriesColor(name, seriesColorMap, palette);
 
   // Pie slices are breakdown values, which repeat across metrics. Key their
   // colours by the raw breakdown name so a given project is the same colour in
@@ -556,8 +567,7 @@ export default function WidgetChart({
       ),
     [series, palette],
   );
-  const pieColorFor = (name) =>
-    getSeriesColorFromMap(pieColorMap, name, palette);
+  const pieColorFor = (name) => getSeriesColor(name, pieColorMap, palette);
 
   const isDenseSeries = isDenseChartSeries(plottedChartSeries);
   const markerSizes = useMemo(
@@ -683,6 +693,46 @@ export default function WidgetChart({
       )}
     </Stack>
   ) : null;
+
+  if (isDistribution) {
+    // Keep the last histogram on screen beside a refresh failure; with no
+    // snapshot yet, the read status is the whole widget.
+    const showHistogram = Boolean(renderableSnapshot) || !readUnavailable;
+    return (
+      <Box
+        ref={containerRef}
+        sx={{
+          width: "100%",
+          height: "100%",
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          // A read status standing alone sits in the middle of the card, as
+          // in the other widgets. Beside a histogram it stays on top, and the
+          // histogram keeps the full width.
+          ...(showHistogram
+            ? {}
+            : { justifyContent: "center", alignItems: "center" }),
+        }}
+      >
+        <QueryReadStatus
+          unavailable={readUnavailable}
+          hasSnapshot={Boolean(renderableSnapshot)}
+          retryUnavailable={retryUnavailable}
+          pollingPaused={pollingPaused}
+        />
+        {showHistogram && (
+          <Box sx={{ flex: 1, minHeight: 0 }}>
+            <WidgetScoreDistribution
+              series={series[0]}
+              unscoredCount={renderableMetrics[0]?.metric?.unscored_count}
+              color={series[0] ? colorFor(series[0].name) : undefined}
+            />
+          </Box>
+        )}
+      </Box>
+    );
+  }
 
   if (!series.length) {
     return (

@@ -55,6 +55,13 @@ QUERY_SETTINGS = {
     # versus 102 MB with a single index-analysis thread.
     "max_threads_for_indexes": 1,
     "join_use_nulls": 1,
+    # Derived-metric plans use legacy-compatible SQL with wide estimator
+    # expressions; match reads.py / snapshots.py so the new analyzer and JIT
+    # compilation do not dominate planning latency.
+    "enable_analyzer": 0,
+    "compile_expressions": 0,
+    "compile_aggregate_expressions": 0,
+    "compile_sort_description": 0,
 }
 
 
@@ -716,6 +723,9 @@ def rollup_insert(
             stratum_parts_select,
         )
 
+        # field_recipe has no formula only for unique_count (sketched above) or
+        # an empty custom formula, which compile_formula rejects at validation.
+        assert formula is not None
         aggregate = combine_parts_select(
             stratum_parts_select(
                 source, formula, rollup=rollup, scope_column="sampling_scope"
@@ -724,6 +734,7 @@ def rollup_insert(
             rollup=rollup,
         )
     else:
+        assert formula is not None  # compile_formula always returns a Formula
         aggregate = aggregate_select(source, formula, rollup=rollup)
     return (
         f"""INSERT INTO derived_metric_results

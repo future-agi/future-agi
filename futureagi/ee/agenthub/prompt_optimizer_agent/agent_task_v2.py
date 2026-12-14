@@ -11,6 +11,7 @@ from tqdm import tqdm
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
 import structlog
+from evaluations.engine.refusals import input_too_large_refusal
 from model_hub.utils.optimization_scope import optimization_metrics
 
 logger = structlog.get_logger(__name__)
@@ -233,9 +234,13 @@ class PromptOptimizer:
 
         all_judgements = []
         scores = []
+        # A metric refused before anything was sent is not measured: it gets a
+        # judgement saying so, but no score.
+        refusal = None
 
         # Process each evaluation metric
         for eval_metric in self.user_eval_metrics:
+            api_call_log_row = None
             try:
                 # Get the evaluation template configuration
                 eval_template = eval_metric.template
@@ -343,10 +348,22 @@ class PromptOptimizer:
                 scores.append(score)
 
             except Exception as e:
+                refused = input_too_large_refusal(e)
+                if refused:
+                    refusal = refusal or refused
+                    self._record_not_measured(
+                        eval_metric, api_call_log_row, refused, all_judgements
+                    )
+                    continue
                 logger.exception(
                     f"Error processing evaluation metric {eval_metric.id}: {str(e)}"
                 )
                 continue
+
+        if not scores and refusal is not None:
+            # Nothing was measured: stop with the refusal, not a made-up score.
+            raise refusal
+
         # Format aggregated judgement criterias
         aggregated_judgement_criterias = self._format_judgements(all_judgements)
 
@@ -354,6 +371,33 @@ class PromptOptimizer:
         aggregated_score = round((sum(scores) / len(scores)) * 100, 2)
 
         return aggregated_judgement_criterias, aggregated_score
+
+    def _record_not_measured(
+        self, eval_metric, api_call_log_row, refusal, all_judgements
+    ):
+        """Record a metric whose eval refused its input: logged, never scored."""
+        reason = f"Not measured: {refusal}"
+        logger.info(
+            "optimization_metric_not_measured",
+            metric_id=str(eval_metric.id),
+            code=getattr(refusal, "code", None),
+        )
+        if api_call_log_row is not None:
+            config_dict = json.loads(api_call_log_row.config)
+            config_dict["output"] = {"output": None, "reason": reason}
+            api_call_log_row.config = json.dumps(config_dict)
+            api_call_log_row.status = APICallStatusChoices.ERROR.value
+            api_call_log_row.save(update_fields=["config", "status"])
+        eval_template = eval_metric.template
+        all_judgements.append(
+            {
+                "criteria": eval_template.description
+                if not hasattr(eval_template, "criteria")
+                else eval_template.criteria,
+                "judgment": reason,
+                "score": None,
+            }
+        )
 
     def _setup_eval_params(
         self,

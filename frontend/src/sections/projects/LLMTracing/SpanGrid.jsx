@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import { Box, useTheme } from "@mui/material";
+import { Box, Chip, Stack, Tooltip, useTheme } from "@mui/material";
 import { AgGridReact } from "ag-grid-react";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
@@ -22,24 +22,23 @@ import NumberQuickFilterPopover from "src/components/ComplexFilter/QuickFilterCo
 import {
   AllowedGroups,
   applyQuickFilters,
-  FILTER_FOR_HAS_EVAL,
   SPAN_DEFAULT_COLUMNS,
   mergeCellStyle,
   generateAnnotationColumnsForTracing,
   normalizeConfigKeys,
-  toBackendFilters,
 } from "./common";
 import CustomTraceRenderer from "./Renderers/CustomTraceRenderer";
 import CustomTraceHeaderRenderer from "./Renderers/CustomTraceHeaderRenderer";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { statusBar } from "src/components/run-insights/traces-tab/common";
-import LLMTracingSpanDetailDrawer from "./LLMTracingSpanDetailDrawer";
+import { LazySpanDetailDrawer } from "./lazyDetailDrawers";
 import { useLLMTracingStoreShallow, useSpanGridStore } from "./states";
 import { userTraceRowHeightMapping } from "../UsersView/common";
 import IPOPTooltipComponent from "./Renderers/IPOPTooltipComponent";
 import { RENDERER_CONFIG } from "./Renderers/common";
 import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
+import { getLlmCellText } from "./formatters";
 import { isCellValueEmpty } from "src/components/table/utils";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
@@ -79,10 +78,21 @@ import {
   compactObserveListResponse,
 } from "./observeListPayload";
 import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
+import Iconify from "src/components/iconify";
+import useObserveListScope from "./useObserveListScope";
+import SkillFilterPausedState from "./SkillFilterPausedState";
+import { RAN_AFTER_LOADING_COLUMN_ID } from "./defaultColumns";
+import {
+  OBSERVE_SKILL_COPY,
+  SKILL_LOAD_SPAN,
+  ranAfterLoading,
+  ranAfterLoadingChip,
+} from "./skillFilters";
 import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
 import CursorGridPagination from "./CursorGridPagination";
 import useCursorGridPagination from "./useCursorGridPagination";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
+import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
@@ -96,7 +106,79 @@ const loadSpanObservePage = (params, signal) =>
     parseAxiosResult(response, parseSpanObserveListResponse),
   );
 
-const getSpanListColumnDefs = (col) => {
+// Skill traces in the span list (SKILL-TRACES §7.1, lane ST9). "Ran after
+// loading" reads the span's own `fi.skills.refs` list through the normal
+// attribute column hydration, with no extra request.
+export const RanAfterLoadingCell = ({ value }) => {
+  let refs = value;
+  if (typeof refs === "string") {
+    refs = safeParse(refs);
+  }
+  const { refs: parsed } = ranAfterLoading({
+    span_attributes: { "fi.skills.refs": Array.isArray(refs) ? refs : [] },
+  });
+  if (!parsed.length) return null;
+  const visible = parsed.slice(0, 3);
+  return (
+    <Stack
+      direction="row"
+      spacing={0.5}
+      alignItems="center"
+      sx={{ height: "100%", px: 1, overflow: "hidden" }}
+    >
+      {visible.map((ref) => (
+        <Chip
+          key={ref.ref}
+          size="small"
+          label={ranAfterLoadingChip(ref)}
+          sx={{ bgcolor: "background.neutral" }}
+        />
+      ))}
+      {parsed.length > visible.length && (
+        <Box component="span" sx={{ typography: "caption", color: "text.secondary" }}>
+          {OBSERVE_SKILL_COPY.moreChips(parsed.length - visible.length)}
+        </Box>
+      )}
+    </Stack>
+  );
+};
+
+RanAfterLoadingCell.propTypes = { value: PropTypes.any };
+
+// `skill.load` rows carry a skill glyph by name (no new span type); a failed
+// load is in the error tone.
+export const SkillLoadNameCell = (props) => {
+  const failed = props?.data?.status === "ERROR";
+  return (
+    <Stack direction="row" alignItems="center" sx={{ height: "100%", minWidth: 0 }}>
+      <Tooltip title={OBSERVE_SKILL_COPY.card.title}>
+        <Box component="span" sx={{ display: "inline-flex", pl: 1.5 }}>
+          <Iconify
+            icon="solar:book-bookmark-linear"
+            width={14}
+            aria-label={OBSERVE_SKILL_COPY.card.title}
+            sx={{ color: failed ? "error.main" : "text.secondary" }}
+          />
+        </Box>
+      </Tooltip>
+      <Box
+        sx={{
+          minWidth: 0,
+          flex: 1,
+          "& .MuiTypography-root": failed ? { color: "error.main" } : {},
+        }}
+      >
+        <NameCell {...props} />
+      </Box>
+    </Stack>
+  );
+};
+
+SkillLoadNameCell.propTypes = { data: PropTypes.object };
+
+// `skillTraces` comes from the grid's flag hook, so a flag change rebuilds the
+// column defs and their cell renderers with it.
+const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -138,6 +220,8 @@ const getSpanListColumnDefs = (col) => {
               if (isCellValueEmpty(value)) {
                 return null;
               }
+              const llmText = getLlmCellText(colId, value);
+              if (llmText) return llmText;
               if (typeof value === "object") {
                 return JSON.stringify(value);
               }
@@ -166,9 +250,16 @@ const getSpanListColumnDefs = (col) => {
         return null;
       }
 
+      if (skillTraces && colId === RAN_AFTER_LOADING_COLUMN_ID) {
+        return { component: RanAfterLoadingCell };
+      }
       if (RENDERER_CONFIG.nameColumns.includes(colId)) {
+        const spanName = params?.data?.span_name ?? params?.data?.name;
         return {
-          component: NameCell,
+          component:
+            skillTraces && spanName === SKILL_LOAD_SPAN
+              ? SkillLoadNameCell
+              : NameCell,
         };
       }
       if (colId === "input" || colId === "output") {
@@ -240,7 +331,12 @@ const SpanGrid = React.forwardRef(
       pendingCustomColumnsRef,
       canonicalOrderRef,
       canonicalColumnsRef,
-      enabled = true,
+      // The parent's switch; the list also stays off while it is paused for a
+      // skill filter (see useObserveListScope).
+      enabled: parentEnabled = true,
+      // False while the list runs on a remembered project source that project
+      // detail has not confirmed yet: responses are held until it is.
+      sourceConfirmed = true,
       compareType,
       // Only the visible grid of a primary/compare pair renders the drawer.
       hideDetailDrawer = false,
@@ -272,15 +368,33 @@ const SpanGrid = React.forwardRef(
     const agTheme = useAgThemeWith(gridThemeParams);
     const { observeId } = useParams();
     const [, setEvalFocus, removeEvalFocus] = useUrlState("evalFocus", false);
-    const { setSpanDetailDrawerOpen } = useLLMTracingStoreShallow((state) => ({
-      setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
-    }));
+    const { spanDetailDrawerOpen, setSpanDetailDrawerOpen } =
+      useLLMTracingStoreShallow((state) => ({
+        spanDetailDrawerOpen: state.spanDetailDrawerOpen,
+        setSpanDetailDrawerOpen: state.setSpanDetailDrawerOpen,
+      }));
+    // Mount the detail drawer the first time a span opens, then keep it
+    // mounted as before so its state survives closing it.
+    const [detailDrawerMounted, setDetailDrawerMounted] = useState(
+      Boolean(spanDetailDrawerOpen),
+    );
+    if (spanDetailDrawerOpen && !detailDrawerMounted) {
+      setDetailDrawerMounted(true);
+    }
     const [openQuickFilter, setOpenQuickFilter] = useState(null);
     const [selectedAll, setSelectedAll] = useState(false);
     const [readState, setReadState] = useState("complete");
     const readStateRef = useRef("complete");
     const readMessage = getQueryReadMessage(readState);
     const [continuationNotice, setContinuationNotice] = useState(null);
+    const listScope = useObserveListScope({
+      filters,
+      extraFilters,
+      metricFilters,
+      hasEvalFilter,
+    });
+    const { skillTracesEnabled } = listScope;
+    const enabled = parentEnabled && !listScope.blocked;
     const [gridLoading, setGridLoading] = useState(enabled);
     const firstPageRequestRef = useRef(0);
     const loadingRequestRef = useRef(0);
@@ -313,6 +427,10 @@ const SpanGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Read through refs only: confirming the source must not rebuild the
+    // datasource, which would send the list request again.
+    const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
+      useSourceConfirmationHold(sourceConfirmed);
     // Gate the boundary on whether its cursor is still remembered — reset(),
     // an LRU eviction, or a filter/date/page-size change can all make a page
     // that was genuinely visited unreachable again. `frontierPage` is
@@ -405,16 +523,20 @@ const SpanGrid = React.forwardRef(
           dispatchObservePageChanged(page);
           return;
         }
-        if (inFlightPageLoads.current.size > 0) return;
+        // A held read has already left the in-flight map; it is still active.
+        if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
         refreshGrid(false);
       };
+      // A manual "Reload rows" reloads on any page; the timer defers.
+      const listRefresh = (event) =>
+        event?.detail?.manual ? manualRefresh() : autoRefresh();
       window.addEventListener("observe-refresh", manualRefresh);
-      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+      window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
         window.removeEventListener("observe-refresh", manualRefresh);
-        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, autoRefresh);
+        window.removeEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       };
-    }, [enabled, page, refreshGrid]);
+    }, [enabled, hasHeldRequests, page, refreshGrid]);
 
     // Keep the explicit reset event aligned with query-bound invalidation: both
     // paths clear AG Grid, the mirrored store, and the local header state.
@@ -477,8 +599,14 @@ const SpanGrid = React.forwardRef(
       // If columns are populated → process normally
       const grouping = {};
       const bottomRowObj = {};
+      const columnDefOptions = { skillTraces: skillTracesEnabled };
+      // "Ran after loading" is a skill-traces column. While they are off it is
+      // left out of the grid only; the saved column list still has it.
+      const shownColumns = skillTracesEnabled
+        ? columns
+        : columns.filter((col) => col?.id !== RAN_AFTER_LOADING_COLUMN_ID);
 
-      for (const eachCol of columns) {
+      for (const eachCol of shownColumns) {
         // Bucket each custom col alone so it stays flat in its store position
         // (a shared bucket collapsed them together and oscillated the order).
         if (eachCol?.groupBy && eachCol.groupBy !== "Custom Columns") {
@@ -501,7 +629,7 @@ const SpanGrid = React.forwardRef(
           if (!AllowedGroups.includes(group) && cols.length === 1) {
             const c = cols[0];
             bottomRowObj[c?.id] = c?.average ? `${c?.average}` : null;
-            const colDef = getSpanListColumnDefs(c);
+            const colDef = getSpanListColumnDefs(c, columnDefOptions);
             // Custom col: flat, but keep its width/style.
             if (c?.groupBy === "Custom Columns") {
               return {
@@ -520,7 +648,7 @@ const SpanGrid = React.forwardRef(
             marryChildren: true,
             children: cols.map((c) => {
               bottomRowObj[c?.id] = c?.average ? `Average ${c?.average}` : null;
-              const colDef = getSpanListColumnDefs(c);
+              const colDef = getSpanListColumnDefs(c, columnDefOptions);
               return {
                 ...colDef,
                 minWidth: 200,
@@ -548,12 +676,14 @@ const SpanGrid = React.forwardRef(
           },
         ],
       };
-    }, [columns, showMetricsIds]);
+    }, [columns, showMetricsIds, skillTracesEnabled]);
 
     const dataSource = useMemo(
       () => {
         inFlightPageLoads.current.clear();
         cursorPagination.current.reset();
+        // Reads held for the previous datasource are stale: drop them.
+        releaseHeldRequests();
         return {
           getRows: async (params) => {
             if (!enabled) {
@@ -606,14 +736,10 @@ const SpanGrid = React.forwardRef(
                   // project_id as org-scoped (used by user-detail page).
                   ...(observeId ? { project_id: observeId } : {}),
                   page_size: requestPageSize,
-                  filters: JSON.stringify(
-                    toBackendFilters([
-                      ...filters,
-                      ...(hasEvalFilter ? [FILTER_FOR_HAS_EVAL] : []),
-                      ...(extraFilters || EMPTY_EXTRA_FILTERS),
-                      ...(metricFilters || []),
-                    ]),
-                  ),
+                  // Throws a cancellation, before any request, when the list
+                  // has a skill filter and skill traces turned off since this
+                  // datasource was built.
+                  ...listScope.requestParams(),
                 });
 
               const exactPage = await shareInFlightListPage({
@@ -637,6 +763,11 @@ const SpanGrid = React.forwardRef(
                       loadSpanObservePage(buildParams(pageNumber), signal),
                   }),
               });
+              // A read started from a remembered source changes nothing
+              // (rows, columns, stores) until project detail confirms that
+              // source. A released hold drops the response.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (!cursorPagination.current.isCurrent(requestGeneration)) {
                 // A newer filter/range owns the grid now. Do not let this stale
@@ -755,6 +886,9 @@ const SpanGrid = React.forwardRef(
               if (isExpectedRequestCancellation(error)) {
                 return;
               }
+              // An unconfirmed read shows no error state either.
+              const sourceHold = waitForSourceConfirmation();
+              if (sourceHold && !(await sourceHold)) return;
               if (!isGridApiLive(params.api)) return;
               if (
                 requestGeneration !== null &&
@@ -957,9 +1091,30 @@ const SpanGrid = React.forwardRef(
     useEffect(() => {
       return () => resetMetricIds();
     }, [resetMetricIds]);
+
+    // After every hook: the paused list mounts no grid, so nothing reads it.
+    // Both returns are rooted at a Box holding gridElementRef, so React keeps
+    // one root element across a pause and useFitHeight, which reads the ref
+    // once, goes on measuring the mounted list.
+    if (listScope.blocked) {
+      return (
+        <Box
+          ref={gridElementRef}
+          sx={{
+            height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
+          <SkillFilterPausedState />
+        </Box>
+      );
+    }
     return (
       <Box
         ref={gridElementRef}
+        onPointerEnter={LazySpanDetailDrawer.preload}
+        onFocusCapture={LazySpanDetailDrawer.preload}
         sx={{
           height: fitHeight ? `${fitHeight}px` : "calc(100vh - 270px)",
           display: "flex",
@@ -1070,8 +1225,10 @@ const SpanGrid = React.forwardRef(
           onPageChange={goToPage}
           onPageSizeChange={changePageSize}
         />
-        {!hideDetailDrawer && (
-          <LLMTracingSpanDetailDrawer refreshGrid={refreshGrid} />
+        {!hideDetailDrawer && detailDrawerMounted && (
+          <React.Suspense fallback={null}>
+            <LazySpanDetailDrawer refreshGrid={refreshGrid} />
+          </React.Suspense>
         )}
         <NumberQuickFilterPopover
           open={Boolean(openQuickFilter)}
@@ -1101,6 +1258,7 @@ SpanGrid.propTypes = {
   cellHeight: PropTypes.string,
   metricFilters: PropTypes.array,
   enabled: PropTypes.bool,
+  sourceConfirmed: PropTypes.bool,
 };
 
 export default SpanGrid;

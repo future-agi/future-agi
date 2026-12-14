@@ -6,7 +6,12 @@ import re
 import time
 from typing import List, Dict, Any, Optional, Callable
 from ..base.base_optimizer import BaseOptimizer
-from ..types import OptimizationResult, IterationHistory, EvaluationResult
+from ..types import (
+    OptimizationResult,
+    IterationHistory,
+    EvaluationResult,
+    average_score,
+)
 from ..datamappers import BasicDataMapper
 from ..generators.litellm_generator import LiteLLMGenerator
 from ..base.evaluator import Evaluator
@@ -193,7 +198,10 @@ class BayesianSearchOptimizer(BaseOptimizer):
         self.study_name = study_name
         # runtime state
         self._runtime_example_template: Optional[str] = None
-        self.api_key = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # generator maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
 
     def optimize(
         self,
@@ -219,6 +227,8 @@ class BayesianSearchOptimizer(BaseOptimizer):
         # Update api_key from kwargs so it can be used in _infer_example_template
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
         stepper_config = {"n_trials": self.n_trials}
@@ -445,6 +455,7 @@ class BayesianSearchOptimizer(BaseOptimizer):
 
         if self.api_key:
             self.teacher_model_kwargs["api_key"] = self.api_key
+            self.teacher_model_kwargs["api_key_provider"] = self.api_key_provider
 
         last_err: Optional[Exception] = None
         for attempt in range(self.teacher_infer_max_retries + 1):
@@ -491,6 +502,7 @@ class BayesianSearchOptimizer(BaseOptimizer):
         teacher = LiteLLMGenerator(self.teacher_model_name, "{prompt}")
         if self.api_key:
             self.teacher_model_kwargs["api_key"] = self.api_key
+            self.teacher_model_kwargs["api_key_provider"] = self.api_key_provider
 
         try:
             return teacher.generate({"prompt": prompt}, **self.teacher_model_kwargs)
@@ -610,6 +622,5 @@ class BayesianSearchOptimizer(BaseOptimizer):
 
     @staticmethod
     def _default_score_aggregator(results: List[EvaluationResult]) -> float:
-        if not results:
-            return 0.0
-        return sum(r.score for r in results) / max(1, len(results))
+        # Rows refused unsent are kept but not averaged.
+        return average_score(results)

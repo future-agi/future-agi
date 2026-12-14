@@ -2,9 +2,10 @@ package cache
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"hash/fnv"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,14 @@ type Plugin struct {
 	edgeHandler   *EdgeCacheHandler
 	defaultTTL    time.Duration
 	tenantStore   *tenant.Store // nil-safe; bypasses caching for selected key policies
+	keyPolicies   KeyPolicySelection
+}
+
+// KeyPolicySelection answers, for a request, whether the guardrails select
+// key policies for its key in the org revision they serve it
+// (guardrails.GuardrailPlugin.SelectsKeyPolicies).
+type KeyPolicySelection interface {
+	SelectsKeyPolicies(rc *models.RequestContext) bool
 }
 
 // New creates a new cache plugin with a pluggable backend.
@@ -59,6 +68,15 @@ func (p *Plugin) SetTenantStore(s *tenant.Store) {
 	p.tenantStore = s
 }
 
+// SetKeyPolicySelection lets the cache see the key policies of the org
+// revision the guardrails serve each request. The guardrails serve a request
+// the revision they last published, which can still select a policy the
+// store has already dropped while its replacement builds; a hit would then
+// skip that policy's pre-stage checks.
+func (p *Plugin) SetKeyPolicySelection(s KeyPolicySelection) {
+	p.keyPolicies = s
+}
+
 // SetEdgeHandler configures edge (CDN) caching support.
 func (p *Plugin) SetEdgeHandler(h *EdgeCacheHandler) {
 	p.edgeHandler = h
@@ -67,10 +85,11 @@ func (p *Plugin) SetEdgeHandler(h *EdgeCacheHandler) {
 func (p *Plugin) Name() string  { return "cache" }
 func (p *Plugin) Priority() int { return 35 } // After auth (20) + RBAC (30), before budget/guardrails/validation/rate-limit. Cache hits skip all heavier plugins.
 
-// PostPriority stores a response only after the output guardrails (50) have
-// passed it. At 35 it stored the response a guardrail then blocked, and the
-// next identical request was served it from the cache.
-func (p *Plugin) PostPriority() int { return 55 }
+// IsPostCommit makes the cache a publisher: the engine stores a response only
+// after every sequential response-side plugin, the output guardrails and the
+// accounting plugins among them, has accepted it, so the next identical
+// request is never served a response one of them refused.
+func (p *Plugin) IsPostCommit() bool { return true }
 
 // ProcessRequest checks the cache for a hit before the provider call.
 func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
@@ -109,14 +128,18 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 	// Build cache key only for requests eligible for both lookup and store.
 	rc.Metadata[keyPoliciesMetadata] = fp
 	namespace := namespaceWithKeyPolicies(cacheNamespace(rc), fp)
-	key := BuildCacheKey(namespace, rc.Request)
+	scope := orgScope(rc)
+	key := BuildCacheKey(scope, namespace, rc.Request)
 	rc.Metadata["cache_key"] = key
 	rc.Metadata[cacheInitializedMetadata] = "true"
+	if rc.FallbackModel != "" {
+		rc.Metadata[cacheFallbackMetadata] = rc.FallbackModel
+	}
 	semantic := p.semanticStore != nil && fp == ""
 	if semantic {
 		// Fixed now so ProcessResponse stores under it even on force-refresh or
 		// after later plugins rewrite rc.Request.
-		rc.Metadata["cache_semantic_partition"] = semanticPartition(namespace, rc.Request)
+		rc.Metadata["cache_semantic_partition"] = semanticPartition(scope, namespace, rc.Request)
 	}
 
 	// Edge cache: check conditional request (If-None-Match → 304).
@@ -164,7 +187,7 @@ func (p *Plugin) ProcessRequest(_ context.Context, rc *models.RequestContext) pi
 		text := extractLastUserMessage(rc.Request)
 		if text != "" {
 			vec := cache.Vectorize(text, p.semanticStore.Dims())
-			if result := p.semanticStore.Search(vec, rc.Metadata["cache_semantic_partition"]); result != nil {
+			if result := p.semanticStore.Search(scope, vec, rc.Metadata["cache_semantic_partition"]); result != nil {
 				resp := restoreCarriage(rc, result.Response)
 				rc.Response = resp
 				rc.Flags.CacheHit = true
@@ -224,6 +247,13 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 		return pipeline.ResultContinue()
 	}
 
+	// The key was built for the fallback model bound at lookup. When a later
+	// check put another fallback in its place, the response is not that
+	// model's and is not stored under its key.
+	if bound := rc.Metadata[cacheFallbackMetadata]; bound != "" && bound != rc.FallbackModel {
+		return pipeline.ResultContinue()
+	}
+
 	// Keep the fingerprint guard as well as the selection gate: never store
 	// under a policy identity different from the one captured during lookup.
 	fp := rc.Metadata[keyPoliciesMetadata]
@@ -234,7 +264,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	ttl := p.resolveTTL(rc)
 	// Store a copy marked with the attempt's route; rc.Response itself is
 	// still to be sent to this caller and must not gain the reserved field.
-	stored := withCarriage(rc.Response, rc.ResponsesCarriage)
+	stored := withCarriage(rc.Response, rc.ChatRoute)
 	p.store.Set(key, stored, ttl)
 
 	// Also store in semantic cache (L2).
@@ -246,9 +276,9 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 			// remediation, fallback model rewrites) may have changed rc.Request.
 			partition := rc.Metadata["cache_semantic_partition"]
 			if partition == "" {
-				partition = semanticPartition(cacheNamespace(rc), rc.Request)
+				partition = semanticPartition(orgScope(rc), cacheNamespace(rc), rc.Request)
 			}
-			p.semanticStore.Set(key, vec, partition, stored, ttl)
+			p.semanticStore.Set(orgScope(rc), key, vec, partition, stored, ttl)
 		}
 	}
 
@@ -260,11 +290,24 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	return pipeline.ResultContinue()
 }
 
+// orgScope returns the cache partition for the request's org. The org is the
+// authenticated key's metadata org_id, which the auth plugin (priority 20, so
+// before this one) and Handlers.peekKeyOrgID copy into key_org_id. Callers
+// cannot write key_* metadata (isBlockedMetadataKey), so this is never caller
+// input. A key without an org lands in cache.NoOrgScope.
+func orgScope(rc *models.RequestContext) string {
+	return cache.OrgScope(rc.Metadata[tenant.MetadataKeyOrgID])
+}
+
 // resolveTTL returns the TTL for the cache entry.
 // Priority: per-request header > per-org config > global default.
 func (p *Plugin) resolveTTL(rc *models.RequestContext) time.Duration {
 	// 1. Per-request TTL override (from x-agentcc-cache-ttl header).
 	if v, ok := rc.Metadata["cache_ttl"]; ok {
+		const maxSeconds = math.MaxInt64 / uint64(time.Second)
+		if seconds, err := strconv.ParseUint(v, 10, 64); err == nil && seconds > 0 && seconds <= maxSeconds {
+			return time.Duration(seconds) * time.Second
+		}
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
 			return d
 		}
@@ -330,9 +373,13 @@ const keyPoliciesMetadata = "cache_key_policies"
 // early exits; RequestContext.Release also clears metadata before pool reuse.
 const cacheInitializedMetadata = "cache_request_initialized"
 
+// cacheFallbackMetadata records the fallback model a lookup's key was built
+// for, so a response served by another one is not stored under that key.
+const cacheFallbackMetadata = "cache_fallback_model"
+
 func clearCacheMetadata(rc *models.RequestContext) {
 	for _, key := range []string{
-		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata,
+		"cache_key", keyPoliciesMetadata, cacheInitializedMetadata, cacheFallbackMetadata,
 		"cache_semantic_partition", "cache_similarity", "cache_status",
 		"edge_cache", "edge_cache_control", "edge_cache_vary", "edge_cache_etag",
 	} {
@@ -353,7 +400,15 @@ func skipKeyPolicyCache(rc *models.RequestContext) {
 // bypassed. Matching alone is sufficient, even for Monitor or disabled checks:
 // neither identical input nor a configuration fingerprint proves that skipping
 // admission (which can read context or call a webhook) is safe.
+//
+// A key is selected if either the guardrails' revision for the request
+// (keyPolicies) or the store's current config selects it: the first is what
+// the request's checks run from, the second also refuses a policy added
+// since that revision was published.
 func (p *Plugin) keyPolicyCacheState(rc *models.RequestContext) (string, bool) {
+	if p.keyPolicies != nil && p.keyPolicies.SelectsKeyPolicies(rc) {
+		return "", true
+	}
 	if p.tenantStore == nil {
 		return "", false
 	}
@@ -389,7 +444,7 @@ func namespaceWithKeyPolicies(ns, fp string) string {
 // content parts (images, extra text), where the text sits among them, the
 // speaker name, tools or response_format that differ never share an entry,
 // however similar the question.
-func semanticPartition(namespace string, req *models.ChatCompletionRequest) string {
+func semanticPartition(scope, namespace string, req *models.ChatCompletionRequest) string {
 	ctx := *req
 	ctx.Messages = append([]models.Message(nil), req.Messages...)
 	for i := len(ctx.Messages) - 1; i >= 0; i-- {
@@ -398,7 +453,7 @@ func semanticPartition(namespace string, req *models.ChatCompletionRequest) stri
 			break
 		}
 	}
-	return req.Model + "|ctx=" + BuildCacheKey(namespace, &ctx)
+	return req.Model + "|ctx=" + BuildCacheKey(scope, namespace, &ctx)
 }
 
 // withoutComparedText replaces in a user message's content the text that
@@ -437,9 +492,30 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 }
 
 // BuildCacheKey generates a deterministic cache key from the request.
-// Uses FNV-1a 128-bit for speed (no crypto needed, just collision resistance).
-func BuildCacheKey(namespace string, req *models.ChatCompletionRequest) string {
-	h := fnv.New128a()
+//
+// scope is the tenant partition from cache.OrgScope and is hashed first. Its
+// tokens are fixed-format and contain no separator, so no namespace, model or
+// message content can make one org's key equal another's.
+//
+// The hash is SHA-256 truncated to 128 bits, rendered as 32 hex digits (the
+// shape vector stores such as Qdrant accept as a point id). It used to be
+// FNV-1a, which is fast but not collision-resistant against a caller who
+// chooses the input; with the key as the tenant boundary that matters.
+func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) string {
+	h := sha256.New()
+	// v3 keys carry the response-shape settings; older keys do not.
+	version := "v3|"
+	for _, tool := range req.Tools {
+		if tool.IsFunction() && tool.Function.Strict != nil && *tool.Function.Strict {
+			// Older translations could populate the cache without enforcing
+			// strict, so strict requests keep their own version.
+			version = "v4-strict|"
+			break
+		}
+	}
+	h.Write([]byte(version))
+	h.Write([]byte(scope))
+	h.Write([]byte("|"))
 	h.Write([]byte(namespace))
 	h.Write([]byte("|"))
 	h.Write([]byte(req.Model))
@@ -450,6 +526,9 @@ func BuildCacheKey(namespace string, req *models.ChatCompletionRequest) string {
 	h.Write(msgBytes)
 
 	// Include parameters that affect output — direct byte writes, no fmt.Fprintf.
+	// Content-only settings the Responses route omits (stop, penalties,
+	// logit_bias) stay out of the key by design (see route_drops.go); the
+	// settings below decide which fields the response body has at all.
 	if req.Temperature != nil {
 		h.Write([]byte("|t="))
 		h.Write([]byte(strconv.FormatFloat(float64(*req.Temperature), 'g', -1, 32)))
@@ -457,6 +536,10 @@ func BuildCacheKey(namespace string, req *models.ChatCompletionRequest) string {
 	if req.TopP != nil {
 		h.Write([]byte("|p="))
 		h.Write([]byte(strconv.FormatFloat(float64(*req.TopP), 'g', -1, 32)))
+	}
+	if req.N != nil {
+		h.Write([]byte("|n="))
+		h.Write([]byte(strconv.Itoa(*req.N)))
 	}
 	if req.MaxTokens != nil {
 		h.Write([]byte("|m="))
@@ -475,6 +558,10 @@ func BuildCacheKey(namespace string, req *models.ChatCompletionRequest) string {
 		h.Write([]byte("|tool_choice="))
 		h.Write(req.ToolChoice)
 	}
+	if req.ParallelToolCalls != nil {
+		h.Write([]byte("|parallel_tool_calls="))
+		h.Write([]byte(strconv.FormatBool(*req.ParallelToolCalls)))
+	}
 	if req.ResponseFormat != nil {
 		responseFormatBytes, _ := json.Marshal(req.ResponseFormat)
 		h.Write([]byte("|response_format="))
@@ -484,6 +571,24 @@ func BuildCacheKey(namespace string, req *models.ChatCompletionRequest) string {
 		h.Write([]byte("|seed="))
 		h.Write([]byte(strconv.Itoa(*req.Seed)))
 	}
+	if req.Logprobs != nil {
+		h.Write([]byte("|logprobs="))
+		h.Write([]byte(strconv.FormatBool(*req.Logprobs)))
+	}
+	if req.TopLogprobs != nil {
+		h.Write([]byte("|top_logprobs="))
+		h.Write([]byte(strconv.Itoa(*req.TopLogprobs)))
+	}
+	if len(req.Modalities) > 0 {
+		modalitiesBytes, _ := json.Marshal(req.Modalities)
+		h.Write([]byte("|modalities="))
+		h.Write(modalitiesBytes)
+	}
+	if req.Audio != nil {
+		audioBytes, _ := json.Marshal(req.Audio)
+		h.Write([]byte("|audio="))
+		h.Write(audioBytes)
+	}
 
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)[:16])
 }

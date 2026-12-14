@@ -30,6 +30,7 @@ describe("comparisonGraphForMode", () => {
           source: "recorded",
           target: "missing",
           transition_count: 1,
+          ordering_basis: "observed_start_order",
         },
       ],
     };

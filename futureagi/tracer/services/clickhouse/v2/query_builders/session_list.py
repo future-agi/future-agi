@@ -36,6 +36,13 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
 
+# Current facts hold no resource attributes, so a page hydrated from them has no
+# source for the per-session resource-mark flag. Until a page-scoped bounded
+# probe on spans supplies that flag, no bound current-facts read may serve a
+# page, whatever the read itself permits. Set this True only together with that
+# probe.
+CURRENT_FACTS_RESOURCE_MARK_SOURCE = False
+
 
 class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
     """Drop-in v2 SessionList builder."""
@@ -61,6 +68,7 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         ("session_attribute_string_list", "attrs_string"),
         ("session_attribute_number_list", "attrs_number"),
         ("session_attribute_bool_list", "attrs_bool"),
+        ("session_resource_mark_list", "has_resource_mark"),
     )
 
     def bind_current_facts(self, read):
@@ -77,6 +85,8 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         self._current_facts = read
 
     def _current_facts_available(self):
+        if not CURRENT_FACTS_RESOURCE_MARK_SOURCE:
+            return False
         read = getattr(self, "_current_facts", None)
         return bool(
             read is not None
@@ -96,6 +106,7 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
                 "root_membership_predicates",
             )
         ):
+            assert self._current_facts is not None  # _current_facts_available()
             return self._current_facts.session_ctes(
                 self,
                 params,
@@ -113,6 +124,7 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
     def _page_hydration_source_ctes(self, params, **native):
         if not self._current_facts_available():
             return super()._page_hydration_source_ctes(params, **native)
+        assert self._current_facts is not None  # _current_facts_available()
         sql, bound = self._current_facts.rows(members=True)
         params.update(bound)
         time_scope = self._latest_time_scope_sql(
@@ -121,6 +133,9 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
         # The manifest has already collapsed immutable physical keys. Restrict
         # mutable session/time membership only OUTSIDE that collapse. Keep the
         # existing trace-usage reducer and message precedence in the base builder.
+        # Current facts hold no resource data, so the constant-zero
+        # ``session_resource_mark`` below is unreachable while
+        # CURRENT_FACTS_RESOURCE_MARK_SOURCE is False.
         current = f"""current_members AS (
             SELECT *, unit_start AS latest_start_time FROM ({sql})
             WHERE is_deleted = 0
@@ -135,6 +150,7 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
                 attrs_string AS session_attribute_string,
                 attrs_number AS session_attribute_number,
                 attrs_bool AS session_attribute_bool,
+                toUInt8(0) AS session_resource_mark,
                 ((attributes_extra != '{{}}' AND attributes_extra != '')
                     OR length(mapKeys(attrs_string)) > 0
                     OR length(mapKeys(attrs_number)) > 0
@@ -337,31 +353,42 @@ class SessionListQueryBuilderV2(V2RewriteMixin, SessionListQueryBuilder):
 
         These carry no legacy token, so the single rewrite boundary leaves
         them untouched while it still translates the rest of the statement.
+
+        Each root also carries one flag: whether any stored row of the root
+        has a resource path that is a simulation mark or link key. The flag
+        is read from the resource paths only (never the resource values), so
+        the page can start its trace evidence read for a mark held there.
         """
+        from tracer.services.simulation_recordings import recording_resource_path_sql
+
         return {
-            "latest": """
+            "latest": f"""
                 argMax(tuple(attributes_extra), _version).1 AS latest_attributes_extra,
                 argMax(attrs_string, _version) AS latest_attrs_string,
                 argMax(attrs_number, _version) AS latest_attrs_number,
                 argMax(attrs_bool, _version) AS latest_attrs_bool,
+                max({recording_resource_path_sql()}) AS root_resource_mark,
             """.strip(),
             "projection": """
                 latest_attributes_extra AS session_attribute_json,
                 latest_attrs_string AS session_attribute_string,
                 latest_attrs_number AS session_attribute_number,
                 latest_attrs_bool AS session_attribute_bool,
+                root_resource_mark AS session_resource_mark,
             """.strip(),
             "present": """
                 (latest_attributes_extra != '{}' AND latest_attributes_extra != '')
                 OR length(mapKeys(latest_attrs_string)) > 0
                 OR length(mapKeys(latest_attrs_number)) > 0
                 OR length(mapKeys(latest_attrs_bool)) > 0
+                OR root_resource_mark != 0
             """.strip(),
             "arrays": """
             groupArrayIf(session_attribute_json, has_span_attributes) AS session_attribute_json_list,
             groupArrayIf(session_attribute_string, has_span_attributes) AS session_attribute_string_list,
             groupArrayIf(session_attribute_number, has_span_attributes) AS session_attribute_number_list,
-            groupArrayIf(session_attribute_bool, has_span_attributes) AS session_attribute_bool_list
+            groupArrayIf(session_attribute_bool, has_span_attributes) AS session_attribute_bool_list,
+            groupArrayIf(session_resource_mark, has_span_attributes) AS session_resource_mark_list
             """.strip(),
         }
 

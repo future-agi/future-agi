@@ -12,13 +12,18 @@ from __future__ import annotations
 import copy
 import json
 import re
+import tarfile
+import uuid
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, TypeGuard
 
 import structlog
 from django.conf import settings
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 from minio.error import S3Error
@@ -36,14 +41,32 @@ from simulate.services.canonical_json import canonical_digest
 from simulate.services.harness_versioning import archives, hashing
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox.base import SandboxCommandStep
+from simulate.services.hosted_sandbox.guest_files import (
+    read_archive_bytes,
+    read_file_head,
+)
 
 logger = structlog.get_logger(__name__)
 
 CERTIFICATE = "runtime-validation.json"
+TOOL_CERTIFICATION = "generic-harness/tool-certification.json"
+ACTION_CERTIFICATION = "generic-harness/action-certification.json"
+# Each tool call the qualification conversation made that reached the test world.
+TOOL_ROUTING = "generic-harness/tool-routing-observations.json"
+# The world door's sealed per-worker allow-lists.
+PERMISSIONS_FILE_PATH = "environment-bundle/generated/tool-proxy/permissions.json"
+# What ALK decided for this build: whether the door stands and on which surface, or why not; each worker's limits and
+# the workers each scenario relies on; and each sealed world action's tool.
+DOOR_OUTCOME_PATH = "environment-bundle/door.json"
+WORKER_LIMITS_PATH = "environment-bundle/worker-limits.json"
+ACTIONS_FILE_PATH = "environment-bundle/generated/tool-proxy/actions.json"
 SEALED_MANIFEST = "environment-bundle/manifest.json"
+# What a build stamps as its manifest's `sealed_from`; a chat's reseal stamps the digest of the tree it sealed.
+BUILD_SEAL = "build"
 BUNDLE_ROOT = "environment-bundle/"
 CERTIFY_JOB_PATH = "/work/certify-job.json"
 CERTIFY_REPORT_PATH = "/work/authoring/certify-report.json"
+ACTION_CERTIFICATION_PATH = "/work/authoring/generic-harness/action-certification.json"
 # The suite index as assembled; certifying prunes /work/authoring/scenarios.json in place.
 SUITE_INDEX_PATH = "/work/suite-scenarios.json"
 # Run-only fields the certify job must not carry: it certifies the whole suite once.
@@ -62,6 +85,12 @@ _FILL_LIST = "/tmp/harness-bundle-fill.list"
 _FILL_EXEC_TIMEOUT_SECONDS = 60
 _FILL_DOWNLOAD_TIMEOUT_SECONDS = 60
 _CERTIFY_REPORT_TIMEOUT_SECONDS = 15
+# Single-flight lease stored on a pending HarnessAssembledBundle row while one run
+# certifies it so parallel repeats wait and reuse the sealed bundle instead of running
+# duplicate --certify-only sandboxes.
+CERTIFY_CLAIM_KEY = "certify_claim"
+DEFAULT_CERTIFY_CLAIM_TTL_SECONDS = 360
+DEFAULT_CERTIFY_WAIT_SECONDS = 5.0
 _RESET = {
     "state": HarnessAssembledBundle.State.PENDING,
     "object_key": None,
@@ -69,13 +98,62 @@ _RESET = {
     "size": None,
     "bundle_digest": None,
     "certificate": None,
+    "certification_files": None,
     "built_by_attempt": None,
     "error": None,
 }
+_LAUNCH_MEMO_KEYS = (
+    "outcome",
+    "cached",
+    "archive_key",
+    "source_digest",
+    "bundle_object_key",
+    "notice",
+)
 
 
 def certify_enabled() -> bool:
     return bool(getattr(settings, "HARNESS_BUNDLE_CERTIFY_ENABLED", False))
+
+
+def certify_claim_ttl_seconds() -> int:
+    raw = getattr(
+        settings,
+        "HARNESS_BUNDLE_CERTIFY_CLAIM_TTL_SECONDS",
+        DEFAULT_CERTIFY_CLAIM_TTL_SECONDS,
+    )
+    return max(30, int(raw or DEFAULT_CERTIFY_CLAIM_TTL_SECONDS))
+
+
+def certify_wait_seconds() -> float:
+    raw = getattr(
+        settings,
+        "HARNESS_BUNDLE_CERTIFY_WAIT_SECONDS",
+        DEFAULT_CERTIFY_WAIT_SECONDS,
+    )
+    return max(1.0, float(raw or DEFAULT_CERTIFY_WAIT_SECONDS))
+
+
+class CertifyWaitRequired(Exception):
+    """Another live launch is currently certifying this exact HarnessAssembledBundle row.
+
+    Raised before attempt or sandbox creation so HostedHarnessGatewayWorkflow can sleep
+    without holding a worker thread or starting a duplicate certify sandbox.
+    """
+
+    def __init__(
+        self,
+        *,
+        bundle_id: str,
+        leader_job_id: str,
+        wait_seconds: float,
+    ) -> None:
+        self.bundle_id = bundle_id
+        self.leader_job_id = leader_job_id
+        self.wait_seconds = wait_seconds
+        super().__init__(
+            f"waiting {wait_seconds:.1f}s for job {leader_job_id} to certify bundle {bundle_id}"
+        )
 
 
 def legacy_runtime(runtime: Any) -> bool:
@@ -196,6 +274,44 @@ def _json_object(body: bytes | None) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+# Bumped when the kept certification files gain a file: readiness reads an older row's archive once more.
+CERTIFICATION_FILES_VERSION = 3
+
+
+def certification_files(files: Mapping[str, bytes], object_key: str) -> dict[str, Any]:
+    """The per-tool and per-action certification and the tool routing among a sealed
+    bundle's files, with the key of the archive they are kept with."""
+
+    def items(path: str, name: str) -> list[dict[str, Any]]:
+        values = (_json_object(files.get(path)) or {}).get(name)
+        return [one for one in values or [] if isinstance(one, dict)]
+
+    door_paths = (
+        PERMISSIONS_FILE_PATH,
+        DOOR_OUTCOME_PATH,
+        WORKER_LIMITS_PATH,
+        ACTIONS_FILE_PATH,
+    )
+    return {
+        "object_key": object_key,
+        "files_version": CERTIFICATION_FILES_VERSION,
+        "tools": items(TOOL_CERTIFICATION, "tools"),
+        "actions": items(ACTION_CERTIFICATION, "actions"),
+        "routed": items(TOOL_ROUTING, "tools"),
+        "unobserved": items(TOOL_ROUTING, "unobserved"),
+        # Mappings, not lists: read by key, None when absent.
+        "worker_permissions": _json_object(files.get(PERMISSIONS_FILE_PATH)),
+        "door_outcome": _json_object(files.get(DOOR_OUTCOME_PATH)),
+        "worker_limits": _json_object(files.get(WORKER_LIMITS_PATH)),
+        "actions_to_tools": _json_object(files.get(ACTIONS_FILE_PATH)),
+        # A door file sealed but not a JSON object: worker limits read as not known, never as absent.
+        "door_unreadable": any(
+            files.get(path) and _json_object(files.get(path)) is None
+            for path in door_paths
+        ),
+    }
+
+
 def manifest_facts(sealed: Mapping[str, bytes]) -> tuple[str | None, str | None]:
     """The sealed bundle's digest and the source fingerprint it was built from."""
     manifest = _json_object(sealed.get(SEALED_MANIFEST)) or {}
@@ -259,6 +375,201 @@ def sealed_certificate(sealed: Mapping[str, bytes]) -> dict[str, Any] | None:
     return safe
 
 
+# A bundle's object never changes once ready, so what is read from it is kept by its key; a bundle that could not
+# be read is tried again only after a short while.
+_SEAL_CACHE = "harness_bundle_seal:v2:"
+_SEAL_SECONDS = 7 * 24 * 60 * 60
+_SEAL_RETRY_SECONDS = 5 * 60
+_SEAL_MAX_BYTES = 8 * 1024 * 1024
+_UNREADABLE = {"unreadable": True}
+
+
+@dataclass(frozen=True)
+class Seal:
+    """What a ready bundle was sealed with: its contract, whether a chat's save resealed it from its tree
+    (``resealed``) rather than a build sealing it, and whether it says which (``stamped``): a bundle sealed before
+    builds stamped theirs says nothing. ``seeded``: its row holds the bundle a full build cached as it recorded the
+    version, not one a run cached. ``sha256``: the digest its row records for the bundle."""
+
+    contract: dict[str, Any]
+    resealed: bool
+    stamped: bool = True
+    seeded: bool = False
+    sha256: str = ""
+
+
+def pins_bundle_key(pins: Any) -> str | None:
+    """The assembly key of the bundle a run of ``pins`` replays, as launch picks it: the key a rerun keeps, else
+    the one its agent, environment and suite versions make."""
+    kept = getattr(pins, "assembly_key", None) or getattr(
+        getattr(pins, "assembly", None), "key", None
+    )
+    if kept:
+        return str(kept)
+    runtime = getattr(pins, "runtime", None)
+    environment_version = getattr(pins, "environment_version", None)
+    suite_version = getattr(pins, "suite_version", None)
+    if runtime is None or environment_version is None or suite_version is None:
+        return None
+    return bundle_key(runtime, environment_version, suite_version)
+
+
+def run_seal(job_id: Any, key: str) -> Seal | None:
+    """The seal of the ready bundle a run under ``key`` replays; None when there is none or it cannot be read."""
+    return _seal_at(
+        HarnessAssembledBundle._base_manager.filter(job_id=job_id, assembly_key=key)
+    )
+
+
+def latest_seal(environment_version: Any) -> Seal | None:
+    """The seal of this version's latest ready bundle, for any agent and suite: how a build of it reached its
+    tools, when no run names a pair."""
+    return _seal_at(
+        HarnessAssembledBundle._base_manager.filter(
+            environment_version_id=environment_version.id
+        )
+    )
+
+
+def _seal_at(rows: Any) -> Seal | None:
+    row = (
+        rows.filter(state=HarnessAssembledBundle.State.READY, deleted=False)
+        .exclude(object_key__isnull=True)
+        .exclude(object_key="")
+        .order_by("-updated_at")
+        .values_list("object_key", "sha256")
+        .first()
+    )
+    if not row:
+        return None
+    key, sha256 = row[0], row[1] or ""
+    seeded = key.startswith(archives.SEALED_PREFIX)
+    cached = cache.get(_SEAL_CACHE + key)
+    if cached is not None:
+        return _seal(cached, seeded, sha256)
+    try:
+        found = archives.read_members(
+            archives.get_archive(key),
+            {archives.SEALED_CONTRACT, SEALED_MANIFEST},
+            _SEAL_MAX_BYTES,
+        )
+        contract = json.loads(found.get(archives.SEALED_CONTRACT) or b"{}")
+        manifest = json.loads(found.get(SEALED_MANIFEST) or b"{}")
+    except (
+        S3Error,
+        HTTPError,
+        HostedHarnessError,
+        ValueError,
+        OSError,
+        EOFError,
+        tarfile.TarError,
+        zlib.error,
+    ):
+        # Unreadable: the version's own documents stand in until it is tried again.
+        logger.warning("harness_bundle_seal_unreadable", object_key=key, exc_info=True)
+        cache.set(_SEAL_CACHE + key, _UNREADABLE, _SEAL_RETRY_SECONDS)
+        return None
+    metadata = manifest.get("metadata") if isinstance(manifest, dict) else None
+    read = {
+        "contract": contract if isinstance(contract, dict) else {},
+        # A chat's reseal stamps the tree it sealed from, a build stamps that it is one, an older bundle neither.
+        "stamp": str(metadata.get("sealed_from") or "")
+        if isinstance(metadata, dict)
+        else "",
+    }
+    cache.set(_SEAL_CACHE + key, read, _SEAL_SECONDS)
+    return _seal(read, seeded, sha256)
+
+
+def _seal(read: Any, seeded: bool, sha256: str) -> Seal | None:
+    if not isinstance(read, dict) or read == _UNREADABLE or not read.get("contract"):
+        return None
+    stamp = str(read.get("stamp") or "")
+    return Seal(
+        contract=read["contract"],
+        resealed=bool(stamp) and stamp != BUILD_SEAL,
+        stamped=bool(stamp),
+        seeded=seeded,
+        sha256=sha256,
+    )
+
+
+_MAX_RL_SERVE_BYTES = 1024 * 1024
+
+
+def valid_published_tools(published_tools: Any) -> TypeGuard[dict[str, Any]]:
+    """Whether ``published_tools`` has the expected dict shape and valid tool entries."""
+    return (
+        isinstance(published_tools, dict)
+        and isinstance(published_tools.get("speech_tool"), str)
+        and isinstance(published_tools.get("tools"), list)
+        and all(
+            isinstance(tool, dict)
+            and isinstance(tool.get("name"), str)
+            and bool(tool["name"])
+            and isinstance(tool.get("description"), str)
+            and isinstance(tool.get("input_schema"), dict)
+            for tool in published_tools["tools"]
+        )
+    )
+
+
+def _sealed_rl_data(
+    sealed: Mapping[str, bytes],
+    *,
+    expected_bundle_digest: str | None = None,
+) -> dict[str, Any] | None:
+    """Parse and validate ``rl-serve.json`` from sealed bytes already in memory.
+
+    Rejects (> 1 MiB, invalid JSON, unsupported version, digest mismatch, or unexpected
+    shape) with a warning log and ``None`` so malformed or stale data falls back to the
+    lazy Redis path rather than breaking builds/locks.
+    """
+    raw = sealed.get("rl-serve.json")
+    if raw is None:
+        return None
+    if len(raw) > _MAX_RL_SERVE_BYTES:
+        logger.warning("rl_serve_rejected", reason="too_large", size=len(raw))
+        return None
+    try:
+        data = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
+        logger.warning("rl_serve_rejected", reason="invalid_json")
+        return None
+    if not isinstance(data, dict):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    version = data.get("version")
+    if isinstance(version, bool) or version != 1:
+        logger.warning("rl_serve_rejected", reason="invalid_version")
+        return None
+    if expected_bundle_digest is not None:
+        stamped_digest = data.get("bundle_digest")
+        if (
+            not isinstance(stamped_digest, str)
+            or stamped_digest != expected_bundle_digest
+        ):
+            logger.warning("rl_serve_rejected", reason="bundle_digest_mismatch")
+            return None
+    unserved = data.get("unserved")
+    published_tools = data.get("published_tools")
+    if not (
+        isinstance(unserved, dict)
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in unserved.items())
+        and valid_published_tools(published_tools)
+    ):
+        logger.warning("rl_serve_rejected", reason="invalid_shape")
+        return None
+    return {
+        **({"bundle_digest": expected_bundle_digest} if expected_bundle_digest else {}),
+        "unserved": dict(unserved),
+        "published_tools": {
+            "tools": [dict(tool) for tool in published_tools["tools"]],
+            "speech_tool": published_tools["speech_tool"],
+        },
+    }
+
+
 def seed_ready_bundle(
     model: Any,
     *,
@@ -305,6 +616,8 @@ def seed_ready_bundle(
         "sha256": sha256,
         "size": size,
         "certificate": certificate,
+        "certification_files": certification_files(sealed, object_key),
+        "rl_certify_data": _sealed_rl_data(sealed, expected_bundle_digest=digest),
         "warnings": [],
         "error": None,
     }
@@ -331,6 +644,25 @@ def seed_ready_bundle(
         stale = stale.exclude(state=HarnessAssembledBundle.State.READY)
     if stale.update(**values, updated_at=timezone.now()):
         bundle.refresh_from_db()
+    elif values["rl_certify_data"] is not None:
+        # A build writes rl-serve.json after its certificate, so the first snapshot of this
+        # same bundle can lack it: the kept row takes it once a later snapshot holds it.
+        without = model._base_manager.filter(
+            id=bundle.id,
+            state=HarnessAssembledBundle.State.READY,
+            bundle_digest=digest,
+            rl_certify_data__isnull=True,
+        )
+        if without.update(
+            rl_certify_data=values["rl_certify_data"], updated_at=timezone.now()
+        ):
+            logger.info(
+                "harness_bundle_cache",
+                outcome="rl_serve_data_added",
+                environment_id=str(job.id),
+                assembly_key=key,
+            )
+            bundle.refresh_from_db()
     return bundle
 
 
@@ -428,10 +760,7 @@ def run_assembly(
     )
     failed_before = bundle.state == HarnessAssembledBundle.State.FAILED
     if failed_before:
-        HarnessAssembledBundle._base_manager.filter(
-            id=bundle.id, state=HarnessAssembledBundle.State.FAILED
-        ).update(**_RESET, updated_at=timezone.now())
-        bundle.refresh_from_db()
+        reset_failed(bundle)
     cached = bundle.state == HarnessAssembledBundle.State.READY and bool(
         bundle.object_key
     )
@@ -443,6 +772,32 @@ def run_assembly(
         failed_before=failed_before,
         unsealed=unsealed,
     )
+
+
+def reset_failed(bundle: HarnessAssembledBundle) -> None:
+    """Put a failed row back to pending, so the next run or validation certifies it."""
+    HarnessAssembledBundle._base_manager.filter(
+        id=bundle.id, state=HarnessAssembledBundle.State.FAILED
+    ).update(**_RESET, updated_at=timezone.now())
+    bundle.refresh_from_db()
+
+
+def reset_failed_bundle_id(bundle_id: Any) -> bool:
+    """Put a failed row back to pending by id, so an explicit rerun certifies it again."""
+    return (
+        HarnessAssembledBundle._base_manager.filter(
+            id=bundle_id, state=HarnessAssembledBundle.State.FAILED
+        ).update(**_RESET, updated_at=timezone.now())
+        > 0
+    )
+
+
+def reset_outdated(bundle: HarnessAssembledBundle) -> None:
+    """Put a certified row back to pending, so its validation certifies it again."""
+    HarnessAssembledBundle._base_manager.filter(
+        id=bundle.id, state=HarnessAssembledBundle.State.READY
+    ).update(**_RESET, updated_at=timezone.now())
+    bundle.refresh_from_db()
 
 
 def bundle_ready(
@@ -567,9 +922,7 @@ def _fallback_predates_cast(
     cast, no such archive, or it has the actors. What the archive holds is kept on the row, so it is read once per
     row and cast."""
     cast = _cast(environment_version)
-    key = str(
-        ((job.payload or {}).get("metadata") or {}).get("authoring_object_key") or ""
-    )
+    key = archives.own_authoring_key(job)
     if cast is None or not key:
         return None
     certificate = bundle.certificate or {}
@@ -628,6 +981,314 @@ _ENDED = (
     HostedHarnessJob.State.FAILED,
     HostedHarnessJob.State.CANCELED,
 )
+_INACTIVE_CLAIM_STATES = (
+    *_ENDED,
+    HostedHarnessJob.State.RETRY_WAIT,
+    HostedHarnessJob.State.PARKED,
+)
+
+
+def _claim_is_active(
+    certificate: Mapping[str, Any] | None,
+    job: HostedHarnessJob,
+    *,
+    now: datetime | None = None,
+) -> str | None:
+    """The live sibling job id holding an unexpired certification claim, else ``None``.
+
+    Self-reentry by the same job always returns ``None`` so leader retries never deadlock
+    against their own claim.
+    """
+    if not isinstance(certificate, Mapping):
+        return None
+    claim = certificate.get(CERTIFY_CLAIM_KEY)
+    if not isinstance(claim, Mapping):
+        return None
+    owner_id = str(claim.get("job_id") or "")
+    if not owner_id or owner_id == str(job.id):
+        return None
+    try:
+        uuid.UUID(owner_id)
+    except ValueError:
+        return None
+    expires_raw = claim.get("expires_at")
+    if not isinstance(expires_raw, str):
+        return None
+    try:
+        expires_at = datetime.fromisoformat(expires_raw)
+    except ValueError:
+        return None
+    current = now or timezone.now()
+    if timezone.is_naive(expires_at):
+        expires_at = timezone.make_aware(expires_at, UTC)
+    if current >= expires_at:
+        return None
+    owner = (
+        HostedHarnessJob.no_workspace_objects.filter(id=owner_id)
+        .values_list("state", "cancel_requested_at")
+        .first()
+    )
+    if owner is None:
+        return None
+    owner_state, cancel_requested_at = owner
+    if owner_state in _INACTIVE_CLAIM_STATES or cancel_requested_at is not None:
+        return None
+    return owner_id
+
+
+def _sibling_certification_failure(
+    bundle: HarnessAssembledBundle, job: HostedHarnessJob
+) -> HostedHarnessError | None:
+    """When a concurrent sibling already failed certification for this exact bundle, fail fast
+    instead of launching another sandbox to repeat the same broken certification."""
+    if bundle.state != HarnessAssembledBundle.State.FAILED:
+        return None
+    error = bundle.error if isinstance(bundle.error, dict) else {}
+    failed_run_id = str(error.get("run_id") or "")
+    if not failed_run_id or failed_run_id == str(job.id):
+        return None
+    message = str(error.get("message") or "").strip() or (
+        "certification failed on a concurrent run for this bundle"
+    )
+    return HostedHarnessError(
+        "authoring_runtime_validation_failed",
+        message,
+        status_code=422,
+        retryable=False,
+    )
+
+
+def _claim_certify(
+    bundle_id: Any, job: HostedHarnessJob
+) -> tuple[HarnessAssembledBundle | None, str | None]:
+    """Atomically inspect or claim certification of ``bundle_id`` under its row lock.
+
+    Returns ``(bundle, leader_job_id)``. When ``leader_job_id`` is non-None, that live
+    sibling owns the active claim and this caller should defer without launching a sandbox.
+    When ``bundle.state == READY`` with an object key, returns ``(bundle, None)`` without
+    writing a claim so the caller upgrades immediately to a cache hit.
+    """
+    with transaction.atomic():
+        bundle = (
+            HarnessAssembledBundle._base_manager.select_for_update()
+            .filter(id=bundle_id)
+            .first()
+        )
+        if bundle is None:
+            return None, None
+        if bundle.state == HarnessAssembledBundle.State.READY and bundle.object_key:
+            return bundle, None
+        sibling_failure = _sibling_certification_failure(bundle, job)
+        if sibling_failure is not None:
+            raise sibling_failure
+        now = timezone.now()
+        was_failed = bundle.state == HarnessAssembledBundle.State.FAILED
+        if was_failed:
+            # Self-reentry or a failed row without run_id: clear FAILED fields under the
+            # row lock before writing certify_claim so a claim never sits on a FAILED row.
+            bundle.state = HarnessAssembledBundle.State.PENDING
+            bundle.certificate = None
+            bundle.error = None
+        leader_id = _claim_is_active(bundle.certificate, job, now=now)
+        if leader_id is not None:
+            return bundle, leader_id
+        expires_at = now + timedelta(seconds=certify_claim_ttl_seconds())
+        certificate = {
+            **(bundle.certificate or {}),
+            CERTIFY_CLAIM_KEY: {
+                "job_id": str(job.id),
+                "claimed_at": now.isoformat(),
+                "expires_at": expires_at.isoformat(),
+            },
+        }
+        updates: dict[str, Any] = {
+            **(_RESET if was_failed else {}),
+            "certificate": certificate,
+            "updated_at": now,
+        }
+        HarnessAssembledBundle._base_manager.filter(id=bundle.id).update(**updates)
+        bundle.certificate = certificate
+    logger.info(
+        "harness_bundle_certify_claim",
+        action="claimed",
+        run_id=str(job.id),
+        environment_id=str(job.environment_id),
+        bundle_id=str(bundle.id),
+        expires_at=expires_at.isoformat(),
+    )
+    return bundle, None
+
+
+def peek_certify_wait(job: HostedHarnessJob) -> CertifyWaitRequired | None:
+    """Fast lock-free pre-check before acquiring source on waiting sibling polls.
+
+    Returns ``CertifyWaitRequired`` when this run would certify a pending bundle that a
+    live sibling is currently certifying, else ``None``.
+    """
+    assembly = _assembly(job)
+    if assembly is None or job.assembled_bundle_id is None:
+        return None
+    if not certify_enabled():
+        return None
+    defaults = pins_are_defaults(job)
+    unsealed = defaults and runs_unsealed(job)
+    if defaults and not unsealed:
+        return None
+    if _memoised(job, assembly) and assembly.get("outcome") == "hit":
+        return None
+    bundle = HarnessAssembledBundle._base_manager.filter(
+        id=job.assembled_bundle_id
+    ).first()
+    if bundle is None or bundle.state != HarnessAssembledBundle.State.PENDING:
+        return None
+    leader_id = _claim_is_active(bundle.certificate, job)
+    if leader_id is None:
+        return None
+    logger.info(
+        "harness_bundle_certify_claim",
+        action="wait_peek",
+        run_id=str(job.id),
+        leader_run_id=leader_id,
+        environment_id=str(job.environment_id),
+        bundle_id=str(bundle.id),
+    )
+    return CertifyWaitRequired(
+        bundle_id=str(bundle.id),
+        leader_job_id=leader_id,
+        wait_seconds=certify_wait_seconds(),
+    )
+
+
+def renew_certify_claim(job: HostedHarnessJob) -> bool:
+    """Heartbeat the leader certification lease while certifying is still in progress.
+
+    Best-effort: logs on failure and never raises so polling continues unaffected.
+    """
+    if job.assembled_bundle_id is None:
+        return False
+    try:
+        with transaction.atomic():
+            bundle = (
+                HarnessAssembledBundle._base_manager.select_for_update()
+                .filter(
+                    id=job.assembled_bundle_id,
+                    state=HarnessAssembledBundle.State.PENDING,
+                )
+                .first()
+            )
+            if bundle is None or not isinstance(bundle.certificate, dict):
+                return False
+            claim = bundle.certificate.get(CERTIFY_CLAIM_KEY)
+            if not isinstance(claim, dict):
+                return False
+            owner_id = str(claim.get("job_id") or "")
+            if owner_id != str(job.id):
+                if owner_id:
+                    logger.info(
+                        "harness_bundle_certify_claim",
+                        action="renew_skipped",
+                        reason="claim_taken",
+                        run_id=str(job.id),
+                        leader_run_id=owner_id,
+                        bundle_id=str(bundle.id),
+                    )
+                return False
+            now = timezone.now()
+            updated_claim = {
+                **claim,
+                "expires_at": (
+                    now + timedelta(seconds=certify_claim_ttl_seconds())
+                ).isoformat(),
+            }
+            certificate = {**bundle.certificate, CERTIFY_CLAIM_KEY: updated_claim}
+            HarnessAssembledBundle._base_manager.filter(id=bundle.id).update(
+                certificate=certificate,
+                updated_at=now,
+            )
+        return True
+    except Exception:  # noqa: BLE001 - best-effort heartbeat; TTL remains bounded
+        logger.warning(
+            "harness_bundle_certify_claim",
+            action="renew_failed",
+            run_id=str(job.id),
+            bundle_id=str(job.assembled_bundle_id),
+            exc_info=True,
+        )
+        return False
+
+
+def release_certify_claim(job: HostedHarnessJob) -> bool:
+    """Release this job's certification claim on a pending bundle if it still owns it."""
+    if job.assembled_bundle_id is None:
+        return False
+    with transaction.atomic():
+        bundle = (
+            HarnessAssembledBundle._base_manager.select_for_update()
+            .filter(
+                id=job.assembled_bundle_id,
+                state=HarnessAssembledBundle.State.PENDING,
+            )
+            .first()
+        )
+        if bundle is None or not isinstance(bundle.certificate, dict):
+            return False
+        claim = bundle.certificate.get(CERTIFY_CLAIM_KEY)
+        if not isinstance(claim, dict) or str(claim.get("job_id") or "") != str(job.id):
+            return False
+        remaining = {
+            k: v for k, v in bundle.certificate.items() if k != CERTIFY_CLAIM_KEY
+        }
+        HarnessAssembledBundle._base_manager.filter(id=bundle.id).update(
+            certificate=remaining or None,
+            updated_at=timezone.now(),
+        )
+    logger.info(
+        "harness_bundle_certify_claim",
+        action="released",
+        run_id=str(job.id),
+        environment_id=str(job.environment_id),
+        bundle_id=str(job.assembled_bundle_id),
+    )
+    return True
+
+
+def release_certify_claim_best_effort(job: HostedHarnessJob) -> bool:
+    """Best-effort claim release for failure/cleanup paths; logs on error and never raises."""
+    try:
+        return release_certify_claim(job)
+    except Exception:  # noqa: BLE001 - cleanup must not mask the primary outcome
+        logger.warning(
+            "harness_bundle_certify_claim",
+            action="release_failed",
+            run_id=str(job.id),
+            bundle_id=str(job.assembled_bundle_id),
+            exc_info=True,
+        )
+        return False
+
+
+def _acquire_or_wait_certify(
+    bundle_id: Any, job: HostedHarnessJob, log: Mapping[str, Any]
+) -> HarnessAssembledBundle | None:
+    """Claim certification for ``job``, return a newly-ready row, or raise ``CertifyWaitRequired``."""
+    claimed_bundle, leader_id = _claim_certify(bundle_id, job)
+    if claimed_bundle is None:
+        if runs_unsealed(job):
+            raise assembly_unavailable()
+        return None
+    if leader_id is not None:
+        logger.info(
+            "harness_bundle_certify_claim",
+            action="wait",
+            leader_run_id=leader_id,
+            **log,
+        )
+        raise CertifyWaitRequired(
+            bundle_id=str(claimed_bundle.id),
+            leader_job_id=leader_id,
+            wait_seconds=certify_wait_seconds(),
+        )
+    return claimed_bundle
 
 
 def _claim_live(certificate: Mapping[str, Any], job: HostedHarnessJob) -> bool:
@@ -801,11 +1462,10 @@ def bundle_object_key(
 
 
 def _memoised(job: HostedHarnessJob, assembly: Mapping[str, Any]) -> bool:
-    metadata = (job.payload or {}).get("metadata") or {}
     return (
         assembly.get("outcome") in {"hit", "miss"}
         and bool(assembly.get("archive_key"))
-        and assembly.get("archive_key") == metadata.get("authoring_object_key")
+        and assembly.get("archive_key") == archives.own_authoring_key(job)
     )
 
 
@@ -841,7 +1501,7 @@ def _hit_source_digest(
     return found
 
 
-def _assembly_unavailable() -> HostedHarnessError:
+def assembly_unavailable() -> HostedHarnessError:
     return HostedHarnessError(
         "assembly_unavailable",
         "the bundle for this run's pinned versions is no longer available "
@@ -863,138 +1523,176 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
         return None
     if job.assembled_bundle_id is None:
         if runs_unsealed(job):
-            raise _assembly_unavailable()
+            raise assembly_unavailable()
         return None
-    if _memoised(job, assembly):
+    defaults = pins_are_defaults(job)
+    unsealed = defaults and runs_unsealed(job)
+    # Only a run pinned off the defaults certifies; a default-pair miss runs as today,
+    # unless that pair was made without a sealed bundle.
+    certifies = certify_enabled() and (not defaults or unsealed)
+    memoised = _memoised(job, assembly)
+    if memoised and (assembly["outcome"] == "hit" or not certifies):
         return LaunchAssembly(
             outcome=str(assembly["outcome"]),
             key=str(assembly.get("key") or ""),
             bundle_id=str(assembly.get("bundle_id") or ""),
             source_digest=assembly.get("source_digest"),
         )
-    bundle = HarnessAssembledBundle._base_manager.filter(
+    loaded_bundle = HarnessAssembledBundle._base_manager.filter(
         id=job.assembled_bundle_id
     ).first()
-    if bundle is None or job.environment_version_id is None:
+    if loaded_bundle is None or job.environment_version_id is None:
         if runs_unsealed(job):
-            raise _assembly_unavailable()
+            raise assembly_unavailable()
         return None
+    bundle: HarnessAssembledBundle = loaded_bundle
     log = {
         "run_id": str(job.id),
         "environment_id": str(job.environment_id),
         "bundle_id": str(bundle.id),
     }
 
-    defaults = pins_are_defaults(job)
-    unsealed = defaults and runs_unsealed(job)
-
     def fallback() -> None:
         # Today's path runs the default pair, so only a run pinned to it may take it.
         if not defaults or unsealed:
-            raise _assembly_unavailable()
+            raise assembly_unavailable()
         logger.info("harness_bundle_cache", outcome="miss_fallback", **log)
 
-    # Only a run pinned off the defaults certifies; a default-pair miss runs as today,
-    # unless that pair was made without a sealed bundle.
-    certifies = certify_enabled() and (not defaults or unsealed)
     hit = bundle.state == HarnessAssembledBundle.State.READY and bool(bundle.object_key)
-    environment_version = HarnessEnvironmentVersion._base_manager.get(
-        id=job.environment_version_id
-    )
-
-    def certifies_for_cast() -> bool:
-        # Today's path replays the pair's own archive; one sealed before its environment's actors is certified
-        # with them instead, once, so the actors come in through a door that records them. One that cannot be
-        # (another launch certifies it, or certifying is off) is said on the run, never replayed silently.
-        cast = (
-            _fallback_predates_cast(job, environment_version, bundle)
-            if defaults
-            else None
-        )
-        if cast is None:
-            return False
-        if certify_enabled() and _claim_cast(bundle, cast, job):
-            return True
-        note_without_actors(job)
-        return False
-
-    if not hit and not certifies:
-        if not certifies_for_cast():
-            return fallback()
-        certifies = True
-    suite_version = HarnessSuiteVersion._base_manager.get(id=job.suite_version_id)
-    # Sealed before its environment's actors: certified again once, so later runs replay a bundle that has them.
-    without_actors = False
-    if hit and (cast := _predates_cast(bundle, environment_version)):
-        if certify_enabled() and _recertify(bundle, cast, job):
-            hit, certifies = False, True
-        else:
-            # Replayed as sealed, without the environment's actors: said on the run.
-            without_actors = True
-
-    def key_for(cached_bundle: HarnessAssembledBundle | None) -> str:
-        return assembled_key(
-            job.organization_id,
-            job.environment_id,
-            _assembled_inputs(job, environment_version, suite_version, cached_bundle),
-        )
-
-    object_key = key_for(bundle if hit else None)
-    built = archives.archive_exists(object_key)
-    cached = None
-    if hit and not built:
-        cached = _cached_files(bundle)
-        if cached is None:
-            hit = False
-            if not certifies:
-                if not certifies_for_cast():
-                    return fallback()
-                certifies = True
-            object_key = key_for(None)
-            built = archives.archive_exists(object_key)
-    if not built:
-        tree = archives.compose(
-            archives.read_archive(
-                archives.get_archive(environment_version.archive_object_key)
-            ),
-            archives.read_archive(
-                archives.get_archive(suite_version.archive_object_key)
-            ),
-            cached,
+    claimed = False
+    if not hit and certifies:
+        claimed_bundle = _acquire_or_wait_certify(bundle.id, job, log)
+        if claimed_bundle is None:
+            return None
+        bundle = claimed_bundle
+        hit = bundle.state == HarnessAssembledBundle.State.READY and bool(
+            bundle.object_key
         )
         if not hit:
-            overlay_agent_prompt(tree, job.payload or {}, job.agent_version)
-        archives.put_archive(object_key, archives.pack_archive(tree))
-    source_digest = _hit_source_digest(bundle, cached) if hit else None
-    plan = LaunchAssembly(
-        outcome="hit" if hit else "miss",
-        key=bundle.assembly_key,
-        bundle_id=str(bundle.id),
-        source_digest=source_digest,
-    )
-    with transaction.atomic():
-        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
-            id=job.id
+            claimed = True
+            if memoised and assembly["outcome"] == "miss":
+                return LaunchAssembly(
+                    outcome="miss",
+                    key=str(assembly.get("key") or ""),
+                    bundle_id=str(assembly.get("bundle_id") or ""),
+                    source_digest=assembly.get("source_digest"),
+                )
+    try:
+        environment_version = HarnessEnvironmentVersion._base_manager.get(
+            id=job.environment_version_id
         )
-        payload = dict(locked.payload or {})
-        metadata = dict(payload.get("metadata") or {})
-        metadata["authoring_object_key"] = object_key
-        metadata["assembly"] = {
-            **(metadata.get("assembly") or {}),
-            "cached": plan.hit,
-            "outcome": plan.outcome,
-            "archive_key": object_key,
-            "source_digest": source_digest,
-            "bundle_object_key": bundle.object_key if hit else None,
-            **({"notice": WITHOUT_ACTORS} if without_actors else {}),
-        }
-        payload["metadata"] = metadata
-        locked.payload = payload
-        update_fields = ["payload", "updated_at"]
-        if hit and bundle.bundle_digest:
-            locked.bundle_digest = bundle.bundle_digest
-            update_fields.append("bundle_digest")
-        locked.save(update_fields=update_fields)
+
+        def certifies_for_cast() -> bool:
+            # Today's path replays the pair's own archive; one sealed before its environment's actors is certified
+            # with them instead, once, so the actors come in through a door that records them. One that cannot be
+            # (another launch certifies it, or certifying is off) is said on the run, never replayed silently.
+            cast = (
+                _fallback_predates_cast(job, environment_version, bundle)
+                if defaults
+                else None
+            )
+            if cast is None:
+                return False
+            if certify_enabled() and _claim_cast(bundle, cast, job):
+                return True
+            note_without_actors(job)
+            return False
+
+        if not hit and not certifies:
+            if not certifies_for_cast():
+                return fallback()
+            certifies = True
+        suite_version = HarnessSuiteVersion._base_manager.get(id=job.suite_version_id)
+        # Sealed before its environment's actors: certified again once, so later runs replay a bundle that has them.
+        without_actors = False
+        if hit and (cast := _predates_cast(bundle, environment_version)):
+            if certify_enabled() and _recertify(bundle, cast, job):
+                hit, certifies = False, True
+            else:
+                # Replayed as sealed, without the environment's actors: said on the run.
+                without_actors = True
+
+        def key_for(cached_bundle: HarnessAssembledBundle | None) -> str:
+            return assembled_key(
+                job.organization_id,
+                job.environment_id,
+                _assembled_inputs(
+                    job, environment_version, suite_version, cached_bundle
+                ),
+            )
+
+        object_key = key_for(bundle if hit else None)
+        built = archives.archive_exists(object_key)
+        cached = None
+        if hit and not built:
+            cached = _cached_files(bundle)
+            if cached is None:
+                hit = False
+                if not certifies:
+                    if not certifies_for_cast():
+                        return fallback()
+                    certifies = True
+                else:
+                    claimed_bundle = _acquire_or_wait_certify(bundle.id, job, log)
+                    if claimed_bundle is None:
+                        return None
+                    bundle = claimed_bundle
+                    if bundle.state == HarnessAssembledBundle.State.READY and bool(
+                        bundle.object_key
+                    ):
+                        cached = _cached_files(bundle)
+                        hit = cached is not None
+                    else:
+                        claimed = True
+                object_key = key_for(bundle if hit else None)
+                built = archives.archive_exists(object_key)
+        if not built:
+            tree = archives.compose(
+                archives.read_archive(
+                    archives.get_archive(environment_version.archive_object_key)
+                ),
+                archives.read_archive(
+                    archives.get_archive(suite_version.archive_object_key)
+                ),
+                cached,
+            )
+            if not hit:
+                overlay_agent_prompt(tree, job.payload or {}, job.agent_version)
+            archives.put_archive(object_key, archives.pack_archive(tree))
+        source_digest = _hit_source_digest(bundle, cached) if hit else None
+        plan = LaunchAssembly(
+            outcome="hit" if hit else "miss",
+            key=bundle.assembly_key,
+            bundle_id=str(bundle.id),
+            source_digest=source_digest,
+        )
+        with transaction.atomic():
+            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
+            )
+            payload = dict(locked.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            metadata["authoring_object_key"] = object_key
+            metadata["assembly"] = {
+                **(metadata.get("assembly") or {}),
+                "cached": plan.hit,
+                "outcome": plan.outcome,
+                "archive_key": object_key,
+                "source_digest": source_digest,
+                "bundle_object_key": bundle.object_key if hit else None,
+                **({"notice": WITHOUT_ACTORS} if without_actors else {}),
+            }
+            payload["metadata"] = metadata
+            locked.payload = payload
+            update_fields = ["payload", "updated_at"]
+            if hit and bundle.bundle_digest:
+                locked.bundle_digest = bundle.bundle_digest
+                update_fields.append("bundle_digest")
+            locked.save(update_fields=update_fields)
+    except BaseException:
+        if claimed:
+            release_certify_claim_best_effort(job)
+        raise
     job.payload = locked.payload
     job.bundle_digest = locked.bundle_digest
     logger.info("harness_bundle_cache", outcome=plan.outcome, composed=not built, **log)
@@ -1002,9 +1700,24 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
 
 
 def certify_scenario_count(job: HostedHarnessJob) -> int:
-    return HarnessSuiteMember.no_workspace_objects.filter(
+    """The pinned suite's scenarios; a suite without members counts its documents.
+
+    A job with no pinned suite (an uploaded bundle on a new environment) certifies
+    with its own scenario count.
+    """
+    if job.suite_version_id is None:
+        return job.scenario_count
+    members = HarnessSuiteMember.no_workspace_objects.filter(
         suite_version_id=job.suite_version_id
     ).count()
+    if members:
+        return members
+    return (
+        HarnessSuiteVersion._base_manager.filter(id=job.suite_version_id)
+        .values_list("scenario_count", flat=True)
+        .first()
+        or 0
+    )
 
 
 def certify_job_payload(
@@ -1022,26 +1735,233 @@ def certify_job_payload(
 
 
 def source_check_command(source_digest: str | None) -> str:
-    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs."""
+    """Refuse to replay a cached bundle against other agent source; exit 78 if it differs.
+
+    A digest made by ALK's fingerprint from before it skipped secret-looking files
+    (``local_build_fingerprint``) still matches.
+    """
     if not source_digest or not _SOURCE_DIGEST.fullmatch(source_digest):
         return ""
     code = (
         "import sys; from fi.alk.harness.provision import source_fingerprint; "
+        "import fi.alk.harness.provision as p; "
         "e = sys.argv[1]; a = source_fingerprint('/work/source'); "
-        "a == e or (sys.stderr.write('bundle_source_mismatch: the cached environment "
+        "o = getattr(p, 'local_build_fingerprint', None); "
+        "a == e or (o is not None and o('/work/source') == e) or "
+        "(sys.stderr.write('bundle_source_mismatch: the cached environment "
         "bundle was built from other agent source (expected %s, found %s)\\n' % (e, a)), "
         "sys.exit(78))"
     )
     return f'python -c "{code}" {source_digest} && '
 
 
-def certify_steps() -> tuple[SandboxCommandStep, ...]:
+FAILURE_RECORD_PATH = "/work/failure.json"
+# The tested agent can write this file too, so a larger one is read as unreadable.
+_FAILURE_RECORD_MAX_BYTES = 1024 * 1024
+_FAILURE_DOMAINS = frozenset({"harness", "world", "agent"})
+_FAILURE_FIELDS = ("phase", "stage", "code", "process", "message")
+
+
+def failure_record(sandbox: Any) -> dict[str, Any] | None:
+    """ALK's record of why the guest failed, ``{domain, phase, stage, code, process,
+    message}`` with ``domain`` one of harness, world or agent; ``None`` when a template
+    writes none or it cannot be read."""
+    try:
+        document = _json_object(
+            read_file_head(
+                sandbox,
+                FAILURE_RECORD_PATH,
+                _FAILURE_RECORD_MAX_BYTES,
+                timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - older templates write no record
+        logger.info("harness_failure_record_unread", error=type(exc).__name__)
+        return None
+    if not document or document.get("domain") not in _FAILURE_DOMAINS:
+        return None
+    return {
+        "domain": document["domain"],
+        **{
+            name: str(document[name])[:300] if document.get(name) else None
+            for name in _FAILURE_FIELDS
+        },
+    }
+
+
+REPORTED_PREFIX = "Reported by the sandbox's failure record: "
+
+
+def reported_excerpt(failure: dict[str, Any]) -> str | None:
+    """The failure record's message as a reader may see it: labelled as the sandbox's report. The tested agent can
+    write that file, so its text is never shown as the harness's own line and never decides whose failure it is."""
+    message = ((failure.get("details") or {}).get("harness_failure") or {}).get(
+        "message"
+    )
+    return f"{REPORTED_PREFIX}{message}" if message else None
+
+
+TOOL_ROUTING_PATH = "/work/authoring/generic-harness/tool-routing-observations.json"
+
+
+def _read_report(
+    sandbox: Any, path: str, max_bytes: int = 8 * 1024 * 1024
+) -> dict[str, Any] | None:
+    return _json_object(
+        read_file_head(
+            sandbox, path, max_bytes, timeout=_CERTIFY_REPORT_TIMEOUT_SECONDS
+        )
+    )
+
+
+def tool_routing_observations(sandbox: Any) -> dict[str, Any] | None:
+    """The tools a check's qualification saw reaching the test world, as ALK wrote
+    them; ``None`` when absent or unreadable."""
+    try:
+        document = _read_report(sandbox, TOOL_ROUTING_PATH)
+    except Exception as exc:  # noqa: BLE001 - older templates write none
+        logger.info("harness_tool_routing_unread", error=type(exc).__name__)
+        return None
+    if not document or not isinstance(document.get("tools"), list):
+        return None
+    return {
+        "tools": [one for one in document["tools"] if isinstance(one, dict)][:500],
+        "unobserved": [
+            one for one in document.get("unobserved") or [] if isinstance(one, dict)
+        ][:500],
+    }
+
+
+SCENARIO_PROOFS_PATH = "/work/authoring/scenario-proofs.json"
+# How long before the check's window ends the prove command is stopped, so its proofs are read before the check is.
+PROVE_MARGIN_SECONDS = 300
+# How long before the check's window ends ALK itself stops proving and writes what it proved: inside the outer stop.
+ALK_DEADLINE_MARGIN_SECONDS = 2 * PROVE_MARGIN_SECONDS
+SCENARIO_PROOFS_MAX_KEYS = 5000
+
+
+def scenario_proofs(sandbox: Any) -> dict[str, Any] | None:
+    """The proofs a validation made of every scenario, ``{key: entry}``; ``None`` when the
+    file is absent or unreadable, which reads as "no new proofs"."""
+    try:
+        document = _read_report(sandbox, SCENARIO_PROOFS_PATH, 64 * 1024 * 1024)
+    except Exception as exc:  # noqa: BLE001 - a job that proved nothing writes none
+        logger.info("harness_scenario_proofs_unread", error=type(exc).__name__)
+        return None
+    if not isinstance(document, dict):
+        return None
+    kept = [(key, value) for key, value in document.items() if isinstance(value, dict)]
+    return dict(kept[:SCENARIO_PROOFS_MAX_KEYS])
+
+
+def _deadline_flag(deadline_at: float | None) -> str:
+    return f" --deadline-at {int(deadline_at)}" if deadline_at is not None else ""
+
+
+_KEY_SHAPE = re.compile(r"[A-Za-z0-9_.:-]+")
+
+
+def prove_suite_command(
+    *, deadline_at: float | None = None, keys: list[str] | None = None
+) -> str:
+    """Prove the certified pair's scenarios (or only ``keys``) into ``SCENARIO_PROOFS_PATH`` on the pair's sealed
+    runtime, the way a build proves them: ALK's ``--prove-only`` starts that runtime, its services included, so a
+    step a running service serves is proved live, and proves the rest offline. Never fails the command; the outer
+    timeout is the last resort, the deadline gives ALK its own margin first."""
+    from simulate.services.harness_versioning.validation import check_window
+
+    named = [
+        one for one in keys or [] if isinstance(one, str) and _KEY_SHAPE.fullmatch(one)
+    ]
+    keys_flag = f" --keys {','.join(named)}" if named else ""
+    # Inside the check's own window, so the outer stop never ends a check that still has time.
+    seconds = max(
+        int(check_window().total_seconds()) - PROVE_MARGIN_SECONDS, PROVE_MARGIN_SECONDS
+    )
+    return (
+        f"timeout {seconds} python -m fi.alk.harness.hosted_authoring_entrypoint /work/job.json "
+        f"--source /work/source --output {PurePosixPath(SCENARIO_PROOFS_PATH).parent} "
+        f"--prove-only{keys_flag}{_deadline_flag(deadline_at)}{AGENT_DOCUMENT_FLAG} || true; "
+    )
+
+
+AGENT_READING_PATH = "/work/reading/agent.json"
+# The module asked whether the harness takes --agent-document: it builds its parser before anything else, so --help
+# exits with no side effects. The hosted entrypoint is never probed: it sets up isolation and writes credential files
+# before it parses, and under required isolation it exits before --help is read.
+AGENT_DOCUMENT_PROBE = "fi.alk.harness.authoring_entrypoint"
+# The agent version's tools, for proving to refuse a case whose reference calls one it lacks: the document a reading
+# wrote or the version's stored one, given only when it is there and the harness takes the flag. The platform records
+# no harness version it could compare (the sandbox template is an opaque name), so the harness in the sandbox is asked
+# whether it lists the flag; an older one is never given an argument it would refuse. Drop the probe once every
+# template in use carries the flag.
+AGENT_DOCUMENT_FLAG = (
+    f"$(test -f {AGENT_READING_PATH} && python -m {AGENT_DOCUMENT_PROBE} --help 2>/dev/null "
+    f"| grep -q -- --agent-document && echo ' --agent-document {AGENT_READING_PATH}')"
+)
+
+
+def agent_reading_command() -> str:
+    """Read the agent version's tools from its source into ``AGENT_READING_PATH``, its
+    model spend journalled where the gateway reads a build's. Never fails the command:
+    an unread version stays unread and the certify after it runs as without it."""
+    return (
+        "ALK_SPEND_JOURNAL=/work/authoring/cost.json python -m "
+        "fi.alk.harness.hosted_agent_reading --source /work/source "
+        f"--output {PurePosixPath(AGENT_READING_PATH).parent} || true; "
+    )
+
+
+def stored_agent_document(agent_version_id: Any) -> bytes | None:
+    """The agent version's stored document as a reading writes it, ``{sdk_version, agent}``; ``None`` when no
+    current reading of it is stored (a stale one no longer matches the agent's provider, as readiness reads it)."""
+    from simulate.models import AgentVersion
+    from simulate.services.agent_setup import stored_agent_answer
+
+    version = (
+        AgentVersion.no_workspace_objects.filter(id=agent_version_id).first()
+        if agent_version_id is not None
+        else None
+    )
+    answer = stored_agent_answer(version) if version is not None else None
+    if answer is None or answer.setup_stale:
+        return None
+    return json.dumps(
+        {"sdk_version": answer.sdk_version, "agent": answer.agent},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode()
+
+
+def agent_reading(sandbox: Any) -> dict[str, Any] | None:
+    """The agent document a reading wrote, ``{sdk_version, agent}``; ``None`` when it
+    is absent or unreadable."""
+    try:
+        document = _read_report(sandbox, AGENT_READING_PATH)
+    except Exception as exc:  # noqa: BLE001 - a reading that failed writes nothing
+        logger.info("harness_agent_reading_unread", error=type(exc).__name__)
+        return None
+    if not (
+        isinstance(document, dict)
+        and isinstance(document.get("agent"), dict)
+        and isinstance(document.get("sdk_version"), str)
+    ):
+        return None
+    return document
+
+
+def certify_steps(
+    *, prove: bool = False, deadline_at: float | None = None
+) -> tuple[SandboxCommandStep, ...]:
     """Certify the pinned pair into ``/work/bundle`` and make it the run's bundle.
 
     Certifying writes ``/work/runtime-validation.json`` itself once the bundle is in place
-    and never fetches a provider profile. The certify entrypoint is the harness step: it runs the
-    suite's customer processes, so it alone may run each as its own OS user.
+    and never fetches a provider profile. With ``prove`` it also proves every scenario before
+    sealing, into ``SCENARIO_PROOFS_PATH``. The certify entrypoint is the harness step: it runs
+    the suite's customer processes, so it alone may run each as its own OS user.
     """
+    proving = f" --prove-scenarios{_deadline_flag(deadline_at)}" if prove else ""
     return (
         SandboxCommandStep(
             "if [ -f /work/authoring/scenarios.json ]; then "
@@ -1050,7 +1970,7 @@ def certify_steps() -> tuple[SandboxCommandStep, ...]:
         SandboxCommandStep(
             "python -m fi.alk.harness.hosted_authoring_entrypoint "
             f"{CERTIFY_JOB_PATH} --source /work/source --output /work/authoring "
-            "--certify-only --bundle-output /work/bundle",
+            f"--certify-only --bundle-output /work/bundle{proving}{AGENT_DOCUMENT_FLAG}",
             harness=True,
         ),
         SandboxCommandStep("rm -rf /work/authoring/environment-bundle"),
@@ -1058,9 +1978,11 @@ def certify_steps() -> tuple[SandboxCommandStep, ...]:
     )
 
 
-def certify_command() -> str:
+def certify_command(*, prove: bool = False, deadline_at: float | None = None) -> str:
     """The certify steps as one command, for a provider that runs them as one."""
-    return " && ".join(step.command for step in certify_steps())
+    return " && ".join(
+        step.command for step in certify_steps(prove=prove, deadline_at=deadline_at)
+    )
 
 
 # --- fill ------------------------------------------------------------------------------
@@ -1089,6 +2011,17 @@ def _set_fill_attempt(
         locked.payload = payload
         locked.save(update_fields=["payload", "updated_at"])
     return True
+
+
+def assembled_bundle_ready(job: HostedHarnessJob) -> bool:
+    """Whether the bundle the job is bound to is cached."""
+    if job.assembled_bundle_id is None:
+        return False
+    return HarnessAssembledBundle._base_manager.filter(
+        id=job.assembled_bundle_id,
+        state=HarnessAssembledBundle.State.READY,
+        object_key__isnull=False,
+    ).exists()
 
 
 def certifies_here(job: HostedHarnessJob) -> bool:
@@ -1171,14 +2104,7 @@ def _filled_files(files: Mapping[str, bytes], paths: list[str]) -> dict[str, byt
 def certify_warnings(sandbox: Any) -> list[dict[str, Any]]:
     """What certifying dropped from or narrowed in the suite; best-effort."""
     try:
-        report = (
-            _json_object(
-                sandbox.fs.download_file(
-                    CERTIFY_REPORT_PATH, _CERTIFY_REPORT_TIMEOUT_SECONDS
-                )
-            )
-            or {}
-        )
+        report = _read_report(sandbox, CERTIFY_REPORT_PATH) or {}
     except Exception:  # noqa: BLE001 - an older image writes no report
         return []
     warnings: list[dict[str, Any]] = []
@@ -1191,6 +2117,27 @@ def certify_warnings(sandbox: Any) -> list[dict[str, Any]]:
     if isinstance(narrowed, dict) and narrowed:
         warnings.append({"code": "sub_goals_narrowed", "scenarios": narrowed})
     return warnings
+
+
+def certify_failed_actions(sandbox: Any) -> list[dict[str, str]] | None:
+    """The action probes a rejected certify failed, each ``{action, reason}``; ``None``
+    when the report is absent or unreadable."""
+    try:
+        report = _read_report(sandbox, ACTION_CERTIFICATION_PATH)
+    except Exception as exc:  # noqa: BLE001 - a certify can stop before it probes actions
+        logger.info("harness_certify_action_report_unread", error=type(exc).__name__)
+        return None
+    actions = (report or {}).get("actions")
+    if not isinstance(actions, list):
+        return None
+    return [
+        {
+            "action": str(item.get("action") or ""),
+            "reason": str(item.get("reason") or ""),
+        }
+        for item in actions
+        if isinstance(item, dict) and item.get("status") == "failed"
+    ]
 
 
 def fill_bundle(
@@ -1223,6 +2170,7 @@ def fill_bundle(
             return
         paths = bundle_paths(manifest)
         if paths is None:
+            release_certify_claim_best_effort(job)
             logger.warning(
                 "harness_bundle_cache",
                 outcome="fill_skipped",
@@ -1235,7 +2183,9 @@ def fill_bundle(
             _fill_command(), timeout=_FILL_EXEC_TIMEOUT_SECONDS
         )
         if packed.exit_code:
-            # Packing the same files fails again, so the claim is kept.
+            # Packing the same files fails again, so the fill claim is kept, but release
+            # the single-flight bundle lease so waiting siblings do not stall until TTL.
+            release_certify_claim_best_effort(job)
             logger.warning(
                 "harness_bundle_cache",
                 outcome="fill_skipped",
@@ -1246,7 +2196,9 @@ def fill_bundle(
             return
         sealed = _filled_files(
             archives.read_archive(
-                sandbox.fs.download_file(_FILL_ARCHIVE, _FILL_DOWNLOAD_TIMEOUT_SECONDS)
+                read_archive_bytes(
+                    sandbox, _FILL_ARCHIVE, timeout=_FILL_DOWNLOAD_TIMEOUT_SECONDS
+                )
             ),
             paths,
         )
@@ -1262,6 +2214,7 @@ def fill_bundle(
             )
             return
         if not certifies_bundle(sealed):
+            release_certify_claim_best_effort(job)
             logger.warning(
                 "harness_bundle_cache",
                 outcome="fill_skipped",
@@ -1290,6 +2243,8 @@ def fill_bundle(
                 size=len(body),
                 bundle_digest=digest,
                 certificate={**certificate, **({"recast": recast} if recast else {})},
+                certification_files=certification_files(sealed, object_key),
+                rl_certify_data=_sealed_rl_data(sealed, expected_bundle_digest=digest),
                 warnings=certify_warnings(sandbox),
                 built_by_attempt_id=attempt.id,
                 error=None,
@@ -1321,11 +2276,23 @@ def fill_bundle(
             logger.exception("harness_bundle_cache", outcome="fill_unreleased", **log)
 
 
-def mark_failed(job: HostedHarnessJob, message: str) -> None:
-    """A rejected certify leaves its row failed, so the next run rebuilds. A hit whose
-    source check failed puts its row back to pending, so the next run certifies again or
-    falls back.
+def mark_failed(
+    job: HostedHarnessJob,
+    failure: dict[str, Any],
+    *,
+    failed_actions: list[dict[str, str]] | None = None,
+) -> None:
+    """A rejected certify leaves its row failed with the actions it failed, so the next
+    run rebuilds; a validation job's failure is marked as the validation's. A hit whose
+    source check failed puts its row back to pending and forgets the job's memoised
+    launch, so the next attempt, a Resume included, certifies again or falls back.
     """
+    from simulate.services.harness_versioning.validation import (
+        FAILURE_SOURCE,
+        certify_only,
+        platform_failure,
+    )
+
     assembly = _assembly(job)
     if assembly is None or job.assembled_bundle_id is None:
         return
@@ -1335,19 +2302,63 @@ def mark_failed(job: HostedHarnessJob, message: str) -> None:
         rows.filter(object_key=assembly.get("bundle_object_key")).update(
             **_RESET, updated_at=timezone.now()
         )
+        with transaction.atomic():
+            locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.id
+            )
+            payload = dict(locked.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            memo = {
+                k: v
+                for k, v in (metadata.get("assembly") or {}).items()
+                if k not in _LAUNCH_MEMO_KEYS
+            }
+            metadata["assembly"] = memo
+            payload["metadata"] = metadata
+            locked.payload = payload
+            locked.save(update_fields=["payload", "updated_at"])
+        job.payload = locked.payload
         outcome = "reset"
+    elif certify_only(job) and platform_failure(failure, failed_actions):
+        # A check that failed on our side settles as unavailable, never failed.
+        return
     elif assembly.get("outcome") == "miss":
-        rows.exclude(state=HarnessAssembledBundle.State.READY).update(
-            state=HarnessAssembledBundle.State.FAILED,
-            # A certify for the cast that failed leaves no stamp, so the next launch claims it again.
-            certificate=None,
-            error={
-                "code": "authoring_runtime_validation_failed",
-                "message": message[:1000],
-                "run_id": str(job.id),
-            },
-            updated_at=timezone.now(),
-        )
+        error: dict[str, Any] = {
+            "code": "authoring_runtime_validation_failed",
+            "message": str(failure.get("message") or "")[:1000],
+            "run_id": str(job.id),
+        }
+        if failed_actions is not None:
+            error["failed_actions"] = failed_actions
+        excerpt = reported_excerpt(failure)
+        if excerpt:
+            error["excerpt"] = excerpt
+        if certify_only(job):
+            error["source"] = FAILURE_SOURCE
+        with transaction.atomic():
+            bundle = rows.select_for_update().first()
+            if bundle is None or bundle.state == HarnessAssembledBundle.State.READY:
+                return
+            # A stale leader whose lease expired must not wipe another live leader's claim.
+            leader_id = _claim_is_active(bundle.certificate, job)
+            if leader_id is not None:
+                logger.info(
+                    "harness_bundle_certify_claim",
+                    action="mark_failed_skipped",
+                    run_id=str(job.id),
+                    leader_run_id=leader_id,
+                    bundle_id=str(bundle.id),
+                )
+                return
+            rows.filter(id=bundle.id).exclude(
+                state=HarnessAssembledBundle.State.READY
+            ).update(
+                state=HarnessAssembledBundle.State.FAILED,
+                # A certify for the cast that failed leaves no stamp, so the next launch claims it again.
+                certificate=None,
+                error=error,
+                updated_at=timezone.now(),
+            )
         outcome = "failed"
     else:
         return

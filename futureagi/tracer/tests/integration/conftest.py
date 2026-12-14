@@ -10,6 +10,8 @@ import pytest
 from django.conf import settings
 from django.test import override_settings
 
+from conftest import _open_ch_test_native_client
+
 _CH_TABLES_TO_TRUNCATE = [
     "spans",
     "traces",
@@ -56,26 +58,19 @@ class _CHDriverAdapter:
 
 @pytest.fixture(scope="session")
 def ch_client():
-    """Client to the test ClickHouse container (native protocol, port 19000).
+    """Client to the explicitly named test ClickHouse sidecar.
 
     The wrapper exposes a ``.command()`` method so the rest of the suite can
-    pretend it's talking to the clickhouse_connect HTTP client.
+    pretend it's talking to the clickhouse_connect HTTP client. The shared
+    opener refuses unnamed and forwarded general ports before connecting, and
+    verifies the sidecar replica macro before this fixture can issue DDL.
     """
-    try:
-        from clickhouse_driver import Client
-    except ImportError:
-        pytest.skip("clickhouse-driver not installed")
     ch = settings.CLICKHOUSE
-    try:
-        native = Client(
-            host=ch.get("CH_HOST", "localhost"),
-            port=int(ch.get("CH_PORT", "19000")),
-            user=ch.get("CH_USERNAME", "default"),
-            password=ch.get("CH_PASSWORD", ""),
-        )
-        native.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"ClickHouse not reachable for integration tests: {exc}")
+    native = _open_ch_test_native_client(
+        owned_database=ch["CH_DATABASE"],
+        user=ch.get("CH_USERNAME", "default"),
+        password=ch.get("CH_PASSWORD", ""),
+    )
     try:
         yield _CHDriverAdapter(native)
     finally:
@@ -245,16 +240,18 @@ def ch_routes_on():
 @pytest.fixture
 def dual_writer(clean_ch, db):
     """Per-test seeder — retained for the smoke test only; real suites use
-    ``seeded_corpus`` (session-scoped)."""
+    ``seeded_corpus`` (module-scoped)."""
     from tracer.tests.integration._seed import DualWriter
 
     return DualWriter(ch=clean_ch, ch_database=settings.CLICKHOUSE["CH_DATABASE"])
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def integration_setup(django_db_setup, django_db_blocker, ch_schema):
-    """Session-scoped: commit org/user/workspace/project + seed corpus once,
-    outside the per-test transaction. Returns SimpleNamespace."""
+    """Module-scoped: commit org/user/workspace/project + seed corpus once per
+    module outside the per-test transaction. Module scope ensures pytest tears
+    down and re-seeds if xdist worksteal interleaves a ``django_db(transaction=True)``
+    test from another module (which flushes Postgres) on the same worker."""
     from types import SimpleNamespace
 
     from accounts.models.organization import Organization
@@ -402,11 +399,11 @@ def seeded_corpus(integration_setup, db):
     return integration_setup
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def voice_integration_setup(
     django_db_setup, django_db_blocker, ch_schema, integration_setup
 ):
-    """Session-scoped voice-only project + corpus for voiceCalls cases."""
+    """Module-scoped voice-only project + corpus for voiceCalls cases."""
     from types import SimpleNamespace
 
     from model_hub.models.ai_model import AIModel

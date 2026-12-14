@@ -8,17 +8,31 @@
 export const EDITOR_COPY = {
   title: "Edit scenario",
   subtitle:
-    "Editable fields are saved to the suite; others are read-only because they're proved, not described.",
+    "Changes apply to this environment's copy, not the pack it came from.",
   cancel: "Cancel",
   discardTitle: "Discard changes?",
   discardBody:
     "Your edits to this scenario won't be saved if you open the builder chat now.",
   discard: "Discard",
   save: "Save scenario",
+  directlyEditableSection: "Directly editable",
+  directlyEditableHint:
+    "These don't affect verification, so they save directly — as a new version.",
+  identityFootnote: "Ask the builder on the left to change these.",
+  mustNotDoSection: "Must not do",
+  mustNotDoHint:
+    "Wrong tool behaviours this scenario's checks must catch. Editing these re-proves the scenario.",
   scenarioSection: "Scenario",
   personaSection: "Persona",
   callerSection: "Caller",
   constraintsSection: "Call constraints",
+  markedSection: "How it's marked",
+  gradingOnly: "Grading only",
+  gradingOnlyHint:
+    "Private to grading. Never shown to the agent or the simulated people.",
+  simulatedPeopleSee: "Simulated people see",
+  simulatedPeopleSeeHint:
+    "The simulated caller plays this person. The agent only hears what they say.",
 };
 
 // Which surfaces have a human on the other end (a caller to shape) and which of

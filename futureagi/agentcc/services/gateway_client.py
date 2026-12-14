@@ -42,6 +42,7 @@ AGENTCC_GATEWAY_URL = resolve_gateway_public_url()
 # Internal URL for container-to-container communication (e.g. http://agentcc-gateway:8080)
 AGENTCC_GATEWAY_INTERNAL_URL = resolve_gateway_internal_url()
 AGENTCC_ADMIN_TOKEN = os.environ.get("AGENTCC_ADMIN_TOKEN", "")
+AGENTCC_ADMIN_TOKEN_PREVIOUS = os.environ.get("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
 
 
 def _note_missing_admin_token(token):
@@ -77,14 +78,14 @@ class GatewayClient:
             headers["Authorization"] = f"Bearer {self.admin_token}"
         return headers
 
-    def _request(self, method, path, params=None, json_body=None):
+    def _request(self, method, path, params=None, json_body=None, extra_headers=None):
         url = f"{self.base_url}{path}"
         try:
             with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
                 resp = client.request(
                     method,
                     url,
-                    headers=self._headers(),
+                    headers={**self._headers(), **(extra_headers or {})},
                     params=params,
                     json=json_body,
                 )
@@ -219,21 +220,36 @@ class GatewayClient:
 
     # --- Batch API ---
 
-    def submit_batch(self, requests, max_concurrency=5):
+    @staticmethod
+    def _batch_owner_headers(owner):
+        # Omit the header for direct clients acting as their gateway credential.
+        # The multi-tenant views supply the authenticated organization instead.
+        if owner is None or owner == "":
+            return {}
+        return {"X-Agentcc-Batch-Owner": str(owner)}
+
+    def submit_batch(self, requests, max_concurrency=5, owner=None):
         return self._request(
             "POST",
             "/-/batches",
             json_body={"requests": requests, "max_concurrency": max_concurrency},
+            extra_headers=self._batch_owner_headers(owner),
         )
 
-    def get_batch(self, batch_id):
+    def get_batch(self, batch_id, owner=None):
         return self._request(
-            "GET", f"/-/batches/{batch_id}", params={"batch_id": batch_id}
+            "GET",
+            f"/-/batches/{batch_id}",
+            params={"batch_id": batch_id},
+            extra_headers=self._batch_owner_headers(owner),
         )
 
-    def cancel_batch(self, batch_id):
+    def cancel_batch(self, batch_id, owner=None):
         return self._request(
-            "POST", f"/-/batches/{batch_id}/cancel", params={"batch_id": batch_id}
+            "POST",
+            f"/-/batches/{batch_id}/cancel",
+            params={"batch_id": batch_id},
+            extra_headers=self._batch_owner_headers(owner),
         )
 
     # --- MCP ---

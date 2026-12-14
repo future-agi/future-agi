@@ -38,6 +38,19 @@ MATCHING = 25
 FALSE_CANDIDATES = 100
 
 
+@pytest.fixture(autouse=True)
+def _organization_without_simulation_calls(monkeypatch):
+    """The session list asks whether the request's organization has a
+    simulation call, which decides whether a page's traces are read for the
+    recording gate. The organization here has no database behind it, so the
+    lookup answers as for one with no call (and, as the lookup does, for an
+    unknown one)."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda organization, memo=None: organization is None,
+    )
+
+
 def _traces_count_equals_one_filters():
     filters = _root_set_filters("traces_count")
     filters[-1]["filter_config"].update(filter_op="equals", filter_value=1)

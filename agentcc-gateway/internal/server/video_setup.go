@@ -3,11 +3,11 @@ package server
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/otel"
 	provider "github.com/futureagi/agentcc-gateway/internal/providers/video"
 	"github.com/futureagi/agentcc-gateway/internal/providers/video/byteplus"
@@ -17,7 +17,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/video"
 	"github.com/futureagi/agentcc-gateway/internal/video/artifacts"
 	"github.com/futureagi/agentcc-gateway/internal/video/lifecycle"
-	"github.com/redis/go-redis/v9"
 )
 
 func (s *Server) configureVideo(client *redisstate.Client) error {
@@ -37,6 +36,9 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 	if err := secrets.ResolveVideoSecrets(s.cfg); err != nil {
 		return fmt.Errorf("video secrets unavailable")
 	}
+	// The resolved video credentials are removed from every error text the
+	// gateway records, as the provider credentials are at startup.
+	models.AddConfigSecrets(s.cfg.VideoCredentials()...)
 	cfg = s.cfg.Video
 	var blobs artifacts.Store
 	var err error
@@ -86,23 +88,12 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 		if err = svc.InitializeKillSwitch(ctx); err != nil {
 			return err
 		}
-		// CONFIG may be denied by managed Redis. Only a confirmed unsafe policy
-		// warns; startup does not require administrative Redis privileges.
-		var policy map[string]string
-		_ = client.Do(func(c redis.UniversalClient) error {
-			var e error
-			policy, e = c.ConfigGet(ctx, "maxmemory-policy").Result()
-			return e
-		})
-		if p := policy["maxmemory-policy"]; p != "" && p != "noeviction" {
-			slog.Warn("video Redis should use maxmemory-policy noeviction")
-		}
 	} else if cfg.Store != "memory" {
 		return video.ErrStoreUnavailable
 	}
 	if s.cfg.OTel.Enabled {
 		if s.cfg.OTel.Exporter == "otlp" {
-			s.videoExporter, err = otel.NewOTLPExporter(otel.OTLPOptions{Endpoint: s.cfg.OTel.Endpoint, ServiceName: s.cfg.OTel.ServiceName, Resource: s.cfg.OTel.Attributes, Headers: s.cfg.OTel.Headers})
+			s.videoExporter, err = otel.NewOTLPExporter(otel.OTLPOptions{Endpoint: s.cfg.OTel.Endpoint, ServiceName: s.cfg.OTel.ServiceName, Resource: s.cfg.OTel.Attributes, Headers: s.cfg.OTel.Headers, FlushInterval: s.cfg.OTel.FlushInterval})
 			if err != nil {
 				return fmt.Errorf("video trace exporter unavailable")
 			}
