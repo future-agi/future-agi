@@ -11,6 +11,7 @@ Design notes:
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict
 
 import structlog
@@ -18,6 +19,7 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.db import close_old_connections
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 
 from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
 from model_hub.models.dataset_optimization_trial import DatasetOptimizationTrial
@@ -28,7 +30,10 @@ from model_hub.utils.dataset_optimization import (
     store_single_trial,
     update_dataset_optimization_step,
 )
+from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
+from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
 from tfc.temporal.common.heartbeat import Heartbeater
+from tfc.utils.evaluation_denials import EvaluationDenied
 
 logger = structlog.get_logger(__name__)
 
@@ -38,6 +43,48 @@ def _safe_close_db():
         close_old_connections()
     except Exception:
         pass
+
+
+_COLUMN_UUID_PATTERN = re.compile(
+    r"\{\{([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}"
+)
+
+
+def _resolve_prompt_column_references(initial_prompt: str, dataset) -> str:
+    """Resolve ``{{column_uuid}}`` references only within ``dataset``'s org/workspace."""
+    if not initial_prompt or dataset is None:
+        return initial_prompt
+
+    matches = list(dict.fromkeys(_COLUMN_UUID_PATTERN.findall(initial_prompt)))
+    if not matches:
+        return initial_prompt
+
+    from model_hub.models.develop_dataset import Column
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    scoped_columns = Column.no_workspace_objects.filter(
+        id__in=matches,
+        dataset=dataset,
+        dataset__organization_id=dataset.organization_id,
+        dataset__deleted=False,
+        deleted=False,
+    )
+    if dataset.workspace_id is not None:
+        scoped_columns = scoped_columns.filter(
+            workspace_filter(dataset.workspace, field_name="dataset__workspace")
+        )
+
+    col_map = {
+        str(col_id): col_name
+        for col_id, col_name in scoped_columns.values_list("id", "name")
+    }
+    for col_id in matches:
+        col_name = col_map.get(col_id)
+        if col_name is not None:
+            initial_prompt = initial_prompt.replace(
+                f"{{{{{col_id}}}}}", f"{{{{{col_name}}}}}"
+            )
+    return initial_prompt
 
 
 def _compute_total_trials(optimizer_algorithm: str, config: Dict[str, Any]) -> int:
@@ -219,10 +266,26 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
     Run entire optimization in one activity. Resume from latest DatasetOptimizationTrial if exists.
     Uses callback to persist each trial immediately after completion.
     """
+    from tfc.ee_gating import EEFeature, check_ee_feature
+
     _safe_close_db()
     hb = Heartbeater(("optimization",))
     async with hb:
         run_id = input["run_id"]
+
+        def _fetch_org_id() -> str | None:
+            close_old_connections()
+            try:
+                return str(
+                    OptimizeDataset.objects.only("organization_id")
+                    .get(id=run_id)
+                    .organization_id
+                )
+            except OptimizeDataset.DoesNotExist:
+                return None
+
+        org_id = await sync_to_async(_fetch_org_id, thread_sensitive=False)()
+        check_ee_feature(EEFeature.OPTIMIZATION, org_id=org_id, activity=True)
 
         def _sync():
             close_old_connections()
@@ -282,7 +345,7 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 raise ValueError(f"Column {column.id} has no dataset")
 
             # Get the initial prompt based on column source type
-            from model_hub.models.develop_dataset import Cell, Column, Row
+            from model_hub.models.develop_dataset import Cell, Row
 
             initial_prompt = ""
             prompt_template = None  # For PromptEvalConfig lookup
@@ -302,7 +365,11 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     from model_hub.models.run_prompt import RunPrompter
 
                     try:
-                        run_prompter = RunPrompter.objects.get(id=column.source_id)
+                        run_prompter = RunPrompter.objects.get(
+                            id=column.source_id,
+                            dataset=dataset,
+                            deleted=False,
+                        )
                         logger.info(
                             "Found RunPrompter",
                             run_prompter_id=str(run_prompter.id),
@@ -327,22 +394,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                                     # Old format: content is string
                                     prompt_parts.append(content)
 
-                            initial_prompt = "".join(prompt_parts).strip()
-
-                            # Convert column ID references to column name references
-                            # e.g., {{b3732734-de83-457e-a53c-c0594f76734a}} -> {{prompt}}
-                            import re
-
-                            uuid_pattern = r"\{\{([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}"
-                            matches = re.findall(uuid_pattern, initial_prompt)
-                            for col_id in matches:
-                                try:
-                                    ref_col = Column.objects.get(id=col_id)
-                                    initial_prompt = initial_prompt.replace(
-                                        f"{{{{{col_id}}}}}", f"{{{{{ref_col.name}}}}}"
-                                    )
-                                except Column.DoesNotExist:
-                                    pass
+                            initial_prompt = _resolve_prompt_column_references(
+                                "".join(prompt_parts).strip(),
+                                dataset,
+                            )
 
                             logger.info(
                                 "Extracted initial prompt from RunPrompter",
@@ -361,11 +416,19 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                         PromptTemplate,
                         PromptVersion,
                     )
+                    from model_hub.utils.workspace_scope import workspace_filter
 
                     try:
-                        prompt_template = PromptTemplate.objects.get(
-                            id=column.source_id
+                        template_qs = PromptTemplate.objects.filter(
+                            id=column.source_id,
+                            organization_id=dataset.organization_id,
+                            deleted=False,
                         )
+                        if dataset.workspace_id is not None:
+                            template_qs = template_qs.filter(
+                                workspace_filter(dataset.workspace)
+                            )
+                        prompt_template = template_qs.get()
                         logger.info(
                             "Found PromptTemplate",
                             template_id=str(prompt_template.id),
@@ -452,9 +515,11 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             try:
                 from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
             except ImportError:
-                if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.fix_your_agent.fix_your_agent", exc_info=True)
-                return None
+                raise ApplicationError(
+                    "Dataset optimization requires ee.agenthub (EE).",
+                    type="FeatureUnavailable",
+                    non_retryable=True,
+                )
 
             # Get organization and workspace for API keys
             organization = dataset.organization
@@ -498,12 +563,11 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     normalize_prompt_text,
                 )
             except ImportError:
-                if settings.DEBUG:
-                    logger.warning(
-                        "Could not import ee.agent_opt.utils.template_variables",
-                        exc_info=True,
-                    )
-                return None
+                raise ApplicationError(
+                    "Dataset optimization requires ee.agent_opt (EE).",
+                    type="FeatureUnavailable",
+                    non_retryable=True,
+                )
 
             initial_prompt = normalize_prompt_text(initial_prompt)
 
@@ -548,15 +612,42 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     existing_desc + build_template_variable_instruction(template_vars)
                 )
 
+            optimization_model_name = (
+                run.optimizer_model.user_model_id
+                if run.optimizer_model
+                else configured_model_name or "gpt-4o"
+            )
+
+            if organization is None:
+                raise ApplicationError(
+                    "Dataset optimization requires an organization to resolve "
+                    "the API key for the optimizer model.",
+                    non_retryable=True,
+                )
+            try:
+                api_key, api_key_provider = get_credentials_for_model(
+                    model_name=optimization_model_name,
+                    organization_id=organization.id,
+                    workspace_id=workspace.id if workspace else None,
+                )
+                # Credentials the optimizer can't send are refused here,
+                # before the baseline runs.
+                check_optimizer_credentials(
+                    run.optimizer_algorithm,
+                    optimization_model_name,
+                    optimizer_config,
+                    api_key,
+                    api_key_provider,
+                )
+            except ValueError as e:
+                # No usable key for this org; fail without retries
+                raise ApplicationError(str(e), non_retryable=True) from e
+
             # Run optimization with direct evaluation (single input/output, no conversation simulation)
             result = agent.optimize_from_execution(
                 execution_data=execution_data,
                 optimizer_type=run.optimizer_algorithm,
-                optimization_model=(
-                    run.optimizer_model.user_model_id
-                    if run.optimizer_model
-                    else configured_model_name or "gpt-4o"
-                ),
+                optimization_model=optimization_model_name,
                 optimizer_config=optimizer_config,
                 use_dual_llm_sim=False,  # Not using dual LLM for dataset optimization
                 agent_optimiser_run_steps=steps,
@@ -569,6 +660,8 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 use_temporal_evaluation=False,  # Simpler for dataset optimization
                 use_direct_evaluation=True,  # Use direct evaluation for datasets (no conversation simulation)
                 execution_model=execution_model_name,  # Model to run prompts and generate outputs
+                api_key=api_key,
+                api_key_provider=api_key_provider,
             )
 
             # Mark step 3 as completed
@@ -585,7 +678,12 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                 "best_prompt": best_prompt or result.best_prompt,
             }
 
-        return await sync_to_async(_sync, thread_sensitive=False)()
+        try:
+            return await sync_to_async(_sync, thread_sensitive=False)()
+        except EvaluationDenied as denial:
+            # Completed trials are checkpointed, but a partial baseline/trial
+            # is not. Retrying would repeat provider calls and successful judges.
+            raise terminal_evaluation_denial(denial) from denial
 
 
 def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_prompt):
@@ -658,6 +756,7 @@ def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_
                 ),  # For SimulateEvalConfig.config
                 "mapping": converted_mapping,  # Converted mapping with column names
                 "model": user_eval_metric.model or eval_template.model,  # Eval model
+                "binding_model": user_eval_metric.model,
                 "eval_type_id": template_config.get("eval_type_id"),
                 "output_type": template_config.get("output"),
                 "required_keys": template_config.get("required_keys"),

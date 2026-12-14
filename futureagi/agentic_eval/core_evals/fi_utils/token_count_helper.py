@@ -1,7 +1,7 @@
-from typing import Any, Optional
+from typing import Any
 
-import tiktoken
 import structlog
+import tiktoken
 
 logger = structlog.get_logger(__name__)
 
@@ -65,8 +65,6 @@ OPENAI_MODEL_ENCODINGS = {
     "gpt2": "gpt2",
     "gpt-2": "gpt2",  # Maintains consistency with gpt-4
 }
-
-
 
 
 def get_prompt_tokens_openai_chat_completion(
@@ -183,7 +181,11 @@ DEFAULT_STT_FALLBACK_PRICING = {"input_per_minute": 0.006}
 
 
 def calculate_total_cost(
-    model_name: str, token_usage: dict, fallback_pricing: Optional[dict] = None
+    model_name: str,
+    token_usage: dict,
+    fallback_pricing: dict | None = None,
+    *,
+    custom_endpoint: bool = False,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -200,6 +202,9 @@ def calculate_total_cost(
             For TTS: {"input_characters": int, "prompt_tokens": int, "completion_tokens": int}
             For STT: {"audio_seconds": float}
         fallback_pricing: Optional custom fallback pricing dict
+        custom_endpoint: The caller resolved a custom endpoint, so
+            fallback_pricing is that endpoint's configured rate and wins over
+            a catalogue entry that only matches the endpoint's name.
 
     Returns:
         Dict with keys:
@@ -209,10 +214,21 @@ def calculate_total_cost(
             - pricing_source (str): "available_models", "fallback", or "default"
     """
     from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+    from evaluations.decision_models import is_decision_model
 
-    # Try to get pricing from available_models.py
-    pricing = get_model_pricing(model_name)
-    pricing_source = "available_models"
+    if is_decision_model(model_name):
+        from evaluations.decision_pricing import calculate_decision_cost
+
+        return calculate_decision_cost(model_name, token_usage)
+
+    pricing: dict | None
+    if custom_endpoint and fallback_pricing:
+        pricing = fallback_pricing
+        pricing_source = "fallback"
+    else:
+        # Try to get pricing from available_models.py
+        pricing = get_model_pricing(model_name)
+        pricing_source = "available_models"
 
     # Fallback chain
     if pricing is None:
@@ -253,11 +269,26 @@ def calculate_total_cost(
         input_cost_per_1M = pricing["input_per_1M_tokens"]
         output_cost_per_1M = pricing["output_per_1M_tokens"]
 
-        # Use `or 0` to handle both missing keys AND explicit None values
+        # Provider usage includes cache reads in prompt_tokens. Price that subset at
+        # the model's cache-read rate when the catalog declares one.
         prompt_tokens = token_usage.get("prompt_tokens") or 0
         completion_tokens = token_usage.get("completion_tokens") or 0
-
-        prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
+        cached_input_tokens = min(
+            max(token_usage.get("cached_input_tokens") or 0, 0), prompt_tokens
+        )
+        cached_input_rate = pricing.get("cached_input_per_1M_tokens")
+        if cached_input_rate is None:
+            prompt_cost = round((prompt_tokens / 1_000_000) * input_cost_per_1M, 6)
+        else:
+            uncached_input_tokens = prompt_tokens - cached_input_tokens
+            prompt_cost = round(
+                (
+                    uncached_input_tokens * input_cost_per_1M
+                    + cached_input_tokens * cached_input_rate
+                )
+                / 1_000_000,
+                6,
+            )
         completion_cost = round((completion_tokens / 1_000_000) * output_cost_per_1M, 6)
 
     # Character-based pricing (TTS models)

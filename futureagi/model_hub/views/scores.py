@@ -1,11 +1,13 @@
 import uuid
+from collections.abc import Mapping, Sequence
+from typing import Any, cast
 
 import structlog
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -27,17 +29,25 @@ from model_hub.serializers.scores import (
     UpdateScoreSerializer,
 )
 from model_hub.utils.annotation_queue_helpers import (
+    pinned_source_project_ids,
     resolve_default_queue_item_for_source,
     resolve_source_object,
     source_project,
+    span_source_trace_id,
     tracer_project_id_for_source,
 )
+from model_hub.utils.score_recording_gate import ScoreRecordingGate, ScoreTarget
 from tfc.constants.roles import OrganizationRoles
-from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.models.span_notes import SpanNotes
+from tracer.services.derived_metrics.pg_response_hooks import (
+    cooperative_pg_response_writer,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -51,19 +61,8 @@ ERROR_RESPONSES = {
 
 
 def _span_source_trace_id(source_type, source_obj):
-    """Valid-UUID trace_id of an observation_span source, else None.
-
-    Stamped as a denormalized locator on span Scores so they roll up to the trace
-    in reads (incl. CH-only spans with no PG row to join)."""
-    if source_type != "observation_span":
-        return None
-    import uuid
-
-    tid = getattr(source_obj, "trace_id", None)
-    try:
-        return str(uuid.UUID(str(tid)))
-    except (ValueError, TypeError, AttributeError):
-        return None
+    """Valid-UUID trace_id of an observation_span source, else None."""
+    return span_source_trace_id(source_type, source_obj)
 
 
 def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, user):
@@ -102,6 +101,42 @@ def _resolve_queue_item(queue_item_id, source_type, source_obj, organization, us
     return resolve_default_queue_item_for_source(
         source_type, source_obj, organization, user
     )
+
+
+def _score_project_conflict(
+    queue_item, tracer_project_id, *, source_lookup, label_ids, annotator_id
+):
+    """Why saving on *queue_item* as *tracer_project_id* would move a score to
+    another project, or ``None``.
+
+    A trace / span id can exist in several projects, and each copy's default
+    queue holds its own item for it. The upsert keys on the queue item and
+    writes the resolved copy's project, so a save through another copy's item
+    found that copy's score and re-attributed it to this one. A queue item
+    belongs to ``QueueItem.project``, else to its project-scoped queue; an item
+    attributed to neither is shared, but each of its scores stays with the copy
+    that wrote it.
+    """
+    if not tracer_project_id:
+        return None
+    item_project_id = queue_item.project_id or queue_item.queue.project_id
+    if item_project_id and str(item_project_id) != str(tracer_project_id):
+        return get_error_message("SCORE_PROJECT_MISMATCH")
+    moved = (
+        Score.no_workspace_objects.filter(
+            **source_lookup,
+            label_id__in=label_ids,
+            annotator_id=annotator_id,
+            queue_item=queue_item,
+            tracer_project_id__isnull=False,
+            deleted=False,
+        )
+        .exclude(tracer_project_id=tracer_project_id)
+        .exists()
+    )
+    if moved:
+        return get_error_message("SCORE_PROJECT_MISMATCH_EXISTING_SCORE")
+    return None
 
 
 def _safe_auto_create_queue_items_for_default_queues(*args, **kwargs):
@@ -336,10 +371,27 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
         return qs.order_by("-created_at")
 
-    @validated_request(query_serializer=ScoreListQuerySerializer)
+    @validated_request(
+        query_serializer=ScoreListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
+    )
     def list(self, request, *args, **kwargs):
         self._validated_score_list_query = request.validated_query_data
-        return super().list(request, *args, **kwargs)
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        scores = list(page) if page is not None else list(queryset)
+        serializer = self.get_serializer(scores, many=True)
+        gate = ScoreRecordingGate.for_request(request)
+        served = gate.serve_scores(scores, serializer.data)
+        if page is not None:
+            return self.get_paginated_response(served)
+        return Response(served)
+
+    def retrieve(self, request, *args, **kwargs):
+        instance = self.get_object()
+        serializer = self.get_serializer(instance)
+        gate = ScoreRecordingGate.for_request(request)
+        return Response(gate.serve_score(instance, serializer.data))
 
     @validated_request(
         request_serializer=CreateScoreSerializer,
@@ -390,6 +442,20 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 "Cannot resolve a default annotation queue for this source. "
                 "Pass an explicit queue_item_id or score from a queue flow."
             )
+        tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
+        conflict = _score_project_conflict(
+            queue_item,
+            tracer_project_id,
+            source_lookup={f"{fk_field}_id": source_obj.pk},
+            label_ids=[label.pk],
+            annotator_id=request.user.pk,
+        )
+        if conflict:
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                conflict,
+                code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+            )
 
         # Upsert: update if exists, create if not.
         #
@@ -404,7 +470,6 @@ class ScoreViewSet(viewsets.ModelViewSet):
         # (set_workspace_from_organization), so workspace-scoped reads
         # continue to work correctly.
         source_trace_id = _span_source_trace_id(source_type, source_obj)
-        tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
         with transaction.atomic():
             score, created = Score.no_workspace_objects.update_or_create(
                 **{f"{fk_field}_id": source_obj.pk},
@@ -468,17 +533,20 @@ class ScoreViewSet(viewsets.ModelViewSet):
         source_id = data["source_id"]
         span_notes = data.get("span_notes")  # None when field was not sent
         span_notes_source_id = data.get("span_notes_source_id")
+        project_id = data.get("project_id")
 
         fk_field = SCORE_SOURCE_FK_MAP.get(source_type)
         if not fk_field:
             return self._gm.bad_request(f"Invalid source_type: {source_type}")
 
         # Tracer sources resolve CH-native via the single boundary (see create()).
+        # project_id pins the trace / span to the project it was opened from.
         source_obj = resolve_source_object(
             source_type,
             source_id,
             organization=request.organization,
             workspace=getattr(request, "workspace", None),
+            project_id=project_id,
         )
         if not source_obj:
             return self._gm.not_found(f"Source not found: {source_type}={source_id}")
@@ -493,32 +561,18 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     span_notes_source_id,
                     organization=request.organization,
                     workspace=getattr(request, "workspace", None),
+                    project_id=project_id,
                 )
                 if not span_notes_target:
                     return self._gm.not_found(
                         f"Span notes source not found: {span_notes_source_id}"
                     )
 
-        # Resolve queue context once per request — every score in this bulk
-        # call shares the same source, so they all land in the same
-        # queue_item. See create() for the rationale on requiring queue_item.
-        queue_item = _resolve_queue_item(
-            data.get("queue_item_id"),
-            source_type,
-            source_obj,
-            request.organization,
-            request.user,
-        )
-        if queue_item is None:
-            return self._gm.bad_request(
-                "Cannot resolve a default annotation queue for this source. "
-                "Pass an explicit queue_item_id or score from a queue flow."
-            )
-
+        label_ids = {score_data["label_id"] for score_data in data["scores"]}
+        tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
         created_scores = []
         errors = []
         source_trace_id = _span_source_trace_id(source_type, source_obj)
-        tracer_project_id = tracer_project_id_for_source(source_type, source_obj)
         # SpanNotes.span (db_constraint=False FK) rejects a CHSpan object on assignment;
         # write the id form so collector-only spans work.
         span_notes_pk = (
@@ -528,15 +582,64 @@ class ScoreViewSet(viewsets.ModelViewSet):
             else None
         )
 
-        with transaction.atomic():
+        with cooperative_pg_response_writer(), transaction.atomic():
+            # Match archive/restore lock order: revision writer, then label rows
+            # in PK order. Only lock labels, not their workspaces.
+            locked_labels = (
+                AnnotationsLabels.all_objects.filter(
+                    organization=request.organization, pk__in=label_ids
+                )
+                .order_by("pk")
+                .select_for_update(of=("self",), no_key=True)
+            )
+            labels = {label.pk: label for label in locked_labels}
+            active_label_ids = [
+                label.pk for label in labels.values() if not label.deleted
+            ]
+            # Don't start a review for a stale form with nothing left to save.
+            if (
+                not active_label_ids
+                and label_ids == labels.keys()
+                and span_notes is None
+                and not data.get("queue_item_id")
+            ):
+                return self._gm.success_response({"scores": [], "errors": []})
+
+            queue_item = _resolve_queue_item(
+                data.get("queue_item_id"),
+                source_type,
+                source_obj,
+                request.organization,
+                request.user,
+            )
+            if queue_item is None:
+                return self._gm.bad_request(
+                    "Cannot resolve a default annotation queue for this source. "
+                    "Pass an explicit queue_item_id or score from a queue flow."
+                )
+            conflict = _score_project_conflict(
+                queue_item,
+                tracer_project_id,
+                source_lookup={f"{fk_field}_id": source_obj.pk},
+                label_ids=active_label_ids,
+                annotator_id=request.user.pk,
+            )
+            if conflict:
+                return self._gm.custom_error_response(
+                    status.HTTP_409_CONFLICT,
+                    conflict,
+                    code=ApiErrorCode.SCORE_PROJECT_MISMATCH,
+                )
+
             for score_data in data["scores"]:
                 label_id = score_data["label_id"]
                 value = score_data["value"]
 
-                try:
-                    label = AnnotationsLabels.objects.get(pk=label_id, deleted=False)
-                except AnnotationsLabels.DoesNotExist:
+                label = labels.get(label_id)
+                if label is None:
                     errors.append(f"Label not found: {label_id}")
+                    continue
+                if label.deleted:
                     continue
 
                 # Per-score notes: only saved if the label has allow_notes=True.
@@ -626,17 +729,17 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # so a failure can't poison the transaction that just wrote the
             # Score rows. Single hooks per side-effect (not N) since both
             # operate on the source object, not per-score.
-            scored_label_ids = [s["label_id"] for s in data["scores"]]
-            transaction.on_commit(
-                lambda: _safe_auto_create_queue_items_for_default_queues(
-                    source_type, source_obj, scored_label_ids, request.organization
+            if active_label_ids:
+                transaction.on_commit(
+                    lambda: _safe_auto_create_queue_items_for_default_queues(
+                        source_type, source_obj, active_label_ids, request.organization
+                    )
                 )
-            )
-            transaction.on_commit(
-                lambda: _safe_auto_complete_queue_items(
-                    source_type, source_obj, request.user
+                transaction.on_commit(
+                    lambda: _safe_auto_complete_queue_items(
+                        source_type, source_obj, request.user
+                    )
                 )
-            )
 
         return self._gm.success_response(
             {
@@ -678,7 +781,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 setattr(score, field_name, request.validated_data[field_name])
                 update_fields.append(field_name)
         score.save(update_fields=[*update_fields, "updated_at"])
-        return Response(ScoreSerializer(score).data)
+        gate = ScoreRecordingGate.for_request(request)
+        return Response(gate.serve_score(score, ScoreSerializer(score).data))
 
     @validated_request(
         request_serializer=UpdateScoreSerializer,
@@ -721,8 +825,26 @@ class ScoreViewSet(viewsets.ModelViewSet):
         if not fk_field:
             return self._gm.bad_request(f"Invalid source_type: {source_type}")
 
-        scores = (
+        # project_id pins a trace / span to the copy the drawer shows, as on the
+        # score write; a pin outside the caller's scope pins to nothing. Scores
+        # written before tracer_project_id was populated were never attributed
+        # to a copy, so every in-scope copy keeps them.
+        pinned_project_ids = pinned_source_project_ids(
+            source_type,
+            query_params.get("project_id"),
+            organization=request.organization,
+            workspace=getattr(request, "workspace", None),
+        )
+        project_filter = Q()
+        if pinned_project_ids is not None:
+            project_filter = Q(tracer_project_id__in=pinned_project_ids)
+            # Guarded: an empty IN beside an OR would leave only the IS NULL arm.
+            if pinned_project_ids:
+                project_filter |= Q(tracer_project_id__isnull=True)
+
+        scores = list(
             Score.objects.filter(
+                project_filter,
                 # Pin source_type: span Scores carry a denormalized trace_id (for the
                 # trace-detail rollup), so a trace_id= filter alone would also match them.
                 source_type=source_type,
@@ -733,8 +855,11 @@ class ScoreViewSet(viewsets.ModelViewSet):
             .select_related("label", "annotator", "queue_item__queue")
             .order_by("label__name", "-created_at")
         )
-
-        response = self._gm.success_response(ScoreSerializer(scores, many=True).data)
+        serialized_scores = cast(
+            Sequence[Mapping[str, Any]],
+            ScoreSerializer(scores, many=True).data,
+        )
+        score_targets = [ScoreRecordingGate.target_for_score(s) for s in scores]
 
         if source_type == "observation_span":
             # The trace-detail "Span Notes" panel should show every
@@ -771,7 +896,9 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # (project_id + trace_id only): pulling the full span row here blows
             # the shared ClickHouse memory limit (code 241) on fat voice spans.
             with get_reader() as reader:
-                span_scope = reader.scope_by_ids([str(source_id)]).get(str(source_id))
+                span_scope = reader.scope_by_ids(
+                    [str(source_id)], project_ids=pinned_project_ids
+                ).get(str(source_id))
             span_belongs_to_org = False
             trace_id = None
             if (
@@ -809,6 +936,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             )
 
             payloads = []
+            note_targets: list[ScoreTarget] = []
             seen_user_queue = set()
             users_with_queue_notes = set()
             for note in queue_notes:
@@ -824,10 +952,24 @@ class ScoreViewSet(viewsets.ModelViewSet):
                 )
                 if note.annotator_id:
                     users_with_queue_notes.add(note.annotator_id)
+                # A pinned read lists its own copy's notes and those on items
+                # never attributed to a project. Another copy's note still counts
+                # above: its legacy SpanNotes mirror (keyed on span + user, no
+                # project) must not bring it back below.
+                item_project_id = note.queue_item.project_id
+                if (
+                    pinned_project_ids is not None
+                    and item_project_id is not None
+                    and str(item_project_id) not in pinned_project_ids
+                ):
+                    continue
                 key = (note.annotator_id, note.queue_item_id)
                 if key in seen_user_queue:
                     continue
                 seen_user_queue.add(key)
+                note_targets.append(
+                    ScoreRecordingGate.target_for_queue_item(note.queue_item)
+                )
                 payloads.append(
                     {
                         "id": str(note.id),
@@ -842,7 +984,8 @@ class ScoreViewSet(viewsets.ModelViewSet):
             # for this span) — keep them in the list as backward-compat
             # context until the SpanNotes backfill runs. Gated on the
             # org-scoped span check above so cross-org callers can't read
-            # this org's legacy notes.
+            # this org's legacy notes. SpanNotes carry no project, so a pinned
+            # read keeps them on every copy.
             legacy_notes = (
                 (
                     SpanNotes.objects.filter(span_id=source_id)
@@ -869,9 +1012,36 @@ class ScoreViewSet(viewsets.ModelViewSet):
                     }
                 )
 
-            response.data["span_notes"] = payloads
+            resolved_scope = span_scope if span_belongs_to_org else None
+            legacy_target = ScoreRecordingGate.target_for_span(
+                str(source_id),
+                project_id=resolved_scope.project_id if resolved_scope else None,
+                trace_id=trace_id,
+            )
+            if len(note_targets) < len(payloads):
+                note_targets.extend(
+                    [legacy_target] * (len(payloads) - len(note_targets))
+                )
 
-        return response
+            gate = ScoreRecordingGate.for_request(
+                request,
+                project_ids=pinned_project_ids,
+                span_scopes={str(source_id): resolved_scope},
+            )
+            gate.prime_targets([*score_targets, *note_targets])
+            response = self._gm.success_response(
+                gate.serve_serialized_scores(score_targets, serialized_scores)
+            )
+            for payload, target in zip(payloads, note_targets, strict=True):
+                payload["notes"] = gate.serve_text(target, payload["notes"])
+            response.data["span_notes"] = payloads
+            return response
+
+        gate = ScoreRecordingGate.for_request(request, project_ids=pinned_project_ids)
+        gate.prime_targets(score_targets)
+        return self._gm.success_response(
+            gate.serve_serialized_scores(score_targets, serialized_scores)
+        )
 
     @swagger_auto_schema(
         responses={200: ScoreDeleteResponseSerializer, **ERROR_RESPONSES}
@@ -896,7 +1066,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
             request.organization
         ) in (OrganizationRoles.OWNER, OrganizationRoles.ADMIN)
         if score.annotator_id != request.user.pk and not is_owner_or_admin:
-            return self._gm.bad_request(
+            return self._gm.forbidden_response(
                 "You do not have permission to delete this score."
             )
 

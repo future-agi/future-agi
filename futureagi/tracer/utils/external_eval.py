@@ -1,18 +1,27 @@
-import structlog
-from langfuse import Langfuse
+import copy
 
-logger = structlog.get_logger(__name__)
+import structlog
+
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _is_jev_evaluator,
+    _without_unconfigured_jev_label,
+)
+from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
     StatusChoices,
 )
-from tfc.constants.api_calls import APICallStatusChoices
+
+logger = structlog.get_logger(__name__)
+
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
@@ -23,7 +32,7 @@ def _run_external_platform_evaluation(
     run_params, eval_model, eval_instance, external_eval_config, runner
 ):
     """
-    This is a simplified version of _run_evaluation from tracer/utils/eval.py
+    This is a simplified version of _execute_evaluation from tracer/utils/eval.py
     It runs the evaluation and returns the result.
     """
     result = eval_instance.run(**run_params)
@@ -47,12 +56,31 @@ def _run_external_platform_evaluation(
 
 
 def _log_and_deduct_cost_for_external_eval(
-    config: ExternalEvalConfig, is_futureagi_eval: bool
+    config: ExternalEvalConfig,
+    is_futureagi_eval: bool,
+    emit_usage: bool = True,
+    eval_template=None,
 ):
-    log_config = config.config if config.config else {}
-    log_config["is_futureagi_eval"] = is_futureagi_eval
+    # The row's settings come from the SDK caller. They are copied without the
+    # run location keys (trace_id, project_id), which are written by the
+    # server; the keys built here are written over them, so a setting with the
+    # same name does not replace the value built here. Settings named like
+    # keys the usage log reads (dataset_id for the eval dataset column,
+    # reference_id for the row's reference, input_tokens for its token count
+    # and cost, mappings for its audio check) are not recorded: this run
+    # builds none of them. Every other setting is kept.
+    log_config = merge_under_server_fields(
+        {"is_futureagi_eval": is_futureagi_eval, "source": "tracer"},
+        config.config,
+        server_only_keys=("dataset_id", "reference_id", "input_tokens", "mappings"),
+    )
 
-    api_call_type = _get_api_call_type(config.model)
+    template_for_billing = (
+        eval_template if eval_template is not None else config.eval_template
+    )
+    api_call_type = _get_api_call_type(
+        config.model, template=template_for_billing, runtime_config=config.config
+    )
 
     # Pre-check: enforce free tier limits
     try:
@@ -81,6 +109,41 @@ def _log_and_deduct_cost_for_external_eval(
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             raise ValueError("API call not allowed : ", api_call_log_row.status)
 
+    # A Jev run is billed only after it succeeds, at the flat Jev fee.
+    if emit_usage:
+        _emit_external_eval_usage(config)
+
+    return api_call_log_row
+
+
+def _mark_refused(api_call_log_row, reason):
+    """The row of a run the engine refused to build, marked as an error with
+    the reason, as the other evaluation paths mark theirs."""
+    if api_call_log_row is None:
+        return
+    import json
+
+    try:
+        log_config = json.loads(api_call_log_row.config or "{}")
+    except (TypeError, ValueError):
+        log_config = {}
+    log_config["output"] = {"output": None, "reason": reason}
+    api_call_log_row.config = json.dumps(log_config, default=str)
+    api_call_log_row.status = APICallStatusChoices.ERROR.value
+    api_call_log_row.save(update_fields=["config", "status"])
+
+
+def _emit_external_eval_usage(config: ExternalEvalConfig):
+    """The up-front usage event for a non-Jev external eval run."""
+    log_config = config.config if config.config else {}
+    # Can only remove the Jev label from what the column gives.
+    api_call_type = _without_unconfigured_jev_label(
+        _get_api_call_type(config.model),
+        config.model,
+        config.eval_template,
+        config.config,
+    )
+
     # Dual-write: emit usage event for new billing system
     try:
         try:
@@ -94,7 +157,9 @@ def _log_and_deduct_cost_for_external_eval(
         try:
             from ee.usage.utils.event_properties import token_usage_properties
         except ImportError:
-            token_usage_properties = lambda token_usage: {}
+
+            def token_usage_properties(token_usage):
+                return {}
 
         if emit is not None and UsageEvent is not None:
             emit(
@@ -110,8 +175,6 @@ def _log_and_deduct_cost_for_external_eval(
             )
     except Exception:
         pass  # Metering failure must not break the action
-
-    return api_call_log_row
 
 
 def _execute_composite_on_external_platform(config: ExternalEvalConfig):
@@ -136,7 +199,37 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
             f"Composite {parent.id} has no children — cannot run externally."
         )
 
-    _log_and_deduct_cost_for_external_eval(config, futureagi_eval=False)
+    from evaluations.engine.instance import reject_unknown_jev_model
+    from model_hub.utils.composite_execution import (
+        prepare_composite_child,
+        resolve_child_binding,
+    )
+    from model_hub.utils.jev_templates import binding_model
+
+    # An unknown Jev model on any child fails before anything is logged,
+    # billed or run. Carry the prepared copies into execution so each child
+    # resolves its version at most once per composite run.
+    prepared_children = {}
+    for link in child_links:
+        effective_child, resolved_version = prepare_composite_child(
+            link, org=config.organization
+        )
+        prepared_children[str(link.child_id)] = (effective_child, resolved_version)
+        runtime_config, model = resolve_child_binding(
+            link,
+            config.config or {},
+            config.model,
+            child_template=effective_child,
+        )
+        reject_unknown_jev_model(
+            binding_model(effective_child, model=model, runtime_config=runtime_config)
+        )
+    # Each child bills itself through run_eval_func (a Jev child at the flat Jev
+    # fee once it succeeds), so the composite adds no event of its own, as on
+    # every other composite path.
+    _log_and_deduct_cost_for_external_eval(
+        config, is_futureagi_eval=False, emit_usage=False
+    )
 
     outcome = execute_composite_children_sync(
         parent=parent,
@@ -147,6 +240,7 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         workspace=config.workspace,
         model=config.model,
         source="external_composite",
+        prepared_children=prepared_children,
     )
 
     value = (
@@ -163,7 +257,7 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         "composite": True,
         "children": [cr.model_dump() for cr in outcome.child_results],
     }
-    config.save()
+    config.save(update_fields=["eval_results", "updated_at"])
 
     _send_eval_result(config, value, reason)
 
@@ -181,7 +275,18 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         _execute_composite_on_external_platform(config)
         return
 
-    eval_type_id = eval_template.config.get("eval_type_id")
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    resolved_version = None
+    if build_from_version_enabled():
+        resolved_version = eval_instance_module.resolve_version(
+            eval_template, organization=config.organization
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
 
     if not eval_type_id:
         raise ValueError(
@@ -189,7 +294,18 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         )
 
     futureagi_eval = True if eval_type_id in FUTUREAGI_EVAL_TYPES else False
-    _log_and_deduct_cost_for_external_eval(config, futureagi_eval)
+    from evaluations.engine.instance import reject_unknown_jev_model
+    from model_hub.utils.jev_templates import binding_model
+    from tfc.ee_gates import is_jev_model
+
+    model = binding_model(
+        eval_template, model=config.model, runtime_config=config.config
+    )
+    # An unknown Jev model fails before anything is logged, billed or run.
+    reject_unknown_jev_model(model)
+    api_call_log_row = _log_and_deduct_cost_for_external_eval(
+        config, futureagi_eval, emit_usage=False, eval_template=eval_template
+    )
 
     runner = EvaluationRunner(
         eval_type_id,
@@ -200,17 +316,38 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         organization_id=config.organization.id,
         workspace_id=config.workspace.id if config.workspace else None,
     )
+    runner._resolved_version = resolved_version
     runner.eval_template = eval_template
     from evaluations.engine.registry import get_eval_class
 
     eval_class = get_eval_class(eval_type_id)
 
-    eval_instance = runner._create_eval_instance(
-        config=config.config or {},
-        eval_class=eval_class,
-        model=config.model,
-        runtime_config=config.config,
-    )
+    try:
+        eval_instance = runner._create_eval_instance(
+            # Each gets its own copy: the evaluator set-up writes its settings into
+            # what it is handed, and none of that may reach the row.
+            config=copy.deepcopy(config.config or {}),
+            eval_class=eval_class,
+            model=config.model,
+            runtime_config=copy.deepcopy(config.config),
+        )
+    except Exception as exc:
+        from tfc.ee_gates import jev_error_message
+
+        # Nothing was built to say what would have run. A Jev rejection bills
+        # nothing; otherwise a binding that names no Jev model is billed up
+        # front, as it always was.
+        if not is_jev_model(model) and jev_error_message(exc) is None:
+            _emit_external_eval_usage(config)
+        if getattr(exc, "code", None) == "DECISION_MODEL_CONFLICT":
+            _mark_refused(api_call_log_row, jev_error_message(exc) or str(exc))
+        raise
+    # Billed by the evaluator that runs, not by a second copy of the engine's
+    # model rule: a Jev run emits nothing until it succeeds, and any other run
+    # keeps its up-front event.
+    jev = _is_jev_evaluator(eval_instance)
+    if not jev:
+        _emit_external_eval_usage(config)
 
     param_keys = []
     param_values = []
@@ -228,9 +365,24 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         external_eval_config=config,
         runner=runner,
     )
+    if jev:
+        try:
+            _emit_jev_usage(
+                eval_instance,
+                org_id=str(config.organization.id),
+                run_id=(
+                    str(api_call_log_row.log_id)
+                    if api_call_log_row is not None
+                    else str(config.id)
+                ),
+            )
+        except Exception:
+            # Metering failure must not break the action, but a successful
+            # run left unbilled is logged.
+            logger.warning("jev_usage_emit_failed", exc_info=True)
 
     config.eval_results = eval_result
-    config.save()
+    config.save(update_fields=["eval_results", "updated_at"])
 
     value = eval_result.get("value")
     reason = eval_result.get("reason")
@@ -259,14 +411,16 @@ def run_external_eval_config(config_id):
         _execute_evaluation_on_external_platform(config)
 
         config.status = StatusChoices.COMPLETED
-        config.save()
+        config.save(update_fields=["status", "updated_at"])
         logger.info(f"Successfully processed external eval config: {config.id}")
 
     except Exception as e:
+        from tfc.ee_gates import jev_error_message
+
         logger.exception(f"Failed to process external eval config {config.id}: {e}")
         config.status = StatusChoices.FAILED
-        config.error_message = str(e)
-        config.save()
+        config.error_message = jev_error_message(e) or str(e)
+        config.save(update_fields=["status", "error_message", "updated_at"])
 
 
 def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
@@ -279,6 +433,8 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 
 
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
+    from langfuse import Langfuse  # lazy
+
     langfuse = Langfuse(
         secret_key=config.credentials.get("langfuse_secret_key"),
         public_key=config.credentials.get("langfuse_public_key"),
@@ -296,7 +452,7 @@ def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     config.logs.append(
         {"type": "langfuse", "message": f"Langfuse Eval Result Sent: {value} {reason}"}
     )
-    config.save()
+    config.save(update_fields=["logs", "updated_at"])
 
 
 def _process_results_langfuse(value):

@@ -133,6 +133,17 @@ class TestAgentDefinitionCreateRequestSerializer:
         assert not serializer.is_valid()
         assert "contact_number" in serializer.errors
 
+    def test_provider_identity_without_secret_accepts_missing_contact_number(self):
+        serializer = AgentDefinitionCreateRequestSerializer(
+            data=_voice_agent_payload(
+                contact_number=None,
+                assistant_id="assistant_123",
+                api_key=None,
+            )
+        )
+
+        assert serializer.is_valid(), serializer.errors
+
     def test_invalid_contact_number_format(self):
         serializer = AgentDefinitionCreateRequestSerializer(
             data=_voice_agent_payload(contact_number="+123abc456")
@@ -146,6 +157,47 @@ class TestAgentDefinitionCreateRequestSerializer:
         )
         assert not serializer.is_valid()
         assert "contact_number" in serializer.errors
+
+    @pytest.mark.parametrize("provider", ["livekit", "livekit_bridge"])
+    @pytest.mark.parametrize(
+        "bad_number", ["not-e164", "+447911123456", "+18765551234"]
+    )
+    def test_livekit_rejects_non_blank_invalid_or_disallowed_contact_number(
+        self, settings, provider, bad_number
+    ):
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1876", "+1900"]
+        serializer = AgentDefinitionCreateRequestSerializer(
+            data=_voice_agent_payload(
+                provider=provider,
+                contact_number=bad_number,
+                livekit_url="wss://example.livekit.cloud",
+                livekit_api_key="APIexamplekey",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="test-agent",
+            )
+        )
+        assert not serializer.is_valid()
+        assert "contact_number" in serializer.errors
+
+    @pytest.mark.parametrize("provider", ["livekit", "livekit_bridge"])
+    def test_livekit_accepts_blank_contact_number_under_dial_policy(
+        self, settings, provider
+    ):
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1876", "+1900"]
+        serializer = AgentDefinitionCreateRequestSerializer(
+            data=_voice_agent_payload(
+                provider=provider,
+                contact_number="",
+                description="You help callers.",
+                livekit_url="wss://example.livekit.cloud",
+                livekit_api_key="APIexamplekey",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="test-agent",
+            )
+        )
+        assert serializer.is_valid(), serializer.errors
 
     def test_outbound_missing_api_key(self):
         serializer = AgentDefinitionCreateRequestSerializer(
@@ -168,6 +220,24 @@ class TestAgentDefinitionCreateRequestSerializer:
         )
         assert not serializer.is_valid()
         assert "assistant_id" in serializer.errors
+
+    def test_outbound_livekit_does_not_require_api_key_or_assistant_id(self):
+        # Outbound WebRTC via LiveKit reaches the target by managed dispatch —
+        # no Bearer api_key/assistant_id and no phone number. The provider-blind
+        # outbound check must not reject it.
+        serializer = AgentDefinitionCreateRequestSerializer(
+            data=_voice_agent_payload(
+                provider="livekit_bridge",
+                inbound=False,
+                contact_number="",
+                livekit_url="wss://example.livekit.cloud",
+                livekit_api_key="APIexamplekey",
+                livekit_api_secret="example-secret",
+                livekit_agent_name="test-agent",
+                system_prompt="Greet callers.",
+            )
+        )
+        assert serializer.is_valid(), serializer.errors
 
     def test_observability_requires_api_key(self):
         serializer = AgentDefinitionCreateRequestSerializer(
@@ -413,6 +483,26 @@ class TestAgentVersionCreateRequestSerializer:
         assert serializer.is_valid(), serializer.errors
         assert serializer.validated_data["observability_enabled"] is True
 
+    def test_livekit_max_concurrency_capped(self):
+        # This path had no concurrency cap before it started carrying vapi/retell
+        # values; the field must reject anything above DEFAULT_ORG_LIMIT.
+        from simulate.temporal.constants import DEFAULT_ORG_LIMIT
+
+        serializer = AgentVersionCreateRequestSerializer(
+            data={"livekit_max_concurrency": DEFAULT_ORG_LIMIT + 1}
+        )
+        assert not serializer.is_valid()
+        assert "livekit_max_concurrency" in serializer.errors
+
+    def test_livekit_max_concurrency_at_cap_allowed(self):
+        from simulate.temporal.constants import DEFAULT_ORG_LIMIT
+
+        serializer = AgentVersionCreateRequestSerializer(
+            data={"livekit_max_concurrency": DEFAULT_ORG_LIMIT}
+        )
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["livekit_max_concurrency"] == DEFAULT_ORG_LIMIT
+
 
 # ============================================================================
 # TestAgentDefinitionResponseSerializer (needs DB)
@@ -448,6 +538,7 @@ class TestAgentDefinitionResponseSerializer:
             "agent_type",
             "contact_number",
             "inbound",
+            "target_speaks_first",
             "description",
             "assistant_id",
             "provider",
@@ -470,6 +561,7 @@ class TestAgentDefinitionResponseSerializer:
             "livekit_agent_name",
             "livekit_config_json",
             "livekit_max_concurrency",
+            "epoch_constraints",
         }
         assert set(data.keys()) == expected_fields
 
@@ -515,7 +607,7 @@ class TestAgentVersionResponseSerializer:
     """Tests for AgentVersionResponseSerializer output shape."""
 
     def test_serializes_all_fields(self, db, organization, workspace):
-        from simulate.models import AgentDefinition, AgentVersion
+        from simulate.models import AgentDefinition
         from simulate.serializers.response.agent_version import (
             AgentVersionResponseSerializer,
         )
@@ -555,6 +647,16 @@ class TestAgentVersionResponseSerializer:
             "configuration_snapshot",
             "is_active",
             "is_latest",
+            "library_skills",
+            "agent_kind",
+            "source",
+            "origin",
+            "preflight_status",
+            "check_step",
+            "check_failure",
+            "check_started_at",
+            "environments_count",
+            "api_key",
             "created_at",
             "updated_at",
         }
@@ -584,9 +686,9 @@ class TestAgentVersionResponseSerializer:
         assert isinstance(snapshot, dict)
         # No raw UUID objects — all values should be JSON-serializable primitives
         for key, value in snapshot.items():
-            assert not hasattr(
-                value, "hex"
-            ), f"Snapshot key '{key}' contains a UUID object instead of a string"
+            assert not hasattr(value, "hex"), (
+                f"Snapshot key '{key}' contains a UUID object instead of a string"
+            )
 
     def test_version_name_display(self, db, organization, workspace):
         from simulate.models import AgentDefinition
@@ -609,3 +711,364 @@ class TestAgentVersionResponseSerializer:
 
         data = AgentVersionResponseSerializer(version).data
         assert data["version_name_display"] == "v1"
+
+    def test_old_snapshot_reads_off_once_the_link_is_dead(
+        self, db, organization, workspace
+    ):
+        from simulate.serializers.response.agent_version import (
+            AgentVersionResponseSerializer,
+        )
+        from tracer.tests.test_observability_switch import (
+            _agent_with_row,
+            _delete_project,
+        )
+
+        agent = _agent_with_row(organization, workspace, enabled=True)
+        version = agent.create_version(
+            description="Test", commit_message="While on", status="active"
+        )
+        live = AgentVersionResponseSerializer(version).data
+        assert live["configuration_snapshot"]["observability_enabled"] is True
+
+        _delete_project(agent)
+        version = type(version).objects.get(pk=version.pk)
+        assert version.configuration_snapshot["observability_enabled"] is True
+        dead = AgentVersionResponseSerializer(version).data
+        assert dead["configuration_snapshot"]["observability_enabled"] is False
+        # What is stored is left as it was.
+        assert version.configuration_snapshot["observability_enabled"] is True
+
+    def test_old_snapshot_that_says_off_stays_off_while_the_link_is_on(
+        self, db, organization, workspace
+    ):
+        from simulate.serializers.response.agent_version import (
+            AgentVersionResponseSerializer,
+        )
+        from tracer.models.observability_provider import ObservabilityProvider
+        from tracer.tests.test_observability_switch import (
+            _agent_with_row,
+            _stored_agent,
+        )
+
+        # The override only turns an on into an off. It never turns an off on.
+        agent = _agent_with_row(organization, workspace, enabled=False)
+        version = agent.create_version(
+            description="Test", commit_message="While off", status="active"
+        )
+        assert version.configuration_snapshot["observability_enabled"] is False
+        ObservabilityProvider.no_workspace_objects.filter(
+            pk=agent.observability_provider_id
+        ).update(enabled=True)
+        stored = _stored_agent(agent)
+        assert stored.observability_provider.enabled
+        assert not stored.observability_provider.project.deleted
+
+        version = type(version).objects.get(pk=version.pk)
+        data = AgentVersionResponseSerializer(version).data
+        assert data["configuration_snapshot"]["observability_enabled"] is False
+
+
+@pytest.mark.integration
+class TestAgentDefinitionSerializerObservability:
+    """An update that does not say reads the agent's switch from its link."""
+
+    def _errors(self, agent):
+        from simulate.serializers.agent_definition import AgentDefinitionSerializer
+
+        serializer = AgentDefinitionSerializer(
+            agent, data={"description": "Edited"}, partial=True
+        )
+        serializer.is_valid()
+        return serializer.errors
+
+    def test_live_link_that_is_on_needs_the_key(self, db, organization, workspace):
+        from tracer.tests.test_observability_switch import _agent_with_row
+
+        agent = _agent_with_row(organization, workspace, enabled=True, api_key="")
+        assert "api_key" in self._errors(agent)
+
+    def test_deleted_project_reads_as_off(self, db, organization, workspace):
+        from tracer.tests.test_observability_switch import (
+            _agent_with_row,
+            _delete_project,
+            _stored_agent,
+        )
+
+        agent = _agent_with_row(organization, workspace, enabled=True, api_key="")
+        _delete_project(agent)
+        assert "api_key" not in self._errors(_stored_agent(agent))
+
+
+@pytest.mark.unit
+class TestAgentConnectRequestSerializer:
+    def _connect(self, **fields):
+        from simulate.serializers.requests.agent_connect import (
+            AgentConnectRequestSerializer,
+        )
+
+        body = {"kind": "github", "repository": "acme/agent", "name": "Support"}
+        return AgentConnectRequestSerializer(data={**body, **fields})
+
+    @pytest.mark.parametrize(
+        "commit_sha", ["a" * 40, "0123456789ABCDEFabcdef0123456789abcdef01"]
+    )
+    def test_a_scanned_commit_is_taken(self, commit_sha):
+        serializer = self._connect(commit_sha=commit_sha)
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["commit_sha"] == commit_sha
+
+    @pytest.mark.parametrize(
+        "commit_sha", ["a" * 39, "a" * 41, "g" * 40, "main", "a" * 7]
+    )
+    def test_anything_but_a_full_commit_is_refused(self, commit_sha):
+        serializer = self._connect(commit_sha=commit_sha)
+
+        assert not serializer.is_valid()
+        assert "commit_sha" in serializer.errors
+
+    def test_an_upload_names_no_commit(self):
+        from simulate.serializers.requests.agent_connect import (
+            AgentConnectRequestSerializer,
+        )
+
+        serializer = AgentConnectRequestSerializer(
+            data={
+                "kind": "archive",
+                "archive_artifact_id": str(uuid.uuid4()),
+                "name": "Support",
+                "commit_sha": "a" * 40,
+            }
+        )
+
+        assert not serializer.is_valid()
+        assert serializer.errors["commit_sha"] == [
+            "only a github source names a commit"
+        ]
+
+    def test_staged_credential_files_are_accepted(self):
+        ref = {
+            "manager": "platform-vault",
+            "key": "harness-google-adc-1234",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+        serializer = self._connect(files=[ref])
+
+        assert serializer.is_valid(), serializer.errors
+        assert serializer.validated_data["files"] == [ref]
+
+    def test_too_many_credential_files_are_refused(self):
+        ref = {
+            "manager": "platform-vault",
+            "key": "harness-google-adc-1234",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+        serializer = self._connect(files=[ref] * 11)
+
+        assert not serializer.is_valid()
+        assert "files" in serializer.errors
+
+    def test_connect_agent_passes_secret_files_to_connect_checked_source(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from simulate.services import agent_connect
+
+        org = SimpleNamespace(id="org-1")
+        ws = SimpleNamespace(id="ws-1")
+        user = SimpleNamespace(pk="user-1")
+        staged = [SimpleNamespace(alias="GOOGLE_APPLICATION_CREDENTIALS_JSON")]
+        sentinel = object()
+
+        with (
+            patch.object(agent_connect, "_require_reading"),
+            patch.object(
+                agent_connect,
+                "_check_source",
+                side_effect=lambda _org, _ws, cleaned: cleaned,
+            ),
+            patch.object(agent_connect, "_claimed_lookup", return_value=None),
+            patch(
+                "simulate.services.agent_versions.branch_head_of",
+                return_value="a" * 40,
+            ),
+            patch.object(agent_connect, "uploaded_fingerprint", return_value="fp-1"),
+            patch.object(
+                agent_connect,
+                "connect_checked_source",
+                return_value=sentinel,
+            ) as mock_checked,
+        ):
+            result = agent_connect.connect_agent(
+                organization=org,
+                workspace=ws,
+                user=user,
+                source={"kind": "github", "repository": "acme/agent"},
+                name="Vertex agent",
+                env_values={"OPENAI_API_KEY": "sk-test"},
+                secret_files=staged,
+            )
+
+        assert result is sentinel
+        assert mock_checked.call_args.kwargs["secret_files"] == staged
+
+    def test_agent_connect_view_resolves_staged_files(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from simulate.views.agent_connect import AgentConnectView
+
+        ref = {
+            "manager": "platform-vault",
+            "key": "harness-google-adc-1234",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+        org = SimpleNamespace(id="org-1")
+        ws = SimpleNamespace(id="ws-1")
+        user = SimpleNamespace(
+            pk="user-1",
+            is_authenticated=True,
+            organization=org,
+            workspace=ws,
+            role="admin",
+        )
+        resolved = [SimpleNamespace(alias="GOOGLE_APPLICATION_CREDENTIALS_JSON")]
+        connected = SimpleNamespace(
+            definition=SimpleNamespace(id=uuid.uuid4()),
+            version=SimpleNamespace(id=uuid.uuid4()),
+            created=True,
+        )
+        raw = APIRequestFactory().post(
+            "/simulate/agents/connect/",
+            {
+                "kind": "github",
+                "repository": "acme/agent",
+                "name": "Vertex agent",
+                "files": [ref],
+            },
+            format="json",
+        )
+        force_authenticate(raw, user=user)
+        raw.organization = org
+        raw.workspace = ws
+
+        with (
+            patch(
+                "simulate.services.harness_credentials.request_scope",
+                return_value=(org, ws),
+            ),
+            patch(
+                "simulate.services.harness_agent_versions.staged_credential_files",
+                return_value=resolved,
+            ) as mock_staged,
+            patch(
+                "simulate.services.agent_connect.connect_agent",
+                return_value=connected,
+            ) as mock_connect,
+        ):
+            response = AgentConnectView.as_view()(raw)
+
+        assert response.status_code == 201, response.data
+        mock_staged.assert_called_once_with(org, [ref], workspace=ws)
+        assert mock_connect.call_args.kwargs["secret_files"] == resolved
+
+
+@pytest.mark.integration
+class TestAgentVersionSource:
+    def test_an_upload_version_shows_its_artifact(
+        self, db, settings, organization, workspace
+    ):
+        from simulate.models import AgentDefinition
+        from simulate.serializers.response.agent_version import (
+            AgentVersionResponseSerializer,
+        )
+        from simulate.services.harness_agent_versions import create_agent_version
+
+        settings.HARNESS_VERSIONING_ENABLED = True
+        artifact = str(uuid.uuid4())
+        agent = AgentDefinition.objects.create(
+            agent_name="Uploaded agent",
+            agent_type="text",
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+        )
+        version = create_agent_version(
+            agent,
+            parent=None,
+            env=None,
+            source={"kind": "archive", "archive_artifact_id": artifact},
+            agent_payload={"connector": "auto", "config": {}},
+            trigger="connect",
+        )
+
+        data = AgentVersionResponseSerializer(version).data
+
+        assert data["source"] == {"kind": "archive", "archive_artifact_id": artifact}
+
+
+@pytest.mark.unit
+class TestAgentTracingSetupUnit:
+    def test_instrumentor_packages_for_setup_maps_and_deduplicates(self):
+        from types import SimpleNamespace
+
+        from simulate.services.agent_tracing_pr import instrumentor_packages_for_setup
+
+        setup = SimpleNamespace(
+            model_provider="anthropic",
+            raw_setup={"framework": {"name": "langgraph", "label": None}},
+        )
+        assert instrumentor_packages_for_setup(setup) == [
+            "traceAI-langchain",
+            "traceAI-anthropic",
+        ]
+
+        other_setup = SimpleNamespace(
+            model_provider="openai",
+            raw_setup={"framework": {"name": "other", "label": "Agno"}},
+        )
+        assert instrumentor_packages_for_setup(other_setup) == [
+            "traceAI-agno",
+            "traceAI-openai",
+        ]
+
+        dup_setup = SimpleNamespace(
+            model_provider="litellm",
+            raw_setup={"framework": {"name": "other", "label": "litellm"}},
+        )
+        assert instrumentor_packages_for_setup(dup_setup) == ["traceAI-litellm"]
+
+        claude_setup = SimpleNamespace(
+            model_provider="anthropic",
+            raw_setup={"framework": {"name": "claude_agent_sdk", "label": None}},
+        )
+        assert instrumentor_packages_for_setup(claude_setup) == [
+            "traceAI-claude-agent-sdk",
+            "traceAI-anthropic",
+        ]
+
+        assert instrumentor_packages_for_setup(None) == []
+
+    def test_entry_language_strips_symbol_suffix(self):
+        from simulate.services.agent_tracing_pr import _entry_language
+
+        assert _entry_language("src/main.py:app") == "python"
+        assert _entry_language("src/server.ts:handler") == "node"
+
+    def test_agent_tracing_setup_serializer_accepts_null_entry(self):
+        from simulate.serializers.response.agent_definition import (
+            AgentTracingSetupSerializer,
+        )
+
+        payload = {
+            "entry": None,
+            "instrumentor_packages": ["traceAI-openai"],
+            "github_write_access": False,
+            "github_app_configured": False,
+        }
+        assert AgentTracingSetupSerializer(payload).data == payload

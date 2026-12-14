@@ -3,18 +3,17 @@ import re
 import traceback
 import uuid
 
-from django.utils import timezone
+from accounts.models.user import User
 from django.db import close_old_connections, models, transaction
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
-from accounts.models.user import User
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -45,7 +44,6 @@ try:
 except ImportError:
     get_personas_by_language = None
 from drf_yasg.utils import swagger_auto_schema
-
 from simulate.models import AgentDefinition, AgentVersion, Persona, Scenarios
 from simulate.models.scenario_graph import ScenarioGraph
 from simulate.models.simulator_agent import SimulatorAgent
@@ -178,6 +176,18 @@ def _scenario_add_columns_serializer_context(request, scenario_id=None):
 
 def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
+
+
+ENVIRONMENT_OWNED_SCENARIO_MESSAGE = (
+    "This scenario belongs to an RL environment and cannot be changed from Simulate."
+)
+
+
+def _environment_owned(scenario) -> bool:
+    """True when a live RL environment registration points at the scenario."""
+    return bool(
+        scenario.hosted_registrations.filter(deleted=False, job__deleted=False).exists()
+    )
 
 
 def _request_workspace(request):
@@ -339,7 +349,14 @@ class ScenariosListView(APIView):
 
         try:
             # Get all unique dataset IDs from the filtered scenarios
-            scenarios = Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+            # Same scope as the list branch: caller's organization, with the
+            # workspace scope applied by the default manager.
+            user_organization = _request_organization(request)
+            scenarios = Scenarios.objects.filter(
+                id__in=scenario_ids,
+                organization=user_organization,
+                deleted=False,
+            )
 
             return Response(
                 ScenarioMultiDatasetResponseSerializer(
@@ -580,10 +597,10 @@ class CreateScenarioView(APIView):
             raise Exception(f"Failed to create simulator agent: {str(e)}")  # noqa: B904
 
 
-
 import logging
 
 logger = logging.getLogger(__name__)
+
 
 def get_dataset_column_config(dataset) -> dict[str, dict[str, str]] | None:
     if dataset is None:
@@ -606,7 +623,7 @@ def get_dataset_column_config(dataset) -> dict[str, dict[str, str]] | None:
                 extra={
                     "dataset_id": str(dataset.id),
                     "column_id": cid,
-                }
+                },
             )
             continue
 
@@ -615,6 +632,7 @@ def get_dataset_column_config(dataset) -> dict[str, dict[str, str]] | None:
             "type": columns_by_id[cid].data_type,
         }
     return config
+
 
 class ScenarioDetailView(APIView):
     """
@@ -697,7 +715,9 @@ class ScenarioDetailView(APIView):
                 response_data["dataset_rows"] = 0
 
             # Add dataset column config so frontend can show actual column names in eval mapping
-            response_data["dataset_column_config"] = get_dataset_column_config(scenario.dataset)
+            response_data["dataset_column_config"] = get_dataset_column_config(
+                scenario.dataset
+            )
 
             # Return the response — pass through serializer to whitelist permitted fields
             return Response(
@@ -757,6 +777,7 @@ class DeleteScenarioView(APIView):
         operation_description="Soft-deletes a scenario by setting deleted=True.",
         responses={
             200: ScenarioDeleteResponseSerializer,
+            400: ScenarioErrorResponseSerializer,
             404: ScenarioErrorResponseSerializer,
             500: ScenarioErrorResponseSerializer,
         },
@@ -773,6 +794,9 @@ class DeleteScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self._gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             with transaction.atomic():
                 scenario.delete()
@@ -832,6 +856,9 @@ class EditScenarioView(APIView):
                 organization=_request_organization(request),
                 deleted=False,
             )
+
+            if _environment_owned(scenario):
+                return self.gm.bad_request(ENVIRONMENT_OWNED_SCENARIO_MESSAGE)
 
             validated_data = request.validated_data
 

@@ -36,6 +36,31 @@ from tracer.services.clickhouse.query_service import AnalyticsQueryService
 
 logger = structlog.get_logger(__name__)
 
+_READ_TIMEOUT_MS = 9_500
+_READ_MAX_BYTES = 36 * 1024 * 1024 * 1024
+_READ_MAX_RESULT_BYTES = 64 * 1024 * 1024
+_READ_MAX_RESULT_ROWS = 100_000
+_READ_SETTINGS = {
+    "max_threads": 1,
+    "read_overflow_mode": "throw",
+    "max_bytes_to_read": _READ_MAX_BYTES,
+    "max_memory_usage": _READ_MAX_BYTES,
+    "max_result_bytes": _READ_MAX_RESULT_BYTES,
+    "result_overflow_mode": "throw",
+    "timeout_overflow_mode": "throw",
+}
+
+
+def _read_settings(*, max_result_rows: int) -> dict[str, int | str]:
+    """Return the finite result envelope for one attribute lookup read."""
+
+    if max_result_rows <= 0:
+        raise ValueError("max_result_rows must be positive")
+    return {
+        **_READ_SETTINGS,
+        "max_result_rows": min(int(max_result_rows), _READ_MAX_RESULT_ROWS),
+    }
+
 
 @dataclass(frozen=True)
 class AttributeKey:
@@ -107,18 +132,35 @@ def list_attribute_keys_for_project(project_id: str) -> list[AttributeKey]:
     ]
 
 
-def list_attributes_for_trace(trace_id: str) -> list[TraceAttribute]:
+def _require_project(project_id: str | None) -> str:
+    """The project a trace-keyed read is pinned to; raises when there is none.
+
+    Trace ids are only unique within a project: two projects can hold spans
+    under the same trace id, so a read keyed on trace id alone answers with
+    both projects' rows. Raise instead of reading without the project.
+    """
+    if not project_id or not str(project_id).strip():
+        raise ValueError("project_id is required for a trace-keyed read")
+    return str(project_id)
+
+
+def list_attributes_for_trace(project_id: str, trace_id: str) -> list[TraceAttribute]:
     """Return distinct (key, type, values[]) per attribute on a single trace.
 
     Walks the three shredded Map columns (``attrs_string`` /
-    ``attrs_number`` / ``attrs_bool``) for every span in the trace,
-    groups by key, and emits one row per key with the distinct value set
-    seen across that trace's spans. A trace with consistent attribute
-    values renders cleanly; cross-span drift (e.g. a flag toggled mid-trace)
-    surfaces as ``values=["a", "b"]``.
+    ``attrs_number`` / ``attrs_bool``) for every span of the trace in
+    ``project_id``, groups by key, and emits one row per key with the
+    distinct value set seen across that trace's spans. A trace with
+    consistent attribute values renders cleanly; cross-span drift (e.g. a
+    flag toggled mid-trace) surfaces as ``values=["a", "b"]``.
+
+    ``project_id`` is required (``ValueError`` without it): the same trace id
+    can exist in another project, and only the project pin keeps that
+    project's spans out.
 
     Returns an empty list (with a log) if ClickHouse is unavailable.
     """
+    pid = _require_project(project_id)
     if not trace_id:
         return []
     if not is_clickhouse_enabled():
@@ -138,7 +180,8 @@ def list_attributes_for_trace(trace_id: str) -> list[TraceAttribute]:
             ARRAY JOIN arrayZip(
                 mapKeys(attrs_string), mapValues(attrs_string)
             ) AS pair
-            WHERE toString(trace_id) = %(trace_id)s
+            WHERE project_id = %(pid)s AND is_deleted = 0
+              AND trace_id = %(trace_id)s
 
             UNION ALL
 
@@ -147,7 +190,8 @@ def list_attributes_for_trace(trace_id: str) -> list[TraceAttribute]:
             ARRAY JOIN arrayZip(
                 mapKeys(attrs_number), mapValues(attrs_number)
             ) AS pair
-            WHERE toString(trace_id) = %(trace_id)s
+            WHERE project_id = %(pid)s AND is_deleted = 0
+              AND trace_id = %(trace_id)s
 
             UNION ALL
 
@@ -156,18 +200,24 @@ def list_attributes_for_trace(trace_id: str) -> list[TraceAttribute]:
             ARRAY JOIN arrayZip(
                 mapKeys(attrs_bool), mapValues(attrs_bool)
             ) AS pair
-            WHERE toString(trace_id) = %(trace_id)s
+            WHERE project_id = %(pid)s AND is_deleted = 0
+              AND trace_id = %(trace_id)s
         )
         SELECT key, any(type) AS type, groupUniqArray(value) AS values
         FROM attrs
         GROUP BY key
         ORDER BY key
     """
-    params = {"trace_id": str(trace_id)}
+    params = {"pid": pid, "trace_id": str(trace_id)}
 
     try:
         client = ClickHouseClient()
-        rows, _column_types, query_time_ms = client.execute_read(query, params)
+        rows, _column_types, query_time_ms = client.execute_read(
+            query,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
+        )
     except Exception as e:
         logger.warning(
             "ch_trace_attributes_lookup_failed",
@@ -195,8 +245,9 @@ def list_attribute_keys_for_traces(
 
     Returns [{key, type, count}] where count = number of traces carrying
     that key.  Replaces the per-trace loop in the RCA agent's
-    list(attribute_keys) handler.
+    list(attribute_keys) handler. ``ValueError`` without a project.
     """
+    pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
     if not ids or not is_clickhouse_enabled():
         return []
@@ -208,7 +259,7 @@ def list_attribute_keys_for_traces(
             FROM spans
             ARRAY JOIN mapKeys(attrs_string) AS key
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
 
             UNION ALL
 
@@ -217,7 +268,7 @@ def list_attribute_keys_for_traces(
             FROM spans
             ARRAY JOIN mapKeys(attrs_number) AS key
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
 
             UNION ALL
 
@@ -226,18 +277,23 @@ def list_attribute_keys_for_traces(
             FROM spans
             ARRAY JOIN mapKeys(attrs_bool) AS key
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(tids)s
+              AND trace_id IN %(tids)s
         )
         SELECT key, any(type) AS type, uniqExact(tid) AS trace_count
         FROM attrs
         GROUP BY key
         ORDER BY trace_count DESC
     """
-    params = {"pid": str(project_id), "tids": ids}
+    params = {"pid": pid, "tids": ids}
 
     try:
         client = ClickHouseClient()
-        rows, _types, query_time_ms = client.execute_read(query, params)
+        rows, _types, query_time_ms = client.execute_read(
+            query,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
+        )
     except Exception as e:
         logger.warning(
             "ch_batch_attribute_keys_failed",
@@ -282,7 +338,9 @@ def scoped_trace_ids(
 
     Returns the surviving trace-id list, or None when CH is unavailable
     (caller decides whether to fall back to the unfiltered set or error).
+    ``ValueError`` without a project.
     """
+    pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
     if not ids:
         return []
@@ -300,12 +358,12 @@ def scoped_trace_ids(
     fb = ClickHouseFilterBuilder(
         table="spans",
         query_mode=ClickHouseFilterBuilder.QUERY_MODE_SPAN,
-        project_id=str(project_id),
+        project_id=pid,
         score_date_scope=False,
     )
     where, params = fb.translate(filters)
     params = dict(params)
-    params["_pid"] = str(project_id)
+    params["_pid"] = pid
     params["_tids"] = ids
 
     where_clause = f" AND ({where})" if where else ""
@@ -313,12 +371,17 @@ def scoped_trace_ids(
         "SELECT DISTINCT toString(trace_id) FROM spans "
         "WHERE project_id = %(_pid)s "
         "AND is_deleted = 0 "
-        "AND toString(trace_id) IN %(_tids)s"
+        "AND trace_id IN %(_tids)s"
         f"{where_clause}"
     )
     try:
         client = ClickHouseClient()
-        rows, _types, query_time_ms = client.execute_read(query, params)
+        rows, _types, query_time_ms = client.execute_read(
+            query,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=max(1, len(ids))),
+        )
     except Exception as e:
         logger.warning(
             "ch_scoped_trace_ids_failed",
@@ -352,8 +415,10 @@ def aggregate_attribute_over_traces(
     distinct_traces=True  → count distinct trace_ids per value (trace_count)
     distinct_traces=False → count span occurrences per value (span_count)
 
-    Returns [] (with a log) if ClickHouse is unavailable.
+    Returns [] (with a log) if ClickHouse is unavailable. ``ValueError``
+    without a project.
     """
+    pid = _require_project(project_id)
     ids = [str(t) for t in trace_ids if t]
     if not ids or not attr_key:
         return []
@@ -367,29 +432,29 @@ def aggregate_attribute_over_traces(
     count_expr = "uniqExact(trace_id)" if distinct_traces else "count()"
     query = f"""
         WITH vals AS (
-            SELECT toString(trace_id) AS trace_id,
+            SELECT trace_id,
                    toString(attrs_string[%(key)s]) AS value
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(trace_ids)s
+              AND trace_id IN %(trace_ids)s
               AND mapContains(attrs_string, %(key)s)
 
             UNION ALL
 
-            SELECT toString(trace_id) AS trace_id,
+            SELECT trace_id,
                    toString(attrs_number[%(key)s]) AS value
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(trace_ids)s
+              AND trace_id IN %(trace_ids)s
               AND mapContains(attrs_number, %(key)s)
 
             UNION ALL
 
-            SELECT toString(trace_id) AS trace_id,
+            SELECT trace_id,
                    toString(attrs_bool[%(key)s]) AS value
             FROM spans
             WHERE project_id = %(pid)s AND is_deleted = 0
-              AND toString(trace_id) IN %(trace_ids)s
+              AND trace_id IN %(trace_ids)s
               AND mapContains(attrs_bool, %(key)s)
         )
         SELECT value, {count_expr} AS cnt
@@ -397,11 +462,16 @@ def aggregate_attribute_over_traces(
         GROUP BY value
         ORDER BY cnt DESC
     """
-    params = {"key": attr_key, "trace_ids": ids, "pid": str(project_id)}
+    params = {"key": attr_key, "trace_ids": ids, "pid": pid}
 
     try:
         client = ClickHouseClient()
-        rows, _column_types, query_time_ms = client.execute_read(query, params)
+        rows, _column_types, query_time_ms = client.execute_read(
+            query,
+            params,
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
+        )
     except Exception as e:
         logger.warning(
             "ch_attribute_aggregation_failed",
@@ -421,16 +491,19 @@ def aggregate_attribute_over_traces(
 
 
 def trace_ids_with_simulator_call_execution_id(
+    project_id: str,
     trace_ids: Iterable[str],
 ) -> set[str]:
-    """Return the subset of ``trace_ids`` that have at least one span carrying
-    the ``fi.simulator.call_execution_id`` key in ``span_attributes``
-    (with a non-null value).
+    """Return the subset of ``trace_ids`` that have at least one span in
+    ``project_id`` carrying the ``fi.simulator.call_execution_id`` key in
+    ``span_attributes`` (with a non-null value).
 
     Replaces the old ``Exists()`` subquery in
     ``tracer/utils/replay_session.py`` which used
     ``span_attributes__has_key`` + ``span_attributes__contains``.
+    ``ValueError`` without a project.
     """
+    pid = _require_project(project_id)
     trace_id_list = [str(t) for t in trace_ids if t]
     if not trace_id_list:
         return set()
@@ -449,7 +522,9 @@ def trace_ids_with_simulator_call_execution_id(
     query = """
         SELECT DISTINCT toString(trace_id)
         FROM spans
-        WHERE trace_id IN %(trace_ids)s
+        WHERE project_id = %(pid)s
+          AND is_deleted = 0
+          AND trace_id IN %(trace_ids)s
           AND (
                 mapContains(attrs_string,  'fi.simulator.call_execution_id')
              OR mapContains(attrs_number,  'fi.simulator.call_execution_id')
@@ -461,7 +536,12 @@ def trace_ids_with_simulator_call_execution_id(
     """
     try:
         client = get_clickhouse_client()
-        rows = client.execute(query, params={"trace_ids": trace_id_list})
+        rows, _column_types, _query_time_ms = client.execute_read(
+            query,
+            {"pid": pid, "trace_ids": trace_id_list},
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=max(1, len(trace_id_list))),
+        )
         return {row[0] for row in rows}
     except Exception as e:
         logger.warning(
@@ -510,7 +590,12 @@ def spans_by_eval_attribute_call_execution_ids(
     out: dict[str, list[dict]] = {}
     try:
         client = get_clickhouse_client()
-        rows = client.execute(query, params={"ids": ids})
+        rows, _column_types, _query_time_ms = client.execute_read(
+            query,
+            {"ids": ids},
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=_READ_MAX_RESULT_ROWS),
+        )
         for span_id, trace_id, call_exec_id, eval_attrs in rows:
             out.setdefault(call_exec_id, []).append(
                 {
@@ -571,13 +656,15 @@ def span_id_by_provider_log_id(
     """
     try:
         client = get_clickhouse_client()
-        rows = client.execute(
+        rows, _column_types, _query_time_ms = client.execute_read(
             query,
-            params={
+            {
                 "project_id": str(project_id),
                 "provider": provider,
                 "pid": provider_log_id,
             },
+            timeout_ms=_READ_TIMEOUT_MS,
+            settings=_read_settings(max_result_rows=1),
         )
         return rows[0][0] if rows else None
     except Exception as e:
