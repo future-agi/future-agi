@@ -3554,7 +3554,18 @@ class UserEvalUpdateRequestSerializer(serializers.Serializer):
 class StartEvalsProcessRequestSerializer(serializers.Serializer):
     user_eval_ids = serializers.ListField(child=serializers.UUIDField())
     experiment_id = serializers.UUIDField(required=False)
-    failed_only = serializers.BooleanField(required=False, default=False)
+    failed_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Retry only failed cells. Requires experiment_id when true.",
+    )
+
+    def validate(self, attrs):
+        if attrs.get("failed_only") and not attrs.get("experiment_id"):
+            raise serializers.ValidationError(
+                {"failed_only": "experiment_id is required when failed_only is true."}
+            )
+        return attrs
 
 
 class StopUserEvalRequestSerializer(serializers.Serializer):
