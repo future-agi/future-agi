@@ -671,6 +671,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if cutErr != nil {
 			rc.AddError(cutErr)
 		}
+		markClientCancelled(ctx, rc)
 		usage := finalizeStream(true)
 		if refuseHeld() {
 			return

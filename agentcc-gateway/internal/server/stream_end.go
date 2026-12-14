@@ -27,3 +27,12 @@ func streamDeadlineError(reqCtx, callCtx context.Context, rc *models.RequestCont
 	}
 	return streamCutError(reqCtx, rc)
 }
+
+// markClientCancelled records that the client left a stream, so the request
+// log reports 499 client_cancelled instead of a 200 for a stream that never
+// finished. A deadline is not a cancel and is left to the error path.
+func markClientCancelled(ctx context.Context, rc *models.RequestContext) {
+	if rc != nil && errors.Is(ctx.Err(), context.Canceled) {
+		rc.SetMetadata("call_end", "client_cancelled")
+	}
+}
