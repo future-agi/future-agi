@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from clickhouse_connect.driver.binding import finalize_query
 
+from conftest import _FORWARDED_CH_PORTS, UnsafeClickHouseTestTarget
 from tracer.services.clickhouse.query_builders.session_list import (
     SessionListQueryBuilder,
 )
@@ -196,12 +197,19 @@ def _local_ch25_client():
     host = os.environ.get("CH25_HOST", "127.0.0.1")
     if host not in {"127.0.0.1", "localhost", "::1"}:
         pytest.skip("physical-version proof is restricted to local ClickHouse")
+    # The caller issues DDL: refuse a port an operator forwards a shared
+    # ClickHouse onto before any socket is opened.
+    port = int(os.environ.get("CH25_NATIVE_PORT", "29010"))
+    if port in _FORWARDED_CH_PORTS:
+        raise UnsafeClickHouseTestTarget(
+            f"Refusing ClickHouse test statements on forwarded port {port}."
+        )
     try:
         from clickhouse_driver import Client
 
         client = Client(
             host=host,
-            port=int(os.environ.get("CH25_NATIVE_PORT", "29010")),
+            port=port,
             user=os.environ.get("CH25_USER", "default"),
             password=os.environ.get("CH25_PASSWORD", ""),
             database="default",

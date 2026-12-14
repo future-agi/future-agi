@@ -7,9 +7,10 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from accounts.models.workspace import Workspace
-from model_hub.models.ai_model import AIModel
 
+from accounts.models.workspace import Workspace
+from conftest import _FORWARDED_CH_PORTS, UnsafeClickHouseTestTarget
+from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.serializers.dashboard import DashboardFilterValuesQuerySerializer
 from tracer.serializers.span_attributes import SpanAttributeDetailResponseSerializer
@@ -46,13 +47,20 @@ def isolated_exact_attribute_ch25():
     host = os.environ.get("CH25_HOST", "127.0.0.1")
     if host not in {"127.0.0.1", "localhost", "::1"}:
         pytest.skip("exact attribute SQL integration proof is local-only")
+    # This fixture issues DDL: refuse a port an operator forwards a shared
+    # ClickHouse onto before any socket is opened.
+    port = int(os.environ.get("CH25_NATIVE_PORT", "9000"))
+    if port in _FORWARDED_CH_PORTS:
+        raise UnsafeClickHouseTestTarget(
+            f"Refusing ClickHouse test statements on forwarded port {port}."
+        )
 
     try:
         from clickhouse_driver import Client
 
         admin = Client(
             host=host,
-            port=int(os.environ.get("CH25_NATIVE_PORT", "9000")),
+            port=port,
             user=os.environ.get("CH25_USER", "default"),
             password=os.environ.get("CH25_PASSWORD", ""),
             database="default",
@@ -68,7 +76,7 @@ def isolated_exact_attribute_ch25():
         admin.execute(f"CREATE DATABASE {database}")
         client = Client(
             host=host,
-            port=int(os.environ.get("CH25_NATIVE_PORT", "9000")),
+            port=port,
             user=os.environ.get("CH25_USER", "default"),
             password=os.environ.get("CH25_PASSWORD", ""),
             database=database,

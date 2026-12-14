@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -10,6 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from conftest import _open_ch_test_native_client
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     MAX_USER_PHYSICAL_IDENTITIES_PER_PAGE,
     TraceListQueryBuilderV2,
@@ -295,28 +295,11 @@ def test_content_query_preserves_project_in_public_identity() -> None:
     assert not builder.content_root_rows_match(roots, [roots[0], roots[0]])
 
 
-def _local_ch25_client():
-    """Return an explicitly local native client or skip the integration proof."""
+def _local_ch25_client(database: str = "default"):
+    """A native client on the test sidecar from the root conftest guard, or skip."""
 
-    host = os.environ.get("CH25_HOST", "127.0.0.1")
-    if host not in {"127.0.0.1", "localhost", "::1"}:
-        pytest.skip("V2 trace-user integration proof is restricted to local ClickHouse")
-    try:
-        from clickhouse_driver import Client
-
-        client = Client(
-            host=host,
-            port=int(os.environ.get("CH25_TCP_PORT", "19000")),
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database="default",
-            connect_timeout=2,
-            send_receive_timeout=10,
-        )
-        client.execute("SELECT 1")
-    except Exception as exc:
-        pytest.skip(f"local ClickHouse is unavailable for integration proof: {exc!r}")
-    return client
+    pytest.importorskip("clickhouse_driver")
+    return _open_ch_test_native_client(database=database, send_receive_timeout=10)
 
 
 @pytest.mark.integration
@@ -333,17 +316,7 @@ def test_user_enrichment_executes_with_latest_remap_tombstone_and_tenant_scope()
         )
 
     try:
-        from clickhouse_driver import Client
-
-        client = Client(
-            host=os.environ.get("CH25_HOST", "127.0.0.1"),
-            port=int(os.environ.get("CH25_TCP_PORT", "19000")),
-            user=os.environ.get("CH25_USER", "default"),
-            password=os.environ.get("CH25_PASSWORD", ""),
-            database=database,
-            connect_timeout=2,
-            send_receive_timeout=10,
-        )
+        client = _local_ch25_client(database)
         client.execute(
             """
             CREATE TABLE spans
