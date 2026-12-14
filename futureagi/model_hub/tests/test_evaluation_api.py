@@ -516,22 +516,64 @@ class TestAddUserEvalView:
 class TestStartEvalsProcess:
     """Tests for StartEvalsProcess - POST /develops/<dataset_id>/start_evals_process/"""
 
-    def test_start_evals_process_success(self, auth_client, dataset, user_eval_metric):
-        """Test successfully starting evaluation process."""
-        payload = {
-            "user_eval_ids": [str(user_eval_metric.id)],
-        }
+    def test_failed_only_requires_experiment_before_reset(
+        self, auth_client, dataset, user_eval_metric
+    ):
+        user_eval_metric.status = StatusType.FAILED.value
+        user_eval_metric.save(update_fields=["status"])
+        column = Column.objects.create(
+            dataset=dataset,
+            name="Eval Output",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(user_eval_metric.id),
+        )
+        for order, state in enumerate((CellStatus.PASS, CellStatus.ERROR)):
+            Cell.objects.create(
+                dataset=dataset,
+                column=column,
+                row=Row.objects.create(dataset=dataset, order=order),
+                status=state.value,
+                value=f"original-{order}",
+            )
+        cells = Cell.objects.filter(dataset=dataset).values_list(
+            "id", "status", "value"
+        )
+        before = set(cells)
 
         with patch(
             "model_hub.views.develop_dataset.run_evaluation_task.apply_async"
         ) as mock_task:
             response = auth_client.post(
                 f"/model-hub/develops/{dataset.id}/start_evals_process/",
-                payload,
+                {"user_eval_ids": [str(user_eval_metric.id)], "failed_only": True},
                 format="json",
             )
 
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["attr"] == "failed_only"
+        assert "experiment_id" in response.json()["details"]["failed_only"][0]
+        mock_task.assert_not_called()
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.FAILED.value
+        assert set(cells.all()) == before
+
+    @pytest.mark.parametrize("options", [{}, {"failed_only": False}])
+    def test_start_evals_process_success(
+        self, auth_client, dataset, user_eval_metric, options
+    ):
+        user_eval_metric.status = StatusType.COMPLETED.value
+        user_eval_metric.save(update_fields=["status"])
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/start_evals_process/",
+            {"user_eval_ids": [str(user_eval_metric.id)], **options},
+            format="json",
+        )
+
         assert response.status_code == status.HTTP_200_OK
+        user_eval_metric.refresh_from_db()
+        assert user_eval_metric.status == StatusType.NOT_STARTED.value
 
     def test_start_evals_process_multiple_evals(
         self,
