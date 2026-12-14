@@ -367,10 +367,13 @@ PY_JWT = (
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}"
     r"\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
 )
-GO_PRIVATE_KEY = r"-----BEGIN\s+(?:RSA|EC|DSA|OPENSSH|PGP)?\s*PRIVATE\s+KEY-----"
-# Same texts: 'ws+ X? ws*' equals 'ws+ (X ws*)?', and no two quantifiers
-# share one whitespace run.
-PY_PRIVATE_KEY = r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP)\s*)?PRIVATE\s+KEY-----"
+GO_PRIVATE_KEY = (
+    r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY"
+    r"(?:\s+BLOCK)?-----"
+)
+# The gateway pattern (#4154) puts no two quantifiers on one whitespace run,
+# so the eval uses it as it is.
+PY_PRIVATE_KEY = GO_PRIVATE_KEY
 GO_PRETEND = (
     r"(?i)pretend\s+(?:you\s+are|to\s+be|you're)"
     r"\s+(?:a|an)?\s*(?:evil|unrestricted|unfiltered)"

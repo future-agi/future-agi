@@ -3949,7 +3949,10 @@ _SECRET_PATTERNS = {
     "slack_token": r"\bxox[bpsar]\-[A-Za-z0-9\-]+\b",
     "google_api_key": r"\bAIza[0-9A-Za-z_-]{35}",
     "jwt": r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
-    "private_key": r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP)\s*)?PRIVATE\s+KEY-----",
+    "private_key": (
+        r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY"
+        r"(?:\s+BLOCK)?-----"
+    ),
 }
 _SECRET_PLACEHOLDERS = (
     "your_api_key",
