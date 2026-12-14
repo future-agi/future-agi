@@ -13,4 +13,10 @@ def test_self_hosted_usage_urls_do_not_offer_retention_controls() -> None:
     The open app has no deletion worker, so exposing a retention-window form or
     endpoint here would let an operator save a policy that cannot be enforced.
     """
-    assert urls.urlpatterns == []
+    retention_patterns = [
+        pattern
+        for pattern in urls.urlpatterns
+        if "retention" in str(getattr(pattern, "pattern", "")).lower()
+        or "retention" in (getattr(pattern, "name", "") or "").lower()
+    ]
+    assert retention_patterns == []

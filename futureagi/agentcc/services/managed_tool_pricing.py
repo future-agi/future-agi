@@ -53,6 +53,25 @@ class ManagedToolPriceCard:
         )
         return int(base + added)
 
+    def compute_call_costs(self, units: int | float | Decimal = 1) -> dict[str, int]:
+        qty = max(Decimal("0"), Decimal(str(units)))
+        upstream = int(
+            (Decimal(self.upstream_micros_per_unit) * qty).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        )
+        billed = int(
+            (Decimal(self.billed_micros_per_unit) * qty).quantize(
+                Decimal("1"), rounding=ROUND_HALF_UP
+            )
+        )
+        return {
+            "upstream_cost_micros": upstream,
+            "billed_cost_micros": billed,
+            "markup_micros": max(0, billed - upstream),
+            "markup_bps": int(self.markup_bps),
+        }
+
     def to_gateway_dict(self) -> dict[str, Any]:
         return {
             **asdict(self),
@@ -354,32 +373,7 @@ def resolve_managed_tool_rate(
     tool_name: str = "",
     *,
     at: Any = None,
-) -> dict[str, Any] | None:
-    """Resolve the active managed-tool rate for ``ee.usage.services.tool_credit_settlement``."""
+) -> ManagedToolPriceCard | None:
+    """Resolve the active managed-tool rate card for ``ee.usage.services.tool_credit_settlement``."""
     del tool_name, at
-    card = get_managed_tool_price_card(app_id)
-    if card is None:
-        return None
-    from decimal import Decimal
-
-    upstream_usd = Decimal(str(card.upstream_usd_per_unit))
-    upstream_micros = int((upstream_usd * Decimal("1000000")).quantize(Decimal("1")))
-    billed_micros = int(
-        (
-            upstream_usd
-            * (Decimal("1") + Decimal(card.markup_bps) / Decimal("10000"))
-            * Decimal("1000000")
-        ).quantize(Decimal("1"))
-    )
-    return {
-        "app_id": card.app_id,
-        "unit": card.unit,
-        "upstream_usd_per_unit": str(upstream_usd),
-        "upstream_micros_per_unit": upstream_micros,
-        "billed_micros_per_unit": billed_micros,
-        "markup_bps": int(card.markup_bps),
-        "free_on_failure": True,
-        "cost_source": "verified_catalog",
-        "last_verified_at": card.last_verified_at,
-        "source_url": card.source_url,
-    }
+    return get_managed_tool_price_card(app_id)

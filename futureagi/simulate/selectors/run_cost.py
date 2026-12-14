@@ -85,7 +85,9 @@ _SETTLED_EXECUTION_STATUSES = frozenset(
 UNCOUNTED_ITEMS: tuple[str, ...] = ("error_localizer", "eval_only_reruns")
 
 
-def _unavailable_estimate(reason: str, *, max_allowed: int | None) -> dict[str, Any]:
+def _unavailable_estimate(
+    reason: str, *, max_allowed: Decimal | int | None
+) -> dict[str, Any]:
     return {
         "available": False,
         "reason": reason,

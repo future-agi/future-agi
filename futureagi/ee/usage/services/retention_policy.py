@@ -50,18 +50,22 @@ except ModuleNotFoundError:
         RetentionDataTypeChoices.EVAL_RESULTS,
         RetentionDataTypeChoices.SIMULATION_RECORDINGS,
     )
-    OrganizationRetentionPolicy = None
+    OrganizationRetentionPolicy = None  # type: ignore[misc, assignment]
 
-    def normalize_gateway_log_storage_mode(mode: str | None) -> str:
-        val = str(mode or GatewayLogStorageModeChoices.RAW_050).strip().lower()
+    def normalize_gateway_log_storage_mode(value: str | None) -> str | None:
+        if value is None:
+            return None
+        val = str(value).strip().lower()
         return (
             val
             if val in ("off", "raw_050", "observe_100")
             else GatewayLogStorageModeChoices.RAW_050
         )
 
-    def normalize_retention_data_type(data_type: str | None) -> str:
-        return str(data_type or "").strip().lower()
+    def normalize_retention_data_type(value: str | None) -> str | None:
+        if value is None:
+            return None
+        return str(value).strip().lower()
 
 
 logger = structlog.get_logger(__name__)

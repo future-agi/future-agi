@@ -1946,9 +1946,7 @@ def is_continuable(fix_run: AgentFixRun) -> bool:
             if own_spent is not None
             else Decimal(fix_run.spent_usd or 0)
         )
-        if max(lineage_budget_usd(fix_run), spent_floor) >= Decimal(
-            BUDGET_CREDITS_MAX
-        ):
+        if max(lineage_budget_usd(fix_run), spent_floor) >= Decimal(BUDGET_CREDITS_MAX):
             return False
     taken = getattr(fix_run, "continuation_taken", None)
     if taken is None:

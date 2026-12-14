@@ -66,13 +66,17 @@ def is_auto_reload_available(*, env: dict[str, str] | None = None) -> bool:
             "on",
         )
     try:
+        from django.core.exceptions import ImproperlyConfigured
+
         from agentcc.views.managed_credits import (
             is_auto_reload_available as _canonical_available,
         )
 
         return bool(_canonical_available())
-    except Exception:
-        return (os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED") or "").strip().lower() in (
+    except (ImportError, ImproperlyConfigured, LookupError):
+        return (
+            os.environ.get("BILLING_V2_AUTO_RELOAD_ENABLED") or ""
+        ).strip().lower() in (
             "1",
             "true",
             "yes",

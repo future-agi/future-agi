@@ -15,14 +15,13 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from agentcc.contracts.gateway_admin import contract_default
 from agentcc.models.org_config import AgentccOrgConfig
 
 if TYPE_CHECKING:
     from accounts.models.organization import Organization
 
 _MICROS_PER_USD = Decimal("1000000")
-
+_DEFAULT_MIN_TOPUP_USD = Decimal("25")
 
 
 def _default_auto_reload_available() -> bool:
@@ -41,7 +40,7 @@ def _default_auto_reload_available() -> bool:
     try:
         importlib.import_module("ee.cloud.billing.managed_auto_topup")
         return True
-    except Exception:
+    except ImportError:
         return False
 
 
@@ -59,7 +58,6 @@ def is_auto_reload_available() -> bool:
     if env_raw is not None and env_raw.strip() != "":
         return env_raw.strip().lower() in ("1", "true", "yes", "on")
     return bool(AUTO_RELOAD_AVAILABLE)
-
 
 
 def _ledger() -> ModuleType:
@@ -81,7 +79,7 @@ def _min_topup_usd(config: AgentccOrgConfig | None) -> Decimal:
     topup = _managed_models(config).get("topup")
     value = topup.get("min_usd") if isinstance(topup, dict) else None
     if isinstance(value, bool) or not isinstance(value, int | float):
-        value = contract_default("ManagedTopupConfig", "min_usd")
+        value = _DEFAULT_MIN_TOPUP_USD
     return Decimal(str(value))
 
 

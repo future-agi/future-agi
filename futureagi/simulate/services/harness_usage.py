@@ -256,13 +256,13 @@ def ai_credits_for_usd(usd: Decimal | int | float | None) -> float:
 
 def resolve_run_limit(
     workspace_id: Any,
-    requested_max_credits: int | None,
+    requested_max_credits: Decimal | int | None,
     *,
     apply_policy: bool,
     voice: bool,
     clamp_to_policy: bool = False,
     org_id: str | None = None,
-) -> int | None:
+) -> Decimal | int | None:
     """Resolve and validate a run's credit limit against cloud billing, workspace policy,
     and dimension pricing.
 
@@ -288,7 +288,7 @@ def resolve_run_limit(
         if requested_max_credits is not None:
             if policy_max is not None and requested_max_credits > policy_max:
                 if clamp_to_policy:
-                    resolved: int | None = policy_max
+                    resolved: Decimal | int | None = policy_max
                 else:
                     raise HostedHarnessError(
                         "run_limit_over_policy",

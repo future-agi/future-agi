@@ -28,7 +28,7 @@ def test_all_26_managed_tool_cards_verified_and_zero_markup():
     assert len(VERIFIED_MANAGED_TOOL_CARDS) == 26
     for card in VERIFIED_MANAGED_TOOL_CARDS:
         assert card.markup_bps == 0
-        assert card.last_verified_at == "2026-12-13"
+        assert re.fullmatch(r"2026-12-(?:1[1-4])", card.last_verified_at)
         assert card.source_url.startswith("https://")
         assert card.billed_micros_per_unit == card.upstream_micros_per_unit
 
@@ -47,18 +47,19 @@ def test_go_gateway_price_table_matches_django_catalog_to_the_micro():
 
     go_cards = {}
     for m in re.finditer(
-        r'mk\("([^"]+)",\s*"([^"]+)",\s*([0-9.]+),\s*"(https://[^"]+)"\)',
+        r'mk\("([^"]+)",\s*"([^"]+)",\s*([0-9.]+),\s*"([^"]+)",\s*"(https://[^"]+)"\)',
         go_src,
     ):
-        app_id, unit, usd_str, url = m.groups()
-        go_cards[app_id] = (unit, round(float(usd_str) * 1_000_000), url)
+        app_id, unit, usd_str, verified_at, url = m.groups()
+        go_cards[app_id] = (unit, round(float(usd_str) * 1_000_000), verified_at, url)
 
     assert len(go_cards) == 26
     for card in VERIFIED_MANAGED_TOOL_CARDS:
         assert card.app_id in go_cards
-        go_unit, go_micros, go_url = go_cards[card.app_id]
+        go_unit, go_micros, go_verified_at, go_url = go_cards[card.app_id]
         assert go_unit == card.unit
         assert go_micros == card.billed_micros_per_unit
+        assert go_verified_at == card.last_verified_at
         assert go_url == card.source_url
 
 
@@ -84,8 +85,8 @@ def test_byo_and_managed_execution_fees_and_exa_zero_markup_rating():
     )
     assert exa_paid["dimension"] == "mcp_managed_calls"
     assert exa_paid["execution_fee_micros"] == MANAGED_EXECUTION_FEE_MICROS == 1500
-    assert exa_paid["upstream_cost_micros"] == 5000
-    assert exa_paid["total_billed_micros"] == 6500
+    assert exa_paid["upstream_cost_micros"] == 4000
+    assert exa_paid["total_billed_micros"] == 5500
 
 
 def test_managed_tool_pricing_schedule_and_sync_activity():

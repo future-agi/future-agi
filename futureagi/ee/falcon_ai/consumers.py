@@ -1755,8 +1755,8 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 # Fail-closed conservative ceiling for unknown models so Falcon AI
                 # turns are never silently dropped on InvalidOperation(Decimal(None)).
                 actual_cost_usd = (
-                    (input_tokens * 5.0 + output_tokens * 15.0) / 1_000_000.0
-                )
+                    input_tokens * 5.0 + output_tokens * 15.0
+                ) / 1_000_000.0
                 pricing_source = "unknown_ceiling"
                 logger.warning(
                     "falcon_ai_unknown_model_pricing_fallback",

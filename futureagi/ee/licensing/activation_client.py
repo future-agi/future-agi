@@ -121,6 +121,12 @@ def get_service_token() -> ServiceToken | None:
         return _cached_token
 
 
+def cached_service_token() -> ServiceToken | None:
+    """Return the currently cached, unexpired service token without activating."""
+    with _lock:
+        return _unexpired_cached_token(_activation_config())
+
+
 def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
     if (
         _cached_token

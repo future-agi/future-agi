@@ -1455,7 +1455,7 @@ class TestUserApi:
         assert options["defaults"] == {
             "surfaces": ["prompt", "tools"],
             "locked_paths": [],
-            "budget_credits": 1500,
+            "budget_credits": 15,
             "max_minutes": 180,
             "allowed_models": [],
             "agent_cost_metered": False,
@@ -1464,7 +1464,7 @@ class TestUserApi:
             "cost_margin_pct": 25,
         }
         assert options["limits"] == {
-            "budget_credits_max": 50000,
+            "budget_credits_max": 500,
             "max_minutes_max": 1440,
             "scenarios_min": 1,
             "cases_min": 1,
@@ -2614,7 +2614,7 @@ class TestUserApi:
             return read["spent_credits"], read["committed_credits"]
 
         # The engine's $0.25, and two unsealed check conversations held at $0.50 each.
-        assert shown() == (25.0, 125.0)
+        assert shown() == (0.25, 1.25)
         # Sealed and settled, the check run counts at what it and its evals billed, and
         # its hold goes.
         HostedHarnessJob.no_workspace_objects.filter(id=check.id).update(
@@ -2623,9 +2623,9 @@ class TestUserApi:
         Execution.objects.filter(id=check.test_execution_id).update(
             status=Execution.ExecutionStatus.COMPLETED
         )
-        assert shown() == (35.4, 35.4)
+        assert shown() == (0.35, 0.35)
         read = auth_client.get(f"{BASE}/{fix_run.id}/").json()
-        assert read["request"]["budget_credits"] == 500.0
+        assert read["request"]["budget_credits"] == 5.0
 
     def test_listing_more_fixes_and_candidates_costs_no_more_queries(
         self, auth_client, environment, source_run

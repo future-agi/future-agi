@@ -159,17 +159,29 @@ def test_major_cloud_v2_allowed_does_not_fall_through_to_legacy_zero_cap():
         resolve_event_mapping=lambda _ev: ("ai_credits", 1, "free_ai_credits"),
         get_call_type=lambda _ev: SimpleNamespace(dimension="ai_credits", per_call=1),
         api_call_types={
-            "turing_flash_evaluator": SimpleNamespace(dimension="ai_credits", per_call=1)
+            "turing_flash_evaluator": SimpleNamespace(
+                dimension="ai_credits", per_call=1
+            )
         },
         dimensions={"ai_credits": SimpleNamespace(free_entitlement="free_ai_credits")},
     )
     with (
         patch("ee.usage.services.metering.BillingConfig.get", return_value=fake_cfg),
         patch("ee.usage.services.metering._get_cached_plan", return_value="free"),
-        patch("ee.usage.services.metering._get_cached_billing_status", return_value="active"),
+        patch(
+            "ee.usage.services.metering._get_cached_billing_status",
+            return_value="active",
+        ),
         patch("ee.usage.services.balance_cache.admission_refusal", return_value=None),
-        patch("ee.usage.services.metering._is_billing_suspended", return_value=False, create=True),
-        patch("ee.usage.services.metering.get_redis", return_value=SimpleNamespace(get=lambda _k: None)),
+        patch(
+            "ee.usage.services.metering._is_billing_suspended",
+            return_value=False,
+            create=True,
+        ),
+        patch(
+            "ee.usage.services.metering.get_redis",
+            return_value=SimpleNamespace(get=lambda _k: None),
+        ),
         patch(
             "ee.usage.services.metering._check_cloud_v2_usage_admission",
             return_value=v2_ok,

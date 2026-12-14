@@ -32,69 +32,75 @@ def effective_dollar_cap(raw_value: Any, *, migrated: bool = True) -> Decimal | 
     return rescale_legacy_cent_cap(raw_value)
 
 
-def migrate_stored_simulate_credit_caps(*, batch_size: int = BATCH_SIZE) -> dict[str, int]:
+def migrate_stored_simulate_credit_caps(
+    *, batch_size: int = BATCH_SIZE
+) -> dict[str, int]:
     """Rescale all unmigrated SimulationRunPolicy, HostedHarnessJob, and legacy
     TestExecution run_budget caps in bounded keyset batches. Safe & idempotent."""
     from simulate.models import HostedHarnessJob, SimulationRunPolicy, TestExecution
 
     updated_policies = 0
-    last_id = None
+    last_policy_id: Any = None
     while True:
-        qs = SimulationRunPolicy.objects.filter(credit_unit_migrated=False).order_by("id")
-        if last_id is not None:
-            qs = qs.filter(id__gt=last_id)
-        batch = list(qs[:batch_size])
-        if not batch:
+        policy_qs = SimulationRunPolicy.objects.filter(
+            credit_unit_migrated=False
+        ).order_by("id")
+        if last_policy_id is not None:
+            policy_qs = policy_qs.filter(id__gt=last_policy_id)
+        policy_batch = list(policy_qs[:batch_size])
+        if not policy_batch:
             break
-        last_id = batch[-1].id
+        last_policy_id = policy_batch[-1].id
         with transaction.atomic():
-            for pol in batch:
+            for pol in policy_batch:
                 if pol.max_run_credits is not None:
                     pol.max_run_credits = rescale_legacy_cent_cap(pol.max_run_credits)
                 pol.credit_unit_migrated = True
             SimulationRunPolicy.objects.bulk_update(
-                batch, ["max_run_credits", "credit_unit_migrated"]
+                policy_batch, ["max_run_credits", "credit_unit_migrated"]
             )
-            updated_policies += len(batch)
+            updated_policies += len(policy_batch)
 
     updated_jobs = 0
-    last_id = None
+    last_job_id: Any = None
     while True:
-        qs = HostedHarnessJob.objects.filter(credit_unit_migrated=False).order_by("id")
-        if last_id is not None:
-            qs = qs.filter(id__gt=last_id)
-        batch = list(qs[:batch_size])
-        if not batch:
+        job_qs = HostedHarnessJob.objects.filter(credit_unit_migrated=False).order_by(
+            "id"
+        )
+        if last_job_id is not None:
+            job_qs = job_qs.filter(id__gt=last_job_id)
+        job_batch = list(job_qs[:batch_size])
+        if not job_batch:
             break
-        last_id = batch[-1].id
+        last_job_id = job_batch[-1].id
         with transaction.atomic():
-            for job in batch:
+            for job in job_batch:
                 if job.max_credits is not None:
                     job.max_credits = rescale_legacy_cent_cap(job.max_credits)
                 job.credit_unit_migrated = True
             HostedHarnessJob.objects.bulk_update(
-                batch, ["max_credits", "credit_unit_migrated"]
+                job_batch, ["max_credits", "credit_unit_migrated"]
             )
-            updated_jobs += len(batch)
+            updated_jobs += len(job_batch)
 
     updated_executions = 0
-    last_id = None
+    last_exec_id: Any = None
     while True:
-        qs = (
+        exec_qs = (
             TestExecution.no_workspace_objects.filter(
                 execution_metadata__has_key="run_budget"
             )
             .exclude(execution_metadata__run_budget__unit="usd_1")
             .order_by("id")
         )
-        if last_id is not None:
-            qs = qs.filter(id__gt=last_id)
-        batch = list(qs[:batch_size])
-        if not batch:
+        if last_exec_id is not None:
+            exec_qs = exec_qs.filter(id__gt=last_exec_id)
+        exec_batch = list(exec_qs[:batch_size])
+        if not exec_batch:
             break
-        last_id = batch[-1].id
-        to_update = []
-        for ex in batch:
+        last_exec_id = exec_batch[-1].id
+        exec_updates: list[TestExecution] = []
+        for ex in exec_batch:
             meta = dict(ex.execution_metadata or {})
             rb = meta.get("run_budget")
             if not isinstance(rb, dict) or rb.get("unit") == "usd_1":
@@ -102,17 +108,22 @@ def migrate_stored_simulate_credit_caps(*, batch_size: int = BATCH_SIZE) -> dict
             rb = dict(rb)
             if rb.get("max_credits") is not None:
                 scaled = rescale_legacy_cent_cap(rb["max_credits"])
-                rb["max_credits"] = int(scaled) if scaled == scaled.to_integral_value() else float(scaled)
+                if scaled is not None:
+                    rb["max_credits"] = (
+                        int(scaled)
+                        if scaled == scaled.to_integral_value()
+                        else float(scaled)
+                    )
             rb["unit"] = "usd_1"
             meta["run_budget"] = rb
             ex.execution_metadata = meta
-            to_update.append(ex)
-        if to_update:
+            exec_updates.append(ex)
+        if exec_updates:
             with transaction.atomic():
                 TestExecution.no_workspace_objects.bulk_update(
-                    to_update, ["execution_metadata"]
+                    exec_updates, ["execution_metadata"]
                 )
-            updated_executions += len(to_update)
+            updated_executions += len(exec_updates)
 
     return {
         "policies": updated_policies,

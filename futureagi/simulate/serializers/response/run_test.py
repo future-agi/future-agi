@@ -12,7 +12,6 @@ The actual business logic (to_representation overrides, N+1 optimisations)
 stays in RunTestSerializer in simulate.serializers.run_test.
 """
 
-
 from rest_framework import serializers
 
 from simulate.constants.run_outcome import OUTCOME_STATUSES

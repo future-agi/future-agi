@@ -61,6 +61,29 @@ def _resolve_gateway_config() -> tuple[str, str, str]:
     return "", "", mode
 
 
+def require_gateway_access() -> None:
+    """Raise ManagedServiceError if gateway credentials are not configured."""
+    mode = _deployment_mode()
+    if mode == "cloud":
+        if not _get_setting("AGENTCC_INTERNAL_API_KEY"):
+            raise ManagedServiceError(
+                "GATEWAY_UNAVAILABLE",
+                "Managed gateway internal API key is not configured",
+            )
+        return
+    if mode == "ee":
+        if not _get_setting("EE_LICENSE_KEY"):
+            raise ManagedServiceError(
+                "GATEWAY_UNAVAILABLE",
+                "Managed gateway license key is not configured",
+            )
+        return
+    raise ManagedServiceError(
+        "GATEWAY_UNAVAILABLE",
+        "Managed gateway access is unavailable in OSS mode",
+    )
+
+
 def _get_ee_service_token():
     try:
         from ee.licensing.activation_client import get_service_token

@@ -628,9 +628,7 @@ def attempt_budget_credits(
     up to what an Epoch may use. Given, at least the hold, or the attempt's own check runs
     would be refused. An attempt whose hold is more than an Epoch may use is refused,
     never cut short."""
-    hold = max(
-        1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous))
-    )
+    hold = max(1, math.ceil(outside_attempt_hold_usd(source_run, scope, previous)))
     if hold > BUDGET_CREDITS_MAX:
         raise HostedHarnessError(
             "fix_attempt_too_large",

@@ -96,6 +96,10 @@ urlpatterns = [
     ),
     path("api-keys/bulk/", APIKeyBulkView.as_view(), name="agentcc-api-key-bulk"),
     path("spend-summary/", SpendSummaryView.as_view(), name="agentcc-spend-summary"),
-    path("internal/mcp/tool-price-cards/", ManagedToolPriceCardsInternalView.as_view(), name="agentcc-internal-mcp-tool-price-cards"),
+    path(
+        "internal/mcp/tool-price-cards/",
+        ManagedToolPriceCardsInternalView.as_view(),
+        name="agentcc-internal-mcp-tool-price-cards",
+    ),
     *router.urls,
 ]

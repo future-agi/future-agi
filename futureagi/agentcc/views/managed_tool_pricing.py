@@ -6,6 +6,7 @@ import hmac
 import os
 
 from rest_framework import status
+from rest_framework.exceptions import NotAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -14,7 +15,11 @@ from agentcc.services.managed_tool_pricing import get_managed_tool_price_cards_p
 
 def _is_authorized_gateway_or_staff(request) -> bool:
     user = getattr(request, "user", None)
-    if user is not None and getattr(user, "is_authenticated", False) and getattr(user, "is_staff", False):
+    if (
+        user is not None
+        and getattr(user, "is_authenticated", False)
+        and getattr(user, "is_staff", False)
+    ):
         return True
     expected = (os.environ.get("AGENTCC_ADMIN_TOKEN") or "").strip()
     if not expected:
@@ -34,8 +39,7 @@ class ManagedToolPriceCardsInternalView(APIView):
 
     def get(self, request):
         if not _is_authorized_gateway_or_staff(request):
-            return Response(
-                {"detail": "Authentication credentials were not provided."},
-                status=status.HTTP_401_UNAUTHORIZED,
-            )
-        return Response(get_managed_tool_price_cards_payload(), status=status.HTTP_200_OK)
+            raise NotAuthenticated("Authentication credentials were not provided.")
+        return Response(
+            get_managed_tool_price_cards_payload(), status=status.HTTP_200_OK
+        )

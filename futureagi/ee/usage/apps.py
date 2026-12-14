@@ -23,7 +23,7 @@ class UsageConfig(AppConfig):
             reason = register_managed_routing()
             state = "on" if reason == "ready" else "off"
             logger.info("managed_routing_initialized", state=state, reason=reason)
-        except Exception as e:
+        except (ImportError, DatabaseError, RuntimeError, ValueError, OSError) as e:
             logger.warning("managed_routing_init_skipped", error=str(e))
 
     def create_usage_entries_after_migrate(self, sender, **kwargs):

@@ -803,7 +803,7 @@ def test_stale_segment_watch_release_claim_and_close_are_ignored_after_continue(
         lambda *_args, **_kwargs: "wf-s1",
     )
 
-    resumed = continue_fix_run(fix_run, budget_credits=2500, user=fix_run.created_by)
+    resumed = continue_fix_run(fix_run, budget_credits=25, user=fix_run.created_by)
     assert resumed.state == AgentFixRun.State.QUEUED
     assert resumed.heartbeat_at is None
     assert resumed.sandbox_ref == "sandbox-1"

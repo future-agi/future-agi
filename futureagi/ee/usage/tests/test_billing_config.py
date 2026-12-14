@@ -47,6 +47,9 @@ pytestmark = pytest.mark.skipif(
 # ---------------------------------------------------------------------------
 
 VALID_PLAN_KEYS = {c.value for c in PlanChoices}
+# Startup is staged in the paired private ee PR; core plans must always be present
+# and no plan key outside PlanChoices may appear.
+REQUIRED_BASE_PLAN_KEYS = VALID_PLAN_KEYS - {PlanChoices.STARTUP.value}
 # The metered dimensions billing.yaml declares, sandbox_minutes included.
 DIMENSIONS = {
     "storage",
@@ -110,11 +113,13 @@ class TestBillingYamlFile:
 class TestPlansSection:
     def test_has_all_plan_choices(self):
         raw = load_raw_yaml()
-        assert len(raw["plans"]) == len(PlanChoices)
+        keys = set(raw["plans"].keys())
+        assert REQUIRED_BASE_PLAN_KEYS <= keys <= VALID_PLAN_KEYS
 
     def test_plan_keys_match_enum(self):
         raw = load_raw_yaml()
-        assert set(raw["plans"].keys()) == VALID_PLAN_KEYS
+        keys = set(raw["plans"].keys())
+        assert REQUIRED_BASE_PLAN_KEYS <= keys <= VALID_PLAN_KEYS
 
     def test_every_plan_has_required_fields(self):
         raw = load_raw_yaml()
@@ -338,7 +343,7 @@ class TestCrossSectionConsistency:
         """The real billing.yaml should pass full Pydantic validation."""
         raw = load_raw_yaml()
         schema = BillingConfigSchema(**raw)
-        assert len(schema.plans) == len(PlanChoices)
+        assert REQUIRED_BASE_PLAN_KEYS <= set(schema.plans.keys()) <= VALID_PLAN_KEYS
         assert set(schema.dimensions) == DIMENSIONS
 
 
@@ -465,7 +470,7 @@ class TestBillingConfigService:
     def test_get_all_plans(self):
         config = BillingConfig.get()
         plans = config.get_all_plans()
-        assert len(plans) == len(PlanChoices)
+        assert REQUIRED_BASE_PLAN_KEYS <= set(plans.keys()) <= VALID_PLAN_KEYS
         assert "free" in plans
         assert "enterprise" in plans
         assert "custom" in plans

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import structlog
 from django.db import DatabaseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -22,6 +23,8 @@ from ee.usage.models.usage import OrganizationSubscription, PlanChoices
 from ee.usage.services import managed_credits, usage_ingest
 from ee.usage.services.ledger_reads import error_body
 from ee.usage.services.money_freeze import freeze_reason_of
+
+logger = structlog.get_logger(__name__)
 
 _PAID_PLANS = frozenset(
     {
@@ -104,13 +107,24 @@ def resolve_sandbox_entitlement_payload(org: Organization) -> dict[str, Any]:
                 if v2_plan not in ("free", "developer"):
                     has_paid_plan = True
             limits = eff.get("limits") or {}
-            if isinstance(limits, dict) and limits.get("sandbox_concurrency") is not None:
+            if (
+                isinstance(limits, dict)
+                and limits.get("sandbox_concurrency") is not None
+            ):
                 concurrency_limit = max(0, int(limits["sandbox_concurrency"]))
-    except Exception:
-        pass
+    except ImportError:
+        logger.debug("sandbox_entitlement_cloud_overlay_absent", org_id=org_id)
+    except (DatabaseError, LookupError, TypeError, ValueError, RuntimeError) as exc:
+        logger.warning(
+            "sandbox_entitlement_cloud_limits_fallback",
+            org_id=org_id,
+            error=str(exc),
+        )
 
     bal = managed_credits.balance(org)
-    available_micros = int(bal.get("ledger_available_micros", bal.get("available_micros", 0)) or 0)
+    available_micros = int(
+        bal.get("ledger_available_micros", bal.get("available_micros", 0)) or 0
+    )
     balance_cents = available_micros // 10_000
 
     freeze_reason = freeze_reason_of(org_id)

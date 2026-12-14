@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypeGuard
 
@@ -522,7 +523,7 @@ def create_selected_harness_run(
     reproduce_chunk_index: int = 0,
     reproduce_case_ids: list[str] | None = None,
     extra_metadata: Mapping[str, Any] | None = None,
-    max_credits: int | None = None,
+    max_credits: Decimal | int | None = None,
     apply_policy: bool = False,
     clamp_to_policy: bool = False,
     max_trials: int = 20,
@@ -3138,7 +3139,7 @@ def resume_run(
     test_execution: TestExecution,
     *,
     user: Any,
-    max_credits: int | None = None,
+    max_credits: Decimal | int | None = None,
 ) -> list[uuid.UUID]:
     """Run again only the calls an interrupted Run did not finish, as a new attempt of that
     same Run on its pinned versions, and return those calls. Finished calls keep their

@@ -3631,7 +3631,9 @@ def sessions_of(
 def _default_rl_sandbox_shape() -> tuple[float, float]:
     """Derive default RL sandbox shape from the same settings _boot launches with."""
     default_vcpu = float(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4) or 4)
-    default_ram_mb = float(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192) or 8192)
+    default_ram_mb = float(
+        getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192) or 8192
+    )
     return default_vcpu, round(default_ram_mb / 1024.0, 4)
 
 
@@ -3652,11 +3654,7 @@ def _rl_sandbox_allocated_shape(session: RlSession) -> tuple[float, float]:
         except Exception as exc:  # noqa: BLE001 - fall back to default shape safely
             logger.debug("rl_sandbox_shape_lookup_fallback", error=str(exc))
     try:
-        vcpu_f = (
-            float(vcpu)
-            if vcpu is not None and float(vcpu) > 0
-            else default_vcpu
-        )
+        vcpu_f = float(vcpu) if vcpu is not None and float(vcpu) > 0 else default_vcpu
     except (TypeError, ValueError):
         vcpu_f = default_vcpu
     try:
@@ -3713,7 +3711,12 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
                 org_id=str(org_id),
                 event_type=event_type,
                 amount=amount,
-                event_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"rl-sandbox:{session.id}:{event_type.value}")),
+                event_id=str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"rl-sandbox:{session.id}:{event_type.value}",
+                    )
+                ),
                 properties=dict(base_props),
             )
         )

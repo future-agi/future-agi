@@ -8,6 +8,7 @@ import traceback
 import uuid
 from contextlib import ExitStack, contextmanager
 from datetime import timedelta
+from decimal import Decimal
 from functools import wraps
 from types import SimpleNamespace
 from typing import Any
@@ -1378,7 +1379,7 @@ class RunTestExecutionView(APIView):
         run_test: RunTest,
         scenario_ids: list[str],
         simulator_id: str | None,
-        max_credits: int | None = None,
+        max_credits: Decimal | int | None = None,
         track_run_budget: bool = False,
     ) -> dict:
         """

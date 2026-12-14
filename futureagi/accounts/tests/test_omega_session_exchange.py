@@ -152,6 +152,7 @@ def test_omega_session_exchange_browser_token_and_api_key_and_invalid_refusal():
 
         # 6. Expired org API key MUST be refused (401) and disabled
         from datetime import timedelta
+
         expired_key = OrgApiKey.objects.create(
             organization=org,
             workspace=ws,

@@ -7,7 +7,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 
@@ -83,11 +83,9 @@ def test_rl_session_emits_one_sandbox_vcpu_and_ram_event_set(monkeypatch):
     assert set(by_type) == {"sandbox_vcpu_seconds", "sandbox_ram_gib_seconds"}
     assert by_type["sandbox_vcpu_seconds"].amount == pytest.approx(480.0)
     assert by_type["sandbox_ram_gib_seconds"].amount == pytest.approx(960.0)
-    assert (
-        by_type["sandbox_vcpu_seconds"].event_id
-        == f"rl-sandbox:{session.id}:sandbox_vcpu_seconds"
+    assert by_type["sandbox_vcpu_seconds"].event_id == str(
+        uuid5(NAMESPACE_URL, f"rl-sandbox:{session.id}:sandbox_vcpu_seconds")
     )
-    assert (
-        by_type["sandbox_ram_gib_seconds"].event_id
-        == f"rl-sandbox:{session.id}:sandbox_ram_gib_seconds"
+    assert by_type["sandbox_ram_gib_seconds"].event_id == str(
+        uuid5(NAMESPACE_URL, f"rl-sandbox:{session.id}:sandbox_ram_gib_seconds")
     )

@@ -12,7 +12,9 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 # All valid plan keys — must match PlanChoices enum
-VALID_PLANS = frozenset({"free", "payg", "startup", "boost", "scale", "enterprise", "custom"})
+VALID_PLANS = frozenset(
+    {"free", "payg", "startup", "boost", "scale", "enterprise", "custom"}
+)
 ALL_PLANS_SHORTHAND = "_all"
 
 # How a dimension's usage is paid. "metered" usage is charged on the invoice

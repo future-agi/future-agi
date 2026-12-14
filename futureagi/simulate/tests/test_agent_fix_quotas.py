@@ -867,7 +867,6 @@ def test_submit_outside_attempt_enforces_quotas_and_rate_limit(
         assert int(third.headers["Retry-After"]) >= 1
 
 
-
 def test_agent_fix_no_budget_and_requested_budget_cap_refuse_at_same_dollar_amount(
     user, source_run, settings
 ):
@@ -887,10 +886,17 @@ def test_agent_fix_no_budget_and_requested_budget_cap_refuse_at_same_dollar_amou
     err_no_budget = org_epoch_admission_blocker(
         source_run.organization_id, requested_budget_usd=None, check_rate=False
     )
-    assert err_no_budget is not None and err_no_budget.code == "fix_org_spend_cap_exceeded"
+    assert (
+        err_no_budget is not None and err_no_budget.code == "fix_org_spend_cap_exceeded"
+    )
 
     # Requested-budget path ($5 spent + $0.50 requested > 5 credits) -> refused at same $5 cap
     err_with_budget = org_epoch_admission_blocker(
-        source_run.organization_id, requested_budget_usd=Decimal("0.50"), check_rate=False
+        source_run.organization_id,
+        requested_budget_usd=Decimal("0.50"),
+        check_rate=False,
     )
-    assert err_with_budget is not None and err_with_budget.code == "fix_org_spend_cap_exceeded"
+    assert (
+        err_with_budget is not None
+        and err_with_budget.code == "fix_org_spend_cap_exceeded"
+    )
