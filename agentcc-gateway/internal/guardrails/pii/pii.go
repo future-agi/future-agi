@@ -183,7 +183,7 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 
 		// Apply remediation (mutate message content in-place).
 		if g.remediation != RemediationBlock {
-			if remediated, isMultipart := remediateMultipartContent(msg.Content, detections, g.remediation, g.keepNonTextParts); isMultipart {
+			if remediated, isMultipart := remediateMultipartContent(msg.Content, text, detections, g.remediation, g.keepNonTextParts); isMultipart {
 				msg.Content = remediated
 			} else {
 				remediatedText := applyRemediation(text, detections, g.remediation)
@@ -286,7 +286,14 @@ func normalizeDetections(detections []Detection) []Detection {
 // are dropped while remediation applies unless keepNonTextParts is true.
 // Detections that span across adjacent text parts are replaced in the first
 // overlapping part and stripped from subsequent parts.
-func remediateMultipartContent(raw json.RawMessage, detections []Detection, rem Remediation, keepNonTextParts bool) (json.RawMessage, bool) {
+//
+// Parts are classified with the same case-insensitive struct decoding that
+// guardrails.ExtractContentText uses, so a part keyed "Text" or "Type" is
+// remediated exactly like the detector scanned it. If the text parts found
+// here do not rebuild scannedText exactly, it returns false and the caller
+// falls back to collapsing the message into one remediated string, so a
+// mismatch can never let detected PII through.
+func remediateMultipartContent(raw json.RawMessage, scannedText string, detections []Detection, rem Remediation, keepNonTextParts bool) (json.RawMessage, bool) {
 	var rawParts []json.RawMessage
 	if err := json.Unmarshal(raw, &rawParts); err != nil {
 		return nil, false
@@ -301,26 +308,49 @@ func remediateMultipartContent(raw json.RawMessage, detections []Detection, rem 
 	}
 
 	isTextPart := make([]bool, len(rawParts))
+	emptyRaw := make(map[int]json.RawMessage)
 	var textParts []textPartInfo
 	offset := 0
 	for i, rp := range rawParts {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(rp, &fields); err != nil {
+		// Same decoding rules as guardrails.ExtractContentText: struct field
+		// matching is case-insensitive and the last duplicate key wins.
+		var part struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(rp, &part); err != nil {
 			continue
 		}
-		var partType string
-		if rawType, ok := fields["type"]; ok {
-			_ = json.Unmarshal(rawType, &partType)
-		}
-		if partType != "text" {
+		if part.Type != "text" {
 			continue
 		}
 		isTextPart[i] = true
-		var partText string
-		if rawText, ok := fields["text"]; ok {
-			_ = json.Unmarshal(rawText, &partText)
+		partText := part.Text
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(rp, &fields); err != nil || fields == nil {
+			return nil, false
+		}
+		// Drop every case variant of the text key ("Text", "TEXT", ...) so
+		// no unscanned or unremediated copy survives a duplicate key; the
+		// rewritten value goes under "text".
+		hasShadowedKey := false
+		for k := range fields {
+			if strings.EqualFold(k, "text") {
+				if k != "text" {
+					hasShadowedKey = true
+				}
+				delete(fields, k)
+			}
 		}
 		if partText == "" {
+			if hasShadowedKey {
+				fields["text"] = marshalContentString("")
+				encoded, err := json.Marshal(fields)
+				if err != nil {
+					return nil, false
+				}
+				emptyRaw[i] = encoded
+			}
 			continue
 		}
 		if len(textParts) > 0 {
@@ -336,8 +366,17 @@ func remediateMultipartContent(raw json.RawMessage, detections []Detection, rem 
 		offset += len(partText)
 	}
 
+	// Detection offsets are only valid if the parts rebuild the scanned text.
+	joined := make([]string, len(textParts))
+	for i, tp := range textParts {
+		joined[i] = tp.text
+	}
+	if strings.Join(joined, " ") != scannedText {
+		return nil, false
+	}
+
 	normalized := normalizeDetections(detections)
-	updatedRaw := make(map[int]json.RawMessage, len(textParts))
+	updatedRaw := emptyRaw
 
 	for _, tp := range textParts {
 		var b strings.Builder

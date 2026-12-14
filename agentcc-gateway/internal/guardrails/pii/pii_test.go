@@ -742,3 +742,80 @@ func assertEntityFound(t *testing.T, r *guardrails.CheckResult, entityType strin
 	}
 	t.Errorf("entity type %q not found in detections", entityType)
 }
+
+// Parts are decoded case-insensitively by the detector (and by providers), so
+// remediation must rewrite keys like "Text"/"Type" too, never leaving raw PII.
+func TestMultimodalRemediation_CaseInsensitivePartKeys(t *testing.T) {
+	ssn := "123-45-6789"
+	cases := []struct {
+		name     string
+		content  string
+		keep     bool
+		leaks    []string
+		wantText string
+	}{
+		{
+			name:     "capitalised Text key",
+			content:  `[{"type":"text","Text":"alice@example.com"}]`,
+			leaks:    []string{"alice"},
+			wantText: "[REDACTED:email]",
+		},
+		{
+			name:     "earlier Text key keeps offsets aligned",
+			content:  `[{"type":"text","Text":"aaaa"},{"type":"text","text":"mail alice@example.com"}]`,
+			leaks:    []string{"alice"},
+			wantText: "aaaa mail [REDACTED:email]",
+		},
+		{
+			name:     "duplicate text and Text keys",
+			content:  `[{"type":"text","text":"hello","Text":"ssn ` + ssn + `"}]`,
+			leaks:    []string{ssn, "hello"},
+			wantText: "ssn [REDACTED:ssn]",
+		},
+		{
+			name:     "capitalised Type key with keep_non_text_parts",
+			content:  `[{"Type":"text","text":"alice@example.com"},{"type":"image_url","image_url":{"url":"https://img.example.com/a.png"}}]`,
+			keep:     true,
+			leaks:    []string{"alice"},
+			wantText: "[REDACTED:email]",
+		},
+		{
+			name:     "shadowed Text key on an empty text part",
+			content:  `[{"type":"text","Text":"` + ssn + `","text":""},{"type":"text","text":"mail alice@example.com"}]`,
+			leaks:    []string{"alice", ssn},
+			wantText: "mail [REDACTED:email]",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			g := New(map[string]interface{}{
+				"entities":            []interface{}{"email", "ssn"},
+				"remediation":         "redact",
+				"keep_non_text_parts": tc.keep,
+			})
+			input := &guardrails.CheckInput{
+				Request: &models.ChatCompletionRequest{
+					Model:    "gpt-4o",
+					Messages: []models.Message{{Role: "user", Content: json.RawMessage(tc.content)}},
+				},
+				Metadata: map[string]string{},
+			}
+			if r := g.Check(context.Background(), input); r.Pass {
+				t.Fatal("expected PII detection")
+			}
+			out := input.Request.Messages[0].Content
+			for _, leak := range tc.leaks {
+				if strings.Contains(string(out), leak) {
+					t.Errorf("remediated content still contains %q: %s", leak, out)
+				}
+			}
+			text, ok := guardrails.ExtractContentText(out)
+			if !ok || text != tc.wantText {
+				t.Errorf("remediated text = %q (ok=%v), want %q; content %s", text, ok, tc.wantText, out)
+			}
+			if tc.keep && !strings.Contains(string(out), "image_url") {
+				t.Errorf("expected non-text part kept: %s", out)
+			}
+		})
+	}
+}
