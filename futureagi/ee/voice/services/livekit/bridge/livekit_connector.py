@@ -32,6 +32,7 @@ from ee.voice.services.livekit.bridge.connector import (
     ConnectorConfig,
     ProviderConnector,
 )
+from ee.voice.services.livekit.bridge.signal_relay import LiveKitSignalRelay
 from simulate.services.livekit_url_policy import (
     LiveKitUrlRefused,
     create_livekit_aiohttp_session,
@@ -59,6 +60,7 @@ class LiveKitBridgeConnector(ProviderConnector):
         self._agent_track_acquired = asyncio.Event()
         self._lkapi: LiveKitAPI | None = None
         self._owned_session: aiohttp.ClientSession | None = None
+        self._signal_relay: LiveKitSignalRelay | None = None
         self._sample_rate_warned = False
 
     @property
@@ -67,6 +69,16 @@ class LiveKitBridgeConnector(ProviderConnector):
         return self._agent_track_acquired.is_set()
 
     async def _close_lkapi(self) -> None:
+        relay = self._signal_relay
+        self._signal_relay = None
+        if relay is not None:
+            try:
+                await relay.close()
+            except Exception as e:  # noqa: BLE001 - best-effort cleanup
+                logger.debug(
+                    "lk_connector.signal_relay_close_failed error_type=%s",
+                    type(e).__name__,
+                )
         lkapi = self._lkapi
         session = self._owned_session
         self._lkapi = None
@@ -251,8 +263,16 @@ class LiveKitBridgeConnector(ProviderConnector):
             await self._close_lkapi()
             raise
 
+        # The native SDK follows redirects on its own HTTP client, so it only
+        # ever talks to a loopback relay that forwards through the pinned,
+        # no-redirect session.
         try:
-            await self._room.connect(ws_target.ws_url, token.to_jwt())
+            self._signal_relay = LiveKitSignalRelay(ws_target, self._owned_session)
+            relay_url = await self._signal_relay.start()
+            await self._room.connect(relay_url, token.to_jwt())
+        except asyncio.CancelledError:
+            await self._close_lkapi()
+            raise
         except Exception as e:  # noqa: BLE001 - sanitize SDK error
             logger.error(
                 "lk_connector.room_connect_failed room=%s error_type=%s",

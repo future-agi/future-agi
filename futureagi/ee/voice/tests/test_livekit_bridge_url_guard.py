@@ -513,8 +513,15 @@ def test_connector_connects_with_pinned_session_and_pins_private_ws(
                     policy.LiveKitAddressResolver,
                 )
                 assert len(session._trace_configs) == 1
+                # The SDK only ever sees the loopback signalling relay; the
+                # relay forwards to the pinned private address.
+                relay = conn._signal_relay
+                assert relay is not None
+                assert relay._target.ws_url == "ws://10.20.30.40:7880"
+                assert relay._session is session
+                assert relay.url.startswith("ws://127.0.0.1:")
                 state["rooms"][0].connect.assert_awaited_once_with(
-                    "ws://10.20.30.40:7880",
+                    relay.url,
                     "fake-jwt",
                 )
             finally:
@@ -572,4 +579,54 @@ def test_connector_sdk_error_text_never_leaks_in_raised_exception(
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__suppress_context__ is True
     state["api_calls"][0].aclose.assert_awaited_once()
+    fake_session.close.assert_awaited_once()
+
+
+def test_connector_closes_signal_relay_when_room_connect_is_cancelled(
+    fake_livekit_runtime,
+    monkeypatch,
+):
+    connector_mod, state = fake_livekit_runtime
+    monkeypatch.delenv("AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS", raising=False)
+    state["room_connect_error"] = asyncio.CancelledError()
+
+    fake_session = MagicMock()
+    fake_session.close = AsyncMock()
+    relays = []
+    real_relay = connector_mod.LiveKitSignalRelay
+
+    def _track_relay(*args, **kwargs):
+        relay = real_relay(*args, **kwargs)
+        relays.append(relay)
+        return relay
+
+    with (
+        patch.object(
+            policy.socket,
+            "getaddrinfo",
+            return_value=_addrinfo("93.184.216.34"),
+        ),
+        patch.object(
+            connector_mod,
+            "create_livekit_aiohttp_session",
+            return_value=fake_session,
+        ),
+        patch.object(connector_mod, "LiveKitSignalRelay", side_effect=_track_relay),
+    ):
+        conn = connector_mod.LiveKitBridgeConnector(
+            ConnectorConfig(
+                api_key="lk-key",
+                assistant_id="front-desk",
+                livekit_url="wss://cancel.livekit.example",
+                livekit_api_secret="lk-secret",
+                room_name="customer_room_cancel",
+                call_id="call-cancel",
+            )
+        )
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(conn.connect())
+
+    assert len(relays) == 1
+    assert relays[0]._runner is None
+    assert conn._signal_relay is None
     fake_session.close.assert_awaited_once()
