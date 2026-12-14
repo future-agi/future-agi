@@ -22194,6 +22194,49 @@ export const falconAiConversationsStreamStatusList = async (
   );
 };
 
+export type falconAiFilesDownloadReadResponse200 = {
+  data: void;
+  status: 200;
+};
+
+export type falconAiFilesDownloadReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type falconAiFilesDownloadReadResponseSuccess =
+  falconAiFilesDownloadReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type falconAiFilesDownloadReadResponseError =
+  falconAiFilesDownloadReadResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type falconAiFilesDownloadReadResponse =
+  | falconAiFilesDownloadReadResponseSuccess
+  | falconAiFilesDownloadReadResponseError;
+
+export const getFalconAiFilesDownloadReadUrl = (token: string) => {
+  return `/falcon-ai/files/download/${token}/`;
+};
+
+/**
+ * Serve a private Falcon upload via short-lived signed token with safe headers.
+ */
+export const falconAiFilesDownloadRead = async (
+  token: string,
+  options?: RequestInit,
+): Promise<falconAiFilesDownloadReadResponse> => {
+  return apiMutator<falconAiFilesDownloadReadResponse>(
+    getFalconAiFilesDownloadReadUrl(token),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type falconAiFilesUploadCreateResponse201 = {
   data: FileUploadResponseApi;
   status: 201;

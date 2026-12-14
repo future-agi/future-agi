@@ -518,7 +518,13 @@ parser, shared rate budgets, rights checks and source/draft CAS. The fake endpoi
 is a fixed internal address, not a configurable production endpoint. The test
 settings' `gpt-4o-mini` entry qualifies this fixture protocol only; it does not add
 a model to the production verified list. API and workers must use the same E2E
-settings. Both overlays use the image's pinned local LiteLLM price map, rather
+settings. The same switch turns on paid Skills assistance (`SKILLS_ASSIST_ENABLED`,
+off in production settings) against the same fake. An assistance request that
+carries files (draft, description and revise) has no `request` field: its whole
+user message is the canonical payload `{name, files, ...}`, so a rule matches it
+by the skill's immutable `name` and tells those kinds apart with `system_text`
+(SKILLS-E2E-155 revises a skill from failing test cases this way). A summary
+request sends `{name, diff}` with no files, so no rule matches it. Both overlays use the image's pinned local LiteLLM price map, rather
 than fetching a moving GitHub price catalog. Standalone uses read-only test-overlay mounts; Distributed copies these
 modules into its E2E backend image. Neither changes the normal backend image.
 

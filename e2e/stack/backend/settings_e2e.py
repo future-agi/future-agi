@@ -30,6 +30,9 @@ if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
     SKILLS_TESTING_ENABLED = True
     SKILLS_GITHUB_ENABLED = True
     SKILLS_VERIFIED_MODELS = ["gpt-4o-mini"]
+    # Paid assistance (revise from failures, SKILLS-E2E-155) against the same fake;
+    # production keeps SKILLS_ASSIST_ENABLED off until its own qualification.
+    SKILLS_ASSIST_ENABLED = True
 
     # J6: exercise purpose-bound reporting on the isolated managed stack.
     # This is not qualification of a production SDK, runtime or application.
