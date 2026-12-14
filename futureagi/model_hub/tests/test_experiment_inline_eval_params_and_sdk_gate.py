@@ -294,3 +294,193 @@ def test_v2_experiment_create_and_update_validate_and_coerce_word_count_params(
         updated_metric.refresh_from_db()
         assert updated_metric.config["params"] == {"min_words": 5, "max_words": 50}
         assert mock_wf.called
+
+
+@pytest.fixture
+def optional_param_code_template(db):
+    template, _ = EvalTemplate.no_workspace_objects.update_or_create(
+        name="qa_optional_param_code_eval",
+        owner="system",
+        organization=None,
+        defaults={
+            "description": "Code eval whose only param is optional",
+            "eval_id": 9151,
+            "eval_type": "code",
+            "eval_tags": ["Output Validation"],
+            "config": {
+                "required_keys": ["text"],
+                "output": "Pass/Fail",
+                "eval_type_id": "CustomCodeEval",
+                "config": {},
+                "function_params_schema": {
+                    "min_length": {"type": "integer", "required": False},
+                },
+            },
+            "workspace": None,
+            "deleted": False,
+        },
+    )
+    return template
+
+
+def _create_experiment_with_eval(
+    client, ds, pt, pv, text_col, template, params
+) -> ExperimentsTable:
+    eval_config = {"mapping": {"text": str(text_col.id)}}
+    if params is not None:
+        eval_config["params"] = params
+    resp = client.post(
+        "/model-hub/experiments/v2/",
+        {
+            "name": f"Old Row {template.name}",
+            "dataset_id": str(ds.id),
+            "experiment_type": "llm",
+            "prompt_config": [
+                {
+                    "name": "Prompt 1",
+                    "prompt_id": str(pt.id),
+                    "prompt_version": str(pv.id),
+                    "model": "gpt-4o-mini",
+                }
+            ],
+            "user_eval_metrics": [
+                {
+                    "template_id": str(template.id),
+                    "name": "Old Row Eval",
+                    "config": eval_config,
+                }
+            ],
+        },
+        format="json",
+    )
+    assert resp.status_code in (200, 201), resp.data
+    match = re.search(r"experiment_id=([0-9a-f-]+)", str(resp.data))
+    assert match is not None, resp.data
+    return ExperimentsTable.objects.get(id=match.group(1))
+
+
+def _strip_stored_params(metric: UserEvalMetric) -> dict:
+    """Make the metric look like a row saved before params were checked."""
+    config = dict(metric.config or {})
+    config.pop("params", None)
+    UserEvalMetric.objects.filter(id=metric.id).update(config=config)
+    metric.refresh_from_db()
+    assert "params" not in metric.config
+    return config
+
+
+def _unchanged_entry(metric: UserEvalMetric) -> dict:
+    stored = metric.config or {}
+    return {
+        "id": str(metric.id),
+        "template_id": str(metric.template_id),
+        "name": metric.name,
+        "model": metric.model,
+        "error_localizer": metric.error_localizer,
+        "kb_id": str(metric.kb_id) if metric.kb_id else None,
+        "config": {
+            "mapping": stored.get("mapping", {}),
+            "config": stored.get("config", {}),
+        },
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("old_template", ["word_count", "optional_param"])
+def test_v2_update_keeps_unchanged_pre_fix_row_without_params(
+    old_template,
+    exp_client,
+    exp_dataset_and_prompt,
+    word_count_template,
+    optional_param_code_template,
+):
+    """A row stored without params, sent back unchanged next to another
+    change, is neither refused nor rewritten nor re-run."""
+    ds, text_col, pt, pv = exp_dataset_and_prompt
+    if old_template == "word_count":
+        template, create_params = (
+            word_count_template,
+            {
+                "min_words": "1",
+                "max_words": "30",
+            },
+        )
+    else:
+        template, create_params = optional_param_code_template, {}
+
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test-old-row",
+    ) as mock_wf:
+        experiment = _create_experiment_with_eval(
+            exp_client, ds, pt, pv, text_col, template, create_params
+        )
+        old_metric = experiment.user_eval_template_ids.get()
+        stored_config = _strip_stored_params(old_metric)
+        snap_col_id = old_metric.config["mapping"]["text"]
+
+        mock_wf.reset_mock()
+        resp = exp_client.put(
+            f"/model-hub/experiments/v2/{experiment.id}/",
+            {
+                "user_eval_metrics": [
+                    _unchanged_entry(old_metric),
+                    {
+                        "template_id": str(word_count_template.id),
+                        "name": "Second Eval",
+                        "config": {
+                            "mapping": {"text": snap_col_id},
+                            "params": {"min_words": "2", "max_words": "40"},
+                        },
+                    },
+                ]
+            },
+            format="json",
+        )
+
+    assert resp.status_code == 200, resp.data
+    old_metric.refresh_from_db()
+    assert old_metric.config == stored_config
+    assert experiment.user_eval_template_ids.count() == 2
+
+    new_metric = experiment.user_eval_template_ids.exclude(id=old_metric.id).get()
+    assert new_metric.config["params"] == {"min_words": 2, "max_words": 40}
+
+    assert mock_wf.call_count == 1
+    rerun_ids = mock_wf.call_args.kwargs["rerun_eval_template_ids"]
+    assert str(old_metric.id) not in rerun_ids
+    assert str(new_metric.id) in rerun_ids
+
+
+@pytest.mark.django_db
+def test_v2_update_still_checks_params_when_pre_fix_row_changes_them(
+    exp_client, exp_dataset_and_prompt, word_count_template
+):
+    """Changing params on a pre-fix row still goes through the params check."""
+    ds, text_col, pt, pv = exp_dataset_and_prompt
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test-old-row-change",
+    ):
+        experiment = _create_experiment_with_eval(
+            exp_client,
+            ds,
+            pt,
+            pv,
+            text_col,
+            word_count_template,
+            {"min_words": "1", "max_words": "30"},
+        )
+        old_metric = experiment.user_eval_template_ids.get()
+        _strip_stored_params(old_metric)
+
+        entry = _unchanged_entry(old_metric)
+        entry["config"]["params"] = {"max_words": "30"}
+        resp = exp_client.put(
+            f"/model-hub/experiments/v2/{experiment.id}/",
+            {"user_eval_metrics": [entry]},
+            format="json",
+        )
+
+    assert resp.status_code == 400, resp.data
+    assert "min_words is required" in str(resp.data)

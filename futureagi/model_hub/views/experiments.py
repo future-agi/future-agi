@@ -4691,6 +4691,22 @@ def _kb_id_in_organization(kb_id, organization):
     ).exists()
 
 
+def _stored_eval_params_unchanged(stored: Any, entry: dict[str, Any]) -> bool:
+    """True when an existing metric keeps its template and its stored params.
+
+    Rows saved before params were checked may hold no params. Sending such a
+    row back unchanged must neither fail the params check nor re-run the eval.
+    Absent, None and empty params count as equal.
+    """
+    if stored is None:
+        return False
+    if str(stored.template_id) != str(entry.get("template_id")):
+        return False
+    stored_params = (stored.config or {}).get("params") or {}
+    incoming_params = (entry.get("config") or {}).get("params") or {}
+    return stored_params == incoming_params
+
+
 class _EvalTemplateOutOfScope(ValueError):
     """An eval template that is neither built-in nor owned by the organization."""
 
@@ -4705,7 +4721,8 @@ def _check_eval_entries_before_write(
     Every knowledge base must be in the organization, every template must be
     built-in or owned by the organization, and every required mapping key must
     be mapped. An existing metric in ``stored_by_id`` (keyed by metric id) that
-    keeps its stored kb_id is left as is, so older rows keep working.
+    keeps its stored kb_id, or its template and stored params, is left as is
+    for that check, so older rows keep working.
 
     Returns the templates keyed by template id. Raises ValueError on the first
     refusal; a template refusal raises _EvalTemplateOutOfScope.
@@ -4734,6 +4751,9 @@ def _check_eval_entries_before_write(
     for entry in eval_entries:
         template = templates[str(entry["template_id"])]
         _validate_eval_metric_mapping(template, entry.get("config"))
+        stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
+        if _stored_eval_params_unchanged(stored, entry):
+            continue
         normalize_eval_runtime_config(template.config, entry.get("config"))
     return templates
 
@@ -5424,14 +5444,14 @@ def _has_eval_changed(metric, entry, translated_mapping, normalized_config=None)
     """Check if any field on an eval metric has changed."""
     old_mapping = (metric.config or {}).get("mapping", {})
     old_config_inner = (metric.config or {}).get("config", {})
-    old_params = (metric.config or {}).get("params", {})
+    old_params = (metric.config or {}).get("params") or {}
     incoming_cfg = (
         normalized_config
         if normalized_config is not None
         else (entry.get("config") or {})
     )
     new_config_inner = incoming_cfg.get("config", {})
-    new_params = incoming_cfg.get("params", {})
+    new_params = incoming_cfg.get("params") or {}
 
     if str(metric.template_id) != str(entry["template_id"]):
         return True
@@ -5498,9 +5518,14 @@ def _diff_and_update_evals(
             if template is None:
                 raise ValueError("Eval template not found")
             _validate_eval_metric_mapping(template, {"mapping": incoming_mapping})
-            normalized_config = normalize_eval_runtime_config(
-                template.config, _with_default_reason_column(entry["config"])
-            )
+            if _stored_eval_params_unchanged(metric, entry):
+                # Unchanged params stay as stored, so a row saved before
+                # params were checked keeps working and does not re-run.
+                normalized_config = _with_default_reason_column(entry["config"])
+            else:
+                normalized_config = normalize_eval_runtime_config(
+                    template.config, _with_default_reason_column(entry["config"])
+                )
             normalized_config["mapping"] = incoming_mapping
 
             if _has_eval_changed(
