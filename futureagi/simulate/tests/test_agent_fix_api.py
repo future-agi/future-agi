@@ -1101,6 +1101,35 @@ class TestEngineModelCalls:
         )
         gateway.assert_not_called()
 
+    def test_a_deleted_environment_s_fix_makes_no_billed_model_call(
+        self,
+        api_client,
+        source_run,
+        gateway,
+        billed,
+        temporal,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _armed(_fix_run(source_run))
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        response = self._complete(api_client, fix_run)
+
+        assert (response.status_code, response.json()["error"]) == (
+            409,
+            "fix_run_not_running",
+        )
+        fix_run.refresh_from_db()
+        assert fix_run.state == AgentFixRun.State.STOPPING
+        gateway.assert_not_called()
+        assert billed == []
+
     def test_an_unreachable_gateway_is_retryable(self, api_client, source_run, gateway):
         fix_run = _armed(_fix_run(source_run))
         gateway.side_effect = httpx.ConnectError("refused")

@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
+from django.contrib.auth.forms import AdminPasswordChangeForm
 from django.core.cache import caches
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
@@ -144,12 +145,34 @@ class CustomUserAdmin(UserAdmin):
         actions.pop("delete_selected", None)
         return actions
 
+    class _PasswordOnlyAdminChangeForm(AdminPasswordChangeForm):
+        def save(self, commit=True):
+            password = self.cleaned_data["password1"]
+            self.user.set_password(password)
+            if commit:
+                self.user.save(update_fields=["password"])
+            return self.user
+
+    change_password_form = _PasswordOnlyAdminChangeForm
+
     def save_model(self, request, obj, form, change):
         if change and not obj.is_active:
             # Unticking "active" on an account that is on records staff as
             # the ones who turned it off, so no organization turns it back on
             # through Reactivate. An account already off keeps its source.
             obj.deactivate_account(DEACTIVATION_SOURCE_STAFF)
+        if change and (form is None or "config" not in form.changed_data):
+            with transaction.atomic():
+                live_config = (
+                    User.objects.select_for_update(of=("self",))
+                    .filter(pk=obj.pk)
+                    .values_list("config", flat=True)
+                    .first()
+                )
+                if live_config is not None:
+                    obj.config = live_config
+                super().save_model(request, obj, form, change)
+            return
         super().save_model(request, obj, form, change)
 
 
@@ -713,7 +736,7 @@ class SOSLoginAdmin(admin.ModelAdmin):
 
         if query:
             matches = (
-                User.objects.filter(is_active=True)
+                User.objects.filter(is_active=True, is_staff=False, is_superuser=False)
                 .filter(
                     Q(email__icontains=query)
                     | Q(name__icontains=query)

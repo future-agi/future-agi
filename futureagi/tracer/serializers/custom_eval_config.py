@@ -102,6 +102,17 @@ class CustomEvalConfigSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        if self.instance is not None and "project" in attrs:
+            current_project_id = getattr(self.instance, "project_id", None)
+            new_project = attrs.get("project")
+            if (
+                current_project_id is not None
+                and new_project is not None
+                and new_project.pk != current_project_id
+            ):
+                raise serializers.ValidationError(
+                    {"project": "Project cannot be changed for an existing config."}
+                )
         eval_template = attrs.get("eval_template") or getattr(
             self.instance, "eval_template", None
         )
@@ -133,3 +144,32 @@ class CustomEvalConfigListQuerySerializer(StrictInputSerializer):
     # what to create next (the Ask page reuses an evaluator or picks a unique
     # name), so a config it created moments ago must be in it.
     fresh = serializers.BooleanField(required=False, default=False)
+
+
+class CustomEvalTagCheckSerializer(serializers.Serializer):
+    custom_eval_name = serializers.CharField(required=True)
+    eval_name = serializers.CharField(required=True)
+    mapping = serializers.DictField(required=False, default=dict)
+
+
+class CustomEvalConfigCheckExistsRequestSerializer(serializers.Serializer):
+    project_name = serializers.CharField(required=True)
+    project_type = serializers.CharField(required=False, default="experiment")
+    eval_tags = CustomEvalTagCheckSerializer(
+        many=True, required=True, allow_empty=False
+    )
+
+
+class CustomEvalConfigCheckExistsResultSerializer(serializers.Serializer):
+    exists = serializers.BooleanField()
+    message = serializers.CharField()
+
+
+class CustomEvalConfigCheckExistsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = CustomEvalConfigCheckExistsResultSerializer()
+
+
+class CustomEvalConfigListResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = CustomEvalConfigSerializer(many=True)

@@ -1045,11 +1045,16 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
             )
 
         try:
-            # Build ToolContext
+            # Build ToolContext. Only the organization id of a bound
+            # credential is passed on, never the credential.
+            auth_scope = self.scope.get("auth_scope")
             tool_context = ToolContext(
                 user=self.user,
                 organization=self.organization,
                 workspace=self.workspace,
+                scoped_organization_id=(
+                    auth_scope.org_id if auth_scope is not None else None
+                ),
                 support_session=bool(self.scope.get("support_session")),
             )
 
@@ -1695,7 +1700,10 @@ class FalconAIConsumer(AsyncJsonWebsocketConsumer):
                 try:
                     import httpx
 
-                    resp = httpx.get(f.storage_url, timeout=10)
+                    from tfc.utils.redaction import http_client_span_url_scope
+
+                    with http_client_span_url_scope(redact_path=True):
+                        resp = httpx.get(f.storage_url, timeout=10)
                     if resp.status_code == 200:
                         img_b64 = base64.b64encode(resp.content).decode("utf-8")
                         images.append(
