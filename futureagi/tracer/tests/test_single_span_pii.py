@@ -874,6 +874,57 @@ def test_a_token_count_that_is_not_a_number_is_refused_without_its_value(
 
 
 @pytest.mark.django_db
+def test_single_span_drops_nonfinite_token_count_and_keeps_span(
+    auth_client, organization, user, workspace
+):
+    """A REST single span with a non-finite token count drops only that count,
+    keeps the span, and treats cost as unknown instead of pricing partially."""
+    project = _project(organization, workspace, redaction=False)
+    direct = _span(project)
+    direct["attributes"].update(
+        {
+            "fi.span.kind": "LLM",
+            "llm.model_name": "gpt-4o",
+            "llm.token_count.prompt": float("nan"),
+            "llm.token_count.completion": 5,
+        }
+    )
+
+    stored = create_single_otel_span(
+        direct, str(organization.id), str(user.id), str(workspace.id)
+    )
+    stored.refresh_from_db()
+    assert stored.prompt_tokens is None
+    assert stored.completion_tokens == 5
+    assert stored.cost == 0.0
+    assert stored.span_attributes["llm.token_count.prompt"] is None
+
+    http_span = _span(project)
+    http_span["attributes"].update(
+        {
+            "fi.span.kind": "LLM",
+            "llm.model_name": "gpt-4o",
+            "llm.token_count.prompt": "__INF_TOKEN__",
+            "llm.token_count.completion": 5,
+        }
+    )
+    raw_body = json.dumps([http_span]).replace('"__INF_TOKEN__"', "1e400").encode()
+    with mock.patch.object(concurrent.futures, "ThreadPoolExecutor", _InlinePool):
+        response = auth_client.post(
+            SINGLE_SPAN_INGEST, data=raw_body, content_type="application/json"
+        )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    http_stored = ObservationSpan.all_objects.get(
+        project=project, pk=http_span["span_id"]
+    )
+    assert http_stored.prompt_tokens is None
+    assert http_stored.completion_tokens == 5
+    assert http_stored.cost == 0.0
+    assert http_stored.span_attributes["llm.token_count.prompt"] is None
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("key,field", TOKEN_COUNT_KEYS)
 def test_the_batch_converter_refuses_a_token_count_that_is_not_a_number(
     organization, workspace, key, field

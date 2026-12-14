@@ -18,6 +18,11 @@ def projected_call(monkeypatch):
         "_resolve_scenario_modality",
         lambda *_: CallExecution.SimulationCallType.TEXT,
     )
+    monkeypatch.setattr(
+        hosted_harness_ingestion,
+        "_select_and_read_hosted_tool_trace",
+        lambda *args, **kwargs: (None, None),
+    )
     artifacts = MagicMock()
     artifacts.order_by.return_value.last.return_value = None
     monkeypatch.setattr(
