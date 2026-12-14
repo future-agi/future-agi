@@ -133,8 +133,15 @@ const PromptCard = ({
                     typography={"l1"}
                     fontWeight={"fontWeightSemiBold"}
                   >
-                    {data?.[item?.valueKey]}
-                    {item.unit}
+                    {(() => {
+                      const raw = data?.[item?.valueKey];
+                      const isMissing =
+                        raw === null ||
+                        raw === undefined ||
+                        raw === "" ||
+                        (typeof raw === "number" && !Number.isFinite(raw));
+                      return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
+                    })()}
                   </Typography>
                 </Box>
               </Box>

@@ -82,6 +82,13 @@ func toolCallIDName(id string) string {
 	return id
 }
 
+// dummyThoughtSignature is Google's documented fallback sentinel for
+// functionCall parts whose original thoughtSignature is unavailable (for
+// example, when a client rewrites tool_call ids, replays synthetic history, or
+// routes a prior turn from another provider). Both the Gemini API and Vertex AI
+// recognize this literal value and skip strict signature validation.
+const dummyThoughtSignature = "skip_thought_signature_validator"
+
 type geminiFileData struct {
 	MimeType string `json:"mimeType"`
 	FileURI  string `json:"fileUri"`
@@ -632,13 +639,24 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 
 	// Handle assistant messages with tool calls.
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			// Recover the thoughtSignature we smuggled through the id on the
-			// outbound response (see translateResponse). Without restoring
-			// this, thinking-enabled Gemini 3+ models reject the request
-			// with "Function call is missing a thought_signature".
+			// outbound response (see translateResponse). Without a signature on
+			// the first functionCall part, thinking-enabled Gemini 3+ models
+			// reject the request with
+			// "Function call is missing a thought_signature". Fall back to
+			// Google's documented sentinel on the first functionCall part when
+			// no signature is available; sibling parallel calls keep whatever
+			// signature they carried (or none, matching Gemini's wire format).
+			sig := toolCallIDSignature(tc.ID)
+			if strings.TrimSpace(sig) == "" {
+				sig = ""
+			}
+			if i == 0 && sig == "" {
+				sig = dummyThoughtSignature
+			}
 			gc.Parts = append(gc.Parts, geminiPart{
-				ThoughtSignature: toolCallIDSignature(tc.ID),
+				ThoughtSignature: sig,
 				FunctionCall: &geminiFunctionCall{
 					Name: tc.Function.Name,
 					Args: json.RawMessage(tc.Function.Arguments),
@@ -855,8 +873,15 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		var imageParts []geminiInlineData
 		var audioParts []geminiInlineData
 		var toolCalls []models.ToolCall
+		var pendingThoughtSig string
 
 		for _, part := range candidate.Content.Parts {
+			// Retain a signature emitted on a preceding non-call part (such as
+			// a thought summary part) so a following functionCall that omits
+			// its own signature still carries it across turns.
+			if part.FunctionCall == nil && strings.TrimSpace(part.ThoughtSignature) != "" {
+				pendingThoughtSig = part.ThoughtSignature
+			}
 			// Thought summaries (returned when includeThoughts is set) surface
 			// as reasoning_content — kept out of user-visible content but no
 			// longer discarded. Signatures still ride on the functionCall part.
@@ -877,14 +902,19 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 				}
 			}
 			if part.FunctionCall != nil {
+				sig := part.ThoughtSignature
+				if strings.TrimSpace(sig) == "" {
+					sig = pendingThoughtSig
+				}
+				pendingThoughtSig = ""
 				// Random, not the part index: clients keep ids across rounds,
 				// so a per-response "call_1" repeats in the conversation.
 				toolCallID := models.NewToolCallID()
 				// Smuggle thoughtSignature through the id so it survives the
 				// OpenAI SDK round-trip and we can restore it on the next
 				// request — Gemini rejects subsequent turns otherwise.
-				if part.ThoughtSignature != "" {
-					toolCallID = toolCallID + toolCallIDDelim + part.ThoughtSignature
+				if sig != "" {
+					toolCallID = toolCallID + toolCallIDDelim + sig
 				}
 				toolCalls = append(toolCalls, models.ToolCall{
 					ID:   toolCallID,
