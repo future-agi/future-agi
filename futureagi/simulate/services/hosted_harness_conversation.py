@@ -367,6 +367,12 @@ def recover_stalled_conversations(
             | (
                 Q(job__environment__isnull=True)
                 & ~Q(job__state__in=_TERMINAL_JOB_STATES)
+                # An uploaded bundle builds nothing: its harness is never the build. (A
+                # missing key compares as NULL, so it is matched explicitly.)
+                & (
+                    Q(job__payload__metadata__provided_bundle__isnull=True)
+                    | ~Q(job__payload__metadata__provided_bundle=True)
+                )
                 if session_builds
                 else Q(pk__in=[])
             )
@@ -402,6 +408,9 @@ def recover_stalled_conversations(
             session_builds
             and candidate.job.environment_id is None
             and candidate.job.state not in _TERMINAL_JOB_STATES
+            and not ((candidate.job.payload or {}).get("metadata") or {}).get(
+                "provided_bundle"
+            )
         )
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)
@@ -2546,6 +2555,7 @@ def start_conversation_run(
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.harness_versioning.rebuild import turn_command
     from simulate.services.hosted_harness import create_selected_harness_run
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     refuse_run(turn_command(conversation))
@@ -2568,6 +2578,7 @@ def start_conversation_run(
             status_code=400,
         )
     require_harness_call_usage(environment)
+    endpoint_base_url = public_base_url()
     child, created = create_selected_harness_run(
         environment,
         scenario_keys=[rows[number] for number in wanted],
@@ -2581,7 +2592,7 @@ def start_conversation_run(
         retry = child.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(child.id),
-            str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+            endpoint_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

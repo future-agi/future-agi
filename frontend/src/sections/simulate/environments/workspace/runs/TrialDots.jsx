@@ -17,11 +17,10 @@ const trialLine = (trial, currentId) =>
 
 /**
  * One dot per trial of a scenario, coloured by the trial's outcome; the hover
- * lists every trial. Nothing for a single trial: a dot would say nothing the
- * result word doesn't.
+ * lists every trial.
  */
 export default function TrialDots({ trials, currentId = null }) {
-  if (!trials || trials.length < 2) return null;
+  if (!trials?.length) return null;
   const shown = trials.slice(0, MAX_TRIAL_DOTS);
   const more = trials.length - shown.length;
   const passed = trials.filter((t) => t.outcome === "passed").length;

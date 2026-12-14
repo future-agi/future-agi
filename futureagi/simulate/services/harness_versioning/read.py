@@ -244,9 +244,12 @@ def _piece_item(
         "required_variable_names": None,
         "activation_outcome": None,
         "requested_here": None,
-        # A release-backed version follows its environment's releases: move_default
-        # refuses every one, so History offers no roll back for it.
-        "pickable": False if version.hash_kind == HashKind.RELEASE else None,
+        # A release-backed version follows its environment's releases: only the
+        # current release default is accepted by run / run-plan, while older
+        # release versions are not pickable.
+        "pickable": (
+            version.id == default_id if version.hash_kind == HashKind.RELEASE else None
+        ),
         "discardable": None,
         "release_checks": None,
         "candidate_state": _candidate_state(version, candidate_states or {}),
@@ -658,7 +661,10 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
         .exclude(_SAVED_DRAFT)
         .select_related("created_by")
         .defer(*_PIECE_DEFERRED)
-        .annotate(uncertified_flag=KeyTextTransform("uncertified", "documents"))
+        .annotate(
+            uncertified_flag=KeyTextTransform("uncertified", "documents"),
+            bundle_provenance=F("documents__bundle_provenance"),
+        )
     )
     suites = _newest_first(
         # Suite versions private to a fix or evidence reproduce run are never listed.
@@ -726,6 +732,11 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
                     suite=False,
                     candidate_states=states,
                 ),
+                "source_kind": (version.bundle_provenance or {}).get(
+                    "source_kind", "platform"
+                ),
+                "bundle_digest": (version.bundle_provenance or {}).get("bundle_digest"),
+                "built_at": (version.bundle_provenance or {}).get("built_at"),
                 "release_checks": release.get(version.id),
             }
             for version in environments
@@ -1086,6 +1097,7 @@ def run_version_labels(
             environment_version__isnull=True,
             suite_version__isnull=True,
             locked_version__isnull=True,
+            payload__metadata__release_versions__isnull=True,
         )
         .order_by("created_at")
     )
@@ -1106,6 +1118,7 @@ def run_version_labels(
         "locked_version_id",
         "locked_version__label",
         "locked_version__unlocked_at",
+        "payload__metadata__release_versions",
     )
     from simulate.services.harness_readiness.report import snapshot_as_read
 
@@ -1121,27 +1134,52 @@ def run_version_labels(
         if readiness
         else {}
     )
-    return {
-        str(execution_id): {
-            "environment_version": (
-                {"id": str(env_id), "label": _label(env_number)} if env_id else None
-            ),
-            "suite_version": (
-                {"id": str(suite_id), "label": _label(suite_number)}
-                if suite_id
-                else None
-            ),
-            "agent_version": (
-                {
-                    "id": str(agent_id),
-                    "label": _agent_label(agent_name, agent_number),
-                    **_agent_git_fields(
-                        agent_source_kind, agent_runtime_source, run_source
-                    ),
-                }
-                if agent_id
-                else None
-            ),
+    out: dict[str, dict[str, Any]] = {}
+    for (
+        execution_id,
+        env_id,
+        env_number,
+        suite_id,
+        suite_number,
+        agent_id,
+        agent_name,
+        agent_number,
+        agent_source_kind,
+        agent_runtime_source,
+        run_source,
+        built_with,
+        split,
+        locked_version_id,
+        locked_label,
+        unlocked_at,
+        release_versions,
+    ) in rows:
+        rel = release_versions if isinstance(release_versions, Mapping) else {}
+        env_ref = (
+            {"id": str(env_id), "label": _label(env_number)}
+            if env_id
+            else (rel.get("environment") if locked_version_id is None else None)
+        )
+        suite_ref = (
+            {"id": str(suite_id), "label": _label(suite_number)}
+            if suite_id
+            else (rel.get("suite") if locked_version_id is None else None)
+        )
+        agent_ref = (
+            {
+                "id": str(agent_id),
+                "label": _agent_label(agent_name, agent_number),
+                **_agent_git_fields(
+                    agent_source_kind, agent_runtime_source, run_source
+                ),
+            }
+            if agent_id
+            else (rel.get("agent") if locked_version_id is None else None)
+        )
+        out[str(execution_id)] = {
+            "environment_version": env_ref,
+            "suite_version": suite_ref,
+            "agent_version": agent_ref,
             "agent_differs": bool(agent_id and built_with and agent_id != built_with),
             "split": split,
             "locked_version": locked_version_ref(
@@ -1160,22 +1198,4 @@ def run_version_labels(
                 else {}
             ),
         }
-        for (
-            execution_id,
-            env_id,
-            env_number,
-            suite_id,
-            suite_number,
-            agent_id,
-            agent_name,
-            agent_number,
-            agent_source_kind,
-            agent_runtime_source,
-            run_source,
-            built_with,
-            split,
-            locked_version_id,
-            locked_label,
-            unlocked_at,
-        ) in rows
-    }
+    return out

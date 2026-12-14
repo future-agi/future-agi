@@ -10,16 +10,16 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
+import SubGoalTooltip from "./SubGoalTooltip";
+import {
+  FOCUS_RING_SX,
+  SUB_GOAL_VERDICT,
+  resolveSubGoalVerdict,
+  subGoalTooltipAccessibleLabel,
+} from "./subGoalTooltip.constants";
 import { CHECK_LINE_COPY as C, subGoalLabel } from "./traceTable.constants";
 
 const SHOWN = 3;
-
-const EVIDENCE_WORDS = {
-  world_state: "the world",
-  tool_calls: "the agent's calls",
-  transcript: "the transcript",
-  recording: "the recording",
-};
 
 const STATE = {
   failed: { icon: "solar:close-circle-linear", color: "status.danger.fg" },
@@ -44,29 +44,32 @@ const ORDER = [
   "passed",
 ];
 
-const evidenceLabel = (evidence) =>
-  `${C.from} ${evidence.map((one) => EVIDENCE_WORDS[one] || one).join(", ")}`;
-
 function subGoalItem(goal, index) {
+  const verdict = resolveSubGoalVerdict({
+    verdict: goal.verdict,
+    passed: goal.passed,
+  });
   const state =
-    goal.result === "not_applicable" || goal.result === "unmeasured"
-      ? goal.result
-      : goal.passed === true
-        ? "passed"
-        : goal.passed === false
-          ? "failed"
-          : "inconclusive";
+    verdict === SUB_GOAL_VERDICT.PENDING
+      ? "waiting"
+      : goal.result === "not_applicable" || goal.result === "unmeasured"
+        ? goal.result
+        : verdict === SUB_GOAL_VERDICT.PASSED
+          ? "passed"
+          : verdict === SUB_GOAL_VERDICT.FAILED
+            ? "failed"
+            : "inconclusive";
   return {
     key: `goal-${goal.name}-${index}`,
     name: subGoalLabel(goal) || goal.name,
     state,
+    verdict,
+    unscoredResult: goal.result || null,
+    reason: goal.reason || "",
+    evidence: goal.evidence || null,
+    citedTurn: goal.cited_turn ?? null,
+    isSubGoal: true,
     critical: goal.critical === true,
-    detail: [
-      goal.evidence?.length ? evidenceLabel(goal.evidence) : null,
-      goal.reason || null,
-    ]
-      .filter(Boolean)
-      .join(". "),
   };
 }
 
@@ -122,6 +125,62 @@ function countLine(kind, items, notEvaluated) {
 
 function Row({ item }) {
   const look = STATE[item.state];
+  if (item.isSubGoal) {
+    const accessibleLabel = subGoalTooltipAccessibleLabel({
+      name: item.name,
+      verdict: item.verdict,
+      unscoredResult: item.unscoredResult,
+      reason: item.reason,
+      evidence: item.evidence,
+      citedTurn: item.citedTurn,
+    });
+    return (
+      <SubGoalTooltip
+        name={item.name}
+        verdict={item.verdict}
+        unscoredResult={item.unscoredResult}
+        reason={item.reason}
+        evidence={item.evidence}
+        citedTurn={item.citedTurn}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          spacing={0.75}
+          tabIndex={0}
+          aria-label={accessibleLabel}
+          sx={{ minWidth: 0, cursor: "help", ...FOCUS_RING_SX }}
+        >
+          <Box
+            role="img"
+            aria-label={C.state[item.state]}
+            sx={{ display: "flex", color: look.color, flexShrink: 0 }}
+          >
+            <Iconify icon={look.icon} width={14} aria-hidden="true" />
+          </Box>
+          <Typography
+            noWrap
+            sx={{
+              typography: "s3",
+              color: "text.secondary",
+              minWidth: 0,
+              textDecoration: "underline dotted",
+              textUnderlineOffset: "3px",
+            }}
+          >
+            {item.name}
+          </Typography>
+          {item.critical && (
+            <Typography
+              sx={{ typography: "s3", color: "text.tertiary", flexShrink: 0 }}
+            >
+              {C.critical}
+            </Typography>
+          )}
+        </Stack>
+      </SubGoalTooltip>
+    );
+  }
   return (
     <CustomTooltip
       show={Boolean(item.detail)}
@@ -133,7 +192,8 @@ function Row({ item }) {
         direction="row"
         alignItems="center"
         spacing={0.75}
-        sx={{ minWidth: 0 }}
+        tabIndex={item.detail ? 0 : undefined}
+        sx={{ minWidth: 0, ...(item.detail ? FOCUS_RING_SX : {}) }}
       >
         <Box
           role="img"
@@ -172,6 +232,12 @@ Row.propTypes = {
     name: PropTypes.string.isRequired,
     state: PropTypes.oneOf(Object.keys(STATE)).isRequired,
     detail: PropTypes.string,
+    verdict: PropTypes.string,
+    unscoredResult: PropTypes.string,
+    reason: PropTypes.string,
+    evidence: PropTypes.arrayOf(PropTypes.string),
+    citedTurn: PropTypes.number,
+    isSubGoal: PropTypes.bool,
     critical: PropTypes.bool,
   }).isRequired,
 };
@@ -181,7 +247,8 @@ function Group({ kind, items, notEvaluated }) {
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   if (!items.length) return null;
   const sorted = [...items].sort(byState);
-  const allWaiting = sorted.every((one) => one.state === "waiting");
+  const allWaiting =
+    kind === "evals" && sorted.every((one) => one.state === "waiting");
   const shown = allWaiting ? [] : sorted.slice(0, SHOWN);
   const rest = sorted.slice(shown.length);
   return (
@@ -278,11 +345,13 @@ TraceCheckLines.propTypes = {
   subGoals: PropTypes.arrayOf(
     PropTypes.shape({
       name: PropTypes.string,
+      verdict: PropTypes.string,
       result: PropTypes.string,
       passed: PropTypes.bool,
       critical: PropTypes.bool,
       reason: PropTypes.string,
       evidence: PropTypes.arrayOf(PropTypes.string),
+      cited_turn: PropTypes.number,
     }),
   ),
   requiredEvals: PropTypes.arrayOf(

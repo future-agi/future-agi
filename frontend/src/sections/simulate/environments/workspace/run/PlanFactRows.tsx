@@ -4,20 +4,31 @@ import {
   ButtonBase,
   Chip,
   IconButton,
+  MenuItem,
   Stack,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
+import { useAddSuggestedEvaluation } from "src/api/simulate-environments/environments";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 import AddEvaluationDrawer from "../evals/AddEvaluationDrawer";
+import { refusalText } from "../evals/refusalText";
 import { RUN_PLAN_COPY as COPY } from "./readiness/readiness.constants";
 import PlanRow from "./PlanRow";
 
 const MUTED_SX = { typography: "s1", color: "text.tertiary" };
 
 type Evaluation = { name?: string };
+// One of `evaluations.suggested` on the environment detail: not added yet.
+type SuggestedEvaluation = {
+  name: string;
+  description?: string;
+  required?: boolean;
+  pass_threshold?: number;
+};
 type PlanWorker = { id?: string; display_name?: string };
 type PlanEnv = {
   id?: string;
@@ -29,6 +40,18 @@ type Seed = {
   seed: string;
   error?: string;
   onChange: (seed: string) => void;
+};
+type SavedPersonaOption = {
+  id: string;
+  name: string;
+  languages?: string[];
+};
+type PersonaPicker = {
+  value: string;
+  options: SavedPersonaOption[];
+  fallbackName?: string | null;
+  disabled?: boolean;
+  onChange: (personaId: string) => void;
 };
 
 // A button, so keyboard and touch reach the explanation too.
@@ -50,36 +73,86 @@ function InfoTip({ title }: { title: string }) {
   );
 }
 
-// One evaluation as a tag; a long name is cut, whole on hover.
-function EvalTag({ label }: { label: string }) {
+// One evaluation as a tag; a long name is cut, whole on hover. A suggested one is dashed with a +, one click to add.
+function EvalTag({
+  label,
+  tip,
+  suggested,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  tip?: string;
+  suggested?: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
+}) {
   return (
-    <Tooltip arrow title={label}>
-      <Chip
-        size="small"
-        label={label}
-        sx={{
-          maxWidth: 240,
-          bgcolor: "action.selected",
-          color: "text.secondary",
-          "& .MuiChip-label": { px: 0.75 },
-        }}
-      />
+    <Tooltip arrow title={tip ? `${label} · ${tip}` : label}>
+      {/* A span, so the tip still shows while the tag is disabled. */}
+      <span style={{ display: "inline-flex", minWidth: 0, maxWidth: "100%" }}>
+        <Chip
+          size="small"
+          label={label}
+          disabled={disabled}
+          onClick={onClick}
+          aria-label={suggested ? COPY.addSuggested(label) : undefined}
+          variant={suggested ? "outlined" : "filled"}
+          icon={
+            suggested ? (
+              <Iconify icon="solar:add-circle-linear" width={12} />
+            ) : undefined
+          }
+          sx={{
+            maxWidth: 240,
+            color: "text.secondary",
+            "& .MuiChip-label": { px: 0.75 },
+            ...(suggested
+              ? {
+                  borderStyle: "dashed",
+                  bgcolor: "transparent",
+                  "& .MuiChip-icon": { ml: 0.75, mr: -0.25, color: "inherit" },
+                }
+              : { bgcolor: "action.selected" }),
+          }}
+        />
+      </span>
     </Tooltip>
   );
 }
 
-// The environment's evaluations as tags, and Add: the Evaluations tab's own picker opens over the plan, which keeps
-// its picks underneath and shows the new evaluation once the picker saves it.
+// The environment's evaluations as tags, its suggested ones as dashed tags, and Add: the Evaluations tab's own picker
+// opens over the plan, which keeps its picks underneath and shows the new evaluation once the picker saves it. A
+// suggested one is saved to the environment on click, as on the Evaluations tab.
 function EvaluationsRow({
   env,
   evaluations,
+  suggested,
 }: {
   env: PlanEnv;
   evaluations: Evaluation[];
+  suggested: SuggestedEvaluation[];
 }) {
   const { canEdit } = useSimulationAccess();
   const [adding, setAdding] = useState(false);
+  const addSuggested = useAddSuggestedEvaluation();
   const names = evaluations.map((one) => one.name).filter(Boolean) as string[];
+  const offered = canEdit
+    ? suggested.filter((one) => one.name && !names.includes(one.name))
+    : [];
+  const add = (one: SuggestedEvaluation) =>
+    addSuggested
+      .mutateAsync({
+        id: env.id,
+        name: one.name,
+        required: Boolean(one.required),
+        passThreshold: one.pass_threshold,
+      })
+      .catch((error: unknown) =>
+        enqueueSnackbar(refusalText(error, COPY.addSuggestedFailed), {
+          variant: "error",
+        }),
+      );
   return (
     <>
       <PlanRow label={COPY.evaluationsLabel}>
@@ -94,7 +167,17 @@ function EvaluationsRow({
           {names.map((name) => (
             <EvalTag key={name} label={name} />
           ))}
-          {!names.length && (
+          {offered.map((one) => (
+            <EvalTag
+              key={`suggested-${one.name}`}
+              label={one.name}
+              tip={COPY.suggestedTip(one.description)}
+              suggested
+              disabled={addSuggested.isPending}
+              onClick={() => add(one)}
+            />
+          ))}
+          {!names.length && !offered.length && (
             <Typography sx={MUTED_SX}>{COPY.noEvaluations}</Typography>
           )}
           {canEdit && (
@@ -104,7 +187,9 @@ function EvaluationsRow({
               onClick={() => setAdding(true)}
               startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               sx={{
-                px: 0.75,
+                // No left padding, so a wrapped Add lines up with the tags' left edge.
+                pl: 0,
+                pr: 0.75,
                 minWidth: 0,
                 color: "text.secondary",
                 "& .MuiButton-startIcon": { mr: 0.5, ml: 0 },
@@ -113,7 +198,13 @@ function EvaluationsRow({
               {COPY.addEvaluation}
             </Button>
           )}
-          <InfoTip title={COPY.evaluationsTip} />
+          <InfoTip
+            title={
+              offered.length
+                ? COPY.evaluationsSuggestedTip
+                : COPY.evaluationsTip
+            }
+          />
         </Stack>
       </PlanRow>
       {adding && (
@@ -157,6 +248,54 @@ function ParticipantsRow({
           {COPY.participants(agentName, names.length)}
         </Typography>
         <InfoTip title={names.join(", ")} />
+      </Stack>
+    </PlanRow>
+  );
+}
+
+function PersonaRow({ persona }: { persona: PersonaPicker }) {
+  const hasSelected =
+    Boolean(persona.value) &&
+    persona.options.some((opt) => opt.id === persona.value);
+  return (
+    <PlanRow label="Persona" htmlFor="run-persona">
+      <Stack direction="row" spacing={1} alignItems="center" minWidth={0}>
+        <TextField
+          id="run-persona"
+          select
+          size="small"
+          value={persona.value}
+          disabled={persona.disabled}
+          onChange={(event) => persona.onChange(event.target.value)}
+          inputProps={{
+            "aria-label": "Persona",
+            "data-testid": "run-persona",
+          }}
+          sx={{
+            minWidth: 220,
+            maxWidth: 320,
+            "& .MuiInputBase-root": { typography: "s1" },
+            "& .MuiInputBase-input": { py: 0.5 },
+          }}
+        >
+          <MenuItem value="">Scenario defaults</MenuItem>
+          {persona.value && !hasSelected ? (
+            <MenuItem value={persona.value}>
+              {persona.fallbackName || "Selected persona"}
+            </MenuItem>
+          ) : null}
+          {persona.options.map((opt) => {
+            const langs = Array.isArray(opt.languages)
+              ? opt.languages.filter(Boolean).join(", ")
+              : "";
+            return (
+              <MenuItem key={opt.id} value={opt.id}>
+                {langs ? `${opt.name} (${langs})` : opt.name}
+              </MenuItem>
+            );
+          })}
+        </TextField>
+        <InfoTip title="Apply a saved persona matching this environment's channel to every call in the run." />
       </Stack>
     </PlanRow>
   );
@@ -216,12 +355,18 @@ function SeedRow({ seed }: { seed: Seed }) {
 export default function PlanFactRows({
   env,
   evaluations,
+  suggestedEvaluations,
+  persona,
   seed,
   onViewWorkers,
 }: {
   env?: PlanEnv;
   // The environment's selected evaluations; the row shows only when they are given.
   evaluations?: Evaluation[];
+  // The environment's suggested evaluations not added yet, offered as dashed tags.
+  suggestedEvaluations?: SuggestedEvaluation[];
+  // Optional saved persona override matching the environment's channel.
+  persona?: PersonaPicker;
   // The run's seed: typed text, the server's refusal and the setter.
   seed?: Seed;
   // Opens where the workers are listed in full; absent where that can't open.
@@ -231,7 +376,11 @@ export default function PlanFactRows({
   return (
     <>
       {evaluations && env?.id && (
-        <EvaluationsRow env={env} evaluations={evaluations} />
+        <EvaluationsRow
+          env={env}
+          evaluations={evaluations}
+          suggested={suggestedEvaluations || []}
+        />
       )}
       {workers.length > 0 && (
         <ParticipantsRow
@@ -240,6 +389,7 @@ export default function PlanFactRows({
           onView={onViewWorkers}
         />
       )}
+      {persona && <PersonaRow persona={persona} />}
       {seed && <SeedRow seed={seed} />}
     </>
   );

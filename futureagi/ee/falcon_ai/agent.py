@@ -4,13 +4,13 @@ import re
 import traceback
 import uuid
 from collections.abc import Callable, Coroutine
+from contextlib import aclosing
 from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
 
 from ai_tools.base import ToolContext, ToolResult
-from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai.context_manager import ContextManager
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
@@ -82,6 +82,7 @@ class AgentLoop:
         self._budget_warned = False
         # Partial state — accessible after cancellation for saving
         self.partial_content = ""
+        self.model_used = ""
         # Text of the last turn alone; ``partial_content`` joins all turns.
         self.final_turn_content = ""
         self.partial_tool_calls = []
@@ -184,6 +185,7 @@ class AgentLoop:
         tools_override=None,
         raise_on_stream_error: bool = False,
         one_time_callback=None,
+        pending_updates=None,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
@@ -196,14 +198,14 @@ class AgentLoop:
                 system prompt. Used by AgentEvaluator to inject eval-specific instructions.
             raise_on_stream_error: Evaluation callers propagate failures instead of
                 returning partial content. Chat keeps its error callback behavior.
-            tools_override: If provided, replaces the mode-detected tools list.
-                Used by AgentEvaluator to restrict available tools.
+            tools_override: If provided, only these tools may run. An empty list
+                permits no tool calls.
         """
 
         self.tool_context.require_foreground_execution()
 
-        # 0. Cluster-RCA delegation. When the cluster-rca skill is active on the
-        # first turn, hand off to the dedicated cluster-analysis agent: it streams
+        # 0. Cluster-RCA delegation. Without a tool override, the cluster-rca skill
+        # hands the first turn to the dedicated cluster-analysis agent: it streams
         # its own investigation over this socket and caches the synthesis. Falcon
         # answers the follow-up turns (which arrive without the skill) against that
         # synthesis. Falls through to the normal loop if no cluster is in context.
@@ -214,7 +216,8 @@ class AgentLoop:
             m.get("role") == "assistant" for m in (history_messages or [])
         )
         if (
-            skill is not None
+            tools_override is None
+            and skill is not None
             and getattr(skill, "slug", None) == "cluster-rca"
             and _is_first_turn
         ):
@@ -235,7 +238,7 @@ class AgentLoop:
         # 1. Detect mode and load tools
         self.mode = detect_mode(context_page, user_message)
         if tools_override is not None:
-            self.tools = tools_override
+            self.tools = list(tools_override)
         else:
             self.tools = load_tools_for_mode(self.mode, active_skill=skill)
 
@@ -322,7 +325,10 @@ class AgentLoop:
             self.conversation,
             history_messages,
         ) = await self.context_manager.compact_if_needed(
-            self.conversation, history_messages, self.llm_client
+            self.conversation,
+            history_messages,
+            self.llm_client,
+            pending_updates=pending_updates,
         )
 
         # 4. Build messages with context management
@@ -348,7 +354,6 @@ class AgentLoop:
         full_content = ""
         all_tool_calls_log = []
         completion_card = None
-        model_used = ""
         tool_call_counter = 0
         consecutive_errors = 0
 
@@ -419,70 +424,76 @@ class AgentLoop:
                 )
 
             try:
-                async for chunk in self.llm_client.stream_with_retry(
-                    messages, openai_tools if openai_tools else None
-                ):
-                    choices = chunk.get("choices", [])
-                    if not choices:
-                        # Track token usage from chunk
+                # Close the stream in this task on any early exit.
+                async with aclosing(
+                    self.llm_client.stream_with_retry(
+                        messages, openai_tools if openai_tools else None
+                    )
+                ) as stream:
+                    async for chunk in stream:
+                        self.model_used = chunk.get("model") or self.model_used
+                        choices = chunk.get("choices", [])
+                        if not choices:
+                            # Track token usage from chunk
+                            usage = chunk.get("usage")
+                            if usage:
+                                self.total_input_tokens += usage.get("prompt_tokens", 0)
+                                self.total_output_tokens += usage.get(
+                                    "completion_tokens", 0
+                                )
+                            continue
+                        delta = choices[0].get("delta", {})
+                        finish_reason = choices[0].get("finish_reason")
+
+                        # Track usage if present in chunk
                         usage = chunk.get("usage")
                         if usage:
                             self.total_input_tokens += usage.get("prompt_tokens", 0)
                             self.total_output_tokens += usage.get(
                                 "completion_tokens", 0
                             )
-                        continue
-                    delta = choices[0].get("delta", {})
-                    finish_reason = choices[0].get("finish_reason")
-                    model_used = chunk.get("model", model_used)
 
-                    # Track usage if present in chunk
-                    usage = chunk.get("usage")
-                    if usage:
-                        self.total_input_tokens += usage.get("prompt_tokens", 0)
-                        self.total_output_tokens += usage.get("completion_tokens", 0)
-
-                    # Handle text content
-                    if delta.get("content"):
-                        text = delta["content"]
-                        current_content += text
-                        await send_callback(
-                            {
-                                "type": "text_delta",
-                                "data": {
-                                    "delta": text,
-                                    "message_id": assistant_message_id,
-                                },
-                            }
-                        )
-
-                    # Handle tool calls
-                    if delta.get("tool_calls"):
-                        for tc in delta["tool_calls"]:
-                            idx = tc.get("index", 0)
-                            if idx not in tool_calls_accumulator:
-                                tool_calls_accumulator[idx] = {
-                                    "id": tc.get("id", ""),
-                                    "name": "",
-                                    "arguments": "",
+                        # Handle text content
+                        if delta.get("content"):
+                            text = delta["content"]
+                            current_content += text
+                            await send_callback(
+                                {
+                                    "type": "text_delta",
+                                    "data": {
+                                        "delta": text,
+                                        "message_id": assistant_message_id,
+                                    },
                                 }
-                            if tc.get("function", {}).get("name"):
-                                tool_calls_accumulator[idx]["name"] = tc["function"][
-                                    "name"
-                                ]
-                            if tc.get("function", {}).get("arguments"):
-                                tool_calls_accumulator[idx]["arguments"] += tc[
-                                    "function"
-                                ]["arguments"]
+                            )
 
-                    # Drain trailing usage chunks before starting tool execution.
-                    if finish_reason == "tool_calls":
-                        continue
-                    # stop / end_turn / max_tokens — continue draining
-                    # the stream so we capture the trailing usage chunk
-                    # (sent by stream_options.include_usage).
-                    if finish_reason in ("stop", "end_turn", "max_tokens"):
-                        continue
+                        # Handle tool calls
+                        if delta.get("tool_calls"):
+                            for tc in delta["tool_calls"]:
+                                idx = tc.get("index", 0)
+                                if idx not in tool_calls_accumulator:
+                                    tool_calls_accumulator[idx] = {
+                                        "id": tc.get("id", ""),
+                                        "name": "",
+                                        "arguments": "",
+                                    }
+                                if tc.get("function", {}).get("name"):
+                                    tool_calls_accumulator[idx]["name"] = tc[
+                                        "function"
+                                    ]["name"]
+                                if tc.get("function", {}).get("arguments"):
+                                    tool_calls_accumulator[idx]["arguments"] += tc[
+                                        "function"
+                                    ]["arguments"]
+
+                        # Drain trailing usage chunks before starting tool execution.
+                        if finish_reason == "tool_calls":
+                            continue
+                        # stop / end_turn / max_tokens — continue draining
+                        # the stream so we capture the trailing usage chunk
+                        # (sent by stream_options.include_usage).
+                        if finish_reason in ("stop", "end_turn", "max_tokens"):
+                            continue
             except ManagedServiceError:
                 raise
             except Exception as e:
@@ -556,10 +567,9 @@ class AgentLoop:
                 except json.JSONDecodeError:
                     args = {}
 
-                tool = tool_registry.get(tool_name)
-                # Fall back to agent's own tool list (for MCP tools not in registry)
-                if not tool:
-                    tool = next((t for t in self.tools if t.name == tool_name), None)
+                # Resolve only from this turn's allowed active/deferred tools so
+                # calls outside the current mode or override list cannot run.
+                tool = next((t for t in self.tools if t.name == tool_name), None)
                 # Deferred tool loading: if not in active tools, check full list
                 if not tool and hasattr(self, "_all_tools"):
                     tool = next(
@@ -646,6 +656,12 @@ class AgentLoop:
                         result.content if result else "No result",
                         result.is_error if result else True,
                     )
+                elif tools_override is not None:
+                    name = exec_info["tool_name"]
+                    refusal = ToolResult.permission_denied(
+                        f"Tool '{name}' is not enabled for this run."
+                    )
+                    return refusal.content, refusal.is_error
                 else:
                     # Suggest similar tools to help the model self-correct
                     suggestions = self._find_similar_tools(exec_info["tool_name"])
@@ -869,7 +885,10 @@ class AgentLoop:
         title = None
         if not self.workspace_ended:
             title = await self._maybe_generate_title(
-                user_message, full_content, send_callback
+                user_message,
+                full_content,
+                send_callback,
+                pending_updates=pending_updates,
             )
 
         # Return data for saving
@@ -878,7 +897,7 @@ class AgentLoop:
             "content": full_content,
             "tool_calls": all_tool_calls_log,
             "completion_card": completion_card,
-            "model_used": model_used,
+            "model_used": self.model_used,
             "mode": self.mode,
             "input_tokens": self.total_input_tokens,
             "output_tokens": self.total_output_tokens,
@@ -887,7 +906,7 @@ class AgentLoop:
         }
 
     async def _maybe_generate_title(
-        self, user_message, assistant_response, send_callback
+        self, user_message, assistant_response, send_callback, *, pending_updates=None
     ):
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
@@ -909,22 +928,28 @@ class AgentLoop:
                 },
             ]
             title_parts = []
-            async for chunk in self.llm_client.stream_with_retry(
-                title_messages, tools=None, max_retries=1
-            ):
-                usage = chunk.get("usage")
-                if usage:
-                    self.total_input_tokens += usage.get("prompt_tokens", 0)
-                    self.total_output_tokens += usage.get("completion_tokens", 0)
+            async with aclosing(
+                self.llm_client.stream_with_retry(
+                    title_messages, tools=None, max_retries=1
+                )
+            ) as stream:
+                async for chunk in stream:
+                    usage = chunk.get("usage")
+                    if usage:
+                        self.total_input_tokens += usage.get("prompt_tokens", 0)
+                        self.total_output_tokens += usage.get("completion_tokens", 0)
 
-                choices = chunk.get("choices", [])
-                if choices:
-                    delta = choices[0].get("delta", {})
-                    if delta.get("content"):
-                        title_parts.append(delta["content"])
+                    choices = chunk.get("choices", [])
+                    if choices:
+                        delta = choices[0].get("delta", {})
+                        if delta.get("content"):
+                            title_parts.append(delta["content"])
 
             title = "".join(title_parts).strip().strip('"').strip("'")[:100]
             if title:
+                if pending_updates is not None:
+                    pending_updates["title"] = title
+                    return title
                 await self._save_conversation_title(title)
                 await send_callback(
                     {

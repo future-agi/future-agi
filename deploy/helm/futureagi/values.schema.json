@@ -241,6 +241,10 @@
           ],
           "description": "[FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data)."
         },
+        "hostedSandboxMaxConcurrent": {
+          "type": "integer",
+          "description": "[ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap."
+        },
         "email": {
           "type": "object",
           "additionalProperties": false,
@@ -981,7 +985,7 @@
             },
             "maxmemoryPolicy": {
               "type": "string",
-              "description": "Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state."
+              "description": "Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure."
             },
             "persistence": {
               "type": "object",
@@ -2966,7 +2970,7 @@
         },
         "allowInternetEgress": {
           "type": "boolean",
-          "description": "With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS."
+          "description": "Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress."
         },
         "extraEnv": {
           "type": "object",

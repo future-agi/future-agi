@@ -34,6 +34,7 @@ from mcp_server.api_executor import (
 from mcp_server.generated_registry import registry
 from mcp_server.public_url import absolute_mcp_public_url, mcp_public_url
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
+from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     get_current_organization,
@@ -41,6 +42,7 @@ from tfc.middleware.workspace_context import (
     get_current_workspace,
     set_workspace_context,
 )
+from tfc.routers import primary_required
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.error_codes import get_error_message
 
@@ -98,6 +100,7 @@ class WorkspaceDenied(Exception):
     """The key has no usable workspace for this request."""
 
 
+@primary_required
 def _authenticate_and_set_context(
     api_key: str, secret_key: str, workspace_id: str | None = None
 ) -> MCPRequestContext | None:
@@ -109,6 +112,7 @@ def _authenticate_and_set_context(
     from accounts.models.user import OrgApiKey
     from accounts.models.workspace import Workspace
     from accounts.services.api_key_user import api_key_user
+    from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
         # Use .all() to skip BaseModelManager workspace filtering. Not
@@ -116,7 +120,7 @@ def _authenticate_and_set_context(
         # that key must still read as expired here, not as a wrong key.
         org_api_key = (
             OrgApiKey.objects.all()
-            .select_related("organization", "workspace")
+            .select_related("organization")
             .get(api_key=api_key, secret_key=secret_key, deleted=False)
         )
     except OrgApiKey.DoesNotExist:
@@ -181,35 +185,46 @@ def _authenticate_and_set_context(
         )
         return None
 
-    workspace = org_api_key.workspace
-    if workspace is not None:
-        if workspace.organization_id != organization.id or workspace.deleted:
-            raise WorkspaceDenied
-    else:
-        workspaces = Workspace.objects.filter(organization=organization, is_active=True)
-        if not user.has_global_workspace_access(organization):
-            workspaces = workspaces.filter(
-                Q(memberships__organization_membership=membership)
-                | Q(memberships__organization_membership__isnull=True),
-                memberships__user=user,
-                memberships__is_active=True,
-                memberships__deleted=False,
-            )
-        elif not workspace_id:
-            workspaces = workspaces.filter(is_default=True)
+    # Only a workspace-bound key is fixed to its stored workspace. The system
+    # key uses its stored workspace when no header is sent and that workspace
+    # is usable, and otherwise chooses a workspace like an unbound key.
+    bound_id = (
+        org_api_key.workspace_id if is_workspace_bound_org_key(org_api_key) else None
+    )
+    target_id = bound_id or workspace_id
+    workspaces = Workspace.objects.filter(organization=organization, is_active=True)
+    if membership.level_or_legacy < Level.ADMIN:
+        workspaces = workspaces.filter(
+            Q(memberships__organization_membership=membership)
+            | Q(memberships__organization_membership__isnull=True),
+            memberships__user=user,
+            memberships__is_active=True,
+            memberships__deleted=False,
+        )
 
-        if workspace_id:
-            try:
-                workspace = workspaces.filter(pk=workspace_id).first()
-            except (ValueError, ValidationError):
-                workspace = None
-        else:
+    if target_id:
+        try:
+            workspace = workspaces.filter(pk=target_id).first()
+        except (ValueError, ValidationError):
+            workspace = None
+    else:
+        workspace = (
+            workspaces.filter(pk=org_api_key.workspace_id).first()
+            if org_api_key.type == "system" and org_api_key.workspace_id is not None
+            else None
+        )
+        if workspace is None:
+            fallback = (
+                workspaces.filter(is_default=True)
+                if membership.level_or_legacy >= Level.ADMIN
+                else workspaces
+            )
             # Prefer the default when it is accessible; otherwise use the
             # member's first active workspace, without creating a membership.
-            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
-        if workspace is None:
-            logger.warning("mcp_auth_workspace_denied", org=str(organization))
-            raise WorkspaceDenied
+            workspace = fallback.order_by("-is_default", "created_at", "pk").first()
+    if workspace is None:
+        logger.warning("mcp_auth_workspace_denied", org=str(organization))
+        raise WorkspaceDenied
 
     return _bind_context(
         MCPRequestContext(
@@ -225,23 +240,38 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
-    from accounts.models.workspace import Workspace
-    from mcp_server.oauth_provider import access_token_is_revoked
+    from mcp_server.oauth_provider import (
+        access_token_is_active_in_cache,
+        access_token_is_revoked,
+        grant_is_revoked,
+    )
+    from mcp_server.oauth_revocation import (
+        connection_is_usable,
+        resolve_accessible_workspace,
+    )
     from mcp_server.oauth_utils import decrypt_oauth_token
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
-    # The token decrypts until it expires, so a revoked one is refused here.
-    if access_token_is_revoked(token):
+    # The token decrypts until it expires, so a revoked token or grant is
+    # refused here.
+    if access_token_is_revoked(token) or grant_is_revoked(payload.get("grant_id")):
         logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
+        return None
+    # Cache-backed SDK tokens also require their active allowlist entry, so
+    # losing a revocation marker or flushing cache never resurrects a token.
+    if payload.get("cache_backed") and not access_token_is_active_in_cache(token):
+        logger.warning(
+            "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
+        )
         return None
 
     try:
         user = (
             User.objects.all().select_related("organization").get(id=payload["user_id"])
         )
-    except User.DoesNotExist:
+    except (User.DoesNotExist, ValueError, ValidationError):
         return None
     if not user.is_active:
         logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
@@ -254,7 +284,10 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     if not org_id:
         logger.warning("mcp_oauth_missing_org_claim", user_id=str(user.id))
         return None
-    organization = Organization.objects.filter(id=org_id).first()
+    try:
+        organization = Organization.objects.filter(id=org_id).first()
+    except (ValueError, ValidationError):
+        organization = None
     if organization is None or user.get_membership_level(organization) is None:
         logger.warning(
             "mcp_oauth_org_claim_mismatch",
@@ -263,34 +296,42 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
         return None
 
-    workspace = None
     claimed_workspace_id = payload.get("workspace_id")
-    if claimed_workspace_id:
-        workspace = (
-            Workspace.objects.all()
-            .filter(
-                id=claimed_workspace_id,
-                organization=organization,
-                is_active=True,
-            )
-            .first()
+    workspace, workspace_ok = resolve_accessible_workspace(
+        user, organization, claimed_workspace_id
+    )
+    if not workspace_ok or workspace is None:
+        # The workspace named by the token is gone, inactive, belongs to another
+        # organization, or the user no longer has access to it. Fail closed.
+        logger.warning(
+            "mcp_oauth_workspace_claim_invalid",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(claimed_workspace_id) if claimed_workspace_id else None,
         )
-        if workspace is None:
-            # The workspace named by the token is gone, inactive, or belongs to
-            # another organization. Fail closed instead of falling back.
-            logger.warning(
-                "mcp_oauth_workspace_claim_invalid",
-                user_id=str(user.id),
-                org_id=str(organization.id),
-                workspace_id=str(claimed_workspace_id),
-            )
-            return None
-    else:
-        workspace = (
-            Workspace.objects.all()
-            .filter(organization=organization, is_default=True, is_active=True)
-            .first()
+        return None
+
+    connection_id = payload.get("connection_id")
+    connection_generation = payload.get("connection_generation")
+    api_key_id = payload.get("api_key_id")
+    if not connection_is_usable(
+        user,
+        organization,
+        workspace,
+        connection_id=connection_id,
+        require_row=bool(connection_id),
+        expected_generation=connection_generation,
+        require_generation=bool(connection_id),
+        expected_api_key_id=api_key_id,
+        expected_db_token=token if payload.get("db_backed") else None,
+    ):
+        logger.warning(
+            "mcp_oauth_connection_inactive",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(workspace.id),
         )
+        return None
 
     return _bind_context(
         MCPRequestContext(
@@ -356,6 +397,8 @@ def _enabled_tools_for_context(context: MCPRequestContext):
     connection = get_or_create_connection(
         context.user, context.organization, context.workspace
     )
+    if not connection.is_active:
+        return connection, set()
     enabled = get_enabled_tools(connection)
     if context.api_key is None:
         enabled = {
@@ -659,6 +702,33 @@ async def mcp_streamable_with_auth(scope, receive, send):
             await sync_to_async(close_old_connections)()
 
 
+# The only request headers authentication reads. No other header is decoded,
+# so bytes in an unrelated header cannot fail the request.
+_AUTH_HEADER_NAMES = (
+    b"authorization",
+    b"x-api-key",
+    b"x-secret-key",
+    b"x-workspace-id",
+)
+
+
+def _read_auth_headers(scope) -> dict[str, str] | None:
+    """The headers authentication reads, or None if one is not valid UTF-8.
+
+    A value that does not decode is refused as sent, never re-encoded or read
+    another way, so it cannot come to match a different key or token.
+    """
+    raw: dict[bytes, bytes] = {}
+    for name, value in scope.get("headers", []):
+        if name in _AUTH_HEADER_NAMES:
+            # A repeated header keeps its last value.
+            raw[name] = value
+    try:
+        return {name.decode(): value.decode() for name, value in raw.items()}
+    except UnicodeDecodeError:
+        return None
+
+
 async def _mcp_streamable_with_auth(scope, receive, send):
     """ASGI middleware that authenticates every request before delegating to MCP.
 
@@ -669,9 +739,6 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     """
     from starlette.responses import Response as StarletteResponse
 
-    headers = dict(scope.get("headers", []))
-    headers_str = {k.decode(): v.decode() for k, v in headers.items()}
-
     method = scope.get("method", "GET")
 
     # Build WWW-Authenticate header for 401 responses (RFC 9728). Without an
@@ -681,6 +748,21 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     if public_url:
         resource_metadata = f"{public_url}/.well-known/oauth-protected-resource/mcp"
         www_auth = f'Bearer resource_metadata="{resource_metadata}"'
+
+    # A malformed auth header gets the wrong-key answer before any lookup, and
+    # never falls through to another auth method.
+    headers_str = _read_auth_headers(scope)
+    if headers_str is None:
+        response = StarletteResponse(
+            content='{"error":"invalid_token","error_description":"Invalid credentials"}',
+            status_code=401,
+            headers={
+                "Content-Type": "application/json",
+                "WWW-Authenticate": www_auth,
+            },
+        )
+        await response(scope, receive, send)
+        return
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None

@@ -30,6 +30,8 @@ export default function useWorkspaceTab() {
     const q = new URLSearchParams(params);
     q.delete("version");
     q.delete("kind");
+    // Opening a tab leaves the review: its own close reads the same params and would be overwritten.
+    q.delete("reviewChanges");
     q.set("tab", next);
     Object.entries(extra).forEach(([key, value]) => q.set(key, value));
     setParams(q, { replace });

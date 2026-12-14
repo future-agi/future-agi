@@ -32,6 +32,7 @@ import {
   hasConnectDraft,
   saveConnectDraft,
 } from "./connectDraft";
+import { FOLDER_KIND, scannedFolder, uploadTitleFor } from "./uploadKind";
 
 export default function ConnectAgentPage() {
   const navigate = useNavigate();
@@ -50,6 +51,7 @@ export default function ConnectAgentPage() {
   const drawerOpen = onGitHub || onUpload || onPlatform;
   const opened = drawerOpen ? connectItemOf(source) : null;
   const [confirmClose, setConfirmClose] = useState(false);
+  const [uploadKind, setUploadKind] = useState(FOLDER_KIND);
   const close = () => {
     if (hasConnectDraft(source)) {
       setConfirmClose(true);
@@ -59,8 +61,11 @@ export default function ConnectAgentPage() {
   };
   // A folder dropped on the page is already uploaded and being read, so the
   // drawer opens with the agents it found listed under the folder.
-  const openScanned = ({ folder, scanId }) => {
-    saveConnectDraft({ stage: "pick", folder, scanId }, UPLOAD_SOURCE);
+  const openScanned = ({ folder, scanId, kind }) => {
+    saveConnectDraft(
+      { stage: "pick", folder: scannedFolder({ folder, kind }), scanId },
+      UPLOAD_SOURCE,
+    );
     setParams(withPrefill({ source: UPLOAD_SOURCE }));
   };
   const discard = () => {
@@ -152,7 +157,7 @@ export default function ConnectAgentPage() {
                 size={32}
               />
               <Typography noWrap sx={{ typography: "m2", fontWeight: 600 }}>
-                {onUpload ? "Upload a folder" : opened?.name}
+                {onUpload ? uploadTitleFor(uploadKind) : opened?.name}
               </Typography>
             </Stack>
             <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
@@ -165,6 +170,7 @@ export default function ConnectAgentPage() {
                 />
               ) : onUpload ? (
                 <UploadConnectFlow
+                  onSourceKind={setUploadKind}
                   prefillProjectId={prefillProjectId}
                   prefillProjectName={prefillProjectName}
                 />

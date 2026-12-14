@@ -25,10 +25,14 @@ from clickhouse_driver import Client
 from google import genai
 from google.genai.types import GenerateContentConfig, HttpOptions, Part, ThinkingConfig
 from litellm import completion
-from openai import AsyncOpenAI, OpenAI
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI, OpenAI
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
-from agentic_eval.core.llm.completion_result import EmptyCompletionError, require_choice
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    is_blank,
+    require_choice,
+)
 from agentic_eval.core.llm.provider_keys import (
     optional_provider_key,
     required_provider_key,
@@ -50,6 +54,7 @@ from model_hub.utils.custom_model_credentials import (
     log_dropped_credential_fields,
     service_account_info,
     vertex_location,
+    vertex_token_exchange_error,
 )
 
 logger = structlog.get_logger(__name__)
@@ -101,6 +106,25 @@ LogData = Dict[str, Any]
 Message = Dict[str, Any]
 Messages = List[Message]
 Payload = Dict[str, Any]
+
+
+class GatewayTransportError(Exception):
+    """Every gateway attempt failed in transport: connection error, timeout,
+    or an HTTP 5xx from the gateway. Raised by ``_try_gateway_completion``
+    only when its caller opts in; a 4xx/auth error, a missing gateway client
+    or a skipped gateway is never this error."""
+
+
+def _is_gateway_transport_error(exc: BaseException) -> bool:
+    """Connection failure, timeout (``APITimeoutError`` is an
+    ``APIConnectionError``) or a gateway 5xx. The builtin ``TimeoutError``
+    is not one: ``_try_gateway_completion`` raises it for its own deadline."""
+    if isinstance(exc, APIConnectionError):
+        return True
+    if isinstance(exc, APIStatusError):
+        status_code = getattr(exc, "status_code", None)
+        return isinstance(status_code, int) and status_code >= 500
+    return False
 
 
 def log_to_clickhouse(log_data: LogData) -> None:
@@ -493,8 +517,14 @@ class LLM:
         payload: dict,
         tools: Optional[list] = None,
         deadline_monotonic: Optional[float] = None,
+        raise_on_transport_failure: bool = False,
     ) -> Optional[Any]:
-        """Attempt completion via the Agentcc gateway. Returns response or None on failure."""
+        """Attempt completion via the Agentcc gateway. Returns response or None on failure.
+
+        With ``raise_on_transport_failure``, a run whose every attempt failed
+        in transport (connection, timeout, gateway 5xx) raises
+        ``GatewayTransportError`` instead of returning None. Any other
+        failure, a missing client and a skipped gateway still return None."""
         if deadline_monotonic is not None and self._requires_managed_transport(
             payload.get("model")
         ):
@@ -523,6 +553,8 @@ class LLM:
         if tools:
             kwargs["tools"] = tools
 
+        last_error: BaseException | None = None
+        all_transport = True
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
             try:
                 gateway_client = self._gateway_client
@@ -542,6 +574,9 @@ class LLM:
                         kwargs["timeout"] = remaining
                 return gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
+                last_error = gw_err
+                if not _is_gateway_transport_error(gw_err):
+                    all_transport = False
                 logger.warning(
                     "gateway_attempt_failed",
                     error=str(gw_err),
@@ -559,6 +594,10 @@ class LLM:
                             ) from gw_err
                         delay = min(delay, remaining)
                     time.sleep(delay)
+        if raise_on_transport_failure and last_error is not None and all_transport:
+            raise GatewayTransportError(
+                f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
+            ) from last_error
         return None
 
     def _try_managed_ai_completion(
@@ -900,7 +939,7 @@ class LLM:
                             except Exception as e:
                                 logger.exception(f"An error occurred: {str(e)}")
                                 raise e
-                        empty_verdict = self.is_judge and not response_content
+                        empty_verdict = self.is_judge and is_blank(response_content)
                         status = "error" if empty_verdict else "completed"
                         message["streaming_status"] = status
                         message["chunk"] = response_content
@@ -1311,7 +1350,7 @@ class LLM:
                             finally:
                                 i += 1
 
-                        empty_verdict = self.is_judge and not response_content
+                        empty_verdict = self.is_judge and is_blank(response_content)
                         status = "error" if empty_verdict else "completed"
                         if type in ("improve_id", "improve_prompt"):
                             await ws_manager.send_improve_prompt_activity_message(
@@ -1424,7 +1463,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1459,7 +1499,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
@@ -1747,7 +1788,7 @@ class LLM:
             msg = choice0.get("message") or {}
             content = msg.get("content") or choice0.get("text") or ""
 
-            if not content:
+            if not content or (self.is_judge and is_blank(content)):
                 logger.warning(
                     "protect_response_empty_content",
                     metric=metric,
@@ -1831,7 +1872,9 @@ class LLM:
         if response.status_code == 200:
             result = response.json()
             choices = result.get("choices")
-            if self.is_judge and (not choices or not (choices[0] or {}).get("text")):
+            if self.is_judge and (
+                not choices or is_blank((choices[0] or {}).get("text"))
+            ):
                 raise EmptyCompletionError()
             text = result.get("choices", [{}])[0].get("text", "")
             return text if text is not None else ""
@@ -1906,7 +1949,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as vertex_error:
             logger.exception(
@@ -1941,7 +1985,8 @@ class LLM:
                 raise ValueError("Empty response from model")
             content = response.choices[0].message.content
             return content if content is not None else ""
-        except EmptyCompletionError:
+        except EmptyCompletionError as empty:
+            empty.from_fallback = True
             raise
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
@@ -2549,4 +2594,7 @@ class LLM:
                 error_type=type(current).__name__,
                 exc_info=True,
             )
-            raise ValueError(f"LLM call failed ({self.model_name}): {root_msg}") from e
+            # A failed Vertex token exchange never shows the token
+            # endpoint's response body.
+            user_msg = vertex_token_exchange_error(e) or root_msg
+            raise ValueError(f"LLM call failed ({self.model_name}): {user_msg}") from e

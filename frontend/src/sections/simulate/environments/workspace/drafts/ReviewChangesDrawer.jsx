@@ -35,6 +35,7 @@ import useDraftSaveFlow from "./useDraftSaveFlow";
 import { SCENARIO_PARAM } from "../helpers/useWorkspaceTab";
 import {
   NAME_LIMIT,
+  changeTab,
   groupChanges,
   keptChanges,
   pieceOf,
@@ -371,7 +372,13 @@ export default function ReviewChangesDrawer({
                   changes={changes}
                   canEdit={canEdit && !flow.validating}
                   onDecide={(decision) => decideChange(change, decision)}
-                  onOpen={(link) => openLink(link, group.tab, change)}
+                  onOpen={(link) =>
+                    openLink(
+                      link,
+                      changeTab(change, group.tab, Boolean(env?.actorsTab)),
+                      change,
+                    )
+                  }
                 />
               ))}
             </Box>
@@ -584,6 +591,7 @@ ReviewChangesDrawer.propTypes = {
   env: PropTypes.shape({
     id: PropTypes.string,
     versioning: PropTypes.shape({ enabled: PropTypes.bool }),
+    actorsTab: PropTypes.oneOf(["edit", "list"]),
   }),
   canEdit: PropTypes.bool,
   // The builder is working or still saving its last turn; holds Validate, Save and Discard.

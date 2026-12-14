@@ -241,6 +241,11 @@ type RequestFlags struct {
 	CacheHit           bool
 	GuardrailTriggered bool
 	GuardrailMonitored bool // monitor-only matches appear in logs, never in response headers
+	// GuardrailRefused marks a request a guardrail refused: a block, an
+	// unsupported route or stream, or a policy header it could not apply.
+	// Warn and log actions never set it. Tracing drops caller attributes from
+	// a short-circuited request that carries it.
+	GuardrailRefused bool
 	// StreamGuardrailBlocked marks a stream the streaming guardrail checker
 	// stopped; its results are already stored on the request.
 	StreamGuardrailBlocked bool
@@ -250,6 +255,37 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+
+	// UpstreamOverride is set before dispatch, where a routing, conditional
+	// or failover-target model_override (or a fallback candidate's upstream
+	// name) is put on the request. A scheduled job's key scope accepts the
+	// rewritten name only while it is still the one sent, and only for the
+	// key's grant of the logical model it serves.
+	UpstreamOverride UpstreamOverride
+
+	// ModelMapLookup is set by the handler's own resolution when the model
+	// has routing targets but none could be picked, and the request was
+	// resolved to the model map's provider for it instead. Callers cannot
+	// set it.
+	ModelMapLookup bool
+
+	// AccessGroupModel is the model the chat handler checked against the
+	// key's model access groups, before complexity routing can change
+	// rc.Model. A scheduled job's dispatch checks the same model against the
+	// key's groups as they are then. Callers cannot set it.
+	AccessGroupModel string
+
+	// FallbackAccessGroupModel is the logical model of a selected model fallback.
+	// Before dispatch, a scheduled job checks it against the key's current
+	// groups in addition to AccessGroupModel. Callers cannot set it.
+	FallbackAccessGroupModel string
+}
+
+// UpstreamOverride pairs the upstream model name sent with the logical model
+// it serves. The zero value records no override.
+type UpstreamOverride struct {
+	Logical  string
+	Upstream string
 }
 
 var requestContextPool = sync.Pool{

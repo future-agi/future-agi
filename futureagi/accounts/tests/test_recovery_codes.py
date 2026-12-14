@@ -12,17 +12,17 @@ from accounts.services.recovery_service import (
 
 @pytest.mark.django_db
 class TestRecoveryCodes:
-    def _setup_totp(self, auth_client):
+    def _setup_totp(self, signed_in_client):
         """Helper: setup and confirm TOTP, return secret."""
-        response = auth_client.post("/accounts/2fa/totp/setup/")
+        response = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = response.json()["secret"]
         totp = pyotp.TOTP(secret)
-        auth_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
+        signed_in_client.post("/accounts/2fa/totp/confirm/", {"code": totp.now()})
         return secret
 
-    def test_recovery_codes_generated_on_2fa_setup(self, auth_client, user):
+    def test_recovery_codes_generated_on_2fa_setup(self, signed_in_client, user):
         """10 codes generated when TOTP confirmed."""
-        self._setup_totp(auth_client)
+        self._setup_totp(signed_in_client)
         assert RecoveryCode.objects.filter(user=user, is_used=False).count() == 10
 
     def test_recovery_code_verify_consumes_code(self, user):
@@ -38,9 +38,9 @@ class TestRecoveryCodes:
         assert verify_recovery_code(user, codes[0]) is True
         assert verify_recovery_code(user, codes[0]) is False
 
-    def test_recovery_codes_regenerate_invalidates_old(self, auth_client, user):
+    def test_recovery_codes_regenerate_invalidates_old(self, signed_in_client, user):
         """Regenerate deletes old codes."""
-        self._setup_totp(auth_client)
+        self._setup_totp(signed_in_client)
 
         # Get a code
         old_codes = RecoveryCode.objects.filter(user=user)
@@ -54,10 +54,8 @@ class TestRecoveryCodes:
         device = UserTOTPDevice.objects.get(user=user)
         decrypted = decrypt_message(device.secret_encrypted)
         totp = pyotp.TOTP(decrypted["secret"])
-        user.refresh_from_db()
-        auth_client.force_authenticate(user=user)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/2fa/recovery-codes/regenerate/",
             {"code": totp.now()},
         )
@@ -66,10 +64,10 @@ class TestRecoveryCodes:
         assert len(data["recovery_codes"]) == 10
 
     def test_recovery_codes_regenerate_rejects_user_without_2fa(
-        self, auth_client, user
+        self, signed_in_client, user
     ):
         """Users without a confirmed 2FA method cannot create orphan recovery codes."""
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/2fa/recovery-codes/regenerate/",
             {"password": "testpassword123"},
         )
@@ -83,13 +81,13 @@ class TestRecoveryCodes:
         assert RecoveryCode.objects.filter(user=user).count() == 0
 
     def test_recovery_codes_regenerate_rejects_unknown_fields_before_rotation(
-        self, auth_client, user
+        self, signed_in_client, user
     ):
         """Strict request validation does not rotate or consume recovery codes."""
-        secret = self._setup_totp(auth_client)
+        secret = self._setup_totp(signed_in_client)
         totp = pyotp.TOTP(secret)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/2fa/recovery-codes/regenerate/",
             {"code": totp.now(), "recoveryCodes": True},
         )
@@ -98,21 +96,21 @@ class TestRecoveryCodes:
         assert response.json()["details"] == {"recoveryCodes": ["Unknown field."]}
         assert RecoveryCode.objects.filter(user=user, is_used=False).count() == 10
 
-    def test_recovery_codes_count(self, auth_client, user):
+    def test_recovery_codes_count(self, signed_in_client, user):
         """Count endpoint returns correct remaining."""
-        self._setup_totp(auth_client)
+        self._setup_totp(signed_in_client)
 
-        response = auth_client.get("/accounts/2fa/recovery-codes/")
+        response = signed_in_client.get("/accounts/2fa/recovery-codes/")
         assert response.status_code == 200
         assert response.json()["remaining"] == 10
 
-    def test_recovery_code_login(self, auth_client, user):
+    def test_recovery_code_login(self, signed_in_client, user):
         """Recovery code works for 2FA verification during login."""
         # Setup TOTP to enable 2FA
-        setup_resp = auth_client.post("/accounts/2fa/totp/setup/")
+        setup_resp = signed_in_client.post("/accounts/2fa/totp/setup/")
         secret = setup_resp.json()["secret"]
         totp = pyotp.TOTP(secret)
-        confirm_resp = auth_client.post(
+        confirm_resp = signed_in_client.post(
             "/accounts/2fa/totp/confirm/", {"code": totp.now()}
         )
         recovery_codes = confirm_resp.json()["recovery_codes"]
@@ -152,22 +150,24 @@ class TestRecoveryCodes:
         )
         generate_recovery_codes(user)
 
-    def test_passkey_only_regenerate_with_password(self, auth_client, user):
+    def test_passkey_only_regenerate_with_password(self, signed_in_client, user):
         """Passkey-only user can regenerate recovery codes with valid password."""
         self._setup_passkey_only_user(user)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/2fa/recovery-codes/regenerate/",
             {"password": "testpassword123"},
         )
         assert response.status_code == 200
         assert len(response.json()["recovery_codes"]) == 10
 
-    def test_passkey_only_regenerate_without_password_rejected(self, auth_client, user):
+    def test_passkey_only_regenerate_without_password_rejected(
+        self, signed_in_client, user
+    ):
         """Passkey-only user is rejected when no password is provided."""
         self._setup_passkey_only_user(user)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/2fa/recovery-codes/regenerate/",
             {},
         )
@@ -181,11 +181,13 @@ class TestRecoveryCodes:
         assert data["error"] == data["detail"]
         assert data["result"] == data["detail"]
 
-    def test_passkey_only_regenerate_wrong_password_rejected(self, auth_client, user):
+    def test_passkey_only_regenerate_wrong_password_rejected(
+        self, signed_in_client, user
+    ):
         """Passkey-only user is rejected when wrong password is provided."""
         self._setup_passkey_only_user(user)
 
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/2fa/recovery-codes/regenerate/",
             {"password": "wrongpassword"},
         )

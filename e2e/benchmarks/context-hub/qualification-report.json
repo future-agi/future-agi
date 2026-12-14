@@ -99,6 +99,24 @@
         ],
         "best_applicable_measured_actions": null,
         "strongest_configured_route": "requires_independent_customer_workflow_review"
+      },
+      {
+        "job": "J7",
+        "candidate_flow_refs": [
+          "LF22",
+          "LF23",
+          "LF17",
+          "LF18",
+          "LF19",
+          "LF16",
+          "LF14",
+          "LS-S42",
+          "LS-S43",
+          "CH22",
+          "CH23"
+        ],
+        "best_applicable_measured_actions": null,
+        "strongest_configured_route": "requires_independent_customer_workflow_review"
       }
     ],
     "flows": [
@@ -982,6 +1000,26 @@
       "ten_x_actions": null,
       "human_time_study": "not_conducted",
       "claim": "Not qualified"
+    },
+    {
+      "schema": 1,
+      "job": "J7",
+      "phase": "P",
+      "status": "not_measured",
+      "reason": "Pinned host probes, hosted load evidence and independent comparator access are unavailable",
+      "operator_actions": null,
+      "screen_transitions": null,
+      "handoffs": null,
+      "reconciliations": null,
+      "action_ratio": null,
+      "ten_x_actions": null,
+      "human_time_study": "not_conducted",
+      "claim": "Not qualified",
+      "verified_load_coverage": {
+        "status": "not_measured",
+        "pinned_hosts": null,
+        "hosts_with_matching_load_row": null
+      }
     }
   ],
   "checkpoint_P": "blocked",

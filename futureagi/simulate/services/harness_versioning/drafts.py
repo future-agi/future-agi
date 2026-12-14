@@ -1752,7 +1752,17 @@ def save_drafts(
             if piece in pieces
         }
         before = {piece: getattr(locked, f"{piece}_version_id") for piece in pieces}
+        from simulate.services.hosted_harness import refuse_ungradable_suite_version
+
         activated = activate_drafts(locked, pieces, origin=None, user=user)
+        refuse_ungradable_suite_version(
+            activated["suite"][0] if "suite" in activated else locked.suite_version,
+            (
+                activated["environment"][0]
+                if "environment" in activated
+                else locked.environment_version
+            ),
+        )
         name_saved(
             activated,
             name=next((one.name for one in requests.values() if one.name), ""),

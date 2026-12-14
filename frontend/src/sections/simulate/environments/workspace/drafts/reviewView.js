@@ -34,6 +34,16 @@ const FIELD_LABEL = {
   file: "Files",
 };
 
+const ACTOR_FILES = ["actors.json", "sub_actors.json"];
+
+/** The tab that holds a change: actors and their files open World › Actors when the env has that tab. */
+export const changeTab = (change, groupTab, hasActorsTab) =>
+  hasActorsTab &&
+  (change.kind === "actor" ||
+    (change.kind === "file" && ACTOR_FILES.includes(change.key)))
+    ? "actors"
+    : groupTab;
+
 /** Undo rejects a change: it leaves the list. Keeping one accepts it at Save. */
 export const keptChanges = (changes = []) =>
   changes.filter((one) => one.decision !== "rejected");

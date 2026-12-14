@@ -7,6 +7,7 @@ import JwtLoginView from "../jwt-login-view";
 import JwtRegisterView from "../jwt-register-view";
 import {
   CONTACT_US_URL,
+  GITHUB_WORK_EMAIL_HINT,
   MARKETPLACE_LINK_NOTICE,
   MARKETPLACE_OTHER_ACCOUNT_NOTICE,
   MARKETPLACE_RESUME_NOTICE,
@@ -35,9 +36,10 @@ vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
   endpoints: {
     auth: {
-      service: (provider, onboardingToken) =>
+      service: (provider, onboardingToken, { selectAccount = false } = {}) =>
         `/saml2_auth/login/?provider=${provider}` +
-        (onboardingToken ? `&onboarding_token=${onboardingToken}` : ""),
+        (onboardingToken ? `&onboarding_token=${onboardingToken}` : "") +
+        (selectAccount ? "&select_account=true" : ""),
       login: "/accounts/login/",
       gcpSignUp: "/accounts/gcp-signup/",
       awsSignUp: "/accounts/aws-signup/",
@@ -125,7 +127,9 @@ describe("social sign-in refusals on the login page", () => {
     expect(
       screen.getByText(/Sign-up needs a work email address/),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: "Sign up with your work email" }),
     ).toHaveAttribute("href", paths.auth.jwt.register);
@@ -225,10 +229,10 @@ describe("social sign-in refusals on the login page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     // Email sign-in reaches only an account that exists, so it stays.
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
     expect(mocks.get).toHaveBeenCalledTimes(1);
   });
 
@@ -246,7 +250,9 @@ describe("social sign-in refusals on the login page", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText(MARKETPLACE_LINK_NOTICE)).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Try again" }),
     ).not.toBeInTheDocument();
@@ -254,13 +260,13 @@ describe("social sign-in refusals on the login page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     // Sign-up from here would start outside the subscription too.
     expect(
-      screen.queryByRole("link", { name: /Sign up/ }),
+      screen.queryByRole("link", { name: /Create an account/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
   });
 
   it("keeps the Marketplace next step after a failed email sign-in", async () => {
@@ -275,15 +281,12 @@ describe("social sign-in refusals on the login page", () => {
       JwtLoginView,
     );
     await user.type(
-      screen.getByPlaceholderText("Enter email ID"),
+      screen.getByLabelText("Email address"),
       "synthetic_login_4b8e@acme-synthetic.test",
     );
-    await user.type(
-      screen.getByPlaceholderText("Enter password"),
-      "synthetic-password",
-    );
+    await user.type(screen.getByLabelText("Password"), "synthetic-password");
 
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Log in" }));
 
     expect(
       await screen.findByText("Enter a valid Email and password combination"),
@@ -294,10 +297,10 @@ describe("social sign-in refusals on the login page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: /Sign up/ }),
+      screen.queryByRole("link", { name: /Create an account/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -311,9 +314,11 @@ describe("social sign-in refusals on the login page", () => {
       screen.getByRole("button", { name: /Continue with Google/ }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /Continue with Github/ }),
+      screen.getByRole("button", { name: /Continue with GitHub/ }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Sign up/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: /Create an account/ }),
+    ).toBeInTheDocument();
     expect(screen.queryByText(MARKETPLACE_LINK_NOTICE)).not.toBeInTheDocument();
   });
 
@@ -330,7 +335,10 @@ describe("social sign-in refusals on the login page", () => {
     "offers a retry for the callback's text %s without a reason code",
     (text, shown) => {
       sessionStorage.setItem("oauthProvider", "google");
-      renderAt(`/auth/jwt/login?denied=true&reason=${reason(text)}`, JwtLoginView);
+      renderAt(
+        `/auth/jwt/login?denied=true&reason=${reason(text)}`,
+        JwtLoginView,
+      );
 
       expect(screen.getByText(shown)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
@@ -346,7 +354,9 @@ describe("social sign-in refusals on the login page", () => {
     expect(
       screen.getByText("Sign-in was cancelled. Please try again."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Synthetic planted text/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
   });
 
   it("points an existing account to sign-in and password reset", () => {
@@ -376,6 +386,29 @@ describe("social sign-in refusals on the login page", () => {
       "href",
       CONTACT_US_URL,
     );
+  });
+
+  it("maps account_ambiguous to its fixed message and offers contact", () => {
+    renderAt(
+      `/auth/jwt/login?denied=true&reason=${reason("Synthetic planted text")}&reason_code=account_ambiguous`,
+      JwtLoginView,
+    );
+
+    expect(
+      screen.getByText(
+        "We could not sign you in with this email. Please contact support.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Synthetic planted text/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "contact us" })).toHaveAttribute(
+      "href",
+      CONTACT_US_URL,
+    );
+    expect(
+      screen.queryByRole("button", { name: "Try again" }),
+    ).not.toBeInTheDocument();
   });
 
   it("decodes the callback's URL-safe base64 without padding", () => {
@@ -426,8 +459,12 @@ describe("social buttons while the redirect starts", () => {
     async (_page, url, View) => {
       const user = userEvent.setup();
       renderAt(url, View);
-      const google = screen.getByRole("button", { name: /Continue with Google/ });
-      const github = screen.getByRole("button", { name: /Continue with Github/ });
+      const google = screen.getByRole("button", {
+        name: /Continue with Google/,
+      });
+      const github = screen.getByRole("button", {
+        name: /Continue with GitHub/,
+      });
 
       await user.click(google);
 
@@ -471,7 +508,7 @@ describe("reCAPTCHA on the login form", () => {
     Object.assign(mocks.mode, CLOUD);
   });
 
-  it("keeps Continue busy while the token loads, then offers an inline retry", async () => {
+  it("keeps Log in busy while the token loads, then offers an inline retry", async () => {
     const user = userEvent.setup();
     let failToken;
     mocks.getRecaptchaToken.mockReturnValueOnce(
@@ -482,14 +519,11 @@ describe("reCAPTCHA on the login form", () => {
     mocks.post.mockReturnValue(new Promise(() => {}));
     renderAt("/auth/jwt/login", JwtLoginView);
     await user.type(
-      screen.getByPlaceholderText("Enter email ID"),
+      screen.getByLabelText("Email address"),
       "synthetic_login_2e9a@acme-synthetic.test",
     );
-    await user.type(
-      screen.getByPlaceholderText("Enter password"),
-      "synthetic-password",
-    );
-    const continueButton = screen.getByRole("button", { name: "Continue" });
+    await user.type(screen.getByLabelText("Password"), "synthetic-password");
+    const continueButton = screen.getByRole("button", { name: "Log in" });
 
     await user.click(continueButton);
 
@@ -537,7 +571,7 @@ describe("social sign-up from the register page", () => {
     const { unmount } = renderAt("/auth/jwt/register", JwtRegisterView);
 
     await user.click(
-      screen.getByRole("button", { name: /Continue with Github/ }),
+      screen.getByRole("button", { name: /Continue with GitHub/ }),
     );
 
     await waitFor(() =>
@@ -614,7 +648,7 @@ describe("social sign-up from the register page", () => {
       ).not.toBeInTheDocument();
       // The sign-in link leaves the refusal and the onboarding token behind,
       // carries only the Marketplace marker, and says so beside it.
-      const signIn = screen.getByRole("link", { name: /Sign In/ });
+      const signIn = screen.getByRole("link", { name: "Log in" });
       expect(signIn).toHaveAttribute(
         "href",
         `${paths.auth.jwt.login}?marketplace=gcp`,
@@ -644,7 +678,7 @@ describe("social sign-up from the register page", () => {
       JwtRegisterView,
     );
     const href = screen
-      .getByRole("link", { name: /Sign In/ })
+      .getByRole("link", { name: "Log in" })
       .getAttribute("href");
     expect(href).not.toContain(ONBOARDING_TOKEN);
     unmount();
@@ -658,13 +692,13 @@ describe("social sign-up from the register page", () => {
       screen.queryByRole("button", { name: /Continue with Google/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Continue with Github/ }),
+      screen.queryByRole("button", { name: /Continue with GitHub/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: /Sign up/ }),
+      screen.queryByRole("link", { name: /Create an account/ }),
     ).not.toBeInTheDocument();
     // Email sign-in reaches only an account that exists, so it stays.
-    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Log in" })).toBeEnabled();
     expect(window.location.href).not.toContain(ONBOARDING_TOKEN);
   });
 
@@ -675,7 +709,7 @@ describe("social sign-up from the register page", () => {
     );
     // The login page's sign-up link carries the AWS onboarding token back to
     // the sign-up page, so the sign-in link keeps it and adds no marker.
-    expect(screen.getByRole("link", { name: /Sign In/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute(
       "href",
       `${paths.auth.jwt.login}?onboarding_token=${ONBOARDING_TOKEN}`,
     );
@@ -699,16 +733,13 @@ describe("social sign-up from the register page", () => {
     expect(
       screen.getByText(MARKETPLACE_OTHER_ACCOUNT_NOTICE),
     ).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Full name"), "Synthetic Buyer");
     await user.type(
-      screen.getByPlaceholderText("Enter fullname"),
-      "Synthetic Buyer",
-    );
-    await user.type(
-      screen.getByPlaceholderText("Enter Email address"),
+      screen.getByLabelText(/email/i),
       "synthetic_buyer_7c1d@acme-synthetic.test",
     );
 
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    await user.click(screen.getByRole("button", { name: "Create account" }));
 
     await waitFor(() =>
       expect(mocks.marketplaceRegister).toHaveBeenCalledWith(
@@ -777,5 +808,96 @@ describe("work-account notice on the register page", () => {
     expect(
       screen.getByRole("button", { name: /Continue with Google/ }),
     ).toBeInTheDocument();
+  });
+
+  it("records SSO_signup_clicked with the provider mode on social click", async () => {
+    const user = userEvent.setup();
+    mocks.get.mockReturnValue(new Promise(() => {}));
+    renderAt("/auth/jwt/register", JwtRegisterView);
+
+    await user.click(
+      screen.getByRole("button", { name: /Continue with Google/ }),
+    );
+
+    expect(mocks.capture).toHaveBeenCalledWith("SSO_signup_clicked", {
+      mode: "google",
+    });
+  });
+});
+
+describe("work-email refusal recovery and up-front notice on the login page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+    localStorage.clear();
+    Object.assign(mocks.mode, CLOUD);
+    mocks.get.mockReturnValue(new Promise(() => {}));
+  });
+
+  it("opens Google account chooser from the work-email refusal action", async () => {
+    const user = userEvent.setup();
+    sessionStorage.setItem("oauthProvider", "google");
+    renderAt(
+      `/auth/jwt/login?denied=true&reason=${reason("Please sign up with your work email address.")}&reason_code=work_email_required&returnTo=%2Fdashboard%2Ftraces`,
+      JwtLoginView,
+    );
+
+    expect(window.location.search).toBe("?returnTo=%2Fdashboard%2Ftraces");
+    expect(
+      screen.getByRole("link", { name: /Create an account/ }),
+    ).toHaveAttribute(
+      "href",
+      `${paths.auth.jwt.register}?returnTo=%2Fdashboard%2Ftraces`,
+    );
+    expect(mocks.capture).toHaveBeenCalledWith("auth_denied_shown", {
+      reason_code: "work_email_required",
+      provider: "google",
+    });
+    expect(
+      screen.queryByText(GITHUB_WORK_EMAIL_HINT),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("button", { name: "Use a different Google account" }),
+    );
+
+    expect(mocks.get).toHaveBeenCalledWith(
+      "/saml2_auth/login/?provider=google&select_account=true",
+      { withCredentials: true },
+    );
+  });
+
+  it("shows the GitHub primary-email hint when a GitHub work-email refusal lands", () => {
+    sessionStorage.setItem("oauthProvider", "github");
+    renderAt(
+      `/auth/jwt/login?denied=true&reason=${reason("Please sign up with your work email address.")}&reason_code=work_email_required`,
+      JwtLoginView,
+    );
+
+    expect(screen.getByText(GITHUB_WORK_EMAIL_HINT)).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+    expect(mocks.capture).toHaveBeenCalledWith("auth_denied_shown", {
+      reason_code: "work_email_required",
+      provider: "github",
+    });
+  });
+
+  it("shows the work-account notice beside social buttons only in confirmed cloud mode", () => {
+    const { unmount } = renderAt("/auth/jwt/login", JwtLoginView);
+    expect(screen.getByText(WORK_ACCOUNT_SOCIAL_NOTICE)).toBeInTheDocument();
+    unmount();
+
+    Object.assign(mocks.mode, { isOSS: false, isCloud: false, isSuccess: false });
+    const second = renderAt("/auth/jwt/login", JwtLoginView);
+    expect(
+      screen.queryByText(WORK_ACCOUNT_SOCIAL_NOTICE),
+    ).not.toBeInTheDocument();
+    second.unmount();
+
+    Object.assign(mocks.mode, { isOSS: true, isCloud: false, isSuccess: true });
+    renderAt("/auth/jwt/login", JwtLoginView);
+    expect(
+      screen.queryByText(WORK_ACCOUNT_SOCIAL_NOTICE),
+    ).not.toBeInTheDocument();
   });
 });

@@ -18,6 +18,7 @@ from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
 from mcp_server import oauth_provider, oauth_registration_limit
+from mcp_server.models.connection import MCPConnection
 from mcp_server.oauth_provider import (
     ACCESS_PREFIX,
     CLIENT_META_PREFIX,
@@ -31,6 +32,7 @@ from mcp_server.oauth_provider import (
     FutureAGIRefreshToken,
     _record_client_owner,
 )
+from mcp_server.oauth_revocation import ensure_connection_generation
 from mcp_server.oauth_utils import generate_oauth_token
 
 
@@ -105,13 +107,30 @@ def _cached_token(user, token="cached-access"):
     return token
 
 
-def _cached_refresh(user, token="refresh-1"):
+def _cached_refresh(user, token="refresh-1", *, workspace=None):
+    connection_id = None
+    connection_generation = None
+    if workspace is not None:
+        connection, _ = MCPConnection.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=workspace,
+            deleted=False,
+            defaults={
+                "organization": user.organization,
+                "is_active": True,
+            },
+        )
+        connection_id = str(connection.id)
+        connection_generation = ensure_connection_generation(connection.pk)
     refresh = FutureAGIRefreshToken(
         token=token,
         client_id="client-1",
         scopes=["evaluations"],
         user_id=str(user.id),
         organization_id=str(user.organization_id),
+        workspace_id=str(workspace.id) if workspace is not None else None,
+        connection_id=connection_id,
+        connection_generation=connection_generation,
     )
     cache.set(f"{REFRESH_PREFIX}{token}", refresh.model_dump(mode="json"), 600)
     return token
@@ -143,8 +162,8 @@ class TestTokensFollowTheAccount:
 
         assert _authenticate_via_oauth(token) is None
 
-    def test_active_user_and_membership_can_refresh(self, provider, user):
-        token = _cached_refresh(user)
+    def test_active_user_and_membership_can_refresh(self, provider, user, workspace):
+        token = _cached_refresh(user, workspace=workspace)
         refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
 
         issued = async_to_sync(provider.exchange_refresh_token)(
@@ -154,8 +173,10 @@ class TestTokensFollowTheAccount:
         assert issued.refresh_token != token
 
     @pytest.mark.parametrize("change", [_deactivate_user, _revoke_membership])
-    def test_inactive_user_or_membership_cannot_refresh(self, provider, user, change):
-        token = _cached_refresh(user)
+    def test_inactive_user_or_membership_cannot_refresh(
+        self, provider, user, workspace, change
+    ):
+        token = _cached_refresh(user, workspace=workspace)
         change(user)
         refresh = async_to_sync(provider.load_refresh_token)(CLIENT, token)
 
@@ -235,6 +256,9 @@ class TestAccountCheckConnections:
             return True
 
         monkeypatch.setattr(oauth_provider, "_principal_is_active", check)
+        monkeypatch.setattr(
+            oauth_provider, "_workspace_and_connection_is_active", lambda *args: True
+        )
 
         async_to_sync(provider.exchange_refresh_token)(
             CLIENT, _synthetic_refresh(), ["evaluations"]
@@ -275,6 +299,16 @@ class TestAccountCheckConnections:
 
 
 class TestClientOwner:
+    @pytest.fixture(autouse=True)
+    def _synthetic_grant_connection(self, monkeypatch):
+        # These tests use synthetic user/org ids with no database to pin
+        # cache-level client-ownership atomicity.
+        monkeypatch.setattr(
+            oauth_provider,
+            "_grant_connection",
+            lambda *args, **kwargs: ("connection-1", "gen-1", None),
+        )
+
     def test_first_account_is_recorded_and_others_are_logged(self):
         _record_client_owner("client-9", "user-a", "org-a")
         with capture_logs() as logs:
@@ -606,10 +640,24 @@ async def _register(http, source):
     )
 
 
+# The registration tests connect from this proxy and list it in
+# AUTH_TRUSTED_PROXY_CIDRS, so X-Forwarded-For names each source.
+_PROXY = ("10.0.0.1", 50000)
+
+
+def _proxied_transport(monkeypatch):
+    return httpx.ASGITransport(app=_app(monkeypatch), client=_PROXY)
+
+
 class TestRegistrationLimit:
+    @pytest.fixture(autouse=True)
+    def _listed_proxy(self, settings, monkeypatch):
+        monkeypatch.delenv("AUTH_TRUSTED_PROXY_CIDRS", raising=False)
+        settings.AUTH_TRUSTED_PROXY_CIDRS = f"{_PROXY[0]}/32"
+
     async def test_per_source_limit(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 2)
-        transport = httpx.ASGITransport(app=_app(monkeypatch))
+        transport = _proxied_transport(monkeypatch)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as http:
@@ -620,6 +668,20 @@ class TestRegistrationLimit:
 
         assert statuses == [201, 201, 429]
         assert other.status_code == 201
+
+    async def test_forwarded_header_names_no_source_without_a_listed_proxy(
+        self, monkeypatch, settings
+    ):
+        settings.AUTH_TRUSTED_PROXY_CIDRS = ""
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+        transport = _proxied_transport(monkeypatch)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            first = await _register(http, "203.0.113.7")
+            second = await _register(http, "198.51.100.4")
+
+        assert (first.status_code, second.status_code) == (201, 429)
 
     def test_each_tripped_limit_is_logged(self, monkeypatch):
         monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
@@ -662,7 +724,7 @@ class TestRegistrationLimit:
         assert int(response.headers["retry-after"]) > 0
 
     async def test_registered_client_records_its_source(self, monkeypatch):
-        transport = httpx.ASGITransport(app=_app(monkeypatch))
+        transport = _proxied_transport(monkeypatch)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://testserver"
         ) as http:
@@ -684,6 +746,145 @@ class TestRegistrationLimit:
             response = await http.get("/.well-known/oauth-authorization-server")
 
         assert response.status_code == 200
+
+    def test_rollover_race_counts_against_winning_window_on_source_limit(
+        self, monkeypatch
+    ):
+        source_key = f"{oauth_registration_limit._SOURCE_KEY}source-a"
+        fake_cache = _RolloverCache(race_key=source_key, peer_wins=True)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+
+        assert not oauth_registration_limit.admit("source-a")
+        assert fake_cache.counts[source_key] == 2
+        assert oauth_registration_limit._TOTAL_KEY not in fake_cache.counts
+
+        # With quota 2, the racing attempt takes slot 2 so the next is denied.
+        fake_cache_two = _RolloverCache(race_key=source_key, peer_wins=True)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache_two)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 2)
+
+        assert oauth_registration_limit.admit("source-a")
+        assert fake_cache_two.counts[source_key] == 2
+        assert not oauth_registration_limit.admit("source-a")
+        assert fake_cache_two.counts[source_key] == 3
+
+    def test_rollover_race_counts_against_winning_window_on_total_limit(
+        self, monkeypatch
+    ):
+        fake_cache = _RolloverCache(
+            race_key=oauth_registration_limit._TOTAL_KEY, peer_wins=True
+        )
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 10)
+        monkeypatch.setattr(oauth_registration_limit, "TOTAL_LIMIT", 1)
+
+        with capture_logs() as logs:
+            assert not oauth_registration_limit.admit("source-b")
+
+        assert fake_cache.counts[oauth_registration_limit._TOTAL_KEY] == 2
+        limited = [e for e in logs if e["event"] == "mcp_oauth_registration_limited"]
+        assert [(e["limit"], e["log_level"]) for e in limited] == [("total", "error")]
+
+    def test_rollover_without_peer_claims_replacement_window(self, monkeypatch):
+        source_key = f"{oauth_registration_limit._SOURCE_KEY}source-a"
+        fake_cache = _RolloverCache(race_key=source_key, peer_wins=False)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+
+        assert oauth_registration_limit.admit("source-a")
+        assert fake_cache.counts[source_key] == 1
+        assert not oauth_registration_limit.admit("source-a")
+        assert fake_cache.counts[source_key] == 2
+
+    def test_rollover_fails_closed_when_counter_cannot_be_established(
+        self, monkeypatch
+    ):
+        evicting = _AlwaysEvictingCache()
+        monkeypatch.setattr(oauth_registration_limit, "cache", evicting)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 10)
+
+        with capture_logs() as logs:
+            assert not oauth_registration_limit.admit("source-a")
+
+        assert evicting.add_calls == oauth_registration_limit._TAKE_MAX_ATTEMPTS
+        assert evicting.incr_calls == oauth_registration_limit._TAKE_MAX_ATTEMPTS
+        unavailable = [
+            e
+            for e in logs
+            if e["event"] == "mcp_oauth_registration_counter_unavailable"
+        ]
+        assert [(e["bucket"], e["log_level"]) for e in unavailable] == [
+            ("source", "warning")
+        ]
+
+    async def test_rollover_race_returns_429_over_asgi(self, monkeypatch):
+        source = oauth_registration_limit._source_hash(
+            {"client": _PROXY, "headers": [(b"x-forwarded-for", b"203.0.113.7")]}
+        )
+        source_key = f"{oauth_registration_limit._SOURCE_KEY}{source}"
+        fake_cache = _RolloverCache(race_key=source_key, peer_wins=True)
+        monkeypatch.setattr(oauth_registration_limit, "cache", fake_cache)
+        monkeypatch.setattr(oauth_registration_limit, "PER_SOURCE_LIMIT", 1)
+
+        transport = _proxied_transport(monkeypatch)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://testserver"
+        ) as http:
+            response = await _register(http, "203.0.113.7")
+
+        assert response.status_code == 429
+        assert response.json()["error"] == "too_many_requests"
+        assert fake_cache.counts[source_key] == 2
+
+
+class _RolloverCache:
+    """Fake cache modelling a window expiring between add() and incr()."""
+
+    def __init__(self, *, race_key: str, peer_wins: bool) -> None:
+        self._race_key = race_key
+        self._peer_wins = peer_wins
+        self._phase = "stale"
+        self.counts: dict[str, int] = {}
+        self.add_calls = 0
+        self.incr_calls = 0
+
+    def add(self, key: str, value: int, timeout: int | None = None) -> bool:
+        self.add_calls += 1
+        if key == self._race_key and self._phase == "stale":
+            return False
+        if key in self.counts:
+            return False
+        self.counts[key] = value
+        return True
+
+    def incr(self, key: str, delta: int = 1) -> int:
+        self.incr_calls += 1
+        if key == self._race_key and self._phase == "stale":
+            self._phase = "active"
+            if self._peer_wins:
+                self.counts[key] = 1
+            raise ValueError(f"Key '{key}' not found")
+        if key not in self.counts:
+            raise ValueError(f"Key '{key}' not found")
+        self.counts[key] += delta
+        return self.counts[key]
+
+
+class _AlwaysEvictingCache:
+    """Fake cache where every add fails and every increment misses."""
+
+    def __init__(self) -> None:
+        self.add_calls = 0
+        self.incr_calls = 0
+
+    def add(self, key: str, value: int, timeout: int | None = None) -> bool:
+        self.add_calls += 1
+        return False
+
+    def incr(self, key: str, delta: int = 1) -> int:
+        self.incr_calls += 1
+        raise ValueError(f"Key '{key}' not found")
 
 
 @pytest.mark.django_db(transaction=True)

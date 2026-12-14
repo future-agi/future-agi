@@ -26,8 +26,11 @@ import ChatSplitPane from "../../components/ChatSplitPane";
 import BuilderConsole from "../../buildEnvironment/console/BuilderConsole";
 import ViewerLock from "../../components/ViewerLock";
 import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { designApproved } from "../../design/designQuestion";
 import { designValidationProgress } from "src/api/simulate-environments/conversationProjection";
 import { WORKSPACE_COPY } from "../workspace.constants";
+import SourceReviewDesign from "../../design/SourceReviewDesign";
+import SourceReviewPanel from "../sources/SourceReviewPanel";
 
 const titleOf = (name = "") =>
   name.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
@@ -80,10 +83,12 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
   const finished = terminalStages.has(state);
   // Paused on a question nobody answered: the design waits, kept, for Continue.
   const parked = state === "parked";
+  const approved = designApproved(job?.conversation);
   const canRecover =
     state === "failed" && metadata.customization_can_continue === true;
   const validation = designValidationProgress(job?.conversation);
-  const showValidation = !finished && !parked && state !== "queued" && validation;
+  const showValidation =
+    !finished && !parked && state !== "queued" && validation;
   const validationCount =
     validation?.total > 0
       ? Math.min(validation.total, Math.max(0, validation.completed || 0))
@@ -99,6 +104,13 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
           ? "in_progress"
           : state;
   const sourceTitle = titleOf(source.environment_name);
+  const sourceReviewId =
+    metadata.source_review?.id || metadata.source_review_id;
+  const reviewingSources =
+    sourceReviewId &&
+    ["awaiting_source_review", "source_review_dispatch_pending"].includes(
+      status.stage,
+    );
   const cancel = useMutation({
     mutationFn: () => cancelHarnessJob(jobId),
     onSuccess: () => navigate(paths.dashboard.simulate.environments.root),
@@ -180,161 +192,200 @@ export default function CustomizeTheCopy({ jobId, job, chat }) {
           </Button>
         }
       />
-      <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-        <ChatSplitPane
-          busy={Boolean(chat.running || chat.inFlight || chat.waiting)}
-          chat={({ collapse, open, collapseRef }) => (
-            <BuilderConsole
-              turns={chat.turns}
-              running={chat.running}
-              onSend={chat.send}
-              onStop={chat.stop}
-              canStop={chat.inFlight}
-              working={chat.working}
-              stopping={chat.stopping}
-              frozen={chat.frozen}
-              frozenReason={chat.frozenReason}
-              answerWithOptions={chat.answerWithOptions}
-              onCollapse={collapse}
-              collapseRef={collapseRef}
-              active={open}
-            />
-          )}
-        >
-          <Stack spacing={2} sx={{ p: 2.5, overflowY: "auto", height: "100%" }}>
-            <Box>
-              <Typography sx={{ typography: "m1" }}>
-                The copy&apos;s design
-              </Typography>
-              <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-                The builder starts from the ready world and adds your change.
-                Nothing is saved until you approve it in the chat.
-              </Typography>
-            </Box>
-            <Box
-              sx={{
-                border: "1px solid",
-                borderColor: "divider",
-                borderRadius: 1,
-              }}
+      {reviewingSources ? (
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", p: 2 }}>
+          <SourceReviewDesign
+            requirements={metadata.design?.requirements || customization.change}
+            modality={metadata.design?.modality}
+            review={
+              <SourceReviewPanel
+                compact
+                reviewId={sourceReviewId}
+                ownerId={jobId}
+                canEdit={canEdit && !finished}
+                acceptLabel="Approve sources and customize copy"
+                onAccepted={() =>
+                  queryClient.invalidateQueries({
+                    queryKey: ["harness-job", jobId],
+                  })
+                }
+                onDismiss={() =>
+                  navigate(paths.dashboard.simulate.environments.root)
+                }
+              />
+            }
+          />
+        </Box>
+      ) : (
+        <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
+          <ChatSplitPane
+            busy={Boolean(chat.running || chat.inFlight || chat.waiting)}
+            chat={({ collapse, open, collapseRef }) => (
+              <BuilderConsole
+                turns={chat.turns}
+                running={chat.running}
+                onSend={chat.send}
+                onStop={chat.stop}
+                canStop={chat.inFlight}
+                working={chat.working}
+                stopping={chat.stopping}
+                frozen={chat.frozen}
+                frozenReason={chat.frozenReason}
+                answerWithOptions={chat.answerWithOptions}
+                onCollapse={collapse}
+                collapseRef={collapseRef}
+                active={open}
+              />
+            )}
+          >
+            <Stack
+              spacing={2}
+              sx={{ p: 2.5, overflowY: "auto", height: "100%" }}
             >
-              <Stack
-                direction="row"
-                justifyContent="space-between"
-                sx={{ px: 1.5, py: 1 }}
-              >
-                <Typography sx={{ typography: "m3" }}>Brief</Typography>
-                <Typography sx={{ typography: "s1", color: "text.secondary" }}>
-                  What the copy is built from
+              <Box>
+                <Typography sx={{ typography: "m1" }}>
+                  The copy&apos;s design
                 </Typography>
-              </Stack>
-              <BriefRow label="Description">{customization.change}</BriefRow>
-              <BriefRow label="Sources">
-                The ready world and your change
-              </BriefRow>
-              <BriefRow label="Ready world">{sourceTitle}</BriefRow>
-              <BriefRow label="Visibility">
-                Private to your organization. Its scores won&apos;t compare with
-                the ready environment&apos;s.
-              </BriefRow>
-            </Box>
-            {showValidation && (
+                <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+                  The builder starts from the ready world and adds your change.
+                  {!finished &&
+                    (approved
+                      ? " Approved. The copy is building from this design."
+                      : " Nothing is saved until you approve it in the chat.")}
+                </Typography>
+              </Box>
               <Box
                 sx={{
-                  p: 2,
                   border: "1px solid",
                   borderColor: "divider",
                   borderRadius: 1,
                 }}
               >
-                <Typography sx={{ typography: "m3", mb: 1 }}>
-                  {validation.state === "completed"
-                    ? "Validation passed"
-                    : validation.state === "interrupted"
-                      ? "Validation stopped"
-                      : validation.state === "failed"
-                        ? "Validation needs changes"
-                        : validation.phase === "publishing"
-                          ? "Finalizing validation"
-                          : "Validating your copy"}
-                </Typography>
-                {validation.state === "running" && (
-                  <LinearProgress
-                    aria-label="Scenario validation"
-                    variant={
-                      validation.total > 0 ? "determinate" : "indeterminate"
-                    }
-                    value={
-                      validation.total > 0
-                        ? (100 * validationCount) / validation.total
-                        : undefined
-                    }
-                  />
-                )}
-                <Typography
-                  sx={{ typography: "s1", color: "text.secondary", mt: 1 }}
+                <Stack
+                  direction="row"
+                  justifyContent="space-between"
+                  sx={{ px: 1.5, py: 1 }}
                 >
-                  {validation.state === "completed"
-                    ? "The scenario checks passed. The builder is finishing your copy."
-                    : validation.state === "interrupted"
-                      ? "Validation stopped before the copy was ready."
-                      : validation.state === "failed"
-                        ? "The builder has the check results and can correct the design."
-                        : validation.total > 0
-                          ? `${validationCount} of ${validation.total} scenarios checked · ${validation.phase === "postgres" ? "Runtime validation (2 of 2)" : "Initial validation (1 of 2)"}`
-                          : "Preparing the environment checks. Larger suites can take several minutes."}
-                </Typography>
-              </Box>
-            )}
-            {state === "completed" && result && (
-              <Alert
-                severity="success"
-                action={
-                  <Button size="small" color="inherit" onClick={openCopy}>
-                    Use with my agent
-                  </Button>
-                }
-              >
-                {`Your copy is ready: ${sourceTitle} · copy, ${result.scenario_count} scenarios. It is listed with the ready environments as Private.`}
-              </Alert>
-            )}
-            {(parked || canRecover) && (
-              <Alert
-                severity="warning"
-                action={
-                  <ViewerLock
-                    locked={!canEdit}
-                    title={WORKSPACE_COPY.viewer.create}
+                  <Typography sx={{ typography: "m3" }}>Brief</Typography>
+                  <Typography
+                    sx={{ typography: "s1", color: "text.secondary" }}
                   >
-                    <Button
-                      size="small"
-                      color="inherit"
-                      disabled={!canEdit || resume.isPending}
-                      onClick={() => resume.mutate()}
-                    >
-                      Continue
+                    What the copy is built from
+                  </Typography>
+                </Stack>
+                <BriefRow label="Description">
+                  {customization.change || metadata.design?.requirements}
+                </BriefRow>
+                <BriefRow label="Sources">
+                  {sourceReviewId
+                    ? "The ready world, your approved sources and any requested changes"
+                    : "The ready world and your change"}
+                </BriefRow>
+                <BriefRow label="Ready world">{sourceTitle}</BriefRow>
+                <BriefRow label="Visibility">
+                  Private to your organization. Its scores won&apos;t compare
+                  with the ready environment&apos;s.
+                </BriefRow>
+              </Box>
+              {showValidation && (
+                <Box
+                  sx={{
+                    p: 2,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    borderRadius: 1,
+                  }}
+                >
+                  <Typography sx={{ typography: "m3", mb: 1 }}>
+                    {validation.state === "completed"
+                      ? "Validation passed"
+                      : validation.state === "interrupted"
+                        ? "Validation stopped"
+                        : validation.state === "failed"
+                          ? "Validation needs changes"
+                          : validation.phase === "publishing"
+                            ? "Finalizing validation"
+                            : "Validating your copy"}
+                  </Typography>
+                  {validation.state === "running" && (
+                    <LinearProgress
+                      aria-label="Scenario validation"
+                      variant={
+                        validation.total > 0 ? "determinate" : "indeterminate"
+                      }
+                      value={
+                        validation.total > 0
+                          ? (100 * validationCount) / validation.total
+                          : undefined
+                      }
+                    />
+                  )}
+                  <Typography
+                    sx={{ typography: "s1", color: "text.secondary", mt: 1 }}
+                  >
+                    {validation.state === "completed"
+                      ? "The scenario checks passed. The builder is finishing your copy."
+                      : validation.state === "interrupted"
+                        ? "Validation stopped before the copy was ready."
+                        : validation.state === "failed"
+                          ? "The builder has the check results and can correct the design."
+                          : validation.total > 0
+                            ? `${validationCount} of ${validation.total} scenarios checked · ${validation.phase === "postgres" ? "Runtime validation (2 of 2)" : "Initial validation (1 of 2)"}`
+                            : "Preparing the environment checks. Larger suites can take several minutes."}
+                  </Typography>
+                </Box>
+              )}
+              {state === "completed" && result && (
+                <Alert
+                  severity="success"
+                  action={
+                    <Button size="small" color="inherit" onClick={openCopy}>
+                      Use with my agent
                     </Button>
-                  </ViewerLock>
-                }
-              >
-                {canRecover
-                  ? "The build did not finish. Continue restores your last saved design and reruns validation. Changes made after that save are not included."
-                  : "The builder paused on a question nobody answered. Continue picks up where it left off and asks it again."}
-              </Alert>
-            )}
-            {state === "failed" && (
-              <Alert severity="error">
-                {status.failure?.message || "The copy couldn't be built."}
-              </Alert>
-            )}
-            {state === "canceled" && (
-              <Alert severity="info">
-                This copy was cancelled. The ready environment stays as it was.
-              </Alert>
-            )}
-          </Stack>
-        </ChatSplitPane>
-      </Box>
+                  }
+                >
+                  {`Your copy is ready: ${sourceTitle} · copy, ${result.scenario_count} scenarios. It is listed with the ready environments as Private.`}
+                </Alert>
+              )}
+              {(parked || canRecover) && (
+                <Alert
+                  severity="warning"
+                  action={
+                    <ViewerLock
+                      locked={!canEdit}
+                      title={WORKSPACE_COPY.viewer.create}
+                    >
+                      <Button
+                        size="small"
+                        color="inherit"
+                        disabled={!canEdit || resume.isPending}
+                        onClick={() => resume.mutate()}
+                      >
+                        Continue
+                      </Button>
+                    </ViewerLock>
+                  }
+                >
+                  {canRecover
+                    ? "The build did not finish. Continue restores your last saved design and reruns validation. Changes made after that save are not included."
+                    : "The builder paused on a question nobody answered. Continue picks up where it left off and asks it again."}
+                </Alert>
+              )}
+              {state === "failed" && (
+                <Alert severity="error">
+                  {status.failure?.message || "The copy couldn't be built."}
+                </Alert>
+              )}
+              {state === "canceled" && (
+                <Alert severity="info">
+                  This copy was cancelled. The ready environment stays as it
+                  was.
+                </Alert>
+              )}
+            </Stack>
+          </ChatSplitPane>
+        </Box>
+      )}
     </Box>
   );
 }

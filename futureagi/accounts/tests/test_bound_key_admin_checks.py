@@ -275,6 +275,72 @@ def test_team_read_and_removal_naming_another_workspace_are_refused():
     assert User.objects.filter(pk=member.pk, is_active=True).exists()
 
 
+@pytest.fixture
+def owner_for_view_check(monkeypatch):
+    """Exercise the view's workspace check independently of the sign-in rule."""
+    monkeypatch.setattr(
+        RefuseOrgApiKeyChanges, "has_permission", lambda self, request, view: True
+    )
+    return _owner_setup()
+
+
+def test_invite_view_rejects_other_workspace(owner_for_view_check):
+    organization, _, _, other, client = owner_for_view_check
+    email = "invitee@example.invalid"
+
+    response = client.post(
+        "/accounts/organization/invite/",
+        {
+            "emails": [email],
+            "org_level": Level.MEMBER,
+            "workspace_access": [
+                {"workspace_id": str(other.id), "level": Level.WORKSPACE_MEMBER}
+            ],
+        },
+        format="json",
+    )
+
+    _refused(response)
+    assert not OrganizationInvite.objects.filter(organization=organization).exists()
+    assert not User.objects.filter(email=email).exists()
+
+
+def test_role_update_view_rejects_other_workspace(owner_for_view_check):
+    _, _, member, other, client = owner_for_view_check
+    membership = WorkspaceMembership.no_workspace_objects.get(
+        user=member, workspace=other
+    )
+    original_role, original_level = membership.role, membership.level
+
+    response = client.post(
+        "/accounts/user/role/update/",
+        {
+            "user_id": str(member.id),
+            "new_role": OrganizationRoles.WORKSPACE_ADMIN,
+            "workspace_id": str(other.id),
+        },
+        format="json",
+    )
+
+    _refused(response)
+    membership.refresh_from_db()
+    assert (membership.role, membership.level) == (original_role, original_level)
+
+
+def test_team_delete_view_rejects_other_workspace(owner_for_view_check):
+    _, _, member, other, client = owner_for_view_check
+
+    response = client.delete(
+        f"/accounts/team/users/{member.id}/?workspace_id={other.id}"
+    )
+
+    _refused(response)
+    assert WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=other, is_active=True
+    ).exists()
+    assert User.objects.filter(pk=member.pk, is_active=True).exists()
+
+
 def _not_refused(response):
     assert response.status_code != status.HTTP_403_FORBIDDEN, response.data
     assert BOUND_KEY_OTHER_WORKSPACE not in str(response.data)

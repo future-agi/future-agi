@@ -11,9 +11,10 @@ key never enters one.
 * One session per trial (``RlSession`` holds one episode), opened with the evaluation's starting
   key, so the sweep's key and unlock checks stop it as they stop a trainer's.
 * At most ``RL_TEST_EVALUATION_PARALLELISM`` trials at once; a full organization is waited out.
-* Charging: once if a customer turn or judge call ran, never on an infra
-  fault. The terminal call is what charges, so a checkpoint fault after the customer spoke
-  still ends the episode with it; a platform fault never does.
+* Charging: once when the terminal call finishes the episode, whatever the sandbox's
+  answer says about grading or failure, and never on an infra fault the server sees
+  (``_PlatformFault``), which never reaches a terminal call that finishes. So a checkpoint
+  fault after the customer spoke still ends the episode with its terminal call and charges.
 """
 
 from __future__ import annotations
@@ -44,6 +45,7 @@ from simulate.models import (
 )
 from simulate.services import rl_sessions, sandbox_relay
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_sandbox import SANDBOX_ISOLATION_UNAVAILABLE
 
 logger = structlog.get_logger(__name__)
 
@@ -98,6 +100,9 @@ class _Wait(Exception):
 
 class _PlatformFault(Exception):
     """The sandbox or the platform failed, not the checkpoint: another attempt, never a charge."""
+
+
+ISOLATION_OUTAGE = SANDBOX_ISOLATION_UNAVAILABLE
 
 
 class _Ungraded(Exception):
@@ -210,6 +215,16 @@ def stop_reason_of(evaluation: RlEvaluation) -> str | None:
             return "environment_deleted"
     elif evaluation.suite_release_id is None:
         return "release_removed"
+    else:
+        from simulate.models import HarnessSuiteRelease
+
+        suite = (
+            HarnessSuiteRelease.no_workspace_objects.select_related("environment")
+            .filter(id=evaluation.suite_release_id)
+            .first()
+        )
+        if suite is None or rl_sessions.is_ready_withheld(suite):
+            return "release_removed"
     return None
 
 
@@ -235,10 +250,14 @@ def counts(evaluation: RlEvaluation):
     from simulate.services.rl_evaluations import Counts
 
     result = Counts()
-    for state, reward, code in evaluation.trial_rows.filter(
+    for task, state, reward, code in evaluation.trial_rows.filter(
         state__in=(Trial.State.GRADED, Trial.State.UNGRADED)
-    ).values_list("state", "reward", "ungraded_code"):
-        result.add(reward if state == Trial.State.GRADED else None, code)
+    ).values_list("task", "state", "reward", "ungraded_code"):
+        result.add(
+            reward if state == Trial.State.GRADED else None,
+            code,
+            task_key=task,
+        )
     return result
 
 
@@ -441,6 +460,9 @@ def play_trial(trial_id: str, claimed_at: datetime) -> None:
             _settle(
                 trial, claimed_at, reward=None, code=_code_for(evaluation.stop_reason)
             )
+        elif isinstance(exc, _PlatformFault) and exc.args[0] == ISOLATION_OUTAGE:
+            _settle(trial, claimed_at, reward=None, code=ISOLATION_OUTAGE)
+            _stop(evaluation.id, ISOLATION_OUTAGE)
         elif trial.attempts + 1 < MAX_ATTEMPTS:
             _fenced(
                 trial,
@@ -531,7 +553,9 @@ def _playable(evaluation: RlEvaluation) -> rl_sessions.Playable:
     lock = evaluation.locked_version
     if lock is not None:
         return rl_sessions.Playable.of(lock)
-    if evaluation.suite_release is None:
+    if evaluation.suite_release is None or rl_sessions.is_ready_withheld(
+        evaluation.suite_release
+    ):
         raise _Stop("release_removed")
     return rl_sessions.Playable.of_release(evaluation.suite_release)
 

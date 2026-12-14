@@ -2165,12 +2165,19 @@ def count_tiktoken_tokens(input_string, input_image_urls=None):
 
 
 def create_usage_entries():
-    insert_subscription_tier_entries(subscription_tier_entries)
-    insert_api_call_type_entries(api_call_type_entries)
-    insert_resource_type_entries(resource_type_choices)
-    insert_rate_limit_entries(rate_limit_entries)
-    insert_resource_limit_entries(resource_limit_entries)
-    insert_pricing_entries(pricing_entries)
+    from tfc.middleware.workspace_context import restored_workspace_context
+
+    # Global usage seed rows (organization=None) must never inherit an ambient
+    # request or test organization/workspace via pre_save/post_save signals.
+    with restored_workspace_context(
+        workspace=None, organization=None, user=None, no_workspace_access=False
+    ):
+        insert_subscription_tier_entries(subscription_tier_entries)
+        insert_api_call_type_entries(api_call_type_entries)
+        insert_resource_type_entries(resource_type_choices)
+        insert_rate_limit_entries(rate_limit_entries)
+        insert_resource_limit_entries(resource_limit_entries)
+        insert_pricing_entries(pricing_entries)
 
 
 def check_if_user_creation_is_allowed(organization, config):
@@ -2650,6 +2657,9 @@ def check_audio_in_mappings(config):
     """
     try:
         if not config or "mappings" not in config:
+            return False, 0.0
+        if config.get("inputs_as_text"):
+            # The meter reads this caller's inputs as text.
             return False, 0.0
 
         mappings = config["mappings"]

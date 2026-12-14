@@ -154,7 +154,11 @@ class TestInitiateInboundCall:
         self, livekit_service, mock_lkapi, stored_call
     ):
         stored_call.provider_call_data = {
-            PROVIDER_KEY: {"egress_id": "EG_old", "room_name": "sip__old"},
+            PROVIDER_KEY: {
+                "egress_id": "EG_old",
+                "room_name": "sip__old",
+                "bridge_room_sid": "RM_first_run",
+            },
             "analysis_data": {"score": 1},
         }
         stored_call.service_provider_call_id = "sip__old"
@@ -170,6 +174,7 @@ class TestInitiateInboundCall:
 
         stored = stored_call.provider_call_data[PROVIDER_KEY]
         assert "egress_id" not in stored
+        assert "bridge_room_sid" not in stored
         assert stored["room_name"] == "call_exec-rerun"
         assert stored_call.service_provider_call_id is None
         assert stored_call.provider_call_data["analysis_data"] == {"score": 1}
@@ -192,6 +197,28 @@ class TestInitiateInboundCall:
         assert result.provider_data["room_sid"] == "room-sid-123"
         assert result.provider_data["participant_id"] == "sip-part-123"
         assert result.provider_data["dispatch_id"] == "dispatch-123"
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        ("number", "expected"),
+        [
+            ("+6581234567", "+6581234567"),
+            ("+65 8123 4567", "+6581234567"),
+            ("(212) 555-0123", "+12125550123"),
+        ],
+    )
+    def test_sip_dials_normalized_number(
+        self, livekit_service, mock_lkapi, number, expected
+    ):
+        with patch.object(livekit_service, "_create_api", return_value=mock_lkapi):
+            livekit_service.initiate_inbound_call(
+                InboundCallInput(
+                    call_id="exec-dial", user_phone_number=number, system_prompt="Test."
+                )
+            )
+
+        request = mock_lkapi.sip.create_sip_participant.await_args.args[0]
+        assert request.sip_call_to == expected
 
     @pytest.mark.unit
     def test_dispatches_agent_with_metadata(self, livekit_service, mock_lkapi):
@@ -370,7 +397,11 @@ class TestInitiateOutboundCall:
     ):
         mock_call = MagicMock()
         mock_call.provider_call_data = {
-            PROVIDER_KEY: {"egress_id": "EG_old", "room_name": "sip__old"},
+            PROVIDER_KEY: {
+                "egress_id": "EG_old",
+                "room_name": "sip__old",
+                "bridge_room_sid": "RM_first_run",
+            },
         }
         mock_call.service_provider_call_id = "sip__old"
         mock_call.asave = AsyncMock(return_value=None)
@@ -393,6 +424,7 @@ class TestInitiateOutboundCall:
 
         stored = mock_call.provider_call_data[PROVIDER_KEY]
         assert "egress_id" not in stored
+        assert "bridge_room_sid" not in stored
         assert stored["room_name"] == "call_exec-rerun"
         assert mock_call.service_provider_call_id is None
         mock_call.asave.assert_awaited_once_with(
@@ -1068,11 +1100,20 @@ class TestRecordingSpeakerTracks:
             cuts[s3_key.rsplit("_", 2)[-2]] = ffargs
             return f"https://media/{s3_key}"
 
+        async def fake_merge(call_id, provider_key, updates, **_kwargs):
+            bucket = call.provider_call_data.setdefault(provider_key, {})
+            bucket.update(updates)
+            return True
+
         with (
             patch(
-                "simulate.models.test_execution.CallExecution.objects.aget",
-                new=AsyncMock(return_value=call),
+                "simulate.models.test_execution.CallExecution.objects.select_related",
+                return_value=MagicMock(aget=AsyncMock(return_value=call)),
             ),
+            patch(
+                "simulate.repositories.call_execution.CallExecutionRepository.merge_provider_call_data",
+                new=AsyncMock(side_effect=fake_merge),
+            ) as mock_merge,
             patch.object(livekit_service, "_create_api", return_value=AsyncMock()),
             patch(
                 "ee.voice.services.livekit.recording.poll_egress_completion",
@@ -1087,6 +1128,7 @@ class TestRecordingSpeakerTracks:
             result = asyncio.run(
                 livekit_service.extract_and_persist_recordings("call-1")
             )
+            mock_merge.assert_awaited_once()
 
         assert cuts["customer"] == ["-filter_complex", "pan=mono|c0=c0"]
         assert cuts["assistant"] == ["-filter_complex", "pan=mono|c0=c1"]

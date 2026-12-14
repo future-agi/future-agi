@@ -14,6 +14,7 @@ The agent can:
 """
 
 import json
+from typing import Any
 
 import structlog
 from pydantic import BaseModel as PydanticBaseModel
@@ -193,7 +194,9 @@ class TraceExplorerTool(BaseTool):
                     return ToolResult.error(
                         "Cannot fetch span detail without an authenticated organization context."
                     )
-                full_span = _fetch_full_span(params.query)
+                # A read that fails raises (answered below as unavailable);
+                # ``None`` is a span that is not there.
+                full_span = _fetch_full_span(params.query, raise_unavailable=True)
                 if not full_span:
                     return ToolResult.error(f"Span '{params.query}' not found")
                 # Render using the same format as _span_detail's tail.
@@ -215,9 +218,11 @@ class TraceExplorerTool(BaseTool):
                 return ToolResult(
                     content="\n".join(lines), data={"span_id": full_span.get("id")}
                 )
-            except Exception as e:
-                logger.warning(f"Failed to fetch span detail for {params.query}: {e}")
-                return ToolResult.error(f"Failed to fetch span detail: {e}")
+            except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+                logger.warning(
+                    "explorer_span_detail_unavailable", error_type=type(exc).__name__
+                )
+                return ToolResult.error("Failed to fetch span detail.")
 
         # Filter action — works on loaded spans
         if params.action == "filter_spans":
@@ -579,8 +584,10 @@ class TraceExplorerTool(BaseTool):
                 full_span = _fetch_full_span(target["id"])
                 if full_span:
                     target = full_span
-            except Exception as e:
-                logger.warning(f"Failed to fetch full span {target.get('id')}: {e}")
+            except Exception as exc:  # noqa: BLE001 - Use the loaded span summary.
+                logger.warning(
+                    "explorer_span_summary_used", error_type=type(exc).__name__
+                )
 
         lines = [f"## Span Detail: {target.get('name', '?')}\n"]
         for key, val in target.items():
@@ -773,21 +780,47 @@ class TraceExplorerTool(BaseTool):
                     ch_spans_raw = [
                         s for s in ch_spans_raw if s.project_id in org_project_ids
                     ]
-            spans = [
-                {
-                    "id": s.id,
-                    "name": s.name,
-                    "observation_type": s.observation_type,
-                    "status": s.status,
-                    "status_message": s.status_message,
-                    "latency_ms": s.latency_ms,
-                    "model": s.model,
-                    "total_tokens": s.total_tokens,
-                    "cost": s.cost,
-                    "parent_span_id": s.parent_span_id,
-                }
-                for s in ch_spans_raw[: limit * 10]
-            ]
+            selected = ch_spans_raw[: limit * 10]
+            spans: list[dict[str, Any]] = []
+            if selected:
+                from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+
+                entries: list[Any] = []
+                raw_spans: list[tuple[dict[str, Any], Any]] = []
+                for s in selected:
+                    full = CHSpanReader.to_django_dict(s)
+                    attrs = full["span_attributes"]
+                    entries.append(
+                        (
+                            s.project_id,
+                            s.trace_id,
+                            attrs,
+                            full["metadata"],
+                            s.resource_attrs,
+                        )
+                    )
+                    raw_spans.append(
+                        (
+                            {
+                                "id": s.id,
+                                "name": s.name,
+                                "observation_type": s.observation_type,
+                                "status": s.status,
+                                "status_message": s.status_message,
+                                "latency_ms": s.latency_ms,
+                                "model": s.model,
+                                "total_tokens": s.total_tokens,
+                                "cost": s.cost,
+                                "parent_span_id": s.parent_span_id,
+                            },
+                            attrs,
+                        )
+                    )
+                gate, keys = _explorer_trace_recording_gate(org, entries)
+                spans = [
+                    gate.payload(span_dict, attrs, key)
+                    for (span_dict, attrs), key in zip(raw_spans, keys, strict=True)
+                ]
             if not spans:
                 return ToolResult(
                     content=f"No spans found for trace `{trace_id}`.",
@@ -837,9 +870,11 @@ class TraceExplorerTool(BaseTool):
                 content="\n".join(lines),
                 data={"span_count": len(spans), "trace_id": trace_id},
             )
-        except Exception as e:
-            logger.warning(f"_list_trace_spans failed for {trace_id}: {e}")
-            return ToolResult.error(f"Failed to fetch spans for trace: {e}")
+        except Exception as exc:  # noqa: BLE001 - Return a fixed tool error.
+            logger.warning(
+                "explorer_trace_spans_unavailable", error_type=type(exc).__name__
+            )
+            return ToolResult.error("Failed to fetch spans for this trace.")
 
     def _format_span_summary(self, s):
         """Format a single span as a summary line with ID for drill-down."""
@@ -974,6 +1009,11 @@ class _MissingKey(Exception):
     """Raised when a dotted path segment is missing from a dict."""
 
 
+class SpanReadUnavailable(RuntimeError):
+    """The full span could not be read (a read or lookup failed), which is
+    not the same as a span that is not there."""
+
+
 def _dict_get(obj, key: str):
     """Read `key` from a dict, raising _MissingKey with a helpful message."""
     if isinstance(obj, dict):
@@ -1014,17 +1054,146 @@ def _snippet_around(blob: str, needle: str, width: int = 120) -> str:
     return blob[start:end]
 
 
-def _fetch_full_span(span_id: str) -> dict | None:
+_EXPLORER_PG_SPAN_CAP = 5000
+_ZERO_UUID = "00000000-0000-0000-0000-000000000000"
+
+
+def _explorer_trace_recording_gate(org, span_entries, *, memo: dict | None = None):
+    """Build a trace recording gate across every stored row of each span's trace.
+
+    Evaluates ClickHouse trace evidence unconditionally (covering latest,
+    superseded, deleted, and sibling span rows), PostgreSQL trace metadata,
+    and bounded PostgreSQL sibling spans (at most ``_EXPLORER_PG_SPAN_CAP``
+    rows, read under the recording lookup statement timeout). Fails closed
+    when any trace key is missing, when the PostgreSQL sibling row bound is
+    exceeded, or when an evidence read or a lookup fails or times out.
+    """
+    import uuid
+
+    from django.db.utils import ProgrammingError
+
+    from model_hub.utils.eval_playground_span_context import (
+        TRACE_SPAN_EVIDENCE_WALL_MS,
+    )
+    from simulate.utils.recording_visibility import _bounded_lookup
+    from tracer.models.observation_span import ObservationSpan
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+
+    if memo is None:
+        memo = {}
+
+    keys: list[Any] = []
+    unique_pairs: dict[Any, tuple[str, str]] = {}
+    gate_attrs: list[dict[str, Any]] = []
+    gate_keys: list[Any] = []
+    gate_meta: list[Any] = []
+    gate_resources: list[dict[str, Any] | None] = []
+
+    for project_id, trace_id, attributes, metadata, resource_attrs in span_entries:
+        if (
+            not project_id
+            or not trace_id
+            or str(project_id) == _ZERO_UUID
+            or str(trace_id) == _ZERO_UUID
+        ):
+            raise recordings.TraceEvidenceUnavailable("explorer_trace_key_missing")
+        key = recordings.trace_evidence_key(project_id, trace_id)
+        if key is None:
+            raise recordings.TraceEvidenceUnavailable("explorer_trace_key_missing")
+        keys.append(key)
+        unique_pairs.setdefault(key, (str(project_id), str(trace_id)))
+        gate_attrs.append(attributes if isinstance(attributes, dict) else {})
+        gate_keys.append(key)
+        gate_meta.append(metadata)
+        gate_resources.append(recordings.recording_resource_marks(resource_attrs))
+
+    unique_keys = list(unique_pairs.keys())
+    for key, (proj_id, tr_id) in unique_pairs.items():
+        gate_attrs.append({})
+        gate_keys.append(key)
+        gate_meta.append(recordings.trace_row_metadata(tr_id, proj_id))
+        gate_resources.append(None)
+
+    project_uuids: list[uuid.UUID] = []
+    trace_uuids: list[uuid.UUID] = []
+    for proj_id, tr_id in unique_pairs.values():
+        try:
+            project_uuids.append(uuid.UUID(proj_id))
+            trace_uuids.append(uuid.UUID(tr_id))
+        except (TypeError, ValueError):
+            continue
+
+    pg_rows: list[Any] = []
+    if project_uuids and trace_uuids:
+        row_cap = _EXPLORER_PG_SPAN_CAP
+        # Bounded as every recording lookup is: read-only, in a transaction
+        # (or savepoint) of its own, under its own statement timeout.
+        with recordings.recording_lookups():
+            try:
+                with _bounded_lookup():
+                    pg_rows = list(
+                        ObservationSpan.no_workspace_objects.filter(
+                            project_id__in=project_uuids,
+                            trace_id__in=trace_uuids,
+                        ).values_list(
+                            "project_id",
+                            "trace_id",
+                            "span_attributes",
+                            "metadata",
+                            "resource_attributes",
+                        )[: row_cap + 1]
+                    )
+            except ProgrammingError:
+                pg_rows = []
+        if len(pg_rows) > row_cap:
+            raise recordings.TraceEvidenceUnavailable("explorer_pg_span_cap_exceeded")
+
+    for pg_proj_id, pg_trace_id, pg_attrs, pg_meta, pg_res in pg_rows:
+        pg_key = recordings.trace_evidence_key(pg_proj_id, pg_trace_id)
+        if pg_key not in unique_pairs:
+            continue
+        gate_attrs.append(dict(pg_attrs) if isinstance(pg_attrs, dict) else {})
+        gate_keys.append(pg_key)
+        gate_meta.append(pg_meta)
+        gate_resources.append(recordings.recording_resource_marks(pg_res))
+
+    evidence = recordings.read_trace_evidence(
+        unique_keys,
+        execute=recordings.evidence_execute,
+        deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+        memo=memo,
+    )
+    gate = recordings.TracePageRecordingGate(
+        org,
+        gate_attrs,
+        gate_keys,
+        span_metadata=gate_meta,
+        span_resources=gate_resources,
+        evidence=evidence,
+        memo=memo,
+    )
+    return gate, keys
+
+
+def _fetch_full_span(span_id: str, *, raise_unavailable: bool = False) -> dict | None:
     """Fetch full span details from DB for on-demand drill-down.
 
     Called when the agent requests span_detail on a lightweight summary
     (from enriched trace/session context that only has id/name/status/latency).
     Returns a rich dict matching the format of _build_span_context().
 
-    Data isolation: scoped by project → organization via the request context.
+    Data isolation: scoped by project -> organization via the request context.
     Org scoping is mandatory — if no org is in context (e.g. background worker
     without the workspace middleware), the call refuses rather than running
     an unscoped query against an LLM-supplied span_id.
+
+    The span is served as its whole trace is: every stored row of the trace
+    (ClickHouse evidence, PostgreSQL trace metadata, and bounded sibling
+    spans) is checked unconditionally; a withheld trace serves the span with
+    no URL at all. A read or lookup that fails serves no span: None, or,
+    with raise_unavailable, SpanReadUnavailable, so that a caller can
+    tell it from a span that is not there.
     """
     try:
         from tfc.middleware.workspace_context import get_current_organization
@@ -1063,6 +1232,20 @@ def _fetch_full_span(span_id: str) -> dict | None:
         # to_django_dict() already does that mapping; we read out the
         # subset this function exposes.
         full = CHSpanReader.to_django_dict(span)
+        attributes = full["span_attributes"]
+        gate, [key] = _explorer_trace_recording_gate(
+            org,
+            [
+                (
+                    span.project_id,
+                    span.trace_id,
+                    attributes,
+                    full["metadata"],
+                    span.resource_attrs,
+                )
+            ],
+        )
+        full = gate.payload(full, attributes, key)
         result = {
             "id": full["id"],
             "trace_id": full["trace"],
@@ -1087,6 +1270,10 @@ def _fetch_full_span(span_id: str) -> dict | None:
             "span_attributes": full["span_attributes"] or {},
         }
         return result
-    except Exception as e:
-        logger.warning(f"_fetch_full_span failed for {span_id}: {e}")
+    except Exception as exc:  # noqa: BLE001 - no span is served on any failure
+        logger.warning("explorer_full_span_unavailable", error_type=type(exc).__name__)
+        if raise_unavailable:
+            # A read that fails is not a span that is missing: the caller
+            # answers unavailable, not "not found".
+            raise SpanReadUnavailable("span read failed") from exc
         return None

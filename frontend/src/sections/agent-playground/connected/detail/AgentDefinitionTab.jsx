@@ -27,6 +27,7 @@ import {
   storedAgentRows,
 } from "./definitionRows";
 import CodeCard from "./code/CodeCard";
+import AgentFlowSection from "./AgentFlowSection";
 import { ConnectTracesDrawer } from "./AgentNextSteps";
 import { observeProjectPath } from "./observeProject";
 import ParticipantsCard from "./ParticipantsCard";
@@ -418,8 +419,12 @@ export default function AgentDefinitionTab() {
         </Typography>
         {isCode && (
           <CustomTooltip
-            show={!canEdit}
-            title="You don't have permission to link a project."
+            show={!canEdit || Boolean(agent?.managedByEnvironment)}
+            title={
+              agent?.managedByEnvironment
+                ? "An environment manages this agent; change it from there."
+                : "You don't have permission to link a project."
+            }
             size="small"
             arrow
           >
@@ -428,7 +433,7 @@ export default function AgentDefinitionTab() {
                 size="small"
                 variant="outlined"
                 color="inherit"
-                disabled={!canEdit}
+                disabled={!canEdit || Boolean(agent?.managedByEnvironment)}
                 onClick={() => setConnecting(true)}
               >
                 {traced
@@ -489,11 +494,15 @@ export default function AgentDefinitionTab() {
   // Prompt first, tools under it, everything else in one two-column table.
   const isPrompt = (row) => !!row.multiline;
   const isTools = (row) => String(row.label).startsWith("Tools");
+  const isFlow = (row) => !!row.flow;
   const promptRow = configRows.find(isPrompt);
+  const flowRow = configRows.find(isFlow);
   const toolsRow = configRows.find(isTools);
   const seen = new Set();
   const detailRows = [
-    ...configRows.filter((row) => !isPrompt(row) && !isTools(row)),
+    ...configRows.filter(
+      (row) => !isPrompt(row) && !isTools(row) && !isFlow(row),
+    ),
     ...factRows(sourceRows(facts, { isCode })),
     // The name is the page title, so it isn't repeated here.
     ...factRows(identityRows(facts)).filter((row) => row.label !== "Name"),
@@ -539,6 +548,13 @@ export default function AgentDefinitionTab() {
           {configuration}
           {factsNote && <Note>{factsNote}</Note>}
           {promptRow && <PromptPanel row={promptRow} />}
+          {flowRow && (
+            <AgentFlowSection
+              key={versionId}
+              behaviour={flowRow.flow.behaviour}
+              gaps={flowRow.flow.gaps}
+            />
+          )}
           {toolsRow && !isEmptyRow(toolsRow) && (
             <Box sx={{ mx: -1.5 }}>
               <DefinitionRow row={toolsRow} />
@@ -606,7 +622,7 @@ export default function AgentDefinitionTab() {
           mode={traceMode}
           open={connecting}
           onClose={() => setConnecting(false)}
-          canEdit={canEdit}
+          canEdit={canEdit && !agent?.managedByEnvironment}
         />
       )}
     </Stack>

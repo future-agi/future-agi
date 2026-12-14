@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -33,10 +34,18 @@ from simulate.tests.test_harness_source_reviews import (  # noqa: F401
 
 URL = "/simulate/api/harness-environments/{}/design-review/"
 START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+RUNNING = "simulate.temporal.client.hosted_harness_gateway_workflow_running"
 AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
 SCHEDULE = "simulate.tasks.harness_agent_versions.schedule_design_reading"
 CODING_AGENT_KEY = "simulate.selectors.held_back.coding_agent_key"
 BASE_URL = "https://platform.example.com"
+
+
+@pytest.fixture(autouse=True)
+def old_workflow_closed():
+    """A stopped build's previous gateway workflow has returned unless a test says not."""
+    with patch(RUNNING, return_value=False) as running:
+        yield running
 
 
 @pytest.fixture
@@ -928,6 +937,8 @@ class TestSourceScope:
     ):
         job = _sourced_build(user, workspace, documents[:1])
 
+        # Pre-resolve URLs so lazy view imports bind the real coding_agent_key, not the patch.
+        resolve(URL.format(job.id) + "sources/remove/")
         with patch(CODING_AGENT_KEY, return_value=object()):
             response = _post(
                 client,
