@@ -193,7 +193,7 @@ describe("ConnectAgentDrawer", () => {
     );
   });
 
-  it("offers Retell and Chat endpoint for a chat environment and takes a new Retell agent that fits straight to its review", async () => {
+  it("opens Retell, a chat environment's only way, straight away and takes a new agent that fits straight to its review", async () => {
     agents.list = [];
     fitOf.fit = {
       total: 1,
@@ -216,10 +216,6 @@ describe("ConnectAgentDrawer", () => {
     render(<ConnectAgentDrawer open env={env} onClose={vi.fn()} />);
     await userEvent.click(
       screen.getByRole("button", { name: /Connect a new chat agent/ }),
-    );
-    // Chat environments offer both Retell AI (Hosted platforms) and Chat endpoint (Other ways).
-    await userEvent.click(
-      screen.getByRole("button", { name: "Connect Retell AI" }),
     );
     await userEvent.click(
       screen.getByRole("button", { name: "Connect on retell as text" }),

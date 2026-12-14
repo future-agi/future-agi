@@ -17657,11 +17657,11 @@ class KnowledgeBaseRetryIndexingView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        files_qs = kb.files.exclude(status=StatusType.DELETING.value)
+        # Only failed files are re-ingested; re-running a completed or
+        # processing file would duplicate its chunks.
+        files_qs = kb.files.filter(status=StatusType.FAILED.value)
         if requested_file_ids:
             files_qs = files_qs.filter(id__in=requested_file_ids)
-        else:
-            files_qs = files_qs.filter(status=StatusType.FAILED.value)
 
         target_files = list(files_qs.order_by("id")[:100])
         if not target_files:

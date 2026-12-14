@@ -39,7 +39,7 @@ export default function ReadyAgentConnectSidebar({
   const allowed =
     modality === "voice"
       ? ["github", "upload", "retell", "vapi"]
-      : ["github", "upload", "retell", "chat_endpoint"];
+      : ["github", "upload", "retell"];
   const items = AGENT_CONNECT_ITEMS.filter(
     (item) =>
       allowed.includes(item.id) &&
@@ -136,7 +136,7 @@ export default function ReadyAgentConnectSidebar({
                     : isError
                       ? "Couldn't check code connection availability."
                       : !readingEnabled
-                        ? "Code connections are disabled on this deployment. Set HARNESS_AGENT_READING_ENABLED=true (see INSTALLATION.md) to enable GitHub and folder uploads, or connect a Chat endpoint / Retell agent below."
+                        ? "Code connections are disabled on this deployment. Set HARNESS_AGENT_READING_ENABLED=true (see INSTALLATION.md) to enable GitHub and folder uploads, or connect a Retell agent below."
                         : null
                 }
                 uploadSlot={({ item, onPick }) => (

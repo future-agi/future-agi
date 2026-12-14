@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 
 const mockAvailability = vi.fn();
 vi.mock("src/api/agents/agentConnect", () => ({
@@ -33,7 +33,7 @@ describe("ReadyAgentConnectSidebar (OME-1981)", () => {
     mockAvailability.mockReset();
   });
 
-  it("offers Chat endpoint for text modality even when code reading is disabled and names HARNESS_AGENT_READING_ENABLED=true + INSTALLATION.md", () => {
+  it("names HARNESS_AGENT_READING_ENABLED=true + INSTALLATION.md when code reading is disabled and does not offer Chat endpoint yet", () => {
     mockAvailability.mockReturnValue({
       data: { readingEnabled: false },
       isPending: false,
@@ -56,14 +56,8 @@ describe("ReadyAgentConnectSidebar (OME-1981)", () => {
       screen.getByText(/HARNESS_AGENT_READING_ENABLED=true/),
     ).toBeInTheDocument();
     expect(screen.getByText(/INSTALLATION\.md/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: /Other ways/i }));
-    const chatBtn = screen.getByText("Chat endpoint");
-    expect(chatBtn).toBeInTheDocument();
-
-    fireEvent.click(chatBtn);
-    const flow = screen.getByTestId("platform-flow");
-    expect(flow).toHaveAttribute("data-platform", "chat_endpoint");
-    expect(flow).toHaveAttribute("data-modality", "text");
+    expect(screen.queryByText(/Chat endpoint/)).not.toBeInTheDocument();
+    expect(screen.getByText("Retell AI")).toBeInTheDocument();
   });
 
   it("does not offer Chat endpoint for voice modality", () => {

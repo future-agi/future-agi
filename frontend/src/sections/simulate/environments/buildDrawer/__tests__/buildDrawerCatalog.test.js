@@ -18,7 +18,6 @@ describe("build drawer catalog", () => {
     expect(inTab("other").map((it) => it.id)).toEqual([
       "livekit",
       "phone",
-      "chat_endpoint",
       "cua_endpoint",
       "url_to_gym",
     ]);
@@ -26,13 +25,7 @@ describe("build drawer catalog", () => {
 
   it("offers only the ways with a connector for the agent type", () => {
     const ids = (modality) => connectItemsFor(modality).map((it) => it.id);
-    expect(ids("text")).toEqual([
-      "github",
-      "upload",
-      "retell",
-      "chat_endpoint",
-      "cua_endpoint",
-    ]);
+    expect(ids("text")).toEqual(["github", "upload", "retell", "cua_endpoint"]);
     expect(ids("voice")).toEqual([
       "github",
       "upload",
@@ -53,7 +46,6 @@ describe("build drawer catalog", () => {
     );
     expect(live.sort()).toEqual(
       [
-        "chat_endpoint",
         "cua_endpoint",
         "github",
         "livekit",

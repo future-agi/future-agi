@@ -89,6 +89,44 @@ class TestKnowledgeBaseReadinessAndRetry:
         assert kb.status == StatusType.PROCESSING.value
         assert kb.last_error is None
 
+    def test_retry_skips_completed_file_ids(self, auth_client, organization, workspace):
+        kb = KnowledgeBaseFile.objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Ready KB",
+            status=StatusType.COMPLETED.value,
+        )
+        completed_file = Files.objects.create(
+            name="done.txt",
+            status=StatusType.COMPLETED.value,
+            metadata=json.dumps({"size": 128}),
+            uploaded_url="https://example.invalid/done.txt",
+        )
+        kb.files.set([completed_file])
+
+        with (
+            patch(
+                "agentic_eval.core.embeddings.serving_client.serving_available",
+                return_value=True,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.schedule_kb_ingestion_on_commit"
+            ) as mock_sched,
+        ):
+            resp = auth_client.post(
+                "/model-hub/knowledge-base/files/retry/",
+                {"kb_id": str(kb.id), "file_ids": [str(completed_file.id)]},
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "No failed files" in json.dumps(resp.json())
+        mock_sched.assert_not_called()
+        completed_file.refresh_from_db()
+        kb.refresh_from_db()
+        assert completed_file.status == StatusType.COMPLETED.value
+        assert kb.status == StatusType.COMPLETED.value
+
     def test_retry_refuses_when_serving_is_down(
         self, auth_client, organization, workspace
     ):

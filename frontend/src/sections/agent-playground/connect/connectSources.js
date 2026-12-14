@@ -7,13 +7,7 @@ export const GITHUB_SOURCE = "github";
 export const UPLOAD_SOURCE = "upload";
 
 // Hosted platforms and other ways that save an agent to Agents.
-export const PLATFORM_SOURCES = [
-  "vapi",
-  "retell",
-  "livekit",
-  "phone",
-  "chat_endpoint",
-];
+export const PLATFORM_SOURCES = ["vapi", "retell", "livekit", "phone"];
 
 // What each row says it brings: Vapi connects voice agents; Retell AI supports both voice and chat.
 const PAGE_LINES = {

@@ -40,7 +40,7 @@ const KnowledgeBaseData = React.forwardRef(
             res?.detail || "Re-indexing started for failed files.",
             { variant: "success" },
           );
-          queryClient.invalidateQueries({ queryKey: ["knowledge-base-list"] });
+          queryClient.invalidateQueries({ queryKey: ["knowledge-base"] });
         },
         onError: (err) => {
           const msg =
