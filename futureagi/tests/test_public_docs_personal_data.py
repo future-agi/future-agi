@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 SCANNED = [(ROOT / "futureagi" / "api_docs", "*.bru")]
 
-HOME_PATH_RE = re.compile(r"(?:/Users|/home)/(?!runner/|user/|app/|node/|ubuntu/)[A-Za-z0-9._-]+/")
+HOME_PATH_RE = re.compile(
+    r"(?:/Users|/home)/(?!runner/|user/|app/|node/|ubuntu/)[A-Za-z0-9._-]+/"
+)
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 FIXTURE_EMAIL_DOMAINS = {"example.com", "example.org", "example.net"}
 FIXTURE_EMAILS = {"user@futureagi.com"}
@@ -28,7 +30,10 @@ def scanned_files():
 def personal_data_hits(text: str) -> list[str]:
     hits = [m.group(0) for m in HOME_PATH_RE.finditer(text)]
     for m in EMAIL_RE.finditer(text):
-        if m.group(1).lower() not in FIXTURE_EMAIL_DOMAINS and m.group(0) not in FIXTURE_EMAILS:
+        if (
+            m.group(1).lower() not in FIXTURE_EMAIL_DOMAINS
+            and m.group(0) not in FIXTURE_EMAILS
+        ):
             hits.append(m.group(0))
     hits.extend(m.group(0) for m in LITERAL_PASSWORD_RE.finditer(text))
     return hits
