@@ -1,5 +1,6 @@
 eval_id: 161
 name: psnr
+display_name: "Psnr"
 description: Computes Peak Signal-to-Noise Ratio (PSNR) between two images. Higher PSNR indicates more similar images. Returns
   a normalized score (0-1) where PSNR is mapped from 0-50 dB range.
 criteria: Measures pixel-level image fidelity using mean squared error relative to peak signal.

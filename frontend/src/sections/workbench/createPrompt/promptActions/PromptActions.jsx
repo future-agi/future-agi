@@ -89,6 +89,7 @@ const PromptActions = () => {
     results,
     reset,
     templateFormat,
+    markPromptTouched,
     // placeholders,
     // placeholderData,
   } = usePromptWorkbenchContext();
@@ -237,6 +238,7 @@ const PromptActions = () => {
       return axios.post(endpoints.develop.runPrompt.getNameChange(id), data);
     },
     onSuccess: () => {
+      markPromptTouched?.();
       resetEdit();
       queryClient.invalidateQueries({
         queryKey: ["prompt-latest-version"],
@@ -248,6 +250,7 @@ const PromptActions = () => {
       // enqueueSnackbar("Name Changed successfully", { variant: "success" });
     },
     onMutate: ({ name }) => {
+      markPromptTouched?.();
       setPromptName(name);
     },
   });

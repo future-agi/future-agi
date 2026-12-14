@@ -83,7 +83,7 @@ func TestResultsCollected(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		b2, _ := p.Get(b.ID)
-		if b2.GetStatus() == "completed" {
+		if st := b2.GetStatus(); st == "completed" || st == "failed" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -247,7 +247,7 @@ func TestCancel(t *testing.T) {
 	if failed != 1 || cancelled != 4 {
 		t.Fatalf("result counts: errors = %d, cancelled = %d, want 1 and 4", failed, cancelled)
 	}
-	if s := b.Summary(); s.Completed != 1 || s.Failed != 1 || s.Cancelled != 4 {
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 4 {
 		t.Fatalf("unexpected summary after cancellation: %+v", s)
 	}
 }
@@ -330,7 +330,7 @@ func TestCancelActiveRepeated(t *testing.T) {
 	if result := b.GetResults()[0]; result.Status != "error" || result.Error != context.Canceled.Error() {
 		t.Fatalf("unexpected cancelled handler result: %+v", result)
 	}
-	if s := b.Summary(); s.Completed != 1 || s.Failed != 1 || s.Cancelled != 0 {
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 0 {
 		t.Fatalf("unexpected summary after drainage: %+v", s)
 	}
 }
@@ -485,5 +485,62 @@ func TestErrorResultsOmitProviderCredential(t *testing.T) {
 	}
 	if !strings.Contains(got, "invalid key") {
 		t.Errorf("the batch result lost its diagnosis: %q", got)
+	}
+}
+
+
+func TestAllFailedBatchReportsFailed(t *testing.T) {
+	failHandler := func(_ context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		return nil, nil, errors.New("no model configured")
+	}
+	p := NewProcessor(failHandler)
+	b := p.Submit([]*models.ChatCompletionRequest{
+		{Model: "m1"},
+		{Model: "m2"},
+	}, 2)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := b.GetStatus(); st == "completed" || st == "failed" || st == "cancelled" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := b.GetStatus(); got != "failed" {
+		t.Fatalf("all-failed batch status = %q, want failed", got)
+	}
+	s := b.Summary()
+	if s.Completed != 0 || s.Failed != 2 || s.Cancelled != 0 {
+		t.Fatalf("unexpected all-failed summary: %+v", s)
+	}
+}
+
+func TestMixedResultsCountSeparately(t *testing.T) {
+	mixedHandler := func(_ context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		if req.Model == "bad" {
+			return nil, nil, errors.New("upstream error")
+		}
+		return &models.ChatCompletionResponse{ID: "ok"}, nil, nil
+	}
+	p := NewProcessor(mixedHandler)
+	b := p.Submit([]*models.ChatCompletionRequest{
+		{Model: "good"},
+		{Model: "bad"},
+		{Model: "good"},
+	}, 2)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if st := b.GetStatus(); st == "completed" || st == "failed" || st == "cancelled" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := b.GetStatus(); got != "completed" {
+		t.Fatalf("mixed batch status = %q, want completed", got)
+	}
+	s := b.Summary()
+	if s.Completed != 2 || s.Failed != 1 || s.Cancelled != 0 || s.Completed+s.Failed+s.Cancelled != b.Total {
+		t.Fatalf("unexpected mixed summary: %+v (total=%d)", s, b.Total)
 	}
 }

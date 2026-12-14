@@ -1,5 +1,6 @@
 eval_id: 107
 name: numeric_similarity
+display_name: "Numeric Similarity"
 description: Extracts numeric values from generated text and computes the normalized difference from the reference number.
   Returns the normalized numeric similarity.
 criteria: Computes the normalized similarity between numbers in the generated and reference text.

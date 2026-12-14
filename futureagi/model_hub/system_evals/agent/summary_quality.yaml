@@ -1,5 +1,6 @@
 eval_id: 64
 name: summary_quality
+display_name: "Summary Quality"
 description: Evaluates if a summary effectively captures the main points, maintains factual accuracy, and achieves appropriate
   length while preserving the original meaning. Checks for both inclusion of key information and exclusion of unnecessary
   details.

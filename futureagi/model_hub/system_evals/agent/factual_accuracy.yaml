@@ -1,5 +1,6 @@
 eval_id: 66
 name: factual_accuracy
+display_name: "Factual Accuracy"
 description: Verifies if the provided output is factually correct or not.
 criteria: "You are evaluating whether the factual claims in the output are accurate, verified against the context and input.\n\
   \n## Criteria\n\n1. Fact verification: Each stated fact, statistic, name, date, and causal claim must be accurate per the\

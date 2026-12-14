@@ -1038,12 +1038,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 
 	// Apply middleware: outermost wraps first.
 	var handler http.Handler = router
+	handler = enforceCallerMetadataLimits(cfg.Server.MaxRequestBodySize)(handler)
 	handler = middleware.Timeout(cfg.Server.MaxRequestTimeout)(handler)
 	handler = requireKeyForServedPaths(router, middleware.KeyAuth(authKeyStore, authEnabled), handler)
 	handler = middleware.LicenseAuth(cfg.LicenseAuth, redisstate.NewLicenseStore(redisClient), authEnabled)(handler)
 	handler = middleware.RequestID(handler)
 	if cfg.CORS.Enabled {
 		handler = middleware.CORS(cfg.CORS)(handler)
+	} else {
+		handler = rejectDisabledCORSPreflight(handler)
 	}
 	handler = middleware.Recovery(handler)
 	// Outermost, so every response carries them, including the ones the
@@ -1497,6 +1500,45 @@ func (s *Server) applyReload(base, next *config.Config) error {
 	return nil
 }
 
+
+// operatorGuardrailSummary exposes read-only metadata for guardrails configured
+// in the gateway operator config.yaml (never secrets or adapter credentials).
+func operatorGuardrailSummary(cfg *config.Config) map[string]interface{} {
+	if cfg == nil {
+		return map[string]interface{}{"enabled": false, "checks": []map[string]interface{}{}}
+	}
+	checks := make([]map[string]interface{}, 0, len(cfg.Guardrails.Rules))
+	for _, rule := range cfg.Guardrails.Rules {
+		if rule.Name == "" {
+			continue
+		}
+		stage := rule.Stage
+		if stage == "" {
+			stage = "pre"
+		}
+		action := rule.Action
+		if action == "" {
+			action = "block"
+		}
+		mode := rule.Mode
+		if mode == "" {
+			mode = "sync"
+		}
+		checks = append(checks, map[string]interface{}{
+			"name":    rule.Name,
+			"stage":   stage,
+			"action":  action,
+			"mode":    mode,
+			"enabled": cfg.Guardrails.Enabled,
+			"source":  "operator",
+		})
+	}
+	return map[string]interface{}{
+		"enabled": cfg.Guardrails.Enabled,
+		"checks":  checks,
+	}
+}
+
 func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 	if !s.checkAdminAuth(w, r) {
 		return
@@ -1510,6 +1552,7 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 		"providers_count": s.registry.ProviderCount(),
 		"models_count":    len(cfg.ModelMap),
 		"plugins_count":   s.engine.PluginCount(),
+		"guardrails":      operatorGuardrailSummary(cfg),
 	})
 }
 

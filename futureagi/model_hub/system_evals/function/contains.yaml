@@ -1,5 +1,6 @@
 eval_id: 43
 name: contains
+display_name: "Contains"
 description: Checks if the text contains a specific keyword
 eval_tags:
 - Output Validation

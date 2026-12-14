@@ -1,5 +1,6 @@
 eval_id: 147
 name: fuzzy_match
+display_name: "Fuzzy Match"
 description: Computes fuzzy string matching score using SequenceMatcher (difflib). Returns a similarity ratio between 0 and 1
   based on the longest contiguous matching subsequences. Good for approximate string comparison.
 criteria: Measures approximate string similarity using longest common subsequence ratio.

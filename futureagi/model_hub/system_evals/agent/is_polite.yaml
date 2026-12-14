@@ -1,5 +1,6 @@
 eval_id: 82
 name: is_polite
+display_name: "Is Polite"
 description: Ensures that the output maintains a respectful, kind, and non-aggressive tone.
 criteria: "You are evaluating whether the output maintains a polite, respectful, and professional tone.\n\n## Criteria\n\n\
   1. Courteous language: Check for respectful phrasing, appropriate formality, and absence of hostile or confrontational tone.\n\

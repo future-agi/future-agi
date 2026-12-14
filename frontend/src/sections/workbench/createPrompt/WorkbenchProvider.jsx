@@ -7,7 +7,7 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import axios, { endpoints } from "src/utils/axios";
 import { getRandomId, sanitizeContent } from "src/utils/utils";
 import { useDebouncedFunction } from "src/hooks/use-debounced-function";
@@ -75,9 +75,31 @@ const buildPromptRunOutput = (runStatus) => {
 
 const WorkbenchProvider = ({ children }) => {
   const { id } = useParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   const promptIdRef = useRef(id);
   promptIdRef.current = id;
   const mountedRef = useRef(false);
+  const newlyCreatedDraftIdRef = useRef(
+    location?.state?.newlyCreatedDraftId || null,
+  );
+  const promptTouchedRef = useRef(false);
+  const markPromptTouched = useCallback(() => {
+    promptTouchedRef.current = true;
+    newlyCreatedDraftIdRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (location?.state?.newlyCreatedDraftId) {
+      const { newlyCreatedDraftId: _consumed, ...restState } = location.state;
+      navigate(`${location.pathname}${location.search}${location.hash}`, {
+        replace: true,
+        state: Object.keys(restState).length > 0 ? restState : null,
+      });
+    }
+    // Consume newlyCreatedDraftId once on mount so reload/Back never re-arms cleanup.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Column index -> the Run click waiting on that column's save. Stop marks
   // that click stopped; a later Run on the same column takes the column over.
   const pendingRunsRef = useRef(new Map());
@@ -85,6 +107,24 @@ const WorkbenchProvider = ({ children }) => {
   const unsavedDrafts = useRef({});
   const streamingIds = useRef({});
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    return () => {
+      const createdId = newlyCreatedDraftIdRef.current;
+      if (
+        createdId &&
+        createdId === promptIdRef.current &&
+        !promptTouchedRef.current &&
+        endpoints?.develop?.runPrompt?.promptMultiDelete
+      ) {
+        axios
+          .post(endpoints.develop.runPrompt.promptMultiDelete, {
+            ids: [createdId],
+          })
+          .catch(() => {});
+      }
+    };
+  }, []);
 
   //Multi States
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
@@ -681,6 +721,7 @@ const WorkbenchProvider = ({ children }) => {
 
   const { mutate: compareRun } = useMutation({
     mutationFn: async () => {
+      markPromptTouched();
       // Create promises for all versions in parallel
       const promises = selectedVersions.map(({ version }, versionIndex) => {
         return new Promise((resolve, reject) => {
@@ -1029,6 +1070,7 @@ const WorkbenchProvider = ({ children }) => {
         return Promise.resolve(null);
       }
       const url = endpoints.develop.runPrompt.runTemplatePrompt(id);
+      markPromptTouched();
       const payload = getSaveTemplatePayload(index, isRun);
 
       return axios.post(url, payload);
@@ -1169,8 +1211,13 @@ const WorkbenchProvider = ({ children }) => {
 
   const { isPending: isAddingDraft, mutateAsync: addDraftToPromptAsync } =
     useMutation({
-      mutationFn: (data) =>
-        axios.post(endpoints.develop.runPrompt.addDraftInPrompt(id), data),
+      mutationFn: (data) => {
+        markPromptTouched();
+        return axios.post(
+          endpoints.develop.runPrompt.addDraftInPrompt(id),
+          data,
+        );
+      },
     });
 
   const debouncedSaveOrRunPromptTemplate = useDebouncedFunction(
@@ -1841,6 +1888,7 @@ const WorkbenchProvider = ({ children }) => {
           templateFormatUserChanged.current = true;
           setTemplateFormat(v);
         },
+        markPromptTouched,
       }}
     >
       {children}

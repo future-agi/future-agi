@@ -1,5 +1,6 @@
 eval_id: 37
 name: json_scheme_validation
+display_name: "JSON Scheme Validation"
 description: Validates JSON against specified criteria
 eval_tags:
 - Output Format

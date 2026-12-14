@@ -1,5 +1,6 @@
 eval_id: 194
 name: distinct_n
+display_name: "Distinct N"
 description: "Computes Distinct-N: ratio of unique n-grams to total n-grams. Measures vocabulary diversity in generated text. Higher = more diverse."
 eval_tags:
 - NLP Metrics

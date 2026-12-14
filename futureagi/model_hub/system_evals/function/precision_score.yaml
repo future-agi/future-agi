@@ -1,5 +1,6 @@
 eval_id: 169
 name: precision_score
+display_name: "Precision Score"
 description: Computes classification precision (TP / (TP + FP)) for binary or multiclass tasks. Measures how many positive predictions
   are actually correct.
 criteria: Measures the fraction of positive predictions that are truly positive.

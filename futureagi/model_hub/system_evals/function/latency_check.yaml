@@ -1,5 +1,6 @@
 eval_id: 198
 name: latency_check
+display_name: "Latency Check"
 description: Validates that response latency is within acceptable bounds. Pass if latency <= max_latency_ms.
 eval_tags:
 - Output Validation

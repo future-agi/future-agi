@@ -1,5 +1,6 @@
 eval_id: 10
 name: completeness
+display_name: "Completeness"
 description: Evaluates if the response completely answers the query
 criteria: "You are evaluating whether the output fully addresses all parts of the user's input query.\n\n## Criteria\n\n1.\
   \ Explicit requirements: Every question, task, or instruction in the input must be addressed.\n   - Pass: All three parts\

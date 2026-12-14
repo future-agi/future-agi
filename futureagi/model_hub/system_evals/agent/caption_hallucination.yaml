@@ -1,5 +1,6 @@
 eval_id: 100
 name: caption_hallucination
+display_name: "Caption Hallucination"
 description: Evaluates whether image captions or descriptions contain factual inaccuracies or hallucinated details that are
   not present in the image.
 criteria: "You are evaluating whether an image caption contains details not actually present in the image.\n\n## Criteria\n\

@@ -1,5 +1,6 @@
 eval_id: 3
 name: deterministic_evals
+display_name: "Deterministic Evals"
 description: Evaluates if the output is deterministic or not
 eval_tags:
 - Output Validation

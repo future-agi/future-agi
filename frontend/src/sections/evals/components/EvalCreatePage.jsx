@@ -43,7 +43,7 @@ import {
 } from "../utils/jevMapping";
 
 import { useCreateEval } from "../hooks/useCreateEval";
-import { useUpdateEval } from "../hooks/useEvalDetail";
+import { toEvalUpdatePayload, useUpdateEval } from "../hooks/useEvalDetail";
 import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
@@ -338,8 +338,12 @@ function EvalCreateForm() {
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
   const [draftId, setDraftId] = useState(urlDraftId || null);
+  const draftIdRef = useRef(urlDraftId || null);
+  draftIdRef.current = draftId;
   const [isTesting, setIsTesting] = useState(false);
   const draftCreating = useRef(false);
+  const draftPromiseRef = useRef(null);
+  const baselinePayloadRef = useRef(null);
 
   // Warn before switching modes if there's in-flight work we'd lose.
   const [pendingMode, setPendingMode] = useState(null);
@@ -450,31 +454,8 @@ function EvalCreateForm() {
       return;
     }
 
-    // No URL draft — create a new one
-    if (!draftId) {
-      draftCreating.current = true;
-      (async () => {
-        try {
-          const { data } = await axios.post(
-            endpoints.develop.eval.createEvalTemplateV2,
-            {
-              is_draft: true,
-              eval_type: agentEvalLocked ? "llm" : "agent",
-              output_type: "pass_fail",
-              model: "turing_large",
-              pass_threshold: 0.5,
-            },
-          );
-          const id = data?.result?.id;
-          if (id) {
-            setDraftId(id);
-            navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
-          }
-        } catch {
-          // ignore — user can retry
-        }
-      })();
-    }
+    // Drafts are created lazily on the first user edit, test, or save —
+    // never on mount — so opening and leaving the creator persists no empty rows.
   }, [capabilitiesLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-save config to draft (debounced, skip initial load)
@@ -594,16 +575,74 @@ function EvalCreateForm() {
     isJevModel,
   ]);
 
+  const ensureDraft = useCallback(async () => {
+    if (draftIdRef.current) return draftIdRef.current;
+    if (draftPromiseRef.current) return draftPromiseRef.current;
+    draftCreating.current = true;
+    const payload = buildUpdatePayload();
+    const createBody = {
+      ...(jevUnrunnable ? withoutJevFields(payload) : payload),
+      is_draft: true,
+    };
+    const promise = (async () => {
+      try {
+        const { data } = await axios.post(
+          endpoints.develop.eval.createEvalTemplateV2,
+          createBody,
+        );
+        const id = data?.result?.id || null;
+        if (id) {
+          draftIdRef.current = id;
+          setDraftId(id);
+          navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
+        }
+        return id;
+      } catch {
+        return null;
+      } finally {
+        draftCreating.current = false;
+        draftPromiseRef.current = null;
+      }
+    })();
+    draftPromiseRef.current = promise;
+    return promise;
+  }, [buildUpdatePayload, jevUnrunnable, navigate]);
+
   useEffect(() => {
-    if (!draftId) return;
+    if (capabilitiesLoading) return;
+    if (urlDraftId && !draftId) return;
+    const payload = buildUpdatePayload();
+    const snapshot = JSON.stringify({
+      name,
+      description,
+      tags,
+      ...payload,
+    });
+    if (baselinePayloadRef.current === null) {
+      baselinePayloadRef.current = snapshot;
+      if (autoSaveSkipFirst.current) {
+        autoSaveSkipFirst.current = false;
+      }
+      return;
+    }
+    if (!draftId && snapshot === baselinePayloadRef.current) {
+      return;
+    }
     if (autoSaveSkipFirst.current) {
       autoSaveSkipFirst.current = false;
       return;
     }
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
-    autoSaveTimer.current = setTimeout(() => {
-      const payload = buildUpdatePayload();
-      updateDraft.mutate(jevUnrunnable ? withoutJevFields(payload) : payload, {
+    autoSaveTimer.current = setTimeout(async () => {
+      const latestPayload = buildUpdatePayload();
+      const body = jevUnrunnable
+        ? withoutJevFields(latestPayload)
+        : latestPayload;
+      if (!draftIdRef.current) {
+        await ensureDraft();
+        return;
+      }
+      updateDraft.mutate(body, {
         // A refused autosave used to leave later edits silently unsaved.
         // Say why, once per reason.
         onError: (error) => {
@@ -623,7 +662,17 @@ function EvalCreateForm() {
     return () => {
       if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     };
-  }, [draftId, buildUpdatePayload, jevUnrunnable]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [
+    capabilitiesLoading,
+    urlDraftId,
+    draftId,
+    name,
+    description,
+    tags,
+    buildUpdatePayload,
+    jevUnrunnable,
+    ensureDraft,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Draft cleanup: drafts with visible_ui=False are hidden from the list.
   // No auto-delete — stale drafts can be cleaned up by a backend cron.
@@ -651,7 +700,8 @@ function EvalCreateForm() {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
-    if (!draftId) {
+    const resolvedDraftId = draftId || (await ensureDraft());
+    if (!resolvedDraftId) {
       enqueueSnackbar("Draft not ready yet, please try again", {
         variant: "warning",
       });
@@ -659,20 +709,28 @@ function EvalCreateForm() {
     }
     try {
       const tagsToSave = withPendingTag(tags, customTagInput);
-
-      // Publish the draft: set name, mark visible
-      await publishDraft.mutateAsync({
+      const publishPayload = {
         name: name.trim(),
         ...buildUpdatePayload(),
         description: description || null,
         tags: tagsToSave,
         publish: true,
-      });
+      };
+
+      // Publish the draft: set name, mark visible
+      if (draftId) {
+        await publishDraft.mutateAsync(publishPayload);
+      } else {
+        await axios.put(
+          endpoints.develop.eval.updateEvalTemplate(resolvedDraftId),
+          toEvalUpdatePayload({ ...publishPayload, is_draft: false }),
+        );
+      }
       setTags(tagsToSave);
       setCustomTagInput("");
       publishedRef.current = true;
       enqueueSnackbar("Evaluation saved successfully", { variant: "success" });
-      navigate(`/dashboard/evaluations/${draftId}`);
+      navigate(`/dashboard/evaluations/${resolvedDraftId}`);
     } catch (error) {
       enqueueSnackbar(
         getSafeActionErrorMessage(error, "Failed to save evaluation"),

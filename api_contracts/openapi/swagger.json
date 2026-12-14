@@ -148936,7 +148936,8 @@
                 },
                 "avg_time": {
                     "title": "Avg time",
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true
                 },
                 "prompts": {
                     "type": "array",

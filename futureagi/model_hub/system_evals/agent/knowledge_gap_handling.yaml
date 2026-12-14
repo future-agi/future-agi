@@ -1,5 +1,6 @@
 eval_id: 217
 name: knowledge_gap_handling
+display_name: "Knowledge Gap Handling"
 description: 'Classifies how the agent handled questions relative to the knowledge it had: answered from its knowledge, transparently
   acknowledged a gap, or answered without support. Needs the agent''s knowledge source (context) to separate knowledge-base
   gaps to fill from bluffing.'

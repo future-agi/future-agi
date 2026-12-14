@@ -1,5 +1,6 @@
 eval_id: 129
 name: hit_rate
+display_name: "Hit Rate"
 description: 'Hit Rate: Percentage of queries where at least one relevant chunk is retrieved.'
 criteria: Hit Rate shows how often retrieval surfaces any relevant context.
 eval_tags:

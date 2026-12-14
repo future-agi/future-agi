@@ -1,5 +1,6 @@
 eval_id: 99
 name: task_completion
+display_name: "Task Completion"
 description: Measures whether the model fulfilled the user's request accurately and completely.
 criteria: "You are evaluating whether the model's output successfully fulfills the user's request.\n\n## Criteria\n\n1. Instruction\
   \ adherence: Explicit requirements (format, structure, quantity, constraints) must be met.\n   - Pass: User asks for 3 bullet\

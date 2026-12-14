@@ -930,6 +930,17 @@ URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
 must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 `127.0.0.1`. The consent page stays on `FRONTEND_URL`.
 
+### Tool names: gateway vs local CLI
+
+MCP tool names differ between the AI Gateway and direct local Omega CLI registration:
+
+| Context | Format | Example (`cfdocs`) |
+| --- | --- | --- |
+| AI Gateway (`/mcp`, `tools/list`) | `<server>__<tool>` (double underscore) | `cfdocs__search_cloudflare_documentation` |
+| Omega CLI (`omega mcp add`, local `omega run --spec`) | `<server>_<tool>` (single underscore) | `cfdocs_search_cloudflare_documentation` |
+
+Use `<server>_<tool>` in a local Omega agent spec (for example `cfdocs_search_cloudflare_documentation`), and `<server>__<tool>` for gateway `/mcp` calls and gateway tool policies. See [`docs/gateway/mcp.md`](docs/gateway/mcp.md).
+
 ---
 
 ## Telemetry and outbound connections

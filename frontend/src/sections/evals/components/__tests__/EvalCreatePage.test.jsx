@@ -212,22 +212,20 @@ describe("EvalCreatePage permissions", () => {
     expect(mocks.navigate).toHaveBeenCalledWith("/dashboard/evaluations");
   });
 
-  it("creates a draft for a role that can edit evaluations", async () => {
+  it("renders the creator without POSTing a draft on mount before any user edit", async () => {
     mocks.useParams.mockReturnValue({});
     mocks.useAuthContext.mockReturnValue({ role: "Member" });
     render(<EvalCreatePage />);
 
-    await waitFor(() =>
-      expect(mocks.axiosPost).toHaveBeenCalledWith(
-        "/evals/",
-        expect.objectContaining({ is_draft: true }),
-      ),
-    );
     expect(
       screen.queryByText(
         "You don't have permission to create or edit evaluations.",
       ),
     ).not.toBeInTheDocument();
+
+    // Wait briefly to confirm mount effects never eagerly POST an empty draft.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.axiosPost).not.toHaveBeenCalled();
   });
 });
 

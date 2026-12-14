@@ -775,16 +775,31 @@ class AgentccGatewayViewSet(ViewSet):
                 }
 
             gateway_status = "unreachable"
+            operator_guardrails = []
             try:
                 client = get_gateway_client()
                 client.health_check()
                 gateway_status = "healthy"
+                try:
+                    gw_cfg = client.get_config() or {}
+                    gw_gr = (
+                        gw_cfg.get("guardrails") if isinstance(gw_cfg, dict) else None
+                    )
+                    if isinstance(gw_gr, dict) and gw_gr.get("enabled", True):
+                        raw_checks = gw_gr.get("checks") or []
+                        if isinstance(raw_checks, list):
+                            operator_guardrails = raw_checks
+                except GatewayClientError:
+                    pass
             except GatewayClientError:
                 pass
 
             result = {**org_data}
             result["providers"] = providers_map
-            result["gateway"] = {"status": gateway_status}
+            result["gateway"] = {
+                "status": gateway_status,
+                "operator_guardrails": operator_guardrails,
+            }
             return self._gm.success_response(result)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("config_error", e, READ_FAILED)

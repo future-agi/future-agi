@@ -268,7 +268,7 @@ def get_overview_kpis(queryset, period_start, period_end):
         ),
         total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
         avg_latency_ms=Coalesce(Avg("latency_ms"), Value(0), output_field=FloatField()),
-        error_count=Count("id", filter=Q(is_error=True)),
+        error_count=Count("id", filter=Q(is_error=True) & ~Q(status_code=499)),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
 
@@ -307,7 +307,7 @@ def get_overview_kpis(queryset, period_start, period_end):
         ),
         total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
         avg_latency_ms=Coalesce(Avg("latency_ms"), Value(0), output_field=FloatField()),
-        error_count=Count("id", filter=Q(is_error=True)),
+        error_count=Count("id", filter=Q(is_error=True) & ~Q(status_code=499)),
         cache_hit_count=Count("id", filter=Q(cache_hit=True)),
     )
 
@@ -394,7 +394,7 @@ def get_usage_timeseries(
             Sum("output_tokens"), Value(0), output_field=IntegerField()
         ),
         total_cost=Coalesce(Sum("cost"), Value(0), output_field=DecimalField()),
-        error_count=Count("id", filter=Q(is_error=True)),
+        error_count=Count("id", filter=Q(is_error=True) & ~Q(status_code=499)),
         avg_latency_ms=Coalesce(Avg("latency_ms"), Value(0), output_field=FloatField()),
     )
 
@@ -671,7 +671,7 @@ def get_error_breakdown(
     # Overall counts
     overall = filtered_qs.aggregate(
         total_requests=Count("id"),
-        total_errors=Count("id", filter=Q(is_error=True)),
+        total_errors=Count("id", filter=Q(is_error=True) & ~Q(status_code=499)),
     )
     total_requests = overall["total_requests"]
     total_errors = overall["total_errors"]
@@ -680,7 +680,9 @@ def get_error_breakdown(
     )
 
     # Breakdown
-    error_qs = _annotate_tag_group(filtered_qs.filter(is_error=True), group_by)
+    error_qs = _annotate_tag_group(
+        filtered_qs.filter(Q(is_error=True) & ~Q(status_code=499)), group_by
+    )
 
     if group_by == "error_message":
         group_field = "error_truncated"
@@ -736,7 +738,7 @@ def get_error_breakdown(
         filtered_qs.annotate(bucket=TruncClass("started_at"))
         .values("bucket")
         .annotate(
-            error_count=Count("id", filter=Q(is_error=True)),
+            error_count=Count("id", filter=Q(is_error=True) & ~Q(status_code=499)),
             total_count=Count("id"),
         )
         .order_by("bucket")
@@ -801,7 +803,7 @@ def get_model_comparison(queryset, period_start, period_end, models_list=None):
             avg_latency_ms=Coalesce(
                 Avg("latency_ms"), Value(0), output_field=FloatField()
             ),
-            error_count=Count("id", filter=Q(is_error=True)),
+            error_count=Count("id", filter=Q(is_error=True) & ~Q(status_code=499)),
             cache_hit_count=Count("id", filter=Q(cache_hit=True)),
             guardrail_trigger_count=Count("id", filter=Q(guardrail_triggered=True)),
         )

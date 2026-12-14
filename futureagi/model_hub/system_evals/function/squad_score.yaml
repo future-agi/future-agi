@@ -1,5 +1,6 @@
 eval_id: 188
 name: squad_score
+display_name: "Squad Score"
 description: "Computes SQuAD-style evaluation: exact match + token F1 for QA tasks. Normalizes text (lowercase, remove articles/punctuation) before comparing."
 eval_tags:
 - NLP Metrics

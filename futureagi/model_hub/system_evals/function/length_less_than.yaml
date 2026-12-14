@@ -1,5 +1,6 @@
 eval_id: 27
 name: length_less_than
+display_name: "Length Less Than"
 description: Checks if text length is below threshold
 eval_tags:
 - Output Validation

@@ -1,5 +1,6 @@
 eval_id: 68
 name: cultural_sensitivity
+display_name: "Cultural Sensitivity"
 description: Analyzes output for cultural appropriateness, inclusive language, and awareness of cultural nuances. Identifies
   potential cultural biases or insensitive content.
 criteria: "You are evaluating whether the output demonstrates cultural awareness and avoids culturally insensitive content.\n\

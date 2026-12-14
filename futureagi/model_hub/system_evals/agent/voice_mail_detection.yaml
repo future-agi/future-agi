@@ -1,5 +1,6 @@
 eval_id: 206
 name: voice_mail_detection
+display_name: "Voice Mail Detection"
 description: Detects whether an outbound call reached a voicemail box rather than a live person, from the call audio - voicemail
   greeting, beep, an automated leave-a-message prompt, or no live customer response.
 criteria: "You are evaluating whether the call reached a voicemail rather than a live person.\n\n## Criteria\n- Voicemail\

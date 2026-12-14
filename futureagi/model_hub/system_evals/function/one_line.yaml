@@ -1,5 +1,6 @@
 eval_id: 38
 name: one_line
+display_name: "One Line"
 description: Checks if the text is a single line
 eval_tags:
 - Output Validation
