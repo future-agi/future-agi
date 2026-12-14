@@ -120,7 +120,7 @@ test("E2E CI builds each stack its five images from one bake file, loaded locall
       ),
     ).target;
   for (const stack of ["distributed", "standalone"]) {
-    const targets = plan(stack);
+    const { "code-executor-base": base, ...targets } = plan(stack);
     assert.deepEqual(Object.keys(targets).sort(), [
       "backend",
       "code-executor",
@@ -128,6 +128,17 @@ test("E2E CI builds each stack its five images from one bake file, loaded locall
       "frontend",
       "gateway",
     ]);
+    // The executor's base is built from Dockerfile.base as a named context,
+    // not pulled by its pinned tag, and is never loaded or tagged itself.
+    assert.equal(base.dockerfile, "Dockerfile.base");
+    assert.deepEqual(base.output, [{ type: "cacheonly" }]);
+    assert.equal(base.tags, undefined);
+    assert.deepEqual(targets["code-executor"].contexts, {
+      "code-executor-base": "target:code-executor-base",
+    });
+    assert.deepEqual(targets["code-executor"].args, {
+      CODE_EXECUTOR_BASE: "code-executor-base",
+    });
     for (const [name, target] of Object.entries(targets)) {
       assert.deepEqual(target.output, [{ type: "docker" }], name);
       assert.equal(target["cache-to"], undefined, name); // read only; e2e-cache.yml writes

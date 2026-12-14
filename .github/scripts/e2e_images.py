@@ -52,9 +52,16 @@ def require(ok: bool, message: str) -> None:
 
 
 def plan(args: list[str]) -> dict[str, dict]:
-    """The resolved bake definition of each target, with this job's env."""
+    """The resolved bake definition of each image target, with this job's env.
+
+    `bake --print` also lists the targets an image reads as a named context
+    (code-executor's `target:code-executor-base`). Those have no tags and a
+    cacheonly output: the bake builds them as part of that image, and they
+    are no image of their own to save, hand over or load.
+    """
     printed = subprocess.run([*BAKE, "--print", *args], check=True, capture_output=True, text=True)
-    return json.loads(printed.stdout)["target"]
+    targets = json.loads(printed.stdout)["target"]
+    return {target: definition for target, definition in targets.items() if definition.get("tags")}
 
 
 def artifact_label(target: str, definition: dict) -> str:
