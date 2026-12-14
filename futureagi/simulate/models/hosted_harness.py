@@ -88,6 +88,9 @@ class HostedHarnessJob(BaseModel):
     )
     current_stage = models.CharField(max_length=64, default="queued")
     current_attempt_number = models.PositiveIntegerField(default=0)
+    credentials_revoked_through = models.PositiveIntegerField(
+        default=0, db_default=0, editable=False
+    )
     seed = models.BigIntegerField()
     scenario_count = models.PositiveSmallIntegerField()
     completed_count = models.PositiveSmallIntegerField(default=0)
