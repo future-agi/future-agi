@@ -219,3 +219,4 @@ export const shouldShowDiffModeButton = (experimentData) => {
 
   return hasAgentConfigs || hasValidPromptConfigs;
 };
+
