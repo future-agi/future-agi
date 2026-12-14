@@ -1645,13 +1645,6 @@ if [[ "$TELEMETRY_RENDER_STATE" != on ]]; then
   telemetry_containers_notice "$project_name"
 fi
 
-# ---------------- telemetry in this project's containers ----------------
-# After `up`, checked when the configuration is off or unknown; an install
-# that keeps telemetry on was told so before it started.
-if [[ "$TELEMETRY_RENDER_STATE" != on ]]; then
-  telemetry_containers_notice "$project_name"
-fi
-
 # ---------------- create captured user ----------------
 if [[ -n "$USER_EMAIL" ]]; then
   step "Creating your account"
