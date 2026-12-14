@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from urllib.parse import urlencode
 
+import structlog
 from django.http import HttpResponse, JsonResponse
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
@@ -25,6 +26,8 @@ from simulate.selectors import rl_ready
 from simulate.serializers.rl_evaluations import (
     RlEvaluationRequestSerializer,
     RlEvaluationSerializer,
+    RlTrainingRunFinishRequestSerializer,
+    RlTrainingRunFinishSerializer,
 )
 from simulate.serializers.rl_runs import (
     RlRunEpisodesQuerySerializer,
@@ -34,13 +37,20 @@ from simulate.serializers.rl_runs import (
     RlRunsQuerySerializer,
     RlRunsSerializer,
 )
-from simulate.services import rl_evaluations, rl_runs, rl_sessions
+from simulate.services import (
+    rl_evaluations,
+    rl_runs,
+    rl_sessions,
+    rl_training_runs,
+)
 from simulate.services.harness_provider import _usage_limit_response
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import request_body
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.errors import format_validation_error
+
+logger = structlog.get_logger(__name__)
 
 
 def _sid(request) -> str | None:
@@ -351,6 +361,19 @@ class DeleteView(_OrsView):
     def post(self, request):
         session = rl_sessions.session_of(request, _sid(request))
         if session.state == RlSession.State.READY:
+            if (
+                not session.log_key
+                and session.sandbox_session_id
+                and session.test_evaluation_id is None
+            ):
+                try:
+                    rl_sessions.fetch_episode_log(session.id)
+                except Exception:  # noqa: BLE001 - a failed log fetch never blocks episode release
+                    logger.warning(
+                        "rl_episode_log_pre_delete_failed",
+                        session_id=str(session.id),
+                        exc_info=True,
+                    )
             status, content, content_type = rl_sessions.relay_buffered(
                 session, "POST", "delete", b""
             )
@@ -405,10 +428,17 @@ class EpisodeRelayView(_OrsView):
 def _run_refused(errors: dict) -> Response:
     """A runs request its serializer refuses, in the service's refusal shape."""
     unknown = any(problems == ["Unknown field."] for problems in errors.values())
-    refused = HostedHarnessError(
-        "unknown_field" if unknown else f"{next(iter(errors))}_invalid",
-        format_validation_error(errors),
+    first_field = next(iter(errors))
+    code = (
+        "unknown_field"
+        if unknown
+        else (
+            "label_invalid"
+            if first_field in ("training_run", "round", "checkpoint")
+            else f"{first_field}_invalid"
+        )
     )
+    refused = HostedHarnessError(code, format_validation_error(errors))
     return Response(refused.as_dict(), status=refused.status_code)
 
 
@@ -525,10 +555,19 @@ class RlEvaluationsView(_EvaluationView):
         validation_error_response=_evaluation_refused,
     )
     def post(self, request):
+        from simulate.services.rl_training_runs import resolve_key_workspace
+
+        organization = rl_sessions.request_organization(request)
+        api_key = getattr(request, "org_api_key", None)
         evaluation, created = rl_evaluations.start_evaluation(
-            request,
             request.validated_data,
+            organization=organization,
+            workspace=resolve_key_workspace(api_key, organization=organization),
+            api_key=api_key,
             idempotency_key=request.headers.get("Idempotency-Key", "").strip() or None,
+            env_name=request.validated_data.get("env_name")
+            or request.headers.get("X-Deployment"),
+            request=request,
         )
         return Response(
             rl_evaluations.evaluation_view(evaluation), status=202 if created else 200
@@ -544,6 +583,21 @@ class RlEvaluationView(_EvaluationView):
             rl_evaluations.evaluation_view(
                 rl_evaluations.evaluation_of(request, evaluation_id)
             )
+        )
+
+
+class TrainingRunFinishView(_EvaluationView):
+    """Mark a labelled training run finished and optionally start its held-out evaluation."""
+
+    @validated_request(
+        RlTrainingRunFinishRequestSerializer,
+        responses={200: RlTrainingRunFinishSerializer},
+        reject_unknown_fields=True,
+        validation_error_response=_evaluation_refused,
+    )
+    def post(self, request):
+        return Response(
+            rl_training_runs.finish_training_run(request, request.validated_data)
         )
 
 
