@@ -350,7 +350,10 @@ class TestAPIKeyBulkPaginationAndQueryShape:
         assert response.status_code == status.HTTP_200_OK
         assert len(seen) == 1
         sql_lower = seen[0].lower()
-        assert 'order by "agentcc_api_key"."id" asc' in sql_lower
+        assert 'order by "agentcc_api_key"."id" asc' in sql_lower or (
+            sql_lower.startswith('select "agentcc_api_key"."id"')
+            and "order by 1 asc" in sql_lower
+        )
         assert "created_at" not in sql_lower
         assert '"last_used_at"' not in sql_lower
 
