@@ -1,11 +1,148 @@
+import uuid
 from collections import defaultdict
+from collections.abc import Mapping
 
 from rest_framework import serializers
 
 from accounts.models import User
+from accounts.utils import get_request_organization
+from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
-from model_hub.models.develop_dataset import Cell, Row
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from tfc.utils.base_model import workspace_scope_q
+from tfc.utils.base_viewset import no_workspace_q
 from tracer.models.project import Project
+from tracer.serializers.filters import StrictInputSerializer
+
+
+class AnnotationTaskListQuerySerializer(StrictInputSerializer):
+    page = serializers.IntegerField(required=False, min_value=1)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+    predictive_journey = serializers.UUIDField(required=False)
+
+
+class AnnotateRowQuerySerializer(StrictInputSerializer):
+    row_order = serializers.IntegerField(min_value=0)
+
+
+class AnnotationLabelsListQuerySerializer(StrictInputSerializer):
+    page = serializers.IntegerField(required=False, min_value=1)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=500)
+    dataset = serializers.UUIDField(required=False)
+    project_id = serializers.UUIDField(required=False)
+    type = serializers.ChoiceField(
+        choices=[choice.value for choice in AnnotationTypeChoices],
+        required=False,
+    )
+    search = serializers.CharField(required=False, allow_blank=True)
+    include_usage_count = serializers.BooleanField(required=False, default=False)
+    include_archived = serializers.BooleanField(required=False, default=False)
+    archived = serializers.BooleanField(required=False)
+
+
+class BulkDestroyAnnotationsRequestSerializer(StrictInputSerializer):
+    annotation_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        allow_empty=False,
+    )
+
+
+class AnnotationLabelValueUpdateSerializer(StrictInputSerializer):
+    row_id = serializers.UUIDField()
+    label_id = serializers.UUIDField()
+    value = serializers.JSONField()
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    column_id = serializers.UUIDField()
+    time_taken = serializers.FloatField(required=False, allow_null=True)
+
+
+class AnnotationResponseFieldUpdateSerializer(StrictInputSerializer):
+    row_id = serializers.UUIDField()
+    column_id = serializers.UUIDField()
+    value = serializers.JSONField()
+
+
+class UpdateAnnotationCellsRequestSerializer(StrictInputSerializer):
+    label_values = AnnotationLabelValueUpdateSerializer(
+        many=True, required=False, default=list
+    )
+    response_field_values = AnnotationResponseFieldUpdateSerializer(
+        many=True, required=False, default=list
+    )
+
+    def validate(self, attrs):
+        if not attrs.get("label_values") and not attrs.get("response_field_values"):
+            raise serializers.ValidationError(
+                "label_values or response_field_values is required."
+            )
+        return attrs
+
+
+class ResetAnnotationsRequestSerializer(StrictInputSerializer):
+    row_id = serializers.UUIDField()
+
+
+class PreviewAnnotationsRequestSerializer(StrictInputSerializer):
+    dataset_id = serializers.UUIDField()
+    static_column = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list
+    )
+    response_column = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list
+    )
+
+    def validate(self, attrs):
+        if not attrs.get("static_column") and not attrs.get("response_column"):
+            raise serializers.ValidationError(
+                "static_column or response_column is required."
+            )
+        return attrs
+
+
+class AnnotationActionMessageResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+
+
+class AnnotationActionMessageResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = AnnotationActionMessageResultSerializer()
+
+
+class BulkDestroyAnnotationsResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    deleted_count = serializers.IntegerField()
+    errors = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+    )
+
+
+class BulkDestroyAnnotationsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = BulkDestroyAnnotationsResultSerializer()
+
+
+class PreviewAnnotationFieldSerializer(serializers.Serializer):
+    column_id = serializers.UUIDField()
+    column_name = serializers.CharField()
+    data_type = serializers.CharField()
+    value = serializers.JSONField(allow_null=True)
+
+
+class PreviewAnnotationDataSerializer(serializers.Serializer):
+    static_fields = PreviewAnnotationFieldSerializer(many=True)
+    response_fields = PreviewAnnotationFieldSerializer(many=True)
+
+
+class PreviewAnnotationsResultSerializer(serializers.Serializer):
+    row_id = serializers.UUIDField()
+    row_number = serializers.IntegerField()
+    preview_data = PreviewAnnotationDataSerializer()
+
+
+class PreviewAnnotationsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = PreviewAnnotationsResultSerializer()
 
 
 class AnnotationsLabelsSerializer(serializers.ModelSerializer):
@@ -14,6 +151,7 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
     )
     trace_annotations_count = serializers.IntegerField(read_only=True, required=False)
     annotation_count = serializers.IntegerField(read_only=True, required=False)
+    archived = serializers.BooleanField(source="deleted", read_only=True)
 
     class Meta:
         model = AnnotationsLabels
@@ -29,6 +167,7 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
             "created_at",
             "trace_annotations_count",
             "annotation_count",
+            "archived",
         ]
         read_only_fields = ["organization"]
 
@@ -40,6 +179,19 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         enforce uniqueness across global labels (projectless).
         """
 
+        # Label type determines the stored Score contract.  Both supported
+        # editors already treat it as immutable after creation; reject a
+        # crafted API update here as well so existing annotations cannot be
+        # reinterpreted under a different schema.
+        if (
+            self.instance is not None
+            and "type" in attrs
+            and attrs["type"] != self.instance.type
+        ):
+            raise serializers.ValidationError(
+                {"type": "Annotation label type cannot be changed."}
+            )
+
         # Fetch the incoming / existing values.
         name = attrs.get("name", getattr(self.instance, "name", None))
         label_type = attrs.get("type", getattr(self.instance, "type", None))
@@ -50,8 +202,7 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         # Attempt to fetch organisation from request context if not supplied
         # directly (typical in API usage).
         if organization is None and "request" in self.context:
-            user = getattr(self.context["request"], "user", None)
-            organization = getattr(user, "organization", None)
+            organization = get_request_organization(self.context["request"])
 
         # Build the queryset to check for duplicates.
         duplicate_qs = AnnotationsLabels.objects.filter(
@@ -85,6 +236,16 @@ class AnnotationsLabelsSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class AnnotationLabelRestoreResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = AnnotationsLabelsSerializer()
+
+
+class AnnotationLabelCreateResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = AnnotationsLabelsSerializer()
+
+
 class AnnotationsSerializer(serializers.ModelSerializer):
     assigned_users = serializers.SerializerMethodField()
     summary = serializers.SerializerMethodField()
@@ -111,6 +272,84 @@ class AnnotationsSerializer(serializers.ModelSerializer):
             "label_requirements",
         ]
         read_only_fields = ["organization"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if getattr(self.context.get("view"), "swagger_fake_view", False):
+            return
+
+        scoped_datasets = self._scoped_datasets_queryset()
+        dataset_field = self.fields.get("dataset")
+        if scoped_datasets is not None and isinstance(
+            dataset_field, serializers.PrimaryKeyRelatedField
+        ):
+            dataset_field.queryset = scoped_datasets
+
+        columns_field = self.fields.get("columns")
+        if isinstance(columns_field, serializers.ManyRelatedField):
+            child_relation = columns_field.child_relation
+            if isinstance(child_relation, serializers.PrimaryKeyRelatedField):
+                child_relation.queryset = self._scoped_columns_queryset(scoped_datasets)
+
+    def _scoped_datasets_queryset(self):
+        view = self.context.get("view")
+        if view is not None and hasattr(view, "_scoped_datasets"):
+            return view._scoped_datasets()
+
+        request = self.context.get("request")
+        if request is None:
+            return None
+
+        user = getattr(request, "user", None)
+        has_org = getattr(request, "organization", None) is not None
+        if not has_org and not getattr(user, "is_authenticated", False):
+            return Dataset.objects.none()
+
+        organization = get_request_organization(request)
+        if organization is None:
+            return Dataset.objects.none()
+
+        workspace = getattr(request, "workspace", None)
+        workspace_q = (
+            no_workspace_q(request)
+            if workspace is None
+            else workspace_scope_q(Dataset, workspace)
+        )
+        return Dataset.objects.filter(
+            workspace_q,
+            organization=organization,
+            deleted=False,
+        )
+
+    def _target_dataset_id(self):
+        initial_data = getattr(self, "initial_data", None)
+        if isinstance(initial_data, Mapping) and "dataset" in initial_data:
+            raw_dataset = initial_data.get("dataset")
+            if isinstance(raw_dataset, Dataset):
+                return raw_dataset.pk
+            if raw_dataset in (None, ""):
+                return None
+            try:
+                return uuid.UUID(str(raw_dataset))
+            except (TypeError, ValueError):
+                return None
+
+        if isinstance(self.instance, Annotations):
+            return self.instance.dataset_id
+        return None
+
+    def _scoped_columns_queryset(self, scoped_datasets):
+        target_dataset_id = self._target_dataset_id()
+        if target_dataset_id is None:
+            return Column.objects.none()
+
+        queryset = Column.objects.filter(
+            dataset_id=target_dataset_id,
+            deleted=False,
+        )
+        if scoped_datasets is not None:
+            queryset = queryset.filter(dataset__in=scoped_datasets)
+        return queryset
 
     def create(self, validated_data):
         labels = self.initial_data.get("labels", [])
@@ -280,7 +519,25 @@ class AnnotationsSerializer(serializers.ModelSerializer):
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
+        ref_name = "DevelopAnnotationsUser"
         fields = ["id", "email", "name", "organization_role", "is_active", "is_staff"]
+
+
+class AnnotationSummaryHeaderSerializer(serializers.Serializer):
+    dataset_coverage = serializers.FloatField(required=False, allow_null=True)
+    completion_eta = serializers.FloatField(required=False, allow_null=True)
+    overall_agreement = serializers.FloatField(required=False, allow_null=True)
+
+
+class AnnotationSummaryResultSerializer(serializers.Serializer):
+    labels = serializers.ListField(child=serializers.JSONField(), default=list)
+    annotators = serializers.ListField(child=serializers.JSONField(), default=list)
+    header = AnnotationSummaryHeaderSerializer(required=False)
+
+
+class AnnotationSummaryResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = AnnotationSummaryResultSerializer()
 
 
 class AnnotationProjectVersionMapperSerializer(serializers.ModelSerializer):

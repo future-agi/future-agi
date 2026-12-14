@@ -1,6 +1,5 @@
 import os
 import random
-import traceback
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
@@ -8,14 +7,13 @@ from typing import Any
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Avg, Count, Max, Min, Q, QuerySet
+from django.db.models import Count, Max, Min, Q, QuerySet
 from django.db.models.functions import TruncDate, TruncHour
 from django.utils import timezone
 
-logger = structlog.get_logger(__name__)
 from accounts.models.workspace import Workspace
 from model_hub.models.score import Score
-from tracer.models.observation_span import ObservationSpan
+from tfc.utils.base_viewset import withholds_workspace_rows
 from tracer.models.project import Project, ProjectSourceChoices
 from tracer.models.trace import Trace, TraceErrorAnalysisStatus
 from tracer.models.trace_error_analysis import (
@@ -31,14 +29,30 @@ from tracer.models.trace_error_analysis_task import (
     TraceErrorAnalysisTask,
     TraceErrorTaskStatus,
 )
+from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.utils.sql_queries import SQL_query_handler
+
+logger = structlog.get_logger(__name__)
 
 
 class TraceErrorAnalysisDB:
     def __init__(self):
         pass
 
-    def fetch_children_span_ids(self, root_span: ObservationSpan):
+    def fetch_children_span_ids(self, root_span):
+        """Recursive children-id walk via raw SQL on the PG table.
+
+        Kept untouched: the SQL helper queries tracer_observation_span
+        directly (not via Django ORM), so it sits outside the
+        ObservationSpan.objects.* migration scope. The dual-write keeps
+        this PG-side data alive for now; the helper itself can be
+        migrated when the PG `tracer_observation_span` table is finally
+        dropped (post-cutover).
+
+        ``root_span`` accepts either a Django ObservationSpan or a CHSpan;
+        both expose a stable string `id`, which is all this method reads.
+        """
         try:
             rows = SQL_query_handler.fetch_children_ids_query(str(root_span.id))
             result_ids = [str(row[0]) for row in rows]
@@ -47,21 +61,29 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in fetching children span ids: {str(e)}")
             return []
 
-    def get_all_spans(self, trace_id) -> list[ObservationSpan]:
-        # Get all root spans for the trace
-        root_spans = ObservationSpan.objects.filter(
-            trace_id=trace_id, parent_span_id__isnull=True
-        )
-        all_spans = []
-        for root in root_spans:
-            all_spans.append(root)
-            # Recursively get all children
-            child_ids = self.fetch_children_span_ids(root)
-            if child_ids:
-                children = ObservationSpan.objects.filter(id__in=child_ids)
-                all_spans.extend(children)
-        # Sort by start_time or created_at
-        return sorted(all_spans, key=lambda s: s.start_time or s.created_at)
+    def get_all_spans(self, trace_id, *, project_id) -> list[CHSpan]:
+        """Return every span in a trace, ordered by start_time.
+
+        Was: filter parent_span_id__isnull=True roots, then recursively
+        walk children via raw SQL (`fetch_children_ids_query`), then
+        union + sort by start_time-or-created_at.
+
+        CH simplification: `list_by_trace` already returns every span
+        for the trace (including roots, children, grandchildren) ordered
+        by (start_time, id). The recursive walk is therefore redundant
+        — CH stores the full flat span set per trace, and `is_deleted=0`
+        filtering matches the legacy `.filter()` default (soft-delete
+        semantics live in the writer / merge layer).
+
+        Return type changed from `list[ObservationSpan]` (no callers
+        depend on the ORM model type — this method is currently unused
+        outside the class).
+
+        ``project_id`` is the trace's verified project: the same trace id can
+        exist in another project or organization.
+        """
+        with get_reader() as reader:
+            return reader.list_by_trace(str(trace_id), project_id=str(project_id))
 
     def get_or_create_error_pattern(
         self,
@@ -120,44 +142,68 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in get_recent_trace_error_analyses: {str(e)}")
             return TraceErrorAnalysis.objects.none()
 
+    def get_analysis_project_ids(
+        self,
+        organization_id: str | None,
+        workspace_id: str | None = None,
+    ) -> list[str]:
+        """Project ids whose error analyses a caller in this organization and
+        workspace may read.
+
+        No workspace: every project of the organization. Default workspace:
+        its projects plus projects with no workspace (created before
+        workspaces). Any other workspace: only its own projects. No
+        organization: no projects.
+
+        ``with_simulation`` keeps simulation projects, as the project join
+        this rule replaces did.
+        """
+        if not organization_id:
+            return []
+        try:
+            query = Project.with_simulation.filter(organization_id=organization_id)
+            if workspace_id:
+                is_default = Workspace.no_workspace_objects.filter(
+                    id=workspace_id,
+                    is_default=True,
+                    organization_id=organization_id,
+                ).exists()
+                if is_default:
+                    query = query.filter(
+                        Q(workspace_id=workspace_id) | Q(workspace_id__isnull=True)
+                    )
+                else:
+                    query = query.filter(workspace_id=workspace_id)
+            return [str(pid) for pid in query.values_list("id", flat=True)]
+        except Exception:
+            logger.exception("get_analysis_project_ids_failed")
+            return []
+
     def get_analysis_by_trace_id(
         self,
         trace_id: str,
-        organization_id: str | None = None,
-        workspace_id: str | None = None,
+        *,
+        project_ids: list[str],
     ) -> TraceErrorAnalysis | None:
         """
-        Get the most recent error analysis for a specific trace
+        Get the most recent error analysis for a trace within ``project_ids``.
+
+        Trace ids are chosen by the client, so the same id can have analyses
+        in several projects or organizations; only rows of ``project_ids``
+        are read. No project ids: no analysis.
         """
+        if not project_ids:
+            return None
         try:
             logger.debug(
                 "get_analysis_by_trace_id_called",
                 trace_id=trace_id,
-                organization_id=organization_id,
+                project_count=len(project_ids),
             )
-            query = TraceErrorAnalysis.objects.filter(trace__id=trace_id)
-
-            if organization_id:
-                query = query.filter(project__organization_id=organization_id)
-
-            if workspace_id:
-                workspace_filter = {"id": workspace_id, "is_default": True}
-                workspace_filter["organization_id"] = organization_id
-                is_default = Workspace.no_workspace_objects.filter(
-                    **workspace_filter
-                ).exists()
-
-                if is_default:
-                    # For default workspace, include projects with:
-                    # 1. The specified workspace
-                    # 2. No workspace (legacy data created before workspaces)
-                    query = query.filter(
-                        Q(project__workspace_id=workspace_id)
-                        | Q(project__workspace_id__isnull=True)
-                    )
-                else:
-                    # For non-default workspaces, only match the specific workspace
-                    query = query.filter(project__workspace_id=workspace_id)
+            query = TraceErrorAnalysis.objects.filter(
+                trace_id=trace_id,
+                project_id__in=[str(pid) for pid in project_ids],
+            )
 
             result = (
                 query.select_related("trace", "project")
@@ -174,7 +220,7 @@ class TraceErrorAnalysisDB:
             )
 
             return result
-        except Exception as e:
+        except Exception:
             logger.exception("get_analysis_by_trace_id_failed", trace_id=trace_id)
             return None
 
@@ -195,49 +241,101 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in get_error_groups_for_analysis: {str(e)}")
             return AnalysisErrorGroup.objects.none()
 
-    def get_error_annotations_for_trace(self, trace: Any) -> QuerySet:
+    def get_error_annotations_for_trace(
+        self, trace: Any, *, project_id: Any
+    ) -> QuerySet:
+        """Error annotations on a trace, kept to ``project_id``.
+
+        Trace ids are chosen by the client, so scores on the same trace id can
+        belong to another project or organization. Scores pinned to the
+        project are kept, as are unpinned scores of the project's
+        organization (the rule ``observe_evidence`` uses). No project: none.
+        """
+        if not project_id:
+            return Score.objects.none()
         try:
+            organization_id = (
+                Project.with_simulation.filter(id=project_id)
+                .values_list("organization_id", flat=True)
+                .first()
+            )
+            if not organization_id:
+                return Score.objects.none()
             return Score.objects.filter(
-                trace=trace, label__name__icontains="error", deleted=False
+                Q(tracer_project_id=project_id) | Q(tracer_project_id__isnull=True),
+                trace=trace,
+                organization_id=organization_id,
+                label__name__icontains="error",
+                deleted=False,
             )
         except Exception as e:
             logger.exception(f"Error in get_error_annotations_for_trace: {str(e)}")
             return Score.objects.none()
 
-    def get_error_spans_for_trace(self, trace: Any) -> QuerySet:
+    def get_error_spans_for_trace(self, trace: Any) -> list[CHSpan]:
+        """Spans on a trace with status="ERROR" (case-insensitive).
+
+        Was: ObservationSpan.objects.filter(trace=trace, status="ERROR").
+        Returns a list of CHSpan (was QuerySet). Currently unused
+        outside the class so the return-type change is safe.
+
+        CH path: load every span for the trace (bounded set), then
+        Python-filter on status — same idiom as analyze_errors.py
+        (commit ab19e7ee9) where the reference batch standardized
+        case-insensitive Python comparison for status fields.
+        """
         try:
-            return ObservationSpan.objects.filter(trace=trace, status="ERROR")
+            trace_id = str(getattr(trace, "id", trace))
+            project_id = getattr(trace, "project_id", None)
+            if not project_id:
+                # No verified project: an unscoped read could return another
+                # tenant's copy of this trace id.
+                return []
+            with get_reader() as reader:
+                spans = reader.list_by_trace(trace_id, project_id=str(project_id))
+            return [s for s in spans if (s.status or "").upper() == "ERROR"]
         except Exception as e:
             logger.exception(f"Error in get_error_spans_for_trace: {str(e)}")
-            return ObservationSpan.objects.none()
+            return []
 
-    def get_tool_usage_patterns(self, project_id, cutoff_date) -> QuerySet:
-        try:
-            return (
-                ObservationSpan.objects.filter(
-                    trace__project_id=project_id,
-                    trace__created_at__gte=cutoff_date,
-                    observation_type="tool",
-                )
-                .values("name")
-                .annotate(
-                    usage_count=Count("id"),
-                    error_count=Count("id", filter=Q(status="ERROR")),
-                    avg_latency=Avg("latency_ms"),
-                )
-                .order_by("-usage_count")
-            )
-        except Exception as e:
-            logger.exception(f"Error in get_tool_usage_patterns: {str(e)}")
-            return (
-                ObservationSpan.objects.none()
-                .values("name")
-                .annotate(
-                    usage_count=Count("id"),
-                    error_count=Count("id", filter=Q(status="ERROR")),
-                    avg_latency=Avg("latency_ms"),
-                )
-                .order_by("-usage_count")
+    def get_tool_usage_patterns(self, project_id, cutoff_date) -> list[dict]:
+        """Tool spans per project with per-name aggregates.
+
+        Was: ObservationSpan.filter(trace__project_id=, trace__created_at__gte=,
+                                    observation_type="tool")
+               .values("name").annotate(usage_count=Count("id"),
+                                        error_count=Count(filter=Q(status=ERROR)),
+                                        avg_latency=Avg("latency_ms"))
+               .order_by("-usage_count")
+
+        CH path: ``CHSpanReader.per_project_group_by_name`` pushes the
+        Count/Count(filter)/Avg shape into CH directly. Returns rows with
+        ``{name, usage_count, error_count, avg_latency, total_cost}``.
+
+        Semantic note: the original used ``trace__created_at__gte`` (the
+        parent Trace's PG ingest timestamp). The CH path filters on
+        ``start_time >= since`` (the span's start timestamp). The two are
+        usually within ingest-pipeline ms of each other, but they are not
+        identical. Acceptable for the recent-window usage pattern this
+        method serves; flagged for callers who need exact PG parity.
+
+        ``limit=10000`` keeps parity with the prior unbounded Django path:
+        the reader's default cap of 50 would silently truncate tail
+        patterns for projects with many tool names. 10k is a safety
+        ceiling — projects with that many distinct tool names need a
+        product-level rethink anyway.
+
+        Consumer (``ee/agenthub/traceerroragent/memory.py:72``) wraps the
+        return in ``list(tool_patterns)`` and assigns directly to the
+        ``tool_patterns`` key of the rollup dict, so list[dict] is the
+        expected shape.
+        """
+        with get_reader() as reader:
+            return reader.per_project_group_by_name(
+                project_id=str(project_id),
+                observation_type="tool",
+                since=cutoff_date,
+                limit=10000,
             )
 
     def get_error_category_aggregates(self, project_id, cutoff_date) -> QuerySet:
@@ -484,38 +582,68 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in list_unresolved_error_patterns: {str(e)}")
             return ErrorPattern.objects.none()
 
-    def get_retrieval_patterns(self, project_id) -> QuerySet:
-        try:
-            return (
-                ObservationSpan.objects.filter(
-                    trace__project_id=project_id,
-                    observation_type="retriever",
-                )
-                .values("name")
-                .annotate(
-                    usage_count=Count("id"),
-                    avg_latency=Avg("latency_ms"),
-                )
-                .order_by("-usage_count")
-            )
-        except Exception as e:
-            logger.exception(f"Error in get_retrieval_patterns: {str(e)}")
-            return ObservationSpan.objects.none().values("name")
+    def get_retrieval_patterns(self, project_id) -> list[dict]:
+        """Retriever spans per project with per-name aggregates.
 
-    def get_chunk_usage_patterns(self, project_id) -> QuerySet:
-        try:
-            return (
-                ObservationSpan.objects.filter(
-                    trace__project_id=project_id,
-                    metadata__chunks__isnull=False,
-                )
-                .values("name")
-                .annotate(usage_count=Count("id"))
-                .order_by("-usage_count")
+        Was: ObservationSpan.filter(trace__project_id=,
+                                    observation_type="retriever")
+               .values("name").annotate(usage_count=Count("id"),
+                                        avg_latency=Avg("latency_ms"))
+               .order_by("-usage_count")
+
+        CH path: ``CHSpanReader.per_project_group_by_name`` returns the
+        same group-by-name aggregate shape. No time filter — the original
+        Django query was unbounded, so we pass ``since=None``.
+
+        ``limit=10000`` keeps parity with the prior unbounded Django path
+        (reader default is 50 which would silently truncate tail
+        patterns). See ``get_tool_usage_patterns`` for the rationale.
+
+        Consumer (``ee/agenthub/traceerroragent/memory.py:373``) wraps the
+        return in ``list(retrieval_spans)`` and exposes it under the
+        ``retrieval_patterns`` key. Returned dicts include
+        ``error_count`` and ``total_cost`` (extra keys from the reader)
+        which the consumer ignores; harmless additions.
+        """
+        with get_reader() as reader:
+            return reader.per_project_group_by_name(
+                project_id=str(project_id),
+                observation_type="retriever",
+                limit=10000,
             )
-        except Exception as e:
-            logger.exception(f"Error in get_chunk_usage_patterns: {str(e)}")
-            return ObservationSpan.objects.none().values("name")
+
+    def get_chunk_usage_patterns(self, project_id) -> list[dict]:
+        """CH25-DEFERRED — needs a typed-JSON path predicate (NOT unlocked by wave-3).
+
+        Pattern: ObservationSpan.filter(trace__project_id=,
+                                        metadata__chunks__isnull=False)
+                   .values("name").annotate(usage_count=Count("id"))
+                   .order_by("-usage_count")
+
+        Why wave-3 ``per_project_group_by_name`` does NOT unlock this:
+          • The blocker is the JSON-path filter
+            ``metadata__chunks__isnull=False``, not the aggregate shape.
+          • ``per_project_group_by_name`` accepts ``observation_type`` /
+            ``status_filter`` only; there is still no reader API for a
+            metadata-key existence predicate.
+
+        Defer until either:
+          (a) the reader gains a ``metadata_has_key(...)`` /
+              ``metadata_path_exists(...)`` filter (the right place for
+              typed-JSON path predicates — companion to wave-3
+              ``per_project_group_by_name``), OR
+          (b) the chunk-usage feature is rebuilt against a dedicated
+              metric or rollup view.
+
+        Currently no production callers — raising NotImplementedError so
+        a future caller surfaces the gap rather than silently scanning
+        the project's full span set in Python.
+        """
+        raise NotImplementedError(
+            "get_chunk_usage_patterns: pending CHSpanReader JSON-path filter "
+            "(metadata.chunks IS NOT NULL). Wave-3 per_project_group_by_name "
+            "does NOT unlock this — see method docstring."
+        )
 
     def save_memory_data(
         self,
@@ -670,7 +798,6 @@ class TraceErrorAnalysisDB:
         Returns dict with clusters and total count
         """
         try:
-
             cutoff_date = timezone.now() - timedelta(days=days)
 
             # Get total count first (without limit/offset)
@@ -718,7 +845,6 @@ class TraceErrorAnalysisDB:
         Returns list of dicts with timestamp and value for each hour
         """
         try:
-
             now = timezone.now()
             start_time = now - timedelta(hours=hours)
 
@@ -780,7 +906,9 @@ class TraceErrorAnalysisDB:
         """
         try:
             # Get cluster
-            cluster = TraceErrorGroup.objects.filter(cluster_id=cluster_id).first()
+            cluster = TraceErrorGroup.objects.filter(
+                cluster_id=cluster_id, target_type="error_feed"
+            ).first()
 
             if not cluster:
                 return None
@@ -812,7 +940,6 @@ class TraceErrorAnalysisDB:
             Dict with trace navigation info
         """
         try:
-
             # Get unique trace_ids ordered by when they first appeared in the cluster
             traces_with_first_seen = (
                 ErrorClusterTraces.objects.filter(cluster__cluster_id=cluster_id)
@@ -895,7 +1022,6 @@ class TraceErrorAnalysisDB:
         Returns list of dicts with timestamp and value for each day
         """
         try:
-
             now = timezone.now()
             start_date = now - timedelta(days=days)
 
@@ -953,40 +1079,71 @@ class TraceErrorAnalysisDB:
     # ============= Falcon Tool Methods =============
 
     def get_cluster_with_access_check(
-        self, cluster_id: str, organization_id: str
+        self,
+        cluster_id: str | None,
+        organization_id: str | uuid.UUID | None,
+        workspace_id: str | uuid.UUID | None = None,
     ) -> TraceErrorGroup | None:
         """
-        Get a TraceErrorGroup by cluster_id with organization-level access check.
-        Returns None if not found or access denied.
+        Get a TraceErrorGroup by cluster_id within the caller's organization
+        and workspace. Returns None if not found or outside the caller's scope.
         """
+        if not cluster_id or not organization_id:
+            return None
+        if not workspace_id and withholds_workspace_rows():
+            return None
         try:
-            cluster = (
-                TraceErrorGroup.objects.filter(cluster_id=cluster_id, deleted=False)
-                .select_related("project")
-                .first()
+            queryset = TraceErrorGroup.objects.filter(
+                cluster_id=cluster_id,
+                deleted=False,
+                target_type="error_feed",
+                project__deleted=False,
+                project__simulation_agent__isnull=True,
+                project__organization_id=organization_id,
             )
+            if workspace_id:
+                workspace = Workspace.no_workspace_objects.filter(
+                    id=workspace_id,
+                    organization_id=organization_id,
+                    deleted=False,
+                    is_active=True,
+                ).first()
+                if workspace is None:
+                    return None
+                if workspace.is_default:
+                    workspace_filter = Q(project__workspace_id=workspace.id)
+                    workspace_filter |= Q(
+                        project__workspace__is_default=True,
+                        project__workspace__organization_id=organization_id,
+                    )
+                    workspace_filter |= Q(project__workspace_id__isnull=True)
+                    queryset = queryset.filter(workspace_filter)
+                else:
+                    queryset = queryset.filter(project__workspace_id=workspace.id)
 
-            if not cluster:
-                return None
-
-            if not Project.objects.filter(
-                id=cluster.project_id, organization_id=organization_id
-            ).exists():
-                return None
-
-            return cluster
+            return queryset.first()
         except Exception as e:
             logger.exception(f"Error in get_cluster_with_access_check: {str(e)}")
             return None
 
-    def get_cluster_trace_ids(self, cluster_id: str, limit: int = 20) -> list[str]:
+    def get_cluster_trace_ids(
+        self, cluster_id: str, *, project_id: Any, limit: int = 20
+    ) -> list[str]:
         """
         Get trace IDs belonging to a cluster, ordered by most recent first.
         Uses .values().annotate() to properly group by trace_id before ordering.
+
+        ``cluster_id`` is unique only within a project, so the cluster's
+        ``project_id`` is required. No project: no trace ids.
         """
+        if not project_id:
+            return []
         try:
             rows = (
-                ErrorClusterTraces.objects.filter(cluster__cluster_id=cluster_id)
+                ErrorClusterTraces.objects.filter(
+                    cluster__cluster_id=cluster_id,
+                    cluster__project_id=project_id,
+                )
                 .exclude(trace=None)
                 .values("trace_id")
                 .annotate(latest=Max("created_at"))
@@ -997,14 +1154,25 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in get_cluster_trace_ids: {str(e)}")
             return []
 
-    def get_error_details_for_traces(self, trace_ids: list[str]) -> QuerySet:
+    def get_error_details_for_traces(
+        self, trace_ids: list[str], *, project_id: Any
+    ) -> QuerySet:
         """
-        Get all TraceErrorDetail records for a set of trace IDs.
+        Get all TraceErrorDetail records for a set of trace IDs in one project.
         Returns queryset with analysis and trace pre-loaded.
+
+        Trace ids are chosen by the client, so the same id can have analyses
+        in several projects or organizations; only analyses of ``project_id``
+        are read. No project: no rows.
         """
+        if not project_id:
+            return TraceErrorDetail.objects.none()
         try:
             return (
-                TraceErrorDetail.objects.filter(analysis__trace_id__in=trace_ids)
+                TraceErrorDetail.objects.filter(
+                    analysis__trace_id__in=trace_ids,
+                    analysis__project_id=project_id,
+                )
                 .select_related("analysis", "analysis__trace", "analysis__project")
                 .order_by("-analysis__analysis_date", "error_id")
             )
@@ -1012,14 +1180,24 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in get_error_details_for_traces: {str(e)}")
             return TraceErrorDetail.objects.none()
 
-    def get_analyses_for_traces(self, trace_ids: list[str]) -> QuerySet:
+    def get_analyses_for_traces(
+        self, trace_ids: list[str], *, project_id: Any
+    ) -> QuerySet:
         """
-        Get the latest TraceErrorAnalysis for each trace in the given set.
-        Returns queryset with trace and project pre-loaded.
+        Get the latest TraceErrorAnalysis in ``project_id`` for each trace in
+        the given set. Returns queryset with trace and project pre-loaded.
+
+        The project filter runs before ``distinct("trace_id")``, so the latest
+        row is picked among the project's own analyses only. No project: no
+        rows.
         """
+        if not project_id:
+            return TraceErrorAnalysis.objects.none()
         try:
             return (
-                TraceErrorAnalysis.objects.filter(trace_id__in=trace_ids)
+                TraceErrorAnalysis.objects.filter(
+                    trace_id__in=trace_ids, project_id=project_id
+                )
                 .select_related("trace", "project")
                 .order_by("trace_id", "-analysis_date")
                 .distinct("trace_id")
@@ -1035,15 +1213,39 @@ class TraceErrorAnalysisDB:
         Get or create a TraceErrorAnalysisTask for a project
         """
         try:
-            task, created = TraceErrorAnalysisTask.objects.get_or_create(
-                project=project,
-                deleted=False,
-                defaults={
-                    "sampling_rate": default_sampling_rate,  # Default 10%
-                    "status": TraceErrorTaskStatus.WAITING,
-                },
+            # Primary: a task created or restored by the previous request
+            # must be found, not created again or restored over.
+            task = (
+                TraceErrorAnalysisTask.all_objects.using("default")
+                .filter(project=project)
+                .first()
             )
-            return task, created
+            if task:
+                if task.deleted:
+                    task.deleted = False
+                    task.deleted_at = None
+                    task.sampling_rate = default_sampling_rate
+                    task.status = TraceErrorTaskStatus.WAITING
+                    task.save(
+                        update_fields=[
+                            "deleted",
+                            "deleted_at",
+                            "sampling_rate",
+                            "status",
+                            "updated_at",
+                        ]
+                    )
+                    return task, True
+                return task, False
+
+            return (
+                TraceErrorAnalysisTask.objects.create(
+                    project=project,
+                    sampling_rate=default_sampling_rate,
+                    status=TraceErrorTaskStatus.WAITING,
+                ),
+                True,
+            )
         except Exception as e:
             logger.exception(f"Error in get_or_create_task_for_project: {str(e)}")
             return None, False
@@ -1249,17 +1451,28 @@ class TraceErrorAnalysisDB:
             logger.exception(f"Error in ensure_all_projects_have_tasks: {str(e)}")
             return 0
 
-    def ingest_trace_error_embeddings(self, trace_id: str) -> int:
+    def ingest_trace_error_embeddings(self, trace_id: str, *, project_id: Any) -> int:
         """
         Generate and store embeddings for all errors from a single trace analysis.
         Called after trace analysis completes.
 
+        ``project_id`` (required) picks that project's analysis: the same trace
+        id can be analysed in another project or organization. No project: no
+        read and no embeddings.
+
         Returns number of embeddings created.
         """
+        if not project_id:
+            logger.warning(
+                "ingest_trace_error_embeddings_without_project", trace_id=trace_id
+            )
+            return 0
         try:
             # Get the analysis and error details for this trace
             analysis = (
-                TraceErrorAnalysis.objects.filter(trace_id=trace_id)
+                TraceErrorAnalysis.objects.filter(
+                    trace_id=trace_id, project_id=project_id
+                )
                 .select_related("project", "trace")
                 .first()
             )
@@ -1285,7 +1498,10 @@ class TraceErrorAnalysisDB:
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.traceerroragent.error_cluster", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.traceerroragent.error_cluster",
+                        exc_info=True,
+                    )
                 return None
             from agentic_eval.core.embeddings.embedding_manager import (
                 EmbeddingManager,
@@ -1383,7 +1599,11 @@ class TraceErrorAnalysisDB:
                     AND metadata.value[indexOf(metadata.key, 'error_detail_pk')] = %(detail_id)s
                     LIMIT 1
                 """
-                result = db.client.execute(query, {"detail_id": str(error_detail_id)})
+                result = db.execute_read(
+                    query,
+                    {"detail_id": str(error_detail_id)},
+                    max_result_rows=1,
+                )
                 return len(result) > 0
             finally:
                 db.close()

@@ -1,12 +1,24 @@
 import { getNumberValidation } from "src/utils/validation";
+import isEqual from "lodash/isEqual";
+import { formatTaskFilters } from "../common";
 import { z } from "zod";
 import {
-  ANNOTATION_COLUMN_IDS,
-  FIELD_CATEGORY_TO_COL_TYPE,
-} from "src/sections/common/EvalsTasks/common";
+  presetToRange,
+  presetToToken,
+} from "src/sections/projects/timeWindowPresets";
+import { serializeTaskFilterRowsForApi } from "src/sections/common/EvalsTasks/task_filter_serialization";
+import {
+  samplingPolicyErrors,
+  samplingPolicyForApi,
+} from "src/sections/tasks/components/samplingPolicyForm";
 
-const RANGE_OPS = new Set(["between", "not_between"]);
-const LIST_OPS = new Set(["in", "not_in"]);
+const TASK_FILTER_PROPERTY_TO_API = {
+  span_kind: "observation_type",
+  observation_type: "observation_type",
+};
+
+export const getTaskFilterApiKey = (property) =>
+  TASK_FILTER_PROPERTY_TO_API[property] || property;
 
 // Form-row `property` → outer-filters sibling key the BE honors. `node_type`
 // is a FE alias for `observation_type` (the eval-task handler can't resolve
@@ -14,93 +26,40 @@ const LIST_OPS = new Set(["in", "not_in"]);
 const TOP_LEVEL_SIBLING_KEY_BY_PROPERTY = {
   observation_type: "observation_type",
   node_type: "observation_type",
+  span_kind: "observation_type",
   session_id: "session_id",
+  trace_id: "trace_id",
 };
 
-// Merge form rows for the same (columnId, op) into one wire entry. Scalar
-// rows for list ops fold into array `filterValue`; multiple scalars under a
-// single-value op are promoted to `in`. Matches list_spans_observe's flat
-// shape — every chip carries its own `col_type` and the BE dispatches.
+// Source-less positive ID links retain their legacy sibling payload.
+// Explicit identities and exclusions need canonical rows to retain semantics.
+const isCanonicalIdFilter = (filter) =>
+  ["trace_id", "session_id"].includes(filter?.property) &&
+  Boolean(
+    filter.apiColType ||
+      filter.filterConfig?.colType ||
+      filter.fieldCategory ||
+      filter.registryId ||
+      filter.property_id ||
+      !["equals", "in"].includes(filter.filterConfig?.filterOp || "equals"),
+  );
+
+// One form row → one wire entry. Cross-row composition is the BE's job —
+// merging same-column rows would collapse "not_contains A AND not_contains B"
+// into "in [A, B]" and invert intent. OR is expressed within a single multi-
+// value `in`/`not_in` row, not across rows.
 export const extractAttributeFilters = (filters) => {
-  const merged = new Map();
-  (filters || [])
-    .filter((f) => {
-      if (!f) return false;
-      // Sibling keys are emitted separately by getNewTaskFilters.
-      if (f.property in TOP_LEVEL_SIBLING_KEY_BY_PROPERTY) return false;
-      // Legacy rows with neither apiColType nor propertyId are BE no-ops.
-      if (!f.propertyId && f.property !== "attributes") return false;
-      return true;
-    })
-    .forEach((f) => {
-      const columnId = f.propertyId || f.property;
-      if (!columnId) return;
-      const op = f?.filterConfig?.filterOp || "equals";
-      const filterType = f?.filterConfig?.filterType || "text";
-      const key = `${columnId}|${op}|${filterType}`;
-      if (!merged.has(key)) {
-        // Resolution: pinned ANNOTATION ids → row.apiColType (canonical) →
-        // fieldCategory fallback → SPAN_ATTRIBUTE default.
-        let apiColType;
-        if (ANNOTATION_COLUMN_IDS.has(columnId)) {
-          apiColType = "ANNOTATION";
-        } else if (f?.apiColType) {
-          apiColType = f.apiColType;
-        } else if (FIELD_CATEGORY_TO_COL_TYPE[f?.fieldCategory]) {
-          apiColType = FIELD_CATEGORY_TO_COL_TYPE[f.fieldCategory];
-        } else {
-          apiColType = "SPAN_ATTRIBUTE";
-        }
-
-        merged.set(key, {
-          columnId,
-          op,
-          filterType,
-          apiColType,
-          rangeValue: undefined,
-          values: [],
-        });
-      }
-      const entry = merged.get(key);
-      const v = f?.filterConfig?.filterValue;
-      if (RANGE_OPS.has(op)) {
-        entry.rangeValue = Array.isArray(v) ? v : entry.rangeValue;
-      } else if (LIST_OPS.has(op)) {
-        const arr = Array.isArray(v)
-          ? v
-          : v !== undefined && v !== null && v !== ""
-            ? [v]
-            : [];
-        entry.values.push(...arr);
-      } else if (v !== undefined && v !== null && v !== "") {
-        entry.values.push(v);
-      }
-    });
-
-  return Array.from(merged.values()).map((entry) => {
-    let filterValue;
-    let filterOp = entry.op;
-    if (RANGE_OPS.has(filterOp)) {
-      filterValue = entry.rangeValue;
-    } else if (LIST_OPS.has(filterOp)) {
-      filterValue = entry.values;
-    } else if (entry.values.length > 1) {
-      // Multiple scalar rows under a single-value op → promote to `in`.
-      filterOp = "in";
-      filterValue = entry.values;
-    } else if (entry.values.length === 1) {
-      filterValue = entry.values[0];
-    }
-    return {
-      columnId: entry.columnId,
-      filterConfig: {
-        filterType: entry.filterType,
-        filterOp,
-        colType: entry.apiColType,
-        ...(filterValue !== undefined && { filterValue }),
-      },
-    };
+  const attributeRows = (filters || []).filter((f) => {
+    if (!f) return false;
+    // Sibling keys are emitted separately by getNewTaskFilters.
+    if (isCanonicalIdFilter(f)) return true;
+    if (f.property in TOP_LEVEL_SIBLING_KEY_BY_PROPERTY) return false;
+    // Legacy rows with neither apiColType nor propertyId are BE no-ops.
+    if (!f.propertyId && f.property !== "attributes") return false;
+    return true;
   });
+
+  return serializeTaskFilterRowsForApi(attributeRows);
 };
 
 // Sibling-key extraction: rows whose property maps to a top-level BE key
@@ -108,8 +67,19 @@ export const extractAttributeFilters = (filters) => {
 const extractSiblingFilters = (filters) => {
   const out = {};
   (filters || []).forEach((f) => {
-    const beKey = TOP_LEVEL_SIBLING_KEY_BY_PROPERTY[f?.property];
-    if (!beKey) return;
+    // Preserve old saved span links without retyping canonical or raw rows.
+    const beKey =
+      TOP_LEVEL_SIBLING_KEY_BY_PROPERTY[f?.property] ||
+      (f?.property === "span_id" &&
+      !f.propertyId &&
+      !f.apiColType &&
+      !f.filterConfig?.colType &&
+      !f.fieldCategory &&
+      !f.registryId &&
+      !f.property_id
+        ? "span_id"
+        : undefined);
+    if (!beKey || isCanonicalIdFilter(f)) return;
     const val = f?.filterConfig?.filterValue;
     const vals = Array.isArray(val)
       ? val
@@ -126,21 +96,137 @@ const extractSiblingFilters = (filters) => {
   return out;
 };
 
+// Keep byte-significant stored clauses (including legacy entries without a
+// col_type), not the editor's canonical rendering of them. Associate edits
+// with their original slot; append new clauses to the current list. Older
+// clauses that the form can't display survive even when another row changes.
+function samplingEditFilters(saved, rows, siblings) {
+  const originalRows = formatTaskFilters(saved, true);
+  const wire = { ...saved, ...siblings };
+  delete wire.date_range;
+  delete wire.date_preset;
+  for (const [key, previous] of Object.entries(
+    extractSiblingFilters(originalRows),
+  )) {
+    if (!Object.hasOwn(siblings, key)) delete wire[key];
+    else if (isEqual(siblings[key], previous)) wire[key] = saved[key];
+  }
+  for (const list of ["filters", "span_attributes_filters"]) {
+    const original = new Map(
+      originalRows
+        .filter((r) => r.storedFilterList === list)
+        .map((r) => [r.storedFilterIndex, r]),
+    );
+    const replacements = new Map();
+    const added = [];
+    rows
+      .filter((r) => (r.storedFilterList || "filters") === list)
+      .forEach((row) => {
+        const items = extractAttributeFilters([row]);
+        const index = row.storedFilterIndex;
+        if (!original.has(index)) added.push(...items);
+        else {
+          const unchanged = isEqual(
+            items,
+            extractAttributeFilters([original.get(index)]),
+          );
+          replacements.set(index, [
+            ...(replacements.get(index) || []),
+            ...(unchanged ? [saved[list][index]] : items),
+          ]);
+        }
+      });
+    if (Object.hasOwn(saved, list) || added.length) {
+      wire[list] = [
+        ...(saved[list] || []).flatMap((raw, index) =>
+          original.has(index) ? replacements.get(index) || [] : [raw],
+        ),
+        ...added,
+      ];
+    }
+  }
+  return wire;
+}
+
 export const getNewTaskFilters = (data, projectId, ignoreDate = false) => {
   const filters = { project_id: projectId?.length ? projectId : null };
 
-  const attributeFilters = extractAttributeFilters(data?.filters);
   Object.assign(filters, extractSiblingFilters(data?.filters));
 
-  if (data?.runType === "historical" && !ignoreDate) {
+  // A sampling policy's own event-time window is the only time authority for
+  // its population. Never send a second, hidden task date range with it.
+  if (data?.runType === "historical" && !ignoreDate && !data?.samplingPolicy) {
+    // A relative preset re-anchors to now on save; Custom is kept verbatim.
+    // Writing the key every save is also what migrates pre-existing tasks.
+    const preset = data?.datePreset || "Custom";
+    const range = presetToRange(preset);
+    const [start, end] = range || [data?.startDate, data?.endDate];
+    filters["date_preset"] = presetToToken(preset);
     filters["date_range"] = [
-      new Date(data?.startDate).toISOString(),
-      new Date(data?.endDate).toISOString(),
+      new Date(start).toISOString(),
+      new Date(end).toISOString(),
     ];
   }
 
-  return { filters, attributeFilters };
+  if (data?.samplingPolicy && data.storedFilterEnvelope) {
+    // Both lists have already been placed into the wire envelope. Callers
+    // must not append another canonical list over the restored one.
+    return {
+      filters: samplingEditFilters(
+        data.storedFilterEnvelope,
+        data.filters || [],
+        filters,
+      ),
+      attributeFilters: [],
+    };
+  }
+  return { filters, attributeFilters: extractAttributeFilters(data?.filters) };
 };
+
+// Omission on a named edit means reuse the exact server-side filter. Sending a
+// browser round-trip instead can round a 64-bit integer or echo a bound user ID.
+export function samplingRequestFilterFields(data, project) {
+  const saved = data.storedFilterEnvelope;
+  if (
+    data.samplingTaskId &&
+    data.samplingPolicy &&
+    saved &&
+    isEqual(data.filters || [], formatTaskFilters(saved, true))
+  )
+    return {};
+
+  const { filters, attributeFilters } = getNewTaskFilters(data, project);
+  const wire = {
+    ...filters,
+    ...(attributeFilters.length ? { filters: attributeFilters } : {}),
+  };
+  if (data.samplingTaskId && data.samplingPolicy) {
+    const unsafeInteger = (value) =>
+      typeof value === "number"
+        ? Number.isInteger(value) && !Number.isSafeInteger(value)
+        : value !== null &&
+          typeof value === "object" &&
+          Object.values(value).some(unsafeInteger);
+    if (unsafeInteger(wire)) {
+      throw new RangeError(
+        "This filter contains an integer too large for the editor. Leave the filters unchanged or edit them through the API.",
+      );
+    }
+    // Explicit edits are rebound to the requesting user on the server; never
+    // transmit a principal copied from a saved annotation restriction.
+    for (const key of ["filters", "span_attributes_filters"]) {
+      if (!Array.isArray(wire[key])) continue;
+      wire[key] = wire[key].map((row) => {
+        if (row?.column_id !== "my_annotations" || !row.filter_config)
+          return row;
+        const config = { ...row.filter_config };
+        delete config.user_id;
+        return { ...row, filter_config: config };
+      });
+    }
+  }
+  return { filters: wire };
+}
 
 export const NewTaskValidationSchema = () =>
   z
@@ -152,6 +238,24 @@ export const NewTaskValidationSchema = () =>
         getNumberValidation("Max Spans is required"),
       ]),
       samplingRate: getNumberValidation("Sampling Rate is required"),
+      samplingPolicy: z
+        .object({})
+        .passthrough()
+        .nullable()
+        .optional()
+        .superRefine((policy, ctx) => {
+          // Blank or invalid quotas block save; they never serialize as a
+          // different selection mode, 0, NaN or an implied 100%.
+          Object.entries(samplingPolicyErrors(policy)).forEach(
+            ([path, message]) =>
+              ctx.addIssue({
+                code: z.ZodIssueCode.custom,
+                path: path.split("."),
+                message,
+              }),
+          );
+        })
+        .transform(samplingPolicyForApi),
       evalsDetails: z
         .array(z.any())
         .min(1, { message: "At least one evaluation is required" })
@@ -166,16 +270,28 @@ export const NewTaskValidationSchema = () =>
         .transform((evals) => evals.map((e) => e.id)),
       startDate: z.string(),
       endDate: z.string(),
+      // Listed for the same reason as rowType below — zod strips unlisted keys.
+      datePreset: z.string().optional(),
       runType: z.enum(["historical", "continuous"], {
         message: "Run Type is required",
       }),
-      // Declared so zod's strip doesn't drop the tab-selected value pre-transform.
+      // Without listing rowType here, zod's .object() strips it before
+      // the transform runs and the form-state value (set by the
+      // Spans/Traces/Sessions tabs in TaskConfigPanel) is silently
+      // dropped — every payload then defaults to "spans".
       rowType: z.enum(["spans", "traces", "sessions", "voiceCalls"]).optional(),
+      storedFilterEnvelope: z.record(z.any()).optional(),
       filters: z
         .array(
           z.object({
             id: z.string().optional(),
+            storedFilterList: z
+              .enum(["filters", "span_attributes_filters"])
+              .optional(),
+            storedFilterIndex: z.number().int().nonnegative().optional(),
             propertyId: z.string().optional(),
+            registryId: z.string().optional(),
+            property_id: z.string().optional(),
             property: z.string().optional(),
             fieldCategory: z.string().optional(),
             fieldLabel: z.string().optional(),
@@ -186,6 +302,9 @@ export const NewTaskValidationSchema = () =>
                 filterOp: z.any().optional(),
                 filterValue: z.any().optional(),
                 colType: z.string().optional(),
+                attributeValueTypes: z
+                  .array(z.enum(["string", "number", "boolean"]).nullable())
+                  .optional(),
               })
               .optional(),
           }),
@@ -194,7 +313,7 @@ export const NewTaskValidationSchema = () =>
     })
     .refine(
       (data) => {
-        if (data.runType === "historical") {
+        if (data.runType === "historical" && !data.samplingPolicy) {
           return !!data.spansLimit;
         }
         return true;
@@ -211,8 +330,17 @@ export const NewTaskValidationSchema = () =>
       const finalData = {
         name: data?.name,
         project: data?.project,
-        spansLimit: data?.spansLimit,
+        // The custom row-limit input yields a string; the API contract
+        // requires spans_limit as an integer, and strict request-contract
+        // validation aborts the POST on a string.
+        spansLimit:
+          data?.spansLimit != null && data?.spansLimit !== ""
+            ? Number(data.spansLimit)
+            : data?.spansLimit,
         samplingRate: data?.samplingRate,
+        ...(data.samplingPolicy !== undefined
+          ? { samplingPolicy: data.samplingPolicy }
+          : {}),
         evals: data?.evalsDetails,
         runType: data?.runType,
         rowType: data?.rowType ?? "spans",

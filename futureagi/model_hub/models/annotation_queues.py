@@ -211,6 +211,22 @@ class AnnotationQueue(BaseModel):
     def __str__(self):
         return f"AnnotationQueue: {self.name}"
 
+    def save(self, *args, **kwargs):
+        is_new = self._state.adding
+        super().save(*args, **kwargs)
+
+        if not is_new or not self.created_by_id:
+            return
+
+        AnnotationQueueAnnotator.objects.get_or_create(
+            queue=self,
+            user_id=self.created_by_id,
+            defaults={
+                "role": AnnotatorRole.MANAGER.value,
+                "roles": FULL_ACCESS_QUEUE_ROLES,
+            },
+        )
+
 
 class AnnotationQueueLabel(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -224,7 +240,10 @@ class AnnotationQueueLabel(BaseModel):
         on_delete=models.CASCADE,
         related_name="queue_memberships",
     )
-    required = models.BooleanField(default=True)
+    # Labels are optional to fill unless a queue owner explicitly marks them
+    # required. Marking a label required is a gated feature, so the default
+    # must stay off — otherwise every plainly-added label trips the gate.
+    required = models.BooleanField(default=False)
     order = models.IntegerField(default=0)
 
     class Meta:
@@ -289,11 +308,20 @@ def user_has_annotation_queue_admin_access(queue, user):
     if not workspace:
         return False
 
+    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
 
+    # A workspace row counts only alongside an active membership of the
+    # workspace's organization, as in the central RBAC helpers.
+    org_member_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=user,
+        organization_id=workspace.organization_id,
+        is_active=True,
+    ).values("user_id")
     membership = (
         WorkspaceMembership.no_workspace_objects.filter(
+            Q(user_id__in=org_member_ids),
             workspace=workspace,
             user=user,
             is_active=True,
@@ -301,8 +329,96 @@ def user_has_annotation_queue_admin_access(queue, user):
         .order_by("-updated_at")
         .first()
     )
-    return bool(
-        membership and membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+    return bool(membership and membership.level_or_legacy >= Level.WORKSPACE_ADMIN)
+
+
+def annotation_queue_scope_users(queue):
+    """Active users who may hold a role on ``queue`` right now.
+
+    A user counts when they have an active membership of the queue's
+    organization and, for a workspace queue, either an active row in that
+    workspace or an organization Admin/Owner membership (global workspace
+    access). This is the set the annotator picker offers
+    (``develop_annotations`` user list). ``User.organization`` alone never
+    counts, and neither does a workspace row without the organization row.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    org_memberships = OrganizationMembership.no_workspace_objects.filter(
+        organization_id=queue.organization_id,
+        is_active=True,
+    )
+    users = User.objects.filter(
+        is_active=True,
+        id__in=org_memberships.values("user_id"),
+    )
+    if not queue.workspace_id:
+        return users
+
+    workspace_member_ids = WorkspaceMembership.no_workspace_objects.filter(
+        workspace_id=queue.workspace_id,
+        is_active=True,
+    ).values("user_id")
+    org_admin_ids = org_memberships.filter(_org_admin_membership_q()).values("user_id")
+    return users.filter(Q(id__in=workspace_member_ids) | Q(id__in=org_admin_ids))
+
+
+def _org_admin_membership_q():
+    """Organization memberships with global workspace access: Admin and above,
+    or a legacy Admin/Owner role on a row without a numeric level."""
+    from tfc.constants.levels import Level
+
+    legacy_admin = Q(level__isnull=True, role__in=["Admin", "Owner"])
+    return Q(level__gte=Level.ADMIN) | legacy_admin
+
+
+def annotation_queues_in_user_scope_q(user, queue_path=""):
+    """``Q`` matching the annotation queues ``user`` is still in scope for.
+
+    The per-user side of ``annotation_queue_scope_users``: an active
+    membership of the queue's organization and, for a workspace queue, an
+    active row in that workspace or an organization Admin/Owner membership.
+    ``queue_path`` is the lookup from the filtered model to the queue, e.g.
+    ``"queue"`` on ``QueueItem`` or ``AnnotationQueueAnnotator``.
+    """
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
+    prefix = f"{queue_path}__" if queue_path else ""
+    org_memberships = OrganizationMembership.no_workspace_objects.filter(
+        user=user,
+        is_active=True,
+    )
+    org_ids = org_memberships.values("organization_id")
+    admin_org_ids = org_memberships.filter(_org_admin_membership_q()).values(
+        "organization_id"
+    )
+    workspace_ids = WorkspaceMembership.no_workspace_objects.filter(
+        user=user,
+        is_active=True,
+    ).values("workspace_id")
+
+    in_org = Q(**{f"{prefix}organization__in": org_ids})
+    no_workspace = Q(**{f"{prefix}workspace__isnull": True})
+    in_workspace = Q(**{f"{prefix}workspace__in": workspace_ids})
+    org_admin = Q(**{f"{prefix}organization__in": admin_org_ids})
+    return in_org & (no_workspace | in_workspace | org_admin)
+
+
+def active_queue_annotators(queue, queryset=None):
+    """Live ``AnnotationQueueAnnotator`` rows of ``queue`` whose user is still
+    in the queue's scope (see ``annotation_queue_scope_users``).
+
+    Removing someone from the organization or workspace leaves their queue row
+    in place, so every path that assigns, mentions or notifies queue members
+    reads them through this filter.
+    """
+    if queryset is None:
+        queryset = AnnotationQueueAnnotator.objects.filter(queue=queue)
+    return queryset.filter(
+        deleted=False,
+        user_id__in=annotation_queue_scope_users(queue).values("id"),
     )
 
 
@@ -412,6 +528,7 @@ class QueueItem(BaseModel):
         null=True,
         blank=True,
         related_name="queue_items",
+        db_constraint=False,  # CH scale: SCALE_ARCHITECTURE.md §9a
     )
     observation_span = models.ForeignKey(
         "tracer.ObservationSpan",
@@ -419,6 +536,7 @@ class QueueItem(BaseModel):
         null=True,
         blank=True,
         related_name="queue_items",
+        db_constraint=False,  # CH scale: SCALE_ARCHITECTURE.md §9a
     )
     prototype_run = models.ForeignKey(
         "model_hub.RunPrompter",
@@ -440,6 +558,7 @@ class QueueItem(BaseModel):
         null=True,
         blank=True,
         related_name="queue_items",
+        db_constraint=False,  # CH scale: SCALE_ARCHITECTURE.md §9a
     )
 
     organization = models.ForeignKey(
@@ -454,6 +573,34 @@ class QueueItem(BaseModel):
         null=True,
         blank=True,
     )
+    # Denormalized from the item's source project so the render/list CH reads can
+    # prune by the ``spans`` PK prefix (project_id) instead of scanning the whole
+    # multi-tenant table. Best-effort: a NULL project falls back to an unscoped
+    # read (correct, just slow). Deliberately NOT a source FK and kept out of
+    # SOURCE_TYPE_FK_MAP, so clean()'s mutual-exclusion never touches it.
+    project = models.ForeignKey(
+        "tracer.Project",
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+        db_constraint=False,  # CH scale: SCALE_ARCHITECTURE.md §9a
+    )
+    # Denormalized render payload for the items grid, captured at add time from
+    # the source object the add path has already resolved (so it costs no extra
+    # read). Rendering a page used to mean one ``spans FINAL`` merge per page —
+    # ~1.5-2.3s on a large voice project — to show a name and two 200-char
+    # previews (TH-7211). Project-scoping alone does not fix it: the ``spans``
+    # PK is (project_id, observation_type, service_name, start_time) and only
+    # the first column is constrained, so every partition still merges.
+    #
+    # A queue item is a snapshot of a TERMINAL source (``add_items`` refuses a
+    # trace whose root span is still running), so this never goes stale in
+    # normal operation. It is a cache, not a source of truth: NULL means "not
+    # captured" and the serializer falls back to the live read, and the
+    # annotate/detail path always reads live so an opened item shows the truth
+    # even if its source was deleted after capture.
+    source_preview = models.JSONField(null=True, blank=True)
 
     class Meta:
         indexes = [
@@ -896,3 +1043,38 @@ class AutomationRule(BaseModel):
 
     def __str__(self):
         return f"AutomationRule: {self.name} (queue={self.queue_id})"
+
+
+class AnnotationNotificationState(BaseModel):
+    """Per-user state for the annotation digest emails.
+
+    Tracks two cadences:
+    - **Realtime (every 15min cron):** when ``last_realtime_digest_at`` is
+      older than the 60-minute throttle, eligible to fire if there are new
+      pending items since that timestamp.
+    - **Daily (hourly cron):** when local-time-now matches
+      ``daily_digest_hour_local`` and ``last_daily_digest_at`` is older
+      than ~12h, eligible to fire with a current-state snapshot.
+
+    ``digest_enabled = False`` opts the user out of both tracks
+    (unsubscribe link in the email footer flips this). ``realtime_snoozed_until``
+    pauses just the realtime track for N days when the user clicks Snooze.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.OneToOneField(
+        User,
+        on_delete=models.CASCADE,
+        related_name="annotation_notification_state",
+    )
+    last_realtime_digest_at = models.DateTimeField(null=True, blank=True)
+    last_daily_digest_at = models.DateTimeField(null=True, blank=True)
+    digest_enabled = models.BooleanField(default=True)
+    realtime_snoozed_until = models.DateTimeField(null=True, blank=True)
+    daily_digest_hour_local = models.IntegerField(
+        default=9,
+        help_text="Hour of day (0-23) to send the daily digest in the user's local TZ.",
+    )
+
+    def __str__(self):
+        return f"AnnotationNotificationState({self.user_id})"

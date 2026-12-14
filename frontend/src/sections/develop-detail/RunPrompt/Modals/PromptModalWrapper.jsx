@@ -1,17 +1,21 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogTitle,
-  IconButton,
   Stack,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
-import Iconify from "src/components/iconify";
+
+const actionBtnBaseSx = {
+  minWidth: "90px",
+  minHeight: "32px",
+  textTransform: "none",
+};
 
 export default function PromptModalWrapper({
   children,
@@ -30,7 +34,7 @@ export default function PromptModalWrapper({
 }) {
   const theme = useTheme();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       disableEscapeKeyDown={isLoading}
       onClose={() => {
@@ -39,7 +43,7 @@ export default function PromptModalWrapper({
       }}
       PaperProps={{
         sx: {
-          width: "570px",
+          width: "560px",
           borderRadius: theme.spacing(1),
           padding: theme.spacing(2),
           display: "flex",
@@ -57,18 +61,6 @@ export default function PromptModalWrapper({
           >
             {title}
           </Typography>
-          <IconButton
-            disabled={isLoading}
-            onClick={onClose}
-            sx={{
-              position: "absolute",
-              top: "12px",
-              right: "12px",
-              color: "text.primary",
-            }}
-          >
-            <Iconify icon="akar-icons:cross" />
-          </IconButton>
         </Stack>
         {subTitle && (
           <Typography
@@ -99,8 +91,9 @@ export default function PromptModalWrapper({
             onClick={onClose}
             variant="outlined"
             type="button"
+            size="small"
             sx={{
-              minWidth: "180px",
+              ...actionBtnBaseSx,
               "&:hover": {
                 borderColor: "divider",
               },
@@ -121,10 +114,10 @@ export default function PromptModalWrapper({
           variant="contained"
           color="primary"
           type="submit"
+          size="small"
           onClick={onSubmit}
           sx={{
-            minWidth: "180px",
-            minHeight: "38px",
+            ...actionBtnBaseSx,
             marginLeft: "0 !important",
             ...actionBtnSx,
           }}
@@ -135,7 +128,7 @@ export default function PromptModalWrapper({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

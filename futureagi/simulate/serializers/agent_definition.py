@@ -1,104 +1,164 @@
-import re
-from dataclasses import dataclass
-from typing import Any, Optional
+from contextlib import contextmanager
 
 from django.conf import settings
-from django.core.validators import URLValidator
 from django.db import transaction
 from rest_framework import serializers
 
-# LiveKit URLs are valid in either WebSocket form (wss://, ws://) or HTTP
-# form (https://, http://). The frontend stores whatever the user typed
-# and the backend converts the scheme at use-time in three places:
-# ValidateLiveKitCredentialsView, simulate.services.livekit.config, and
-# LiveKitBridgeConnector._http_url. So the validator just needs to accept
-# all four schemes.
-_LIVEKIT_URL_VALIDATOR = URLValidator(schemes=["http", "https", "ws", "wss"])
-
+from agentcc.services.credential_manager import ENCRYPTED_PREFIX, mask_key
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from simulate.models import AgentDefinition, AgentVersion
-from simulate.models.agent_definition import AgentTypeChoices
+from simulate.models.agent_definition import AgentTypeChoices, ProviderCredentials
+from simulate.serializers.requests.agent_definition import (
+    validate_agent_edit_changes,
+    validate_connect_fields,
+    validate_livekit_url_value,
+)
+from simulate.serializers.websocket_fields import (
+    WebsocketHeadersField,
+    WebsocketUrlField,
+)
+from simulate.services.agent_definition import (
+    KNOWLEDGE_BASE_NOT_FOUND,
+    MASKED_VALUE,
+    CredentialsNeedReentry,
+    WebsocketFields,
+    is_masked,
+    merge_websocket_secrets,
+    scoped_knowledge_base_queryset,
+    sync_provider_credentials,
+)
+from simulate.services.types.agent_definition import ProviderCredentialsInput
+from simulate.services.voice_binding import MARKER, scope_workspace
+from simulate.services.voice_binding_writer import definitions_for_edit, edit_binding
 from simulate.temporal.constants import DEFAULT_ORG_LIMIT
+from tfc.permissions.utils import cached_is_read_only_user
+from tfc.routers import primary_required
 from tracer.models.observability_provider import ProviderChoices
-
-MASKED_VALUE = "********"
-
-
-def _is_masked(value: str) -> bool:
-    """Detect whether ``value`` is one of the mask strings the backend returns
-    on read, so we can avoid re-encrypting a masked display string as if it
-    were a real credential.
-
-    Must match every output of:
-    - :func:`agentcc.services.credential_manager.mask_key` which returns
-      ``""`` for empty, ``"****"`` for keys of length <= 8, and
-      ``"<first4>...<last4>"`` (11 chars, ``...`` at index 4) for longer keys.
-    - :meth:`ProviderCredentials.get_masked_api_secret` which returns the
-      constant ``"********"`` (``MASKED_VALUE``) when a secret is set.
-    """
-    if not value:
-        return False
-    if value == MASKED_VALUE:  # secret mask
-        return True
-    if value == "****":  # short-key mask
-        return True
-    # Long-key mask: exactly 11 chars, `...` at index 4
-    if len(value) == 11 and value[4:7] == "...":
-        return True
-    return False
+from tracer.services.observability_switch import observability_is_on
 
 
-@dataclass
-class ProviderCredentialsInput:
-    """Typed payload for :meth:`AgentDefinitionSerializer._sync_provider_credentials`.
+def _validate_legacy_livekit_url(value):
+    return validate_livekit_url_value(value, allow_legacy_schemes=True)
 
-    Captures every field that can land in a ``ProviderCredentials`` row,
-    regardless of provider. ``provider`` is the discriminator:
 
-    - ``livekit`` / ``livekit_bridge`` → uses the six ``livekit_*`` fields.
-    - ``retell`` / default (``vapi``) → uses ``api_key`` + ``assistant_id``.
+_LIVEKIT_URL_VALIDATOR = _validate_legacy_livekit_url
 
-    Fields are ``Optional`` because DRF may or may not include them in
-    ``validated_data`` depending on the request payload. Missing values are
-    treated as "don't touch" by the sync logic (secrets are never cleared
-    by a missing key).
-    """
 
-    provider: str
-    api_key: Optional[str] = None
-    assistant_id: Optional[str] = None
-    livekit_url: Optional[str] = None
-    livekit_api_key: Optional[str] = None
-    livekit_api_secret: Optional[str] = None
-    livekit_agent_name: Optional[str] = None
-    livekit_config_json: Optional[dict[str, Any]] = None
-    livekit_max_concurrency: Optional[int] = None
+def _scope_knowledge_base_field(serializer: serializers.Serializer) -> None:
+    kb_field = serializer.fields.get("knowledge_base")
+    if not isinstance(kb_field, serializers.PrimaryKeyRelatedField):
+        return
+    if isinstance(serializer.instance, AgentDefinition):
+        kb_field.queryset = scoped_knowledge_base_queryset(
+            agent=serializer.instance,
+        )
+        return
+    request = serializer.context.get("request")
+    if request is None:
+        return
+    user = getattr(request, "user", None)
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        organization = getattr(user, "organization", None)
+    workspace = getattr(request, "workspace", None)
+    if workspace is None:
+        workspace = getattr(user, "workspace", None)
+    kb_field.queryset = scoped_knowledge_base_queryset(
+        organization=organization,
+        workspace=workspace,
+    )
 
 
 def _extract_credentials_input(
     validated_data: dict, fallback_provider: str
 ) -> ProviderCredentialsInput:
     """Pop the write-only livekit_* fields out of ``validated_data`` and
-    return a :class:`ProviderCredentialsInput` dataclass.
+    return a :class:`ProviderCredentialsInput`.
 
     Call this **before** ``super().create()``/``update()`` — the livekit
     fields must be removed from ``validated_data`` so ``ModelSerializer``
     doesn't try to write them to non-existent columns on
     ``AgentDefinition``. ``api_key`` and ``assistant_id`` stay in place
-    (they're real model columns) and are copied into the dataclass by
+    (they're real model columns) and are copied into the input model by
     read-only lookup.
     """
-    return ProviderCredentialsInput(
-        provider=validated_data.get("provider") or fallback_provider,
-        api_key=validated_data.get("api_key"),
-        assistant_id=validated_data.get("assistant_id"),
-        livekit_url=validated_data.pop("livekit_url", None),
-        livekit_api_key=validated_data.pop("livekit_api_key", None),
-        livekit_api_secret=validated_data.pop("livekit_api_secret", None),
-        livekit_agent_name=validated_data.pop("livekit_agent_name", None),
-        livekit_config_json=validated_data.pop("livekit_config_json", None),
-        livekit_max_concurrency=validated_data.pop("livekit_max_concurrency", None),
+    result = ProviderCredentialsInput.from_request(
+        validated_data, validated_data, fallback_provider
     )
+    for key in result.model_fields_set:
+        if key.startswith("livekit_"):
+            validated_data.pop(key, None)
+    return result
+
+
+def _save_credentials(version, creds_input):
+    try:
+        sync_provider_credentials(version, creds_input)
+    except CredentialsNeedReentry as error:
+        raise serializers.ValidationError(error.message, code=error.code) from error
+
+
+def _mask_stored_api_key(value: str | None) -> str:
+    if not value:
+        return ""
+    if value.startswith(ENCRYPTED_PREFIX):
+        return MASKED_VALUE
+    if is_masked(value):
+        return value
+    return mask_key(value)
+
+
+def _masked_creds_api_key(creds: ProviderCredentials | None) -> str:
+    if not creds or not creds.api_key:
+        return ""
+    try:
+        return creds.get_masked_api_key()
+    except ValueError:
+        return MASKED_VALUE
+
+
+def _latest_version_credentials(instance: AgentDefinition):
+    active_version = instance.active_version
+    latest_version = instance.latest_version
+    version = active_version or latest_version
+    if not version:
+        return None
+    try:
+        return version.credentials
+    except AgentVersion.credentials.RelatedObjectDoesNotExist:
+        pass
+    if latest_version and latest_version.pk != version.pk:
+        try:
+            return latest_version.credentials
+        except AgentVersion.credentials.RelatedObjectDoesNotExist:
+            pass
+    return None
+
+
+@contextmanager
+def _edit_credentials(instance, values, submitted):
+    try:
+        with edit_binding(
+            instance,
+            values,
+            submitted,
+            workspace=scope_workspace(instance.workspace, instance.organization_id),
+        ):
+            for key in list(values):
+                if key.startswith("livekit_"):
+                    values.pop(key)
+            yield
+    except CredentialsNeedReentry as error:
+        raise serializers.ValidationError(error.message, code=error.code) from error
+
+
+def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
+    try:
+        return merge_websocket_secrets(
+            data, instance.websocket_url, instance.websocket_headers
+        )
+    except CredentialsNeedReentry as error:
+        raise serializers.ValidationError(error.message, code=error.code) from error
 
 
 class AgentDefinitionOperationSerializer(serializers.Serializer):
@@ -111,6 +171,7 @@ class AgentDefinitionOperationSerializer(serializers.Serializer):
             ProviderChoices.VAPI,
             ProviderChoices.RETELL,
             ProviderChoices.ELEVEN_LABS,
+            ProviderChoices.BLAND,
             ProviderChoices.OTHERS,
         ],
         default=ProviderChoices.VAPI,
@@ -143,6 +204,35 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
     livekit_api_secret = serializers.CharField(
         write_only=True, required=False, allow_blank=True
     )
+    # Returned by to_representation for a LiveKit agent, so a full-form save
+    # can send them back.
+    livekit_agent_name = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, max_length=255
+    )
+    livekit_config_json = serializers.JSONField(
+        write_only=True, required=False, allow_null=True
+    )
+    livekit_max_concurrency = serializers.IntegerField(
+        write_only=True, required=False, min_value=1, max_value=DEFAULT_ORG_LIMIT
+    )
+    websocket_url = WebsocketUrlField(
+        max_length=500,
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        help_text="WebSocket URL for real-time communication with the agent",
+    )
+    websocket_headers = WebsocketHeadersField(
+        required=False,
+        allow_null=True,
+        help_text="Headers to be sent to the websocket server",
+    )
+    knowledge_base = serializers.PrimaryKeyRelatedField(
+        queryset=KnowledgeBaseFile.objects.none(),
+        required=False,
+        allow_null=True,
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
+    )
 
     class Meta:
         model = AgentDefinition
@@ -152,6 +242,7 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "agent_type",
             "contact_number",
             "inbound",
+            "target_speaks_first",
             "description",
             "assistant_id",
             "provider",
@@ -169,46 +260,75 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             "updated_at",
             "model",
             "model_details",
+            "livekit_url",
+            "livekit_api_key",
+            "livekit_api_secret",
+            "livekit_agent_name",
+            "livekit_config_json",
+            "livekit_max_concurrency",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "updated_at",
+            "organization",
+            "workspace",
+            "observability_provider",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _scope_knowledge_base_field(self)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict):
+            unknown_fields = sorted(set(data) - set(self.fields))
+            if unknown_fields:
+                raise serializers.ValidationError(
+                    {field: ["Unknown field."] for field in unknown_fields}
+                )
+        return super().to_internal_value(data)
 
     def to_representation(self, instance):
-        """Read credentials from ProviderCredentials, fall back to AgentDefinition.
+        """Read credentials from the latest version's ProviderCredentials.
 
         Serialized ``api_key`` / ``assistant_id`` describe the VAPI/Retell
         credentials and are populated from ``ProviderCredentials`` only when
         the agent's provider actually uses them. For LiveKit agents the
         credentials live under the ``livekit_*`` keys instead, so the
         generic fields are left blank to avoid leaking the masked LiveKit
-        key into a VAPI-shaped field.
+        key into a VAPI-shaped field. When no ``ProviderCredentials`` row
+        exists, any legacy ``api_key`` stored on the definition is masked
+        (or hidden for read-only users).
         """
         data = super().to_representation(instance)
-        try:
-            creds = instance.credentials
-        except AgentDefinition.credentials.RelatedObjectDoesNotExist:
-            creds = None
+        creds = _latest_version_credentials(instance)
 
+        hide_keys = cached_is_read_only_user(self.context)
         if creds:
             if creds.provider_type == "livekit":
                 data["livekit_url"] = creds.server_url
-                data["livekit_api_key"] = creds.get_masked_api_key()
+                data["livekit_api_key"] = (
+                    "" if hide_keys else _masked_creds_api_key(creds)
+                )
                 data["livekit_agent_name"] = creds.agent_name
                 data["livekit_config_json"] = creds.config_json or {}
                 data["livekit_max_concurrency"] = (
                     creds.max_concurrency or settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
                 )
-                # Generic VAPI/Retell fields are not meaningful for
-                # LiveKit — clear them rather than leaking a masked
-                # LiveKit key through ``api_key``.
                 data["api_key"] = ""
                 data["assistant_id"] = ""
             else:
-                data["api_key"] = creds.get_masked_api_key()
+                data["api_key"] = "" if hide_keys else _masked_creds_api_key(creds)
                 data["assistant_id"] = creds.assistant_id or data.get(
                     "assistant_id", ""
                 )
-        # Never expose raw secrets (write_only already strips them, but
-        # be defensive in case a subclass adds them back).
+        elif instance.provider in ("livekit", "livekit_bridge"):
+            data["api_key"] = ""
+        else:
+            data["api_key"] = (
+                "" if hide_keys else _mask_stored_api_key(data.get("api_key"))
+            )
         data.pop("livekit_api_secret", None)
         return data
 
@@ -253,6 +373,17 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if value:  # inbound True → no extra checks
             return value
 
+        # LiveKit reaches an outbound target over WebRTC (managed dispatch) with
+        # no Bearer api_key/assistant_id — its credentials are livekit_api_key/
+        # secret. The provider-aware object-level ``validate`` owns LiveKit's
+        # requirements; this field-level check would otherwise wrongly demand
+        # api_key/assistant_id for an outbound WebRTC agent.
+        provider = (self.initial_data or {}).get("provider") or getattr(
+            self.instance, "provider", None
+        )
+        if str(provider or "").strip().lower() in ("livekit", "livekit_bridge"):
+            return value
+
         # outbound: require api_key and assistant_id from incoming data or existing instance
         api_key = (self.initial_data or {}).get("api_key") or getattr(
             self.instance, "api_key", None
@@ -286,10 +417,12 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if observability_enabled_raw is not None:
             observability_enabled_effective = bool(observability_enabled_raw)
         else:
-            obs_provider = getattr(self.instance, "observability_provider", None)
-            observability_enabled_effective = bool(
-                getattr(obs_provider, "enabled", False)
+            # A deleted row or project counts as off.
+            observability_enabled_effective = (
+                self.instance is not None and observability_is_on(self.instance)
             )
+
+        validate_agent_edit_changes(self.instance, attrs)
 
         # Voice agents: match UI requirements for creation
         if agent_type == AgentTypeChoices.VOICE:
@@ -348,22 +481,6 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                     )
 
             if not is_livekit:
-                # If contact_number is provided, enforce format/length.
-                if contact_number and contact_number.strip():
-                    cleaned = contact_number.lstrip("+")
-                    if not re.match(r"^\d+$", cleaned):
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": "Contact number must contain only digits"
-                            }
-                        )
-                    if len(cleaned) < 10 or len(cleaned) > 12:
-                        raise serializers.ValidationError(
-                            {
-                                "contact_number": "Contact number must be between 10 and 12 digits"
-                            }
-                        )
-
                 # When provider is not "others", UI requires authentication_method in two cases:
                 # - observability_enabled=true (inbound voice)
                 # - inbound=false (outbound voice)
@@ -428,148 +545,51 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
                     }
                 )
 
+        if self.instance is not None:
+            _merged_websocket(attrs, self.instance)
+        else:
+            # Checked as the agent is stored: an omitted type is the model's default.
+            stored = dict(attrs)
+            if not stored.get("agent_type"):
+                stored["agent_type"] = AgentDefinition._meta.get_field(
+                    "agent_type"
+                ).get_default()
+            validate_connect_fields(stored, prompt_field="description")
         return attrs
 
+    @primary_required
     @transaction.atomic
     def create(self, validated_data):
         creds_input = _extract_credentials_input(validated_data, fallback_provider="")
-        # Drop masked api_key on create (user never legitimately sends a
-        # masked value when creating fresh).
-        if _is_masked(validated_data.get("api_key") or ""):
+        if is_masked(validated_data.get("api_key") or ""):
             validated_data.pop("api_key", None)
 
         instance = super().create(validated_data)
 
-        # Provider was unknown until super().create() ran if the client
-        # omitted it (unusual). Backfill from the instance.
         creds_input.provider = instance.provider or creds_input.provider
-        AgentDefinitionSerializer._sync_provider_credentials(instance, creds_input)
+        version = instance.latest_version
+        if not version:
+            version = instance.create_version(
+                description=instance.description or "",
+                commit_message="Initial version",
+                status="draft",
+                organization_id=instance.organization_id,
+                workspace=instance.workspace,
+            )
+        _save_credentials(version, creds_input)
         return instance
 
+    @primary_required
     @transaction.atomic
     def update(self, instance, validated_data):
-        # Serialize concurrent writes on the same agent. Without this,
-        # two simultaneous PUTs can both read "creds exists", both mutate,
-        # and last-writer-wins races leave the row in an inconsistent
-        # state (e.g. provider_type from one writer, api_key from the
-        # other). select_for_update blocks inside @transaction.atomic.
-        instance = AgentDefinition.objects.select_for_update(of=("self",)).get(
-            pk=instance.pk
-        )
+        instance = definitions_for_edit(
+            organization_id=instance.organization_id,
+            workspace=scope_workspace(instance.workspace, instance.organization_id),
+        ).get(pk=instance.pk)
+        validated_data.update(_merged_websocket(validated_data, instance))
 
-        creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
-        )
-
-        # Preserve the existing api_key when the client round-trips a
-        # masked display value (``****`` / ``abcd...wxyz`` / ``********``).
-        new_api_key = validated_data.get("api_key")
-        if new_api_key is not None and _is_masked(new_api_key):
-            validated_data.pop("api_key")
-
-        instance = super().update(instance, validated_data)
-
-        # If the client sent a new provider, ``super().update`` just
-        # applied it — resync ``creds_input.provider`` from the fresh
-        # instance so ``_sync_provider_credentials`` routes to the
-        # correct branch.
-        creds_input.provider = instance.provider or creds_input.provider
-        AgentDefinitionSerializer._sync_provider_credentials(instance, creds_input)
-        return instance
-
-    @staticmethod
-    def _sync_provider_credentials(instance, data: ProviderCredentialsInput):
-        """Write the agent's credentials to the ``ProviderCredentials`` table.
-
-        ``data.api_key`` / ``data.assistant_id`` come from the main
-        ``validated_data`` (they map to real model columns for VAPI/Retell,
-        kept for backward compat). The ``data.livekit_*`` fields are the
-        write-only fields popped out before the base ``ModelSerializer``
-        save and routed exclusively to ``ProviderCredentials``.
-        """
-        from simulate.models.agent_definition import ProviderCredentials
-
-        provider = (data.provider or "").strip()
-
-        if provider in ("livekit", "livekit_bridge"):
-            provider_type = ProviderCredentials.ProviderType.LIVEKIT
-            api_key = (data.livekit_api_key or "").strip()
-            api_secret = (data.livekit_api_secret or "").strip()
-            assistant_id = ""
-            server_url = (data.livekit_url or "").strip()
-            agent_name = (data.livekit_agent_name or "").strip()
-            config_json = data.livekit_config_json
-            max_concurrency = data.livekit_max_concurrency
-        elif provider == "retell":
-            provider_type = ProviderCredentials.ProviderType.RETELL
-            api_key = (data.api_key or "").strip()
-            api_secret = ""
-            assistant_id = (data.assistant_id or "").strip()
-            server_url = ""
-            agent_name = ""
-            config_json = None
-            max_concurrency = None
-        else:
-            provider_type = ProviderCredentials.ProviderType.VAPI
-            api_key = (data.api_key or "").strip()
-            api_secret = ""
-            assistant_id = (data.assistant_id or "").strip()
-            server_url = ""
-            agent_name = ""
-            config_json = None
-            max_concurrency = None
-
-        creds, _ = ProviderCredentials.objects.get_or_create(
-            agent_definition=instance,
-            defaults={"provider_type": provider_type},
-        )
-        # When the agent's provider changes (e.g. vapi → livekit), wipe
-        # stale per-provider fields on the existing creds row so old
-        # values don't leak through. When the provider is unchanged,
-        # preserve existing values and only overwrite fields actually
-        # present in the payload.
-        provider_changed = creds.provider_type != provider_type
-        creds.provider_type = provider_type
-
-        # Secrets: overwrite on non-empty, non-masked input, OR clear
-        # when the provider just changed (the old secret belongs to a
-        # different provider).
-        if api_key and not _is_masked(api_key):
-            creds.api_key = api_key  # save() encrypts
-        elif provider_changed:
-            creds.api_key = ""
-        if api_secret and not _is_masked(api_secret):
-            creds.api_secret = api_secret  # save() encrypts
-        elif provider_changed:
-            creds.api_secret = ""
-
-        # Non-secret fields. On a provider change the branch-computed
-        # values (which include explicit `""` for non-applicable fields)
-        # are written unconditionally so stale data is wiped. On a
-        # same-provider update, only write when the field was present
-        # in the payload (preserves existing values).
-        if provider_changed:
-            creds.assistant_id = assistant_id
-            creds.server_url = server_url
-            creds.agent_name = agent_name
-            creds.config_json = config_json if config_json is not None else {}
-            creds.max_concurrency = (
-                int(max_concurrency)
-                if max_concurrency is not None
-                else settings.DEFAULT_LIVEKIT_MAX_CONCURRENCY
-            )
-        else:
-            if assistant_id:
-                creds.assistant_id = assistant_id
-            if server_url:
-                creds.server_url = server_url
-            if agent_name:
-                creds.agent_name = agent_name
-            if config_json is not None:
-                creds.config_json = config_json
-            if max_concurrency is not None:
-                creds.max_concurrency = int(max_concurrency)
-        creds.save()
+        with _edit_credentials(instance, validated_data, self.initial_data):
+            return super().update(instance, validated_data)
 
 
 class AgentDefinitionListSerializer(serializers.ModelSerializer):
@@ -577,6 +597,16 @@ class AgentDefinitionListSerializer(serializers.ModelSerializer):
 
     latest_version = serializers.SerializerMethodField()
     latest_version_id = serializers.SerializerMethodField()
+    websocket_url = WebsocketUrlField(
+        read_only=True,
+        allow_null=True,
+        help_text="WebSocket URL for real-time communication with the agent",
+    )
+    websocket_headers = WebsocketHeadersField(
+        read_only=True,
+        allow_null=True,
+        help_text="Headers to be sent to the websocket server",
+    )
 
     class Meta:
         model = AgentDefinition
@@ -586,6 +616,7 @@ class AgentDefinitionListSerializer(serializers.ModelSerializer):
             "agent_type",
             "contact_number",
             "inbound",
+            "target_speaks_first",
             "description",
             "assistant_id",
             "provider",
@@ -607,31 +638,17 @@ class AgentDefinitionListSerializer(serializers.ModelSerializer):
 
     def get_latest_version(self, obj):
         """Get the latest version number for the agent"""
-        # Use annotated field if available (from view's Subquery optimization)
         if hasattr(obj, "_latest_version"):
             return obj._latest_version
-        # Fallback for non-optimized querysets
-        latest_version = (
-            AgentVersion.objects.filter(agent_definition=obj)
-            .order_by("-version_number")
-            .values_list("version_number", flat=True)
-            .first()
-        )
-        return latest_version
+        version = obj.latest_version
+        return version.version_number if version else None
 
     def get_latest_version_id(self, obj):
         """Get the latest version id for the agent"""
-        # Use annotated field if available (from view's Subquery optimization)
         if hasattr(obj, "_latest_version_id"):
             return obj._latest_version_id
-        # Fallback for non-optimized querysets
-        latest_version = (
-            AgentVersion.objects.filter(agent_definition=obj)
-            .order_by("-version_number")
-            .values_list("id", flat=True)
-            .first()
-        )
-        return latest_version
+        version = obj.latest_version
+        return version.id if version else None
 
 
 class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
@@ -643,6 +660,7 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
         allow_null=True,
         default=None,
         many=False,
+        error_messages={"does_not_exist": KNOWLEDGE_BASE_NOT_FOUND},
     )
 
     # LiveKit fields are write-only (see AgentDefinitionSerializer for the
@@ -690,70 +708,51 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             "inbound",
             "model",
             "model_details",
+            "livekit_url",
+            "livekit_api_key",
+            "livekit_api_secret",
+            "livekit_agent_name",
+            "livekit_config_json",
+            "livekit_max_concurrency",
         ]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        organization = None
-        instance = self.instance
-        request = self.context.get("request")
-        if (
-            isinstance(instance, AgentDefinition)
-            and getattr(instance, "organization", None)
-            and getattr(instance, "workspace", None)
-        ):
-            organization = instance.organization
-        if organization is None:
-            if request is not None and hasattr(request.user, "organization"):
-                organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-        else:
-            self.fields["knowledge_base"].queryset = KnowledgeBaseFile.objects.filter(
-                organization=organization
+        _scope_knowledge_base_field(self)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        validate_agent_edit_changes(self.instance, attrs)
+        return attrs
+
+    def to_internal_value(self, data):
+        if MARKER in data or "configuration_snapshot" in data:
+            raise serializers.ValidationError(
+                "The configuration snapshot is read only."
             )
+        return super().to_internal_value(data)
 
+    @primary_required
+    @transaction.atomic
     def update(self, instance, validated_data):
-        # Serialize concurrent writes on this agent (see
-        # AgentDefinitionSerializer.update for the same pattern).
-        instance = AgentDefinition.objects.select_for_update(of=("self",)).get(
-            pk=instance.pk
-        )
-
-        creds_input = _extract_credentials_input(
-            validated_data, fallback_provider=instance.provider or ""
-        )
-
-        instance.agent_name = validated_data.get("agent_name", instance.agent_name)
-        instance.language = validated_data.get("language", instance.language)
-        instance.languages = validated_data.get("languages", instance.languages)
-        instance.description = validated_data.get("description", instance.description)
-        instance.contact_number = validated_data.get(
-            "contact_number", instance.contact_number
-        )
-        instance.authentication_method = validated_data.get(
-            "authentication_method", instance.authentication_method
-        )
-        instance.provider = validated_data.get("provider", instance.provider)
-        instance.assistant_id = validated_data.get(
-            "assistant_id", instance.assistant_id
-        )
-        instance.inbound = validated_data.get("inbound", instance.inbound)
-        instance.agent_type = validated_data.get("agent_type", instance.agent_type)
-        instance.api_key = validated_data.get("api_key", instance.api_key)
-        instance.model = validated_data.get("model", instance.model)
-        instance.model_details = validated_data.get(
-            "model_details", instance.model_details
-        )
-        if "knowledge_base" in validated_data:
-            # allow clearing when explicitly passed as null
-            instance.knowledge_base = validated_data.get("knowledge_base")
-        instance.save()
-        return instance
+        instance = definitions_for_edit(
+            organization_id=instance.organization_id,
+            workspace=scope_workspace(instance.workspace, instance.organization_id),
+        ).get(pk=instance.pk)
+        with _edit_credentials(instance, validated_data, self.initial_data):
+            return super().update(instance, validated_data)
 
     def to_representation(self, instance):
         """Ensure snapshot is JSON-serializable (convert UUIDs to strings)."""
         data = super().to_representation(instance)
         if data.get("knowledge_base") is not None:
             data["knowledge_base"] = str(data["knowledge_base"])
+        if "api_key" in data:
+            hide_keys = cached_is_read_only_user(self.context)
+            data["api_key"] = (
+                ""
+                if hide_keys or instance.provider in ("livekit", "livekit_bridge")
+                else _mask_stored_api_key(data.get("api_key"))
+            )
+        data.pop("livekit_api_secret", None)
         return data

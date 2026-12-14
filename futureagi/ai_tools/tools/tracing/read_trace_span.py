@@ -1,3 +1,4 @@
+import json
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -11,6 +12,7 @@ from ai_tools.formatting import (
     truncate,
 )
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q
 
 # Spans larger than this are truncated (head+tail) unless exact=True
 LARGE_SPAN_THRESHOLD = 3000
@@ -43,6 +45,68 @@ def _format_content(raw, max_len: int) -> str:
     return f"{head}\n\n... [{omitted} chars omitted] ...\n\n{tail}"
 
 
+def _parsed_metadata(raw):
+    """Span metadata as an object: the store holds it as JSON text."""
+    if not isinstance(raw, str):
+        return raw or {}
+    try:
+        return json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _span_content_as_served(span, organization) -> dict:
+    """The input, output, metadata and events of a span, as its trace is served.
+
+    The span is gated with its whole trace, as the span detail gates it: where
+    the trace links a call whose run keeps no recordings, the content carries
+    no recording URL. Raises ``RecordingLookupUnavailable`` or
+    ``TraceEvidenceUnavailable`` where no verdict is reached.
+    """
+    from model_hub.utils.eval_playground_span_context import (
+        TRACE_SPAN_EVIDENCE_WALL_MS,
+    )
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+
+    key = recordings.trace_evidence_key(span.project_id, span.trace_id)
+    attributes = merge_span_attributes(
+        span.attrs_string,
+        span.attrs_number,
+        span.attrs_bool,
+        span.attributes_extra,
+        span_input=span.input,
+        span_output=span.output,
+    )
+    metadata = _parsed_metadata(span.metadata)
+    memo: dict = {}
+    evidence: recordings.TraceEvidence | None = None
+    if recordings.spans_may_link_a_call(organization, [(attributes, metadata)], memo):
+        evidence = recordings.read_trace_evidence(
+            [key],
+            execute=recordings.evidence_execute,
+            deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+            memo=memo,
+        )
+    gate = recordings.TracePageRecordingGate(
+        organization,
+        [attributes],
+        [key],
+        span_metadata=[metadata],
+        span_resources=[span.resource_attrs],
+        evidence=evidence,
+        memo=memo,
+    )
+    content = {
+        "input": span.input,
+        "output": span.output,
+        "metadata": span.metadata,
+        "span_events": span.span_events,
+    }
+    return gate.payload(content, attributes, key)
+
+
 @register_tool
 class ReadTraceSpanTool(BaseTool):
     name = "read_trace_span"
@@ -55,46 +119,49 @@ class ReadTraceSpanTool(BaseTool):
     input_model = ReadTraceSpanInput
 
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
-        from tracer.models.observation_span import ObservationSpan
         from tracer.models.trace import Trace
+        from tracer.services import simulation_recordings as recordings
+        from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access
+        # Verify trace access: the trace's project must be in the caller's
+        # organization and workspace; a trace outside them answers like an
+        # unknown id.
         try:
-            Trace.objects.get(
-                id=params.trace_id,
-                project__organization=context.organization,
-            )
+            trace = Trace.objects.get(project_scope_q(context), id=params.trace_id)
         except Trace.DoesNotExist:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
-        # Find span in this trace — try by ID, then by exact name, then partial name
-        all_spans = list(
-            ObservationSpan.objects.filter(
-                trace_id=params.trace_id, deleted=False
-            ).values_list("id", "name")
-        )
-        valid_ids = {str(s[0]) for s in all_spans}
-        valid_names = {s[1]: str(s[0]) for s in all_spans if s[1]}
+        # Read all spans for the trace from CH 25.3 — was
+        # ObservationSpan.objects.filter(trace_id=, deleted=False)
+        # .values_list("id", "name") + multiple subsequent .get() calls.
+        # Loading once and indexing in Python avoids 1-4 extra CH round-trips
+        # for the id/exact-name/case-insensitive-name fallback chain.
+        # Scoped to the verified trace's project: the same trace id can exist
+        # in another project or organization.
+        with get_reader() as reader:
+            ch_spans = reader.list_by_trace(
+                str(params.trace_id), project_id=str(trace.project_id)
+            )
+        all_spans = [(s.id, s.name) for s in ch_spans]
+        valid_ids = {str(sid) for sid, _ in all_spans}
+        valid_names = {name: str(sid) for sid, name in all_spans if name}
+        by_id = {str(s.id): s for s in ch_spans}
 
         span = None
 
         # 1. Exact ID match
         if params.span_id in valid_ids:
-            span = ObservationSpan.objects.get(
-                id=params.span_id, trace_id=params.trace_id
-            )
+            span = by_id[params.span_id]
 
         # 2. Exact name match
         if not span and params.span_id in valid_names:
-            span = ObservationSpan.objects.get(
-                id=valid_names[params.span_id], trace_id=params.trace_id
-            )
+            span = by_id[valid_names[params.span_id]]
 
         # 3. Case-insensitive name match
         if not span:
             for name, sid in valid_names.items():
                 if params.span_id.lower() == name.lower():
-                    span = ObservationSpan.objects.get(id=sid, trace_id=params.trace_id)
+                    span = by_id[sid]
                     break
 
         # 4. Not found — return error with valid IDs so LLM can self-correct
@@ -104,6 +171,19 @@ class ReadTraceSpanTool(BaseTool):
                 f"Span `{params.span_id}` not found in trace `{params.trace_id}`.\n\n"
                 f"Valid span IDs for this trace:\n" + "\n".join(hint_lines),
                 error_code="NOT_FOUND",
+            )
+
+        # The content is read out only after the recording gate of the span's
+        # trace; a span whose trace cannot be decided is not served.
+        try:
+            served = _span_content_as_served(span, context.organization)
+        except (
+            recordings.RecordingLookupUnavailable,
+            recordings.TraceEvidenceUnavailable,
+        ):
+            return ToolResult.error(
+                f"Span `{params.span_id}` is unavailable right now. Try again later.",
+                error_code="EXTERNAL_SERVICE_ERROR",
             )
 
         # Build header
@@ -130,23 +210,23 @@ class ReadTraceSpanTool(BaseTool):
         max_len = 50000 if params.exact else LARGE_SPAN_THRESHOLD
 
         # Input
-        if span.input:
-            formatted = _format_content(span.input, max_len)
+        if served["input"]:
+            formatted = _format_content(served["input"], max_len)
             content += f"\n\n### Input\n\n```\n{formatted}\n```"
 
         # Output
-        if span.output:
-            formatted = _format_content(span.output, max_len)
+        if served["output"]:
+            formatted = _format_content(served["output"], max_len)
             content += f"\n\n### Output\n\n```\n{formatted}\n```"
 
         # Metadata
-        if span.metadata and str(span.metadata) != "{}":
-            formatted = _format_content(span.metadata, min(max_len, 1000))
+        if served["metadata"] and str(served["metadata"]) != "{}":
+            formatted = _format_content(served["metadata"], min(max_len, 1000))
             content += f"\n\n### Metadata\n\n```\n{formatted}\n```"
 
         # Span events (errors, logs, etc.)
-        if span.span_events and str(span.span_events) != "[]":
-            formatted = _format_content(span.span_events, min(max_len, 1000))
+        if served["span_events"] and str(served["span_events"]) != "[]":
+            formatted = _format_content(served["span_events"], min(max_len, 1000))
             content += f"\n\n### Events\n\n```\n{formatted}\n```"
 
         data = {

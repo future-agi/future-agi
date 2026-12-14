@@ -1,5 +1,6 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
-import React, { useEffect } from "react";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton, Typography } from "@mui/material";
+import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
@@ -24,7 +25,7 @@ const getDefaultValue = () => {
 def main(**kwargs):
     return kwargs.get("column_name")
 `,
-    newColumnName: "",
+    new_column_name: "",
     concurrency: "",
   };
 };
@@ -50,14 +51,7 @@ export const ExecuteCodeChild = ({
   const { refreshGrid } = useDevelopDetailContext();
 
   const { control, handleSubmit, reset } = useForm({
-    defaultValues: {
-      code: `# Function name should be main only. You can access any column of the row using the kwargs.
-def main(**kwargs):
-    return kwargs.get("column_name")
-`,
-      newColumnName: "",
-      concurrency: "",
-    },
+    defaultValues: getDefaultValue(),
     resolver: zodResolver(ExecuteCodeValidation(!!onFormSubmit, !!editId)),
   });
 
@@ -66,22 +60,9 @@ def main(**kwargs):
     if (initialData) {
       reset(initialData);
     } else if (!editId) {
-      // Reset to default values when opening for new column (no editId)
       reset(getDefaultValue());
     }
   }, [initialData, reset, editId]);
-
-  const { mutate: addColumn, isPending: isSubmitting } = useMutation({
-    mutationFn: (data) =>
-      axios.post(endpoints.develop.addColumns.executeCode(dataset), data),
-    onSuccess: () => {
-      enqueueSnackbar("Custom code column created successfully", {
-        variant: "success",
-      });
-      refreshGrid(null, true);
-      onClose();
-    },
-  });
 
   const {
     data: previewData,
@@ -101,7 +82,7 @@ def main(**kwargs):
     },
   });
 
-  const { mutate: updateColumn } = useMutation({
+  const { mutate: updateColumn, isPending: isUpdatingColumn } = useMutation({
     mutationFn: (data) =>
       axios.post(
         endpoints.develop.addColumns.updateDynamicColumn(editId),
@@ -116,32 +97,28 @@ def main(**kwargs):
     },
   });
 
-  const transformFormToApi = (formValues) => {
-    const { newColumnName, ...rest } = formValues;
-    return {
-      ...rest,
-      new_column_name: newColumnName,
-    };
-  };
-
   const onSubmit = (formValues) => {
     if (editId) {
       updateColumn({
-        config: transformFormToApi(formValues),
+        config: formValues,
         operation_type: "execute_code",
       });
       return;
     }
     if (onFormSubmit) {
       onFormSubmit({ ...formValues, type: "extract_code" });
-    } else {
-      addColumn(transformFormToApi(formValues));
+      return;
     }
+
+    enqueueSnackbar(
+      "Custom code column creation is unavailable. Existing custom code columns can still be edited.",
+      { variant: "warning" },
+    );
   };
 
   const handlePreview = handleSubmit((formValues) => {
     if (!onFormSubmit) {
-      preview(transformFormToApi(formValues));
+      preview(formValues);
     }
   });
 
@@ -170,7 +147,7 @@ def main(**kwargs):
             alignItems: "center",
           }}
         >
-          <Typography fontWeight={700} color="text.secondary">
+          <Typography fontWeight={600} color="text.secondary">
             {editId ? "Edit Execute Code" : "Execute Custom Code"}
           </Typography>
           <IconButton
@@ -180,7 +157,7 @@ def main(**kwargs):
             }}
             size="small"
           >
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
         <Box
@@ -199,11 +176,11 @@ def main(**kwargs):
               size="small"
               placeholder="Enter column name"
               control={control}
-              fieldName="newColumnName"
+              fieldName="new_column_name"
             />
           )}
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
-            <Typography fontWeight={700} fontSize="12px" color="text.secondary">
+            <Typography fontWeight={600} fontSize="12px" color="text.secondary">
               Python code to be executed
             </Typography>
             <Box sx={{ borderRadius: "8px", overflow: "hidden" }}>
@@ -245,7 +222,7 @@ def main(**kwargs):
             fullWidth
             size="small"
             type="submit"
-            loading={isSubmitting}
+            loading={isUpdatingColumn}
           >
             {editId
               ? "Update Column"
@@ -267,7 +244,6 @@ ExecuteCodeChild.propTypes = {
 };
 
 const ExecuteCode = ({ initialData, onFormSubmit }) => {
-  // Using individual store
   const { openExecuteCode, setOpenExecuteCode } = useExecuteCodeStore();
 
   const onClose = () => {
@@ -275,6 +251,14 @@ const ExecuteCode = ({ initialData, onFormSubmit }) => {
   };
 
   const editId = openExecuteCode?.editId;
+  const isOpen = Boolean(openExecuteCode);
+  // Mount the form, and its Monaco editor, only after the drawer is first
+  // opened. The drawer is variant="persistent", so without this the editor
+  // and the Monaco runtime load on every dataset page open even though the
+  // drawer is closed. Once mounted it stays mounted, so a draft survives
+  // close and reopen as before.
+  const [hasOpened, setHasOpened] = useState(isOpen);
+  if (isOpen && !hasOpened) setHasOpened(true);
 
   const { data: columnConfig, isLoading: isLoadingColumnConfig } = useQuery({
     queryKey: ["dynamic-column-config", editId],
@@ -283,10 +267,9 @@ const ExecuteCode = ({ initialData, onFormSubmit }) => {
     enabled: Boolean(editId),
     select: (data) => data?.data?.result?.metadata,
   });
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openExecuteCode}
       onClose={onClose}
       variant="persistent"
@@ -295,8 +278,7 @@ const ExecuteCode = ({ initialData, onFormSubmit }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}
@@ -306,20 +288,24 @@ const ExecuteCode = ({ initialData, onFormSubmit }) => {
         },
       }}
     >
-      {isLoadingColumnConfig && (
-        <Box sx={{ minWidth: "510px", height: "100%" }}>
-          <DynamicColumnSkeleton />
-        </Box>
+      {hasOpened && (
+        <>
+          {isLoadingColumnConfig && (
+            <Box sx={{ minWidth: "510px", height: "100%" }}>
+              <DynamicColumnSkeleton />
+            </Box>
+          )}
+          <ShowComponent condition={!isLoadingColumnConfig}>
+            <ExecuteCodeChild
+              initialData={columnConfig ?? initialData}
+              onFormSubmit={onFormSubmit}
+              onClose={onClose}
+              editId={editId}
+            />
+          </ShowComponent>
+        </>
       )}
-      <ShowComponent condition={!isLoadingColumnConfig}>
-        <ExecuteCodeChild
-          initialData={columnConfig ?? initialData}
-          onFormSubmit={onFormSubmit}
-          onClose={onClose}
-          editId={editId}
-        />
-      </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

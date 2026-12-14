@@ -51,6 +51,8 @@ def mask_key(key):
 
 
 class ApiKey(BaseModel):
+    disable_auto_workspace_assignment = False
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
     organization = models.ForeignKey(
@@ -75,6 +77,13 @@ class ApiKey(BaseModel):
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, null=True, blank=True, default=None
     )
+    # Whether the provider accepted this key on its latest call. Only the time
+    # and the provider's error class are kept: the provider's message can echo
+    # part of the key. Written by model_hub.services.provider_key_auth.
+    auth_failed_at = models.DateTimeField(null=True, blank=True)
+    auth_error_class = models.CharField(max_length=100, null=True, blank=True)
+    auth_failure_count = models.PositiveIntegerField(null=True, blank=True)
+    auth_failure_notified_at = models.DateTimeField(null=True, blank=True)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -107,6 +116,15 @@ class ApiKey(BaseModel):
         except Exception:
             return None
 
+    def is_encrypted_key(self, key):
+        if not key:
+            return False
+        try:
+            decoded = base64.b64decode(key, validate=True)
+        except Exception:
+            return False
+        return decoded.startswith(settings.SECRET_KEY[:16].encode())
+
     @property
     def actual_key(self):
         return self._actual_key
@@ -129,14 +147,18 @@ class ApiKey(BaseModel):
         validate_model_provider_choice(self.provider)
 
     def save(self, *args, **kwargs):
-        if self.key and not self.key.startswith(b"gAAAAA".decode()):
+        if self.key and not self.is_encrypted_key(self.key):
             self._actual_key = self.key
             self.key = self.encrypt_key(self.key)
-        if self.config_json and not all(
-            v.startswith(b"gAAAAA".decode()) for v in self.config_json.values()
-        ):
-            self._actual_json = self.config_json
+        elif self.key:
+            self._actual_key = self.decrypt_key()
+        else:
+            self._actual_key = None
+        if self.config_json:
+            self._actual_json = self.decrypt_json(self.config_json)
             self.config_json = self.encrypt_json(self.config_json)
+        else:
+            self._actual_json = {}
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -158,7 +180,8 @@ class ApiKey(BaseModel):
             # Recursively encrypt nested lists
             return [self._encrypt_value(item) for item in value]
         elif isinstance(value, str):
-            # Only encrypt string values
+            if self.is_encrypted_key(value):
+                return value
             return self.encrypt_key(value)
         else:
             # For other types (int, float, bool, etc.), return as-is
@@ -198,11 +221,27 @@ class ApiKey(BaseModel):
             # Recursively decrypt nested lists
             return [self._decrypt_value(item) for item in value]
         elif isinstance(value, str):
-            # Only decrypt encrypted string values
-            return self.get_decrypted_json_key(value)
+            decrypted_value = self.get_decrypted_json_key(value)
+            return decrypted_value if decrypted_value is not None else value
         else:
             # For other types (int, float, bool, etc.), return as-is
             return value
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        self._actual_key = self.decrypt_key() if self.key else None
+        self._actual_json = (
+            self.decrypt_json(self.config_json) if self.config_json else {}
+        )
+
+
+class ProviderKeyAuthEmailClaim(models.Model):
+    """Shared email cooldown, independent of the lifetime of any one key."""
+
+    organization = models.OneToOneField(
+        Organization, primary_key=True, on_delete=models.CASCADE, related_name="+"
+    )
+    claimed_at = models.DateTimeField()
 
 
 class SecretType(models.TextChoices):  # pragma: allowlist secret
@@ -281,14 +320,29 @@ class SecretModel(BaseModel):
     def actual_key(self):
         return self._actual_key
 
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        self._actual_key = self.decrypt_key() if self.key else None
+
+    def is_encrypted_key(self, key):
+        if not key:
+            return False
+        try:
+            decoded = base64.b64decode(key, validate=True)
+        except Exception:
+            return False
+        return decoded.startswith(settings.SECRET_KEY[:16].encode())
+
     def clean(self):
         super().clean()
         validate_secret_type(self.secret_type)
 
     def save(self, *args, **kwargs):
-        if self.key and not self.key.startswith(b"gAAAAA".decode()):
+        if self.key and not self.is_encrypted_key(self.key):
             self._actual_key = self.key
             self.key = self.encrypt_key(self.key)
+        elif self.key:
+            self._actual_key = self.decrypt_key()
         self.full_clean()
         super().save(*args, **kwargs)
 

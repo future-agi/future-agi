@@ -2,6 +2,7 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
+  ButtonBase,
   Dialog,
   DialogActions,
   DialogContent,
@@ -24,6 +25,7 @@ import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 
 import { projectSchema } from "./common";
 import DeleteProject from "./DeleteProject";
+import useObserveProjectPermissions from "../project/useObserveProjectPermissions";
 import { RHFSlider } from "src/components/hook-form";
 import { ShowComponent } from "src/components/show/ShowComponent";
 
@@ -44,6 +46,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   const navigate = useNavigate();
   const { data: projectDetail } = useGetProjectDetails(id);
 
+  const observePermissions = useObserveProjectPermissions();
+  const canEdit = module === "prototype" || observePermissions.canEdit;
+  const canDelete = module === "prototype" || observePermissions.canDelete;
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
 
   const {
@@ -56,7 +61,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
   } = useForm({
     defaultValues: {
       projectName: projectDetail?.name || "",
-      samplingRate: projectDetail?.samplingRate * 100,
+      samplingRate: getSamplingRatePercent(projectDetail, module),
+      samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
     },
     resolver: zodResolver(projectSchema),
     mode: "onChange",
@@ -97,6 +103,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
     };
     if (module === "observe") {
       payload["sampling_rate"] = data.samplingRate / 100;
+      payload.sampling_contact_attribute = data.samplingContactAttribute || "";
     }
     updateProject(payload);
   };
@@ -105,10 +112,11 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
     if (projectDetail) {
       reset({
         projectName: projectDetail.name || "",
-        samplingRate: projectDetail.samplingRate * 100,
+        samplingRate: getSamplingRatePercent(projectDetail, module),
+      samplingContactAttribute: projectDetail?.sampling_contact_attribute || "",
       });
     }
-  }, [projectDetail, reset]);
+  }, [module, projectDetail, reset]);
 
   const handleDeleteClick = () => {
     handleClose();
@@ -130,8 +138,8 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
         aria-labelledby="configure-dialog-title"
         PaperProps={{
           sx: {
-            width: 550,
-            maxWidth: 590,
+            width: 560,
+            maxWidth: 720,
             maxHeight: 450,
             display: "flex",
             flexDirection: "column",
@@ -155,13 +163,11 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               Configure Project
             </Box>
             <IconButton
+              size="small"
               aria-label="close-configure-project"
               onClick={handleClose}
-              sx={{
-                p: 0,
-              }}
             >
-              <Iconify icon="line-md:close" color="text.primary" />
+              <Iconify icon="solar:close-linear" color="text.primary" />
             </IconButton>
           </Box>
         </DialogTitle>
@@ -184,6 +190,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               label="Project Name"
               size="small"
               placeholder="Enter project name"
+              disabled={!canEdit}
               margin="normal"
               fullWidth
               helperText={errors.projectName?.message}
@@ -191,6 +198,15 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               fieldType="text"
             />
             <ShowComponent condition={module === "observe"}>
+              <FormTextFieldV2
+                control={control}
+                fieldName="samplingContactAttribute"
+                label="Contact attribute for eval sampling"
+                size="small"
+                fullWidth
+                disabled={!canEdit}
+                helperText="Optional span attribute, such as contact_id. New custom-contact policies use this mapping; saved policies keep their original mapping."
+              />
               <Box
                 sx={{
                   width: "100%",
@@ -200,7 +216,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                   padding: 1.5,
                   border: "1px solid",
                   borderColor: "divider",
-                  borderRadius: 0.5,
+                  borderRadius: "4px",
                 }}
               >
                 <Box
@@ -232,8 +248,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                         fontWeight={"fontWeightRegular"}
                         color={"text.secondary"}
                       >
-                        Defines the percentage of data processed for agent
-                        compass
+                        Controls Error Feed only. Eval tasks have their own
+                        sampling rate and are not affected by this. Error Feed
+                        uses very few credits.
                       </Typography>
                       <a
                         href="https://docs.futureagi.com/docs/error-feed/features/sampling"
@@ -246,9 +263,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                           fontWeight={"fontWeightMedium"}
                           sx={{
                             textDecoration: "underline",
-                            textDecorationColor: "blue.500",
+                            textDecorationColor: "status.info.fg",
                           }}
-                          color={"blue.500"}
+                          color={"status.info.fg"}
                         >
                           Docs
                         </Typography>
@@ -259,7 +276,7 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     sx={{
                       border: "1px solid",
                       borderColor: "divider",
-                      borderRadius: 0.25,
+                      borderRadius: "4px",
                       display: "flex",
                       flexDirection: "row",
                       gap: 0.5,
@@ -279,8 +296,9 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                 <RHFSlider
                   control={control}
                   name={"samplingRate"}
+                  disabled={!canEdit}
                   helperText={errors.samplingRate?.message}
-                  defaultValue={projectDetail?.samplingRate * 100}
+                  defaultValue={getSamplingRatePercent(projectDetail, module)}
                   min={0}
                   valueLabelDisplay="auto"
                   max={100}
@@ -293,9 +311,6 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     "& .MuiSlider-thumb": {
                       width: 8,
                       height: 8,
-                      "&::before": {
-                        boxShadow: "0 2px 12px 0 rgba(0,0,0,0.4)",
-                      },
                       "&:hover, &.Mui-focusVisible": {
                         boxShadow: `0px 0px 0px 8px ${"rgb(0 0 0 / 16%)"}`,
                         ...t.applyStyles("dark", {
@@ -322,22 +337,22 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
                     mt: -1.5,
                   }}
                 >
-                  <Typography
-                    typography="s2"
-                    fontWeight="fontWeightMedium"
+                  <ButtonBase
+                    disabled={!canEdit}
                     onClick={() => setValue("samplingRate", 0)}
-                    sx={{ cursor: "pointer" }}
                   >
-                    0%
-                  </Typography>
-                  <Typography
-                    typography="s2"
-                    fontWeight="fontWeightMedium"
+                    <Typography typography="s2" fontWeight="fontWeightMedium">
+                      0%
+                    </Typography>
+                  </ButtonBase>
+                  <ButtonBase
+                    disabled={!canEdit}
                     onClick={() => setValue("samplingRate", 100)}
-                    sx={{ cursor: "pointer" }}
                   >
-                    100%
-                  </Typography>
+                    <Typography typography="s2" fontWeight="fontWeightMedium">
+                      100%
+                    </Typography>
+                  </ButtonBase>
                 </Box>
               </Box>
             </ShowComponent>
@@ -348,16 +363,25 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               padding: theme.spacing(1.5),
             }}
           >
+            {!canDelete && (
+              <Typography
+                variant="s3"
+                color="text.secondary"
+                sx={{ mr: "auto" }}
+              >
+                {canEdit
+                  ? "Only workspace or organization admins can delete projects."
+                  : "Ask a workspace admin for edit access."}
+              </Typography>
+            )}
             <Button
               aria-label="Cancel-configure-project"
               variant="outlined"
               color="inherit"
+              size="small"
               onClick={handleClose}
               sx={{
                 width: "90px",
-                height: "30px",
-                fontSize: "12px",
-                color: "text.disabled",
               }}
             >
               Cancel
@@ -366,11 +390,11 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
               aria-label="delete-project"
               variant="outlined"
               color="inherit"
+              size="small"
+              disabled={!canDelete}
               onClick={handleDeleteClick}
               sx={{
-                textTransform: "none",
-                fontSize: "14px",
-                color: "text.disabled",
+                minWidth: "90px",
               }}
             >
               Delete
@@ -378,11 +402,10 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
             <LoadingButton
               aria-label="update-project"
               type="submit"
+              size="small"
               loading={isUpdating}
-              disabled={!isValid}
+              disabled={!canEdit || !isValid}
               sx={{
-                textTransform: "none",
-                fontSize: "14px",
                 minWidth: "90px",
               }}
               variant="contained"
@@ -393,14 +416,16 @@ const ConfigureProject = ({ open, onClose, id, refreshGrid, module }) => {
           </DialogActions>
         </form>
       </Dialog>
-      <DeleteProject
-        open={deleteDialogOpen}
-        onClose={() => setDeleteDialogOpen(false)}
-        projectId={projectDetail?.id}
-        projectName={projectDetail?.name}
-        projectType={module === "observe" ? "observe" : "experiment"}
-        onSuccess={handleDeleteSuccess}
-      />
+      {canDelete && (
+        <DeleteProject
+          open={deleteDialogOpen}
+          onClose={() => setDeleteDialogOpen(false)}
+          projectId={projectDetail?.id}
+          projectName={projectDetail?.name}
+          projectType={module === "observe" ? "observe" : "experiment"}
+          onSuccess={handleDeleteSuccess}
+        />
+      )}
     </>
   );
 };
@@ -414,3 +439,10 @@ ConfigureProject.propTypes = {
   refreshGrid: PropTypes.func,
   module: PropTypes.oneOf(["prototype", "observe"]),
 };
+
+export function getSamplingRatePercent(projectDetail, module) {
+  if (projectDetail == null) {
+    return module === "observe" ? 0 : undefined;
+  }
+  return projectDetail.sampling_rate * 100;
+}

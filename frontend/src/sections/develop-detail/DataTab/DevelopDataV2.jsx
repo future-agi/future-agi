@@ -7,6 +7,7 @@ import React, {
   Suspense,
 } from "react";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import {
   useDatapointDrawerStore,
   useDatapointDrawerStoreShallow,
@@ -60,6 +61,7 @@ const DoubleClickEditCell = lazy(
   () => import("./DoubleClickEditCell/DoubleClickEditCell"),
 );
 import { useDevelopDetailContext } from "../Context/DevelopDetailContext";
+import { isGridApiLive } from "src/utils/gridApi";
 import logger from "src/utils/logger";
 import PropTypes from "prop-types";
 import axios, { endpoints } from "src/utils/axios";
@@ -71,6 +73,7 @@ import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import { useEvalsList } from "src/sections/common/EvaluationDrawer/getEvalsList";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import SingleImageViewerProvider from "../Common/SingleImageViewer/SingleImageViewerProvider";
+import CompositeEvalDialog from "src/sections/common/DevelopCellRenderer/EvaluateCellRenderer/CompositeEvalDialog";
 import { MultiImageViewerProvider } from "../Common/MultiImageViewer";
 import DevelopFilterBox from "./DevelopFilters/DevelopFilterBox";
 import TopBanner from "./TopBanner";
@@ -82,17 +85,32 @@ import DatasetLoader from "../../develop/loaders/DatasetLoader";
 import { useEditSyntheticDataStore } from "src/sections/develop/AddRowDrawer/EditSyntheticData/state";
 import RunningSkeletonRenderer from "src/sections/common/DevelopCellRenderer/CellRenderers/RunningSkeletonRenderer";
 import { APP_CONSTANTS } from "src/utils/constants";
-import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
+import {
+  OutputTypes,
+  RefreshStatus,
+} from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { useAuthContext } from "src/auth/hooks";
 import { ROLES } from "src/utils/rolePermissionMapping";
 const PdfPreviewDrawer = lazy(() => import("src/components/PdfPreviewDrawer"));
-const RefreshStatus = [
-  "Running",
-  "NotStarted",
-  "Editing",
-  "ExperimentEvaluation",
-  "PartialRun",
-];
+
+const getResultColumnConfig = (result) => result?.column_config ?? [];
+const getResultIsProcessingData = (result) =>
+  Boolean(result?.is_processing_data);
+const getResultIsSyntheticDataset = (result) =>
+  Boolean(result?.synthetic_dataset);
+const getResultSyntheticPercentage = (result) =>
+  result?.synthetic_dataset_percentage ?? 100;
+const getResultIsSyntheticRegenerate = (result) =>
+  Boolean(result?.synthetic_regenerate);
+const getRowId = (row) => row?.row_id ?? row?.rowId;
+const getColumnSourceId = (column) =>
+  column?.source_id !== undefined ? column.source_id : column?.sourceId;
+const getColumnOriginType = (column) =>
+  column?.origin_type !== undefined ? column.origin_type : column?.originType;
+const getColumnIsFrozen = (column) =>
+  column?.is_frozen !== undefined ? column.is_frozen : column?.isFrozen;
+const getColumnIsVisible = (column) =>
+  column?.is_visible !== undefined ? column.is_visible : column?.isVisible;
 const SkeletonHeader = () => {
   return <Skeleton width="60%" />;
 };
@@ -142,9 +160,9 @@ const CustomRowOverlay = ({
   );
 
   const getStatus = () => {
+    const result = tableData?.data?.result;
     if (failedToGenerateData) return "failed-to-generate-synthetic";
-    if (tableData?.data?.result?.syntheticRegenerate)
-      return "regenerating-synthetic";
+    if (getResultIsSyntheticRegenerate(result)) return "regenerating-synthetic";
     return "default-synthetic";
   };
 
@@ -169,7 +187,9 @@ const CustomRowOverlay = ({
         status: getStatus(),
         onAction: () => setOpenSummaryDrawer(true),
         gridApiRef,
-        isSyntheticDataset: Boolean(tableData?.data?.result?.syntheticDataset),
+        isSyntheticDataset: getResultIsSyntheticDataset(
+          tableData?.data?.result,
+        ),
         updateProcessingSyntheticData,
       })}
     </Box>
@@ -196,7 +216,7 @@ const getDataSource = (
       const { request } = params;
       const pageNumber = Math.floor(request.startRow / DATASET_ROWS_LIMIT);
       const sort = request?.sortModel?.map(({ colId, sort }) => ({
-        columnId: colId,
+        column_id: colId,
         type: sort === "asc" ? "ascending" : "descending",
       }));
       const filters = useDevelopFilterStore.getState().filters;
@@ -218,39 +238,32 @@ const getDataSource = (
           search,
           { enabled: true, staleTime: 5 * 1000, pageSize: DATASET_ROWS_LIMIT },
         );
-      
-        // If this page is already in the cache and has not been marked
-        // changed, reuse it instantly; otherwise fetch it from the server.
         const cachedState = queryClient.getQueryState(queryOptions.queryKey);
         const servedFromCache =
           cachedState?.data !== undefined && !cachedState.isInvalidated;
         const data = servedFromCache
           ? cachedState.data
           : await queryClient.fetchQuery({ ...queryOptions });
-      
-        const processingData = data?.data?.result?.isProcessingData;
+        const result = data?.data?.result;
+        const processingData = getResultIsProcessingData(result);
 
         useProcessingStore.getState().setIsProcessingData(processingData);
 
-        const rows = processingData
-          ? DUMMY_ROWS
-          : data?.data?.result?.table ?? [];
+        const rows = processingData ? DUMMY_ROWS : result?.table ?? [];
 
         const totalRows = processingData
           ? DUMMY_ROWS.length
-          : data?.data?.result?.metadata?.total_rows ?? 0;
+          : result?.metadata?.total_rows ?? 0;
 
-        tempOrigin = data?.data?.result?.syntheticDataset
+        tempOrigin = getResultIsSyntheticDataset(result)
           ? DATASET_TYPES["SYNTHETIC_DATASET"]
           : null;
-        const columnConfig = data?.data?.result?.columnConfig;
+        const columnConfig = getResultColumnConfig(result);
 
-        if (data?.data?.result?.syntheticDataset) {
-          params.api.syntheticDatasetPercentage =
-            data?.data?.result?.syntheticDatasetPercentage;
-          updateProcessingSyntheticData(
-            data?.data?.result?.syntheticDatasetPercentage !== 100,
-          );
+        if (getResultIsSyntheticDataset(result)) {
+          const syntheticPercentage = getResultSyntheticPercentage(result);
+          params.api.syntheticDatasetPercentage = syntheticPercentage;
+          updateProcessingSyntheticData(syntheticPercentage !== 100);
         }
         updateRefreshing(
           columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
@@ -262,8 +275,8 @@ const getDataSource = (
         });
 
         if (
-          data?.data?.result?.syntheticDataset &&
-          data?.data?.result?.syntheticDatasetPercentage !== 100
+          getResultIsSyntheticDataset(result) &&
+          getResultSyntheticPercentage(result) !== 100
         ) {
           if (overlayTimeoutRef.current) {
             clearTimeout(overlayTimeoutRef.current);
@@ -274,19 +287,15 @@ const getDataSource = (
             params.api.showLoadingOverlay();
           }, 100);
         } else {
-          if (data?.data?.result?.syntheticDataset) {
+          if (getResultIsSyntheticDataset(result)) {
             updateProcessingSyntheticData(false);
           }
-          // Infinite-scroll: don't expose total upfront
           const fetchedRows = rows || [];
           const isLastPage = fetchedRows.length < DATASET_ROWS_LIMIT;
-          const lastRow = isLastPage
-            ? request.startRow + fetchedRows.length
-            : -1;
 
           params.success({
             rowData: fetchedRows,
-            rowCount: lastRow,
+            rowCount: totalRows,
           });
 
           // Prefetch the next two pages so scrolling stays ahead of the
@@ -358,9 +367,7 @@ const getDataSource = (
 };
 
 const onRowSelectionChanged = ({ api, context, source }) => {
-  // if (EventToSkip.includes(source)) {
-  //   return;
-  // }
+  if (!isGridApiLive(api)) return;
   logger.debug("onRowSelectionChanged", { api, context, source });
   const totalRowCount = context?.totalRowCount;
   const { selectAll, toggledNodes } = api.getServerSideSelectionState();
@@ -427,7 +434,7 @@ const getDefaultColDefs = () => {
   ];
 };
 
-const getAverageColumnConfig = (columns, tableRows) => {
+export const getAverageColumnConfig = (columns, tableRows) => {
   if (!columns?.length) {
     return [];
   }
@@ -438,15 +445,16 @@ const getAverageColumnConfig = (columns, tableRows) => {
   const firstRow = tableRows?.[0];
 
   for (const eachCol of columns) {
+    const sourceId = getColumnSourceId(eachCol);
+    const originType = getColumnOriginType(eachCol);
     if (
-      eachCol?.sourceId &&
-      (eachCol?.originType === "evaluation" ||
-        eachCol?.originType === "evaluation_reason")
+      sourceId &&
+      (originType === "evaluation" || originType === "evaluation_reason")
     ) {
-      if (!grouping[eachCol?.sourceId]) {
-        grouping[eachCol?.sourceId] = [eachCol];
+      if (!grouping[sourceId]) {
+        grouping[sourceId] = [eachCol];
       } else {
-        grouping[eachCol?.sourceId].push(eachCol);
+        grouping[sourceId].push(eachCol);
       }
     } else {
       grouping[eachCol?.id] = [eachCol];
@@ -491,7 +499,7 @@ const getAverageColumnConfig = (columns, tableRows) => {
             }}
           >
             <Iconify
-              icon="material-symbols:schedule-outline"
+              icon="solar:clock-circle-linear"
               sx={{
                 display: "flex",
                 gap: 0.5,
@@ -514,7 +522,7 @@ const getAverageColumnConfig = (columns, tableRows) => {
             />
             {Math.round(eachCol?.metadata?.averageTokens)}
             <Iconify
-              icon="material-symbols:attach-money"
+              icon="solar:dollar-minimalistic-linear"
               sx={{
                 display: "flex",
                 alignItems: "center",
@@ -541,6 +549,12 @@ const getAverageColumnConfig = (columns, tableRows) => {
     }
   }
 
+  // Skip the pinned summary row when no column has a value to show; otherwise
+  // every cell is "" and AG Grid renders a blank placeholder row at the bottom.
+  if (!Object.values(bottomRow).some(Boolean)) {
+    return [];
+  }
+
   return [
     {
       checkbox: "",
@@ -550,6 +564,12 @@ const getAverageColumnConfig = (columns, tableRows) => {
 };
 const DATASET_ROWS_LIMIT = 30;
 const BATCH_SIZE = 3;
+// The grid only warms the saved-evals cache: fetch without polling and
+// without re-rendering this component when the result changes.
+const EVALS_LIST_WARMUP_OPTIONS = {
+  refetchInterval: false,
+  notifyOnChangeProps: [],
+};
 
 const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   const { role } = useAuthContext();
@@ -566,8 +586,17 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   // Warm the saved-evals list cache for this dataset so per-cell renderers
   // (CustomCellRender) and the datapoint drawer can synchronously look up
   // the eval_type for an eval column. This is the same query key the
-  // EvaluationDrawer uses, so the request is deduped.
-  useEvalsList(dataset, { eval_type: "user" }, "dataset");
+  // EvaluationDrawer uses, so the request is deduped. The warm-up fetches
+  // once (and again on window focus or invalidation), does not poll, and does
+  // not re-render the grid, because cells read the cache synchronously. An
+  // open drawer keeps its own 5s polling on the same query.
+  useEvalsList(
+    _viewOptions.showEvals ? dataset : undefined,
+    { eval_type: "user" },
+    "dataset",
+    undefined,
+    EVALS_LIST_WARMUP_OPTIONS,
+  );
   const isRefreshingColumns = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();
   const setEditCell = useEditCellStoreShallow((s) => s.setEditCell);
@@ -692,7 +721,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
     queryFn: () =>
       axios.get(endpoints.develop.getDatasetDetail(dataset), {
         params: {
-          columnConfigOnly: true,
+          column_config_only: true,
         },
       }),
     select: (d) => ({
@@ -722,7 +751,9 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
 
   const currentDataset = datasetList?.find((v) => v.datasetId === dataset);
 
-  const isSyntheticDataset = Boolean(tableData?.data?.result?.syntheticDataset);
+  const isSyntheticDataset = getResultIsSyntheticDataset(
+    tableData?.data?.result,
+  );
 
   const statusBar = useMemo(() => {
     return isSyntheticDataset && !processingComplete
@@ -742,10 +773,10 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
     if (averageMetaData?.isProcessingData) {
       return averageMetaData?.columnConfig ?? [];
     }
-    const tc = tableData?.data?.result?.columnConfig;
+    const tc = getResultColumnConfig(tableData?.data?.result);
     return tc?.length ? tc : averageMetaData?.columnConfig ?? [];
   }, [
-    tableData?.data?.result?.columnConfig,
+    tableData?.data?.result?.column_config,
     averageMetaData?.columnConfig,
     averageMetaData?.isProcessingData,
   ]);
@@ -773,15 +804,16 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
     }
     const grouping = {};
     for (const eachCol of columnConfig) {
+      const sourceId = getColumnSourceId(eachCol);
+      const originType = getColumnOriginType(eachCol);
       if (
-        eachCol?.sourceId &&
-        (eachCol?.originType === "evaluation" ||
-          eachCol?.originType === "evaluation_reason")
+        sourceId &&
+        (originType === "evaluation" || originType === "evaluation_reason")
       ) {
-        if (!grouping[eachCol?.sourceId]) {
-          grouping[eachCol?.sourceId] = [eachCol];
+        if (!grouping[sourceId]) {
+          grouping[sourceId] = [eachCol];
         } else {
-          grouping[eachCol?.sourceId].push(eachCol);
+          grouping[sourceId].push(eachCol);
         }
       } else {
         grouping[eachCol?.id] = [eachCol];
@@ -827,10 +859,10 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
         // not by the ag-grid column id — the column id would otherwise flip
         // between the evaluation / evaluation_reason child column ids once
         // the grouping is applied.
-        const groupKey = eachCol?.sourceId || eachCol.id;
+        const groupKey = getColumnSourceId(eachCol) || eachCol.id;
         if (showSummary.includes(groupKey)) {
           eachCol = enhanceCol(
-            cols.find((v) => v?.originType === "evaluation"),
+            cols.find((v) => getColumnOriginType(v) === "evaluation"),
             averageMetaData?.columnConfig,
           );
           children = cols.map((v) =>
@@ -884,7 +916,9 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   }, [tableData]);
 
   const refreshRowsManual = useCallback(async () => {
-    const cacheBlockState = gridApiRef?.current?.api?.getCacheBlockState();
+    const api = gridApiRef.current?.api;
+    if (!isGridApiLive(api)) return;
+    const cacheBlockState = api.getCacheBlockState();
 
     // Get only loaded/active blocks
     const activePages = Object?.entries(cacheBlockState || {})
@@ -892,8 +926,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
       .map(([page]) => parseInt(page));
 
     // Get the currently visible page
-    const firstDisplayedRow =
-      gridApiRef.current.api.getFirstDisplayedRowIndex();
+    const firstDisplayedRow = api.getFirstDisplayedRowIndex();
     const pageSize = DATASET_ROWS_LIMIT;
     const currentPage = Math.floor(firstDisplayedRow / pageSize);
 
@@ -909,12 +942,12 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
       pagesToRefresh = [0];
     }
 
-    const columnState = gridApiRef.current.api.getColumnState();
+    const columnState = api.getColumnState();
 
     const sort = columnState.reduce((acc, { colId, sort }) => {
       if (sort) {
         acc.push({
-          columnId: colId,
+          column_id: colId,
           type: sort === "asc" ? "ascending" : "descending",
         });
       }
@@ -928,8 +961,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
     const maxActivePage = activePages.length
       ? Math.max(...activePages)
       : currentPage;
-    const totalRowCount =
-      gridApiRef?.current?.api?.getGridOption("context")?.totalRowCount;
+    const totalRowCount = api.getGridOption("context")?.totalRowCount;
     const lastPage = totalRowCount
       ? Math.ceil(totalRowCount / DATASET_ROWS_LIMIT) - 1
       : maxActivePage;
@@ -970,24 +1002,24 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             queryKey: queryOptions.queryKey,
           });
           const data = await queryOptions.queryFn();
-          const rows = data?.data?.result?.isProcessingData
-            ? DUMMY_ROWS
-            : data?.data?.result?.table;
+          // A page belongs only to the grid that requested it.
+          if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
+          const result = data?.data?.result;
+          const processingData = getResultIsProcessingData(result);
+          const rows = processingData ? DUMMY_ROWS : result?.table;
 
-          const columnConfig = data?.data?.result?.isProcessingData
+          const columnConfig = processingData
             ? getDefaultColDefs()
-            : data?.data?.result?.columnConfig;
+            : getResultColumnConfig(result);
 
-          if (data?.data?.result?.syntheticDataset) {
+          if (getResultIsSyntheticDataset(result)) {
             const initialState = isProcessingSyntheticData.current;
-            isProcessingSyntheticData.current =
-              data?.data?.result?.syntheticDatasetPercentage !== 100;
-
-            gridApiRef.current.api.syntheticDatasetPercentage =
-              data?.data?.result?.syntheticDatasetPercentage;
+            const percentage = getResultSyntheticPercentage(result);
+            isProcessingSyntheticData.current = percentage !== 100;
+            api.syntheticDatasetPercentage = percentage;
             // Need to one complete refresh coz there are no total rows set need to be set
             if (initialState !== isProcessingSyntheticData.current) {
-              gridApiRef.current.api.refreshServerSide();
+              api.refreshServerSide();
               return;
             }
           }
@@ -1000,9 +1032,23 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             refreshAverage();
           }
 
+          // The grid still shows the processing placeholders, which an
+          // update transaction cannot replace (their ids match no real row).
+          // The refresh fired when processing ended may have been answered
+          // by a page request sent before it ended, so reload the grid from
+          // this response instead.
+          if (
+            !processingData &&
+            useProcessingStore.getState().isProcessingData
+          ) {
+            queryClient.setQueryData(queryOptions.queryKey, data);
+            api.refreshServerSide();
+            continue;
+          }
+
           if (rows?.length === 0) {
-            gridApiRef.current?.api.refreshServerSide({ purge: true });
-            gridApiRef.current?.api.setGridOption("context", {
+            api.refreshServerSide({ purge: true });
+            api.setGridOption("context", {
               totalRowCount: 0,
             });
           }
@@ -1012,15 +1058,16 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
 
           // if we are getting processing percentage for synthetic data we don't to put data in the grid hence returning early
           if (
-            data?.data?.result?.syntheticDataset &&
+            getResultIsSyntheticDataset(result) &&
             isProcessingSyntheticData.current === true
           ) {
             return;
           }
 
-          gridApiRef.current.api.applyServerSideTransaction(transaction);
+          api.applyServerSideTransaction(transaction);
         }
       } catch (e) {
+        if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
         // Surface enough context to distinguish this error from other
         // AG-Grid spam when `debug` is enabled — tagged so a
         // "refreshRowsManual" console filter finds it.
@@ -1048,10 +1095,19 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
 
   useEffect(() => {
     if (wasProcessingData.current && !averageMetaData?.isProcessingData) {
+      // The cached pages were read while processing (the filter box's
+      // observer refetches them on every poll), and getRows serves any
+      // page that is not invalidated, so mark them stale before reloading.
+      queryClient.invalidateQueries({ queryKey: ["dataset-detail", dataset] });
       gridApiRef.current?.api?.refreshServerSide();
     }
     wasProcessingData.current = Boolean(averageMetaData?.isProcessingData);
-  }, [averageMetaData?.isProcessingData, refetchTableData]);
+  }, [
+    averageMetaData?.isProcessingData,
+    refetchTableData,
+    queryClient,
+    dataset,
+  ]);
 
   const onColumnChanged = useCallback(
     (params) => {
@@ -1071,7 +1127,9 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
       queryClient.setQueryData(
         getDatasetQueryKey(dataset, 0, [], [], ""),
         (oldData) => {
-          const existingColumnOrder = oldData?.data?.result?.columnConfig;
+          const existingColumnOrder = getResultColumnConfig(
+            oldData?.data?.result,
+          );
           const colDefMap = existingColumnOrder.reduce((acc, col) => {
             acc[col.id] = col;
             return acc;
@@ -1081,18 +1139,18 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
               params.type === "columnPinned" &&
               params.column?.colId === state.colId
                 ? params?.pinned
-                : colDefMap[state.colId]?.isFrozen;
+                : getColumnIsFrozen(colDefMap[state.colId]);
 
             const visible =
               params.type === "columnVisible" &&
               params.column?.colId === state.colId
                 ? params.visible
-                : colDefMap[state.colId]?.isVisible;
+                : getColumnIsVisible(colDefMap[state.colId]);
 
             return {
               ...colDefMap[state.colId],
-              isFrozen: pinned,
-              isVisible: visible,
+              is_frozen: pinned,
+              is_visible: visible,
             };
           });
 
@@ -1100,7 +1158,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
             ...oldData,
             data: {
               ...oldData.data,
-              result: { ...oldData.data.result, columnConfig: newState },
+              result: { ...oldData.data.result, column_config: newState },
             },
           };
         },
@@ -1215,6 +1273,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
         <DevelopFilterBox />
         <MultiImageViewerProvider>
           <SingleImageViewerProvider>
+            <CompositeEvalDialog />
             {isData === true ? (
               <>
                 <TopBanner />
@@ -1257,7 +1316,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
                   stopEditingWhenCellsLoseFocus
                   onCellDoubleClicked={doubleClickCellEdit}
                   getRowId={({ data }) => {
-                    return data.rowId;
+                    return getRowId(data);
                   }}
                   onCellClicked={(params) => {
                     if (!_viewOptions.showDrawer) {
@@ -1306,8 +1365,8 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
                         const datapointValue = {
                           index: params.rowIndex,
                           rowData: params.data,
-                          valueInfos:
-                            params?.data[params?.colDef?.col?.id]?.valueInfos,
+                          value_infos:
+                            params?.data[params?.colDef?.col?.id]?.value_infos,
                         };
                         useDatapointDrawerStore
                           .getState()

@@ -1,9 +1,10 @@
 import json
 
+from django.db.models import Q
 from django.utils import timezone
 
-from model_hub.models.choices import StatusType
-from model_hub.models.develop_dataset import Dataset
+from model_hub.models.choices import OwnerChoices, StatusType
+from model_hub.models.develop_dataset import Dataset, KnowledgeBaseFile
 from model_hub.models.eval_groups import EvalGroup, History
 from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
@@ -15,6 +16,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.workspace_scope import workspace_filter
 from model_hub.views.utils.utils import (
     fetch_required_keys_for_eval_template,
     fetch_specific_mapping_for_specific_eval_template,
@@ -39,7 +41,11 @@ def _get_eval_templates_for_group(eval_group, deselected_evals=None):
             evalgroup_id=eval_group.id
         ).values_list("evaltemplate_id", flat=True)
     )
-    templates = EvalTemplate.no_workspace_objects.filter(id__in=template_ids)
+    templates = filter_eval_templates_for_group_scope(
+        EvalTemplate.no_workspace_objects.filter(id__in=template_ids),
+        eval_group.organization,
+        eval_group.workspace,
+    )
     if deselected_evals:
         templates = templates.exclude(id__in=deselected_evals)
     return templates
@@ -64,6 +70,32 @@ def _filter_global_params_for_template(eval_template, global_params):
     return {key: value for key, value in global_params.items() if key in schema}
 
 
+def _accessible_eval_template_filter(organization, workspace):
+    user_filter = Q(owner=OwnerChoices.USER.value, organization=organization)
+    if workspace:
+        user_filter &= workspace_filter(workspace)
+    return Q(owner=OwnerChoices.SYSTEM.value) | user_filter
+
+
+def filter_eval_templates_for_group_scope(queryset, organization, workspace):
+    return queryset.filter(_accessible_eval_template_filter(organization, workspace))
+
+
+def get_accessible_eval_templates_by_ids(eval_template_ids, organization, workspace):
+    requested_ids = {str(template_id) for template_id in eval_template_ids or []}
+    templates = filter_eval_templates_for_group_scope(
+        EvalTemplate.no_workspace_objects.filter(id__in=list(requested_ids)),
+        organization,
+        workspace,
+    )
+    found_ids = {str(template.id) for template in templates}
+    if found_ids != requested_ids:
+        raise ValueError(
+            "One or more eval templates are unavailable for this workspace."
+        )
+    return templates
+
+
 # =============================================================================
 # Core Functions
 # =============================================================================
@@ -74,6 +106,11 @@ def create_eval_group(name, description, eval_template_ids, user, workspace):
         raise ValueError("eval_template_ids cannot be None")
 
     _org = get_current_organization() or user.organization
+    eval_templates = get_accessible_eval_templates_by_ids(
+        eval_template_ids,
+        _org,
+        workspace,
+    )
 
     eval_group = EvalGroup.objects.create(
         name=name,
@@ -85,7 +122,6 @@ def create_eval_group(name, description, eval_template_ids, user, workspace):
 
     serialized_group_data = EvalGroupSerializer(eval_group).data
 
-    eval_templates = EvalTemplate.no_workspace_objects.filter(id__in=eval_template_ids)
     history_records = []
 
     # Add templates to the many-to-many relationship
@@ -121,13 +157,16 @@ def create_eval_group(name, description, eval_template_ids, user, workspace):
 
 
 def edit_eval_list_manager(
-    eval_group_id, added_template_ids, deleted_template_ids, user
+    eval_group_id, added_template_ids, deleted_template_ids, user, workspace=None
 ):
     _org = get_current_organization() or user.organization
 
     # Get the eval group
     try:
-        eval_group = EvalGroup.objects.get(id=eval_group_id, organization=_org)
+        eval_group_query = EvalGroup.objects.filter(id=eval_group_id, organization=_org)
+        if workspace:
+            eval_group_query = eval_group_query.filter(workspace=workspace)
+        eval_group = eval_group_query.get()
     except EvalGroup.DoesNotExist as e:
         raise Exception("Eval group does not exist") from e
 
@@ -171,8 +210,10 @@ def edit_eval_list_manager(
 
         if added_templates:
             # Get the template objects and add them to the many-to-many relationship
-            templates_to_add = EvalTemplate.no_workspace_objects.filter(
-                id__in=added_templates
+            templates_to_add = get_accessible_eval_templates_by_ids(
+                added_templates,
+                _org,
+                eval_group.workspace,
             )
             eval_group.eval_templates.add(*templates_to_add)
 
@@ -252,6 +293,17 @@ def apply_eval_group(
     if not handler_name:
         raise ValueError(f"Unknown page_id: {page_id}. Valid: {list(PageType)}")
 
+    # Every handler stores filters["kb_id"] on the configs it writes, so the
+    # knowledge base must belong to the caller's organization and be visible
+    # from the request workspace before any write.
+    kb_id = (filters or {}).get("kb_id")
+    if kb_id:
+        _org = get_current_organization() or user.organization
+        if not KnowledgeBaseFile.no_workspace_objects.filter(
+            workspace_filter(workspace), id=kb_id, organization=_org
+        ).exists():
+            raise ValueError("Knowledge base not found")
+
     handler = globals()[handler_name]
     return handler(
         eval_group,
@@ -267,14 +319,16 @@ def apply_eval_group(
 def apply_eval_group_to_observation_span(
     eval_group, filters, mapping, user, deselected_evals, workspace, params
 ):
+    _org = get_current_organization() or user.organization
+
     project_id = filters.get("project_id", None)
     if not project_id:
-        raise Exception("Project id is required")
+        raise ValueError("Project id is required")
 
     try:
-        project = Project.objects.get(id=project_id)
+        project = Project.objects.get(id=project_id, organization=_org)
     except Project.DoesNotExist as e:
-        raise Exception("Project not found") from e
+        raise ValueError("Project not found") from e
 
     eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
 
@@ -282,14 +336,20 @@ def apply_eval_group_to_observation_span(
     model = filters.get("model", None)
     error_localizer = filters.get("error_localizer", False)
 
+    # Both deduplication and name allocation must see previously applied groups,
+    # including configs the read replica has not applied yet.
     # Pre-fetch existing configs for deduplication by template_id + mapping
-    existing_configs = CustomEvalConfig.objects.filter(
-        eval_group=eval_group,
-        kb_id__id=kb_id,
-        model=model,
-        error_localizer=error_localizer,
-        project=project,
-    ).select_related("eval_template")
+    existing_configs = (
+        CustomEvalConfig.objects.using("default")
+        .filter(
+            eval_group=eval_group,
+            kb_id__id=kb_id,
+            model=model,
+            error_localizer=error_localizer,
+            project=project,
+        )
+        .select_related("eval_template")
+    )
 
     existing_configs_lookup = {
         (
@@ -300,9 +360,13 @@ def apply_eval_group_to_observation_span(
     }
 
     # Count existing configs per template for versioning
-    naming_configs = CustomEvalConfig.objects.filter(
-        eval_group=eval_group, eval_template__in=eval_templates, project=project
-    ).values_list("eval_template_id", "name")
+    naming_configs = (
+        CustomEvalConfig.objects.using("default")
+        .filter(
+            eval_group=eval_group, eval_template__in=eval_templates, project=project
+        )
+        .values_list("eval_template_id", "name")
+    )
 
     template_names_count = {}
     for template_id, _name in naming_configs:
@@ -552,6 +616,9 @@ def apply_eval_group_to_simulate(
     except RunTest.DoesNotExist as e:
         raise Exception("Run test not found") from e
 
+    # Imported here: the simulate services import model_hub at load time.
+    from simulate.services.harness_evals import with_hosted_call_context
+
     eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
 
     # Count existing configs per template for versioning
@@ -566,7 +633,7 @@ def apply_eval_group_to_simulate(
     kb_id = filters.get("kb_id", None)
     model = filters.get("model", None)
     error_localizer = filters.get("error_localizer", False)
-    simulate_config_filters = filters.get("filters", {})
+    simulate_config_filters = filters.get("filters", [])
 
     simulate_eval_metrics = []
     for eval_template in eval_templates:
@@ -584,16 +651,21 @@ def apply_eval_group_to_simulate(
                 name=name,
                 run_test=run_test,
                 eval_template=eval_template,
-                config=normalize_eval_runtime_config(
-                    eval_template.config,
-                    {
-                        "mapping": parsed_mapping,
-                        "reason_column": True,
-                        "config": {},
-                        "params": _filter_global_params_for_template(
-                            eval_template, params
-                        ),
-                    },
+                config=with_hosted_call_context(
+                    run_test.id,
+                    normalize_eval_runtime_config(
+                        eval_template.config,
+                        {
+                            "mapping": parsed_mapping,
+                            "reason_column": True,
+                            "config": {},
+                            "params": _filter_global_params_for_template(
+                                eval_template, params
+                            ),
+                        },
+                    ),
+                    eval_template,
+                    model,
                 ),
                 model=model,
                 error_localizer=error_localizer,
@@ -611,22 +683,32 @@ def apply_eval_group_to_simulate(
 def apply_eval_group_to_experiment(
     eval_group, filters, mapping, user, deselected_evals, workspace, params
 ):
+    _org = get_current_organization() or user.organization
     experiment_id = filters.get("experiment_id", None)
     if not experiment_id:
-        raise Exception("Experiment id is required")
+        raise ValueError("Experiment id is required")
 
     try:
         experiment = ExperimentsTable.objects.select_related("dataset").get(
             id=experiment_id
         )
     except ExperimentsTable.DoesNotExist as e:
-        raise Exception("Experiment not found") from e
+        raise ValueError("Experiment not found") from e
+
+    try:
+        dataset = Dataset.objects.get(id=experiment.dataset_id, organization=_org)
+    except Dataset.DoesNotExist as e:
+        raise ValueError("Experiment not found") from e
+    experiment.dataset = dataset
 
     eval_templates = _get_eval_templates_for_group(eval_group, deselected_evals)
 
     # Count existing configs per template for versioning
     current_metrics = UserEvalMetric.objects.filter(
-        dataset=experiment.dataset, eval_group=eval_group, deleted=False
+        dataset=experiment.dataset,
+        eval_group=eval_group,
+        source_id=experiment.id,
+        deleted=False,
     )
     template_names_count = {}
     for metric in current_metrics:

@@ -1,3 +1,7 @@
+from django.contrib.auth.password_validation import (
+    validate_password as django_validate_password,
+)
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import EmailValidator
 from rest_framework import serializers
 
@@ -22,6 +26,14 @@ class UserSignupSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["email", "full_name", "password", "company_name"]
+
+    def validate(self, attrs):
+        candidate = User(email=attrs["email"], name=attrs["full_name"])
+        try:
+            django_validate_password(attrs["password"], user=candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": exc.messages}) from exc
+        return attrs
 
     def create(self, validated_data):
         validated_data.pop("company_name")
@@ -91,39 +103,6 @@ class UserSerializer(serializers.ModelSerializer):
         return "Active"
 
 
-class UserCreateSerializer(serializers.Serializer):
-    email = serializers.EmailField(
-        validators=[EmailValidator()], max_length=255, required=True
-    )
-    password = serializers.CharField(
-        min_length=8, max_length=128, required=True, write_only=True
-    )
-    organization_name = serializers.CharField(max_length=255, required=True)
-    send_credential = serializers.BooleanField(required=True)
-
-    def validate_email(self, value):
-        # You can add custom email validation here if needed
-        return value.lower()
-
-    def validate_password(self, value):
-        # You can add custom password validation here if needed
-        return value
-
-    def validate_organization_name(self, value):
-        # You can add custom organization name validation here if needed
-        return value.strip()
-
-
-class PasswordValidationSerializer(serializers.Serializer):
-    password = serializers.CharField(
-        min_length=8, max_length=128, required=True, write_only=True
-    )
-
-    def validate_password(self, value):
-        # You can add custom password validation here if needed
-        return value
-
-
 class CreateMemberSerializer(serializers.Serializer):
     email = serializers.EmailField(
         validators=[EmailValidator()], max_length=255, required=True
@@ -191,10 +170,20 @@ class CreateMemberSerializer(serializers.Serializer):
         return data
 
 
-class SOSLoginSerializer(serializers.Serializer):
-    email = serializers.EmailField(
-        validators=[EmailValidator()], max_length=255, required=True
+class TeamWorkspaceInputSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    display_name = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True,
     )
+    description = serializers.CharField(required=False, allow_blank=True)
+
+
+class TeamCreateRequestSerializer(serializers.Serializer):
+    org_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    workspace = TeamWorkspaceInputSerializer(required=False)
+    members = CreateMemberSerializer(many=True, required=False, default=list)
 
 
 class UserOnboardingSerializer(serializers.Serializer):
@@ -234,4 +223,4 @@ class UserOnboardingSerializer(serializers.Serializer):
         if not value:
             return []
         # Remove duplicates and strip whitespace
-        return list(set([goal.strip() for goal in value if goal.strip()]))
+        return list({goal.strip() for goal in value if goal.strip()})

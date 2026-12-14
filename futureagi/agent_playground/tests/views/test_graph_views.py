@@ -1,23 +1,36 @@
 """Comprehensive tests for GraphViewSet."""
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic, sleep
 
 import pytest
+from django.db import connection, connections, transaction
 from django.urls import reverse
 from rest_framework import status
 
 from accounts.models import Organization, User
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.workspace import Workspace
 from agent_playground.models.choices import GraphVersionStatus, NodeType, PortDirection
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
+from agent_playground.models.graph_execution import GraphExecution
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
+from model_hub.models.develop_dataset import Row
+from tfc.temporal.agent_playground.client import _create_graph_execution
+from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 
 # Note: api_client and authenticated_client fixtures are inherited from
 # agent_playground/tests/conftest.py with proper workspace injection
+
+AUTH_REQUIRED_STATUS_CODES = (
+    status.HTTP_401_UNAUTHORIZED,
+    status.HTTP_403_FORBIDDEN,
+)
 
 
 # ==================== Graph List Tests ====================
@@ -109,7 +122,7 @@ class TestGraphList:
         url = reverse("graph-list")
         response = api_client.get(url)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_list_returns_empty_for_new_org(self, api_client, organization, workspace):
         """Test that list returns empty for org with no graphs."""
@@ -232,7 +245,7 @@ class TestGraphCreate:
         data = {"name": "New Graph"}
         response = api_client.post(url, data=data, format="json")
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_create_sets_created_by(self, authenticated_client, user):
         """Test that created_by is set to the current user."""
@@ -301,7 +314,7 @@ class TestGraphRetrieve:
     def test_retrieve_returns_latest_draft(self, authenticated_client, graph):
         """Test that retrieve returns the latest draft when multiple exist."""
         # Create multiple drafts
-        draft1 = GraphVersion.no_workspace_objects.create(
+        GraphVersion.no_workspace_objects.create(
             graph=graph, version_number=1, status=GraphVersionStatus.DRAFT
         )
         draft2 = GraphVersion.no_workspace_objects.create(
@@ -425,7 +438,7 @@ class TestGraphRetrieve:
         url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
         response = api_client.get(url)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_retrieve_nonexistent_returns_404(self, authenticated_client):
         """Test that retrieve returns 404 for nonexistent graph."""
@@ -525,7 +538,552 @@ class TestGraphPartialUpdate:
         data = {"name": "Updated Name"}
         response = api_client.patch(url, data=data, format="json")
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
+
+
+class TestGraphDirectDetailRoutes:
+    """Tests for PUT/DELETE /agent-playground/graphs/{id}/"""
+
+    def test_put_updates_graph_metadata(self, authenticated_client, graph):
+        """Test that router-level PUT supports metadata updates."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.put(
+            url,
+            data={"name": "Updated via PUT", "description": "PUT description"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["status"] is True
+        assert response.data["result"]["name"] == "Updated via PUT"
+        assert response.data["result"]["description"] == "PUT description"
+
+        graph.refresh_from_db()
+        assert graph.name == "Updated via PUT"
+        assert graph.description == "PUT description"
+
+    def test_put_other_workspace_graph_returns_404(
+        self, authenticated_client, organization, user
+    ):
+        """Test that router-level PUT remains workspace scoped."""
+        other_workspace = Workspace.no_workspace_objects.create(
+            name="Other Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        other_workspace_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=other_workspace,
+            name="Other Workspace Graph",
+            description="Should stay unchanged",
+            created_by=user,
+        )
+
+        url = reverse("graph-detail", kwargs={"pk": str(other_workspace_graph.id)})
+        response = authenticated_client.put(
+            url,
+            data={"name": "Leaked Update", "description": "Leaked"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        other_workspace_graph.refresh_from_db()
+        assert other_workspace_graph.name == "Other Workspace Graph"
+        assert other_workspace_graph.description == "Should stay unchanged"
+
+    def test_delete_cascades_graph_content(
+        self,
+        authenticated_client,
+        graph,
+        graph_version,
+        node,
+        input_port,
+        output_port,
+        second_node,
+        second_node_input_port,
+        node_connection,
+        edge,
+        dataset,
+        graph_dataset,
+    ):
+        """Test that router-level DELETE uses graph cascade soft-delete."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.delete(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["status"] is True
+        assert response.data["result"]["message"] == "Graph deleted successfully"
+
+        for instance in [
+            graph,
+            graph_version,
+            node,
+            input_port,
+            output_port,
+            second_node,
+            second_node_input_port,
+            node_connection,
+            edge,
+            dataset,
+            graph_dataset,
+        ]:
+            instance.refresh_from_db()
+            assert instance.deleted is True
+
+    def test_delete_blocked_by_reference(
+        self,
+        authenticated_client,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        graph_version,
+    ):
+        """Test that router-level DELETE blocks external graph references."""
+        Node.no_workspace_objects.create(
+            graph_version=graph_version,
+            type=NodeType.SUBGRAPH,
+            name="Subgraph Ref",
+            ref_graph_version=active_referenced_graph_version,
+            config={},
+        )
+
+        url = reverse("graph-detail", kwargs={"pk": str(referenced_graph.id)})
+        response = authenticated_client.delete(url)
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert referenced_graph.name in response.data["result"]
+        assert graph.name in response.data["result"]
+
+        referenced_graph.refresh_from_db()
+        assert referenced_graph.deleted is False
+
+
+def _delete_graph(client, route, graph):
+    if route == "single":
+        return client.delete(reverse("graph-detail", kwargs={"pk": str(graph.pk)}))
+    return client.post(
+        reverse("graph-bulk-delete"), data={"ids": [str(graph.pk)]}, format="json"
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["single", "bulk"])
+def test_graph_delete_enumerates_versions_on_writer(
+    route,
+    authenticated_client,
+    graph,
+    graph_version,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    graph_version.status = GraphVersionStatus.ACTIVE
+    graph_version.save()
+    lagging_replica.freeze()
+    graph_version.status = GraphVersionStatus.INACTIVE
+    graph_version.save()
+    fresh_version = GraphVersion.no_workspace_objects.create(
+        graph=graph, version_number=2, status=GraphVersionStatus.ACTIVE
+    )
+
+    settings.READ_REPLICA_OPT_IN = ["GraphVersion"]
+    routed_versions = GraphVersion.no_workspace_objects.filter(graph=graph)
+    assert routed_versions.db == lagging_replica.alias
+    assert list(routed_versions.values_list("pk", "status")) == [
+        (graph_version.pk, GraphVersionStatus.ACTIVE)
+    ]
+
+    response = _delete_graph(authenticated_client, route, graph)
+    assert response.status_code == status.HTTP_200_OK, response.data
+    for version in (graph_version, fresh_version):
+        version.refresh_from_db(using="default")
+        assert version.deleted is True
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["single", "bulk"])
+def test_graph_delete_rejects_writer_only_reference(
+    route,
+    authenticated_client,
+    graph_version,
+    referenced_graph,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    lagging_replica.freeze()
+    target = GraphVersion.no_workspace_objects.create(
+        graph=referenced_graph, version_number=1, status=GraphVersionStatus.ACTIVE
+    )
+    reference = Node.no_workspace_objects.create(
+        graph_version=graph_version,
+        type=NodeType.SUBGRAPH,
+        name="Subgraph",
+        ref_graph_version=target,
+    )
+    settings.READ_REPLICA_OPT_IN = ["Node", "GraphVersion"]
+    assert not Node.no_workspace_objects.filter(pk=reference.pk).exists()
+
+    response = _delete_graph(authenticated_client, route, referenced_graph)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    assert referenced_graph.name in response.data["result"]
+    for instance in (referenced_graph, target, reference):
+        instance.refresh_from_db(using="default")
+        assert not instance.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_version_delete_checks_remaining_versions_on_writer(
+    authenticated_client,
+    graph_version,
+    active_graph_version,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    lagging_replica.freeze()
+    graph_version.delete()
+    settings.READ_REPLICA_OPT_IN = ["GraphVersion"]
+    url = reverse(
+        "graph-version-detail",
+        kwargs={
+            "pk": active_graph_version.graph_id,
+            "version_id": active_graph_version.pk,
+        },
+    )
+    response = authenticated_client.delete(url)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+    active_graph_version.refresh_from_db(using="default")
+    assert not active_graph_version.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_select_all_includes_writer_only_graph(
+    authenticated_client,
+    graph,
+    workspace,
+    organization,
+    user,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    lagging_replica.freeze()
+    fresh = Graph.no_workspace_objects.create(
+        name="New graph",
+        workspace=workspace,
+        organization=organization,
+        created_by=user,
+    )
+    version = GraphVersion.no_workspace_objects.create(graph=fresh, version_number=1)
+    settings.READ_REPLICA_OPT_IN = ["Graph"]
+    assert not Graph.no_workspace_objects.filter(pk=fresh.pk).exists()
+
+    response = authenticated_client.post(
+        reverse("graph-bulk-delete"),
+        data={"select_all": True, "exclude_ids": [str(graph.pk)]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    for instance in (fresh, version):
+        instance.refresh_from_db(using="default")
+        assert instance.deleted
+    graph.refresh_from_db(using="default")
+    assert not graph.deleted
+
+
+def _race_writes(first, second):
+    """Hold the first commit until the second connection is waiting on it."""
+
+    def competing_write():
+        try:
+            return second()
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            result = first()
+            pending = pool.submit(competing_write)
+            deadline = monotonic() + 15
+            with connection.cursor() as cursor:
+                while not pending.done():
+                    cursor.execute(
+                        "SELECT 1 FROM pg_locks WHERE NOT granted "
+                        "AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+                    )
+                    if cursor.fetchone():
+                        break
+                    assert monotonic() < deadline, "second write did not reach lock"
+                    sleep(0.02)
+                else:
+                    pytest.fail("second write finished before the first committed")
+        return result, pending.result(timeout=15)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["single", "bulk"])
+def test_graph_delete_waits_for_version_creation(authenticated_client, graph, route):
+    created, response = _race_writes(
+        lambda: authenticated_client.post(
+            reverse("graph-versions", kwargs={"pk": graph.pk}), format="json"
+        ),
+        lambda: _delete_graph(authenticated_client, route, graph),
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.data
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    graph.refresh_from_db(using="default")
+    assert graph.deleted
+    version = GraphVersion.all_objects.using("default").get(
+        pk=created.data["result"]["id"]
+    )
+    assert version.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_metadata_patch_waiting_on_delete_returns_not_found(
+    authenticated_client, graph
+):
+    deleted, patched = _race_writes(
+        lambda: _delete_graph(authenticated_client, "single", graph),
+        lambda: authenticated_client.patch(
+            reverse("graph-detail", kwargs={"pk": graph.pk}),
+            data={"name": "Renamed"},
+            format="json",
+        ),
+    )
+    assert deleted.status_code == status.HTTP_200_OK
+    assert patched.status_code == status.HTTP_404_NOT_FOUND
+    graph.refresh_from_db(using="default")
+    assert graph.deleted
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dataset_row_waiting_on_delete_is_not_created(
+    authenticated_client, graph, graph_dataset, dataset_columns
+):
+    url = reverse("graph-dataset-row-create", kwargs={"graph_id": graph.pk})
+    deleted, created = _race_writes(
+        lambda: _delete_graph(authenticated_client, "single", graph),
+        lambda: authenticated_client.post(url, format="json"),
+    )
+    assert deleted.status_code == status.HTTP_200_OK
+    assert created.status_code == status.HTTP_404_NOT_FOUND
+    rows = Row.no_workspace_objects.using("default")
+    assert not rows.filter(dataset_id=graph_dataset.dataset_id).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_execution_admission_waiting_on_graph_delete_is_rejected(
+    authenticated_client, graph, active_graph_version
+):
+    def admit():
+        with pytest.raises(GraphVersion.DoesNotExist):
+            _create_graph_execution(active_graph_version.pk, {})
+
+    deleted, _ = _race_writes(
+        lambda: _delete_graph(authenticated_client, "single", graph), admit
+    )
+    assert deleted.status_code == status.HTTP_200_OK
+    executions = GraphExecution.no_workspace_objects.using("default")
+    assert not executions.filter(graph_version=active_graph_version).exists()
+
+
+def _delete_version(client, version):
+    return client.delete(
+        reverse(
+            "graph-version-detail",
+            kwargs={"pk": version.graph_id, "version_id": version.pk},
+        )
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_version_deletes_preserve_one_version(
+    authenticated_client, graph_version, active_graph_version
+):
+    first, second = _race_writes(
+        lambda: _delete_version(authenticated_client, graph_version),
+        lambda: _delete_version(authenticated_client, active_graph_version),
+    )
+    assert first.status_code == status.HTTP_200_OK
+    assert second.status_code == status.HTTP_400_BAD_REQUEST
+    versions = GraphVersion.no_workspace_objects.using("default")
+    assert versions.get(graph_id=graph_version.graph_id).pk == active_graph_version.pk
+
+
+def test_only_referenced_version_is_protected(
+    authenticated_client,
+    subgraph_node,
+    active_referenced_graph_version,
+    referenced_graph_version,
+):
+    blocked = _delete_version(authenticated_client, active_referenced_graph_version)
+    assert blocked.status_code == status.HTTP_400_BAD_REQUEST
+    allowed = _delete_version(authenticated_client, referenced_graph_version)
+    assert allowed.status_code == status.HTTP_200_OK
+    active_referenced_graph_version.refresh_from_db(using="default")
+    assert not active_referenced_graph_version.deleted
+
+
+def _write_reference(client, owner, target, *, version=None):
+    node = {
+        "id": str(uuid.uuid4()),
+        "type": NodeType.SUBGRAPH,
+        "name": "Nested",
+        "ref_graph_version_id": str(target.pk),
+    }
+    if version is not None:
+        return client.post(
+            reverse(
+                "graph-version-node-create",
+                kwargs={"pk": owner.pk, "version_id": version.pk},
+            ),
+            data=node,
+            format="json",
+        )
+    return client.post(
+        reverse("graph-versions", kwargs={"pk": owner.pk}),
+        data={"nodes": [node]},
+        format="json",
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("route", ["single", "bulk"])
+@pytest.mark.parametrize("delete_first", [False, True])
+@pytest.mark.parametrize("granular", [False, True])
+def test_delete_serializes_with_reference_write(
+    authenticated_client,
+    graph,
+    graph_version,
+    referenced_graph,
+    active_referenced_graph_version,
+    route,
+    delete_first,
+    granular,
+):
+    target = active_referenced_graph_version
+
+    def delete():
+        return _delete_graph(authenticated_client, route, referenced_graph)
+
+    def reference():
+        return _write_reference(
+            authenticated_client,
+            graph,
+            target,
+            version=graph_version if granular else None,
+        )
+
+    if delete_first:
+        deleted, created = _race_writes(delete, reference)
+        assert deleted.status_code == status.HTTP_200_OK
+        assert created.status_code == status.HTTP_400_BAD_REQUEST
+    else:
+        created, deleted = _race_writes(reference, delete)
+        assert created.status_code == status.HTTP_201_CREATED
+        assert deleted.status_code == status.HTTP_400_BAD_REQUEST
+    target.refresh_from_db(using="default")
+    assert target.deleted == delete_first
+    nodes = Node.no_workspace_objects.using("default")
+    assert nodes.filter(ref_graph_version=target).exists() == (not delete_first)
+
+
+@pytest.fixture
+def separate_workspace(organization, user):
+    return Workspace.no_workspace_objects.create(
+        name="Separate workspace",
+        organization=organization,
+        created_by=user,
+        is_default=False,
+        is_active=True,
+    )
+
+
+@pytest.mark.parametrize("route", ["single", "bulk"])
+def test_existing_reference_outside_workspace_blocks_without_disclosure(
+    authenticated_client,
+    graph,
+    subgraph_node,
+    referenced_graph,
+    separate_workspace,
+    route,
+):
+    graph.workspace = separate_workspace
+    graph.save()
+    response = _delete_graph(authenticated_client, route, referenced_graph)
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert graph.name not in response.data["result"]
+    referenced_graph.refresh_from_db(using="default")
+    assert not referenced_graph.deleted
+    subgraph_node.refresh_from_db(using="default")
+    assert not subgraph_node.deleted
+
+
+def test_snapshot_rejects_reference_outside_workspace(
+    authenticated_client,
+    graph,
+    referenced_graph,
+    active_referenced_graph_version,
+    separate_workspace,
+):
+    referenced_graph.workspace = separate_workspace
+    referenced_graph.save()
+    response = _write_reference(
+        authenticated_client, graph, active_referenced_graph_version
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    versions = GraphVersion.no_workspace_objects.using("default")
+    assert not versions.filter(graph=graph).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    "requested_status", [GraphVersionStatus.DRAFT, GraphVersionStatus.ACTIVE]
+)
+def test_create_version_with_frozen_replica(
+    authenticated_client,
+    graph,
+    active_graph_version,
+    node_template,
+    requested_status,
+    lagging_replica,  # noqa: F811
+    settings,
+):
+    lagging_replica.freeze()
+    settings.READ_REPLICA_OPT_IN = ["GraphVersion", "Node", "Port"]
+    node = {
+        "id": str(uuid.uuid4()),
+        "name": "Transform",
+        "type": NodeType.ATOMIC,
+        "node_template_id": str(node_template.pk),
+    }
+    response = authenticated_client.post(
+        reverse("graph-versions", kwargs={"pk": graph.pk}),
+        data={"status": requested_status, "nodes": [node]},
+        format="json",
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.data
+    versions = GraphVersion.no_workspace_objects.using("default").filter(graph=graph)
+    new = versions.exclude(pk=active_graph_version.pk).get()
+    result = response.data["result"]
+    assert result["id"] == str(new.pk)
+    assert result["version_number"] == new.version_number
+    assert new.version_number == active_graph_version.version_number + 1
+    assert result["status"] == new.status == requested_status
+    (returned_node,) = result["nodes"]
+    assert returned_node["id"] == node["id"]
+    assert {port["key"] for port in returned_node["ports"]} == {"input1", "output1"}
+    expected = (
+        new if requested_status == GraphVersionStatus.ACTIVE else active_graph_version
+    )
+    assert versions.get(status=GraphVersionStatus.ACTIVE) == expected
+    replica_version = GraphVersion.no_workspace_objects.get(graph=graph)
+    assert replica_version == active_graph_version
+    assert replica_version.status == GraphVersionStatus.ACTIVE
 
 
 # ==================== Graph Bulk Delete Tests ====================
@@ -615,7 +1173,7 @@ class TestGraphBulkDelete:
         url = reverse("graph-bulk-delete")
         response = api_client.post(url, data={"ids": [str(graph.id)]}, format="json")
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_bulk_delete_multiple_graphs(
         self, authenticated_client, organization, workspace, user
@@ -808,6 +1366,45 @@ class TestGraphBulkDelete:
         assert graph2.deleted is False
         assert graph3.deleted is True
 
+    def test_bulk_delete_select_all_respects_search(
+        self, authenticated_client, organization, workspace, user
+    ):
+        """Test that select_all only deletes graphs matching the list search."""
+        matching = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Alpha support agent",
+            created_by=user,
+        )
+        excluded = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Alpha sales agent",
+            created_by=user,
+        )
+        other = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            name="Beta router",
+            created_by=user,
+        )
+
+        url = reverse("graph-bulk-delete")
+        response = authenticated_client.post(
+            f"{url}?search=alpha",
+            data={"select_all": True, "exclude_ids": [str(excluded.id)]},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+
+        matching.refresh_from_db()
+        excluded.refresh_from_db()
+        other.refresh_from_db()
+        assert matching.deleted is True
+        assert excluded.deleted is False
+        assert other.deleted is False
+
     def test_bulk_delete_select_all_and_ids_returns_400(self, authenticated_client):
         """Test that providing both select_all and ids returns 400."""
         url = reverse("graph-bulk-delete")
@@ -928,13 +1525,13 @@ class TestGraphListVersions:
         self, authenticated_client, graph
     ):
         """Test that versions are ordered by version_number descending."""
-        v1 = GraphVersion.no_workspace_objects.create(
+        GraphVersion.no_workspace_objects.create(
             graph=graph, version_number=1, status=GraphVersionStatus.INACTIVE
         )
-        v2 = GraphVersion.no_workspace_objects.create(
+        GraphVersion.no_workspace_objects.create(
             graph=graph, version_number=2, status=GraphVersionStatus.INACTIVE
         )
-        v3 = GraphVersion.no_workspace_objects.create(
+        GraphVersion.no_workspace_objects.create(
             graph=graph, version_number=3, status=GraphVersionStatus.ACTIVE
         )
 
@@ -1384,7 +1981,7 @@ class TestGraphReferenceableGraphs:
     ):
         """Test the response structure includes versions array with exposed ports."""
         # Create active version with ports
-        active_version = GraphVersion.no_workspace_objects.create(
+        GraphVersion.no_workspace_objects.create(
             graph=referenced_graph,
             version_number=1,
             status=GraphVersionStatus.ACTIVE,
@@ -1628,6 +2225,272 @@ class TestGraphReferenceableGraphs:
         names = {p["display_name"] for p in exposed_ports}
         assert names == {"input1", "output1"}
 
+    def test_includes_referenceable_template_graphs(
+        self,
+        authenticated_client,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """System templates with non-draft versions appear with is_template=True."""
+        inactive_template_version = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        draft_only_template = Graph.no_workspace_objects.create(
+            organization=None,
+            workspace=None,
+            name="Draft Only Template",
+            description="Template with only a draft version",
+            is_template=True,
+            created_by=None,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=draft_only_template,
+            version_number=1,
+            status=GraphVersionStatus.DRAFT,
+        )
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        by_id = {g["id"]: g for g in response.data["result"]["graphs"]}
+        assert str(referenced_graph.id) in by_id
+        assert by_id[str(referenced_graph.id)]["is_template"] is False
+        assert str(template_graph.id) in by_id
+        assert by_id[str(template_graph.id)]["is_template"] is True
+        template_version_ids = {
+            v["id"] for v in by_id[str(template_graph.id)]["versions"]
+        }
+        assert template_version_ids == {
+            str(active_template_graph_version.id),
+            str(inactive_template_version.id),
+        }
+        assert str(draft_only_template.id) not in by_id
+
+    def test_picker_previews_listed_system_template_versions_without_query_flag(
+        self,
+        authenticated_client,
+        graph,
+        template_graph,
+        active_template_graph_version,
+    ):
+        inactive = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        listing = authenticated_client.get(url)
+        assert listing.status_code == status.HTTP_200_OK
+        options = {g["id"]: g for g in listing.data["result"]["graphs"]}
+        option = options[str(template_graph.id)]
+        assert {v["id"] for v in option["versions"]} == {
+            str(active_template_graph_version.id),
+            str(inactive.id),
+        }
+        for version in option["versions"]:
+            preview_url = reverse(
+                "graph-version-detail",
+                kwargs={"pk": option["id"], "version_id": version["id"]},
+            )
+            preview = authenticated_client.get(preview_url)
+            assert preview.status_code == status.HTTP_200_OK
+            assert preview.data["result"]["id"] == version["id"]
+
+    def test_picker_excludes_deleted_graphs_and_versions(
+        self,
+        authenticated_client,
+        graph,
+        template_graph,
+        active_template_graph_version,
+        referenced_graph,
+        active_referenced_graph_version,
+    ):
+        Graph.no_workspace_objects.filter(pk=referenced_graph.pk).update(deleted=True)
+        GraphVersion.no_workspace_objects.filter(
+            pk=active_template_graph_version.pk
+        ).update(deleted=True)
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert str(referenced_graph.id) not in ids
+        assert str(template_graph.id) not in ids
+
+    def test_template_preview_stays_on_the_selected_graph_and_non_draft_versions(
+        self,
+        authenticated_client,
+        template_graph,
+        active_template_graph_version,
+        active_referenced_graph_version,
+    ):
+        draft = GraphVersion.no_workspace_objects.create(
+            graph=template_graph, version_number=2, status=GraphVersionStatus.DRAFT
+        )
+        for version in (draft, active_referenced_graph_version):
+            url = reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(template_graph.id), "version_id": str(version.id)},
+            )
+            preview = authenticated_client.get(url)
+            assert preview.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_excludes_other_org_and_sibling_workspace_graphs(
+        self,
+        authenticated_client,
+        organization,
+        user,
+        graph,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """Referenceable listing keeps caller workspace and templates only."""
+        sibling_workspace = Workspace.objects.create(
+            name="Sibling Referenceable Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        sibling_graph = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=sibling_workspace,
+            name="Sibling Graph",
+            created_by=user,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=sibling_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        other_org = Organization.objects.create(name="Other Ref Organization")
+        other_user = User.objects.create_user(
+            email="other-ref-list@example.com",
+            password="testpassword123",
+            name="Other Ref Owner",
+            organization=other_org,
+        )
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=other_user, organization=other_org, defaults={"is_active": True}
+        )
+        other_workspace = Workspace.objects.create(
+            name="Other Ref Workspace",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=other_user,
+        )
+        other_graph = Graph.no_workspace_objects.create(
+            organization=other_org,
+            workspace=other_workspace,
+            name="Other Org Graph",
+            created_by=other_user,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=other_graph,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        url = reverse("graph-referenceable-graphs", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert graph_ids == {str(referenced_graph.id), str(template_graph.id)}
+
+    def test_no_workspace_request_keeps_workspace_graphs_out_of_listing(
+        self,
+        api_client,
+        organization,
+        user,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """A workspace-less request lists templates and workspace-less graphs."""
+        legacy_owner = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Legacy Owner Graph",
+            created_by=user,
+        )
+        legacy_target = Graph.no_workspace_objects.create(
+            organization=organization,
+            workspace=None,
+            name="Legacy Target Graph",
+            created_by=user,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=legacy_target,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        api_client.force_authenticate(user=user)
+        api_client.set_organization(organization)
+        url = reverse(
+            "graph-referenceable-graphs",
+            kwargs={"pk": str(legacy_owner.id)},
+        )
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = {g["id"] for g in response.data["result"]["graphs"]}
+        assert graph_ids == {str(legacy_target.id), str(template_graph.id)}
+        assert str(referenced_graph.id) not in graph_ids
+
+        # The same workspace-less request cannot save a reference on a graph
+        # in a workspace. Its picker should give the same answer as save.
+        other_url = reverse(
+            "graph-referenceable-graphs", kwargs={"pk": str(referenced_graph.id)}
+        )
+        assert api_client.get(other_url).status_code == status.HTTP_404_NOT_FOUND
+
+    def test_template_referenceable_graphs_lists_other_templates_only(
+        self,
+        authenticated_client,
+        referenced_graph,
+        active_referenced_graph_version,
+        template_graph,
+        active_template_graph_version,
+    ):
+        """Querying referenceable graphs for a template excludes tenant graphs."""
+        other_template = Graph.no_workspace_objects.create(
+            organization=None,
+            workspace=None,
+            name="Other Template Graph",
+            is_template=True,
+            created_by=None,
+        )
+        GraphVersion.no_workspace_objects.create(
+            graph=other_template,
+            version_number=1,
+            status=GraphVersionStatus.ACTIVE,
+        )
+
+        base_url = reverse(
+            "graph-referenceable-graphs",
+            kwargs={"pk": str(template_graph.id)},
+        )
+        response = authenticated_client.get(f"{base_url}?is_template=true")
+
+        assert response.status_code == status.HTTP_200_OK
+        by_id = {g["id"]: g for g in response.data["result"]["graphs"]}
+        assert set(by_id) == {str(other_template.id)}
+        assert by_id[str(other_template.id)]["is_template"] is True
+        assert str(referenced_graph.id) not in by_id
+
 
 # ==================== Version Delete Tests ====================
 
@@ -1764,7 +2627,7 @@ class TestGraphDeleteVersion:
         )
         response = api_client.delete(url)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
 
 # ==================== Activate Version Tests ====================
@@ -1886,7 +2749,7 @@ class TestGraphActivateVersion:
         )
         response = api_client.post(url)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_activate_returns_version_detail_with_nodes(
         self, authenticated_client, graph, dynamic_node_template
@@ -1952,14 +2815,14 @@ class TestVersionEndpointAuthentication:
         url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
         response = api_client.get(url)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_create_version_requires_auth(self, api_client, graph):
         """Test that create_version requires authentication."""
         url = reverse("graph-versions", kwargs={"pk": str(graph.id)})
         response = api_client.post(url, format="json")
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_retrieve_version_requires_auth(self, api_client, graph, graph_version):
         """Test that retrieve_version requires authentication."""
@@ -1969,7 +2832,7 @@ class TestVersionEndpointAuthentication:
         )
         response = api_client.get(url)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_update_version_requires_auth(self, api_client, graph, graph_version):
         """Test that update_version requires authentication."""
@@ -1979,7 +2842,7 @@ class TestVersionEndpointAuthentication:
         )
         response = api_client.patch(url, data={"commit_message": "x"}, format="json")
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_delete_version_requires_auth(self, api_client, graph, graph_version):
         """Test that delete_version requires authentication."""
@@ -1989,7 +2852,7 @@ class TestVersionEndpointAuthentication:
         )
         response = api_client.delete(url)
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
 
 # ==================== Cross-Org Isolation for Version Endpoints ====================
@@ -2146,3 +3009,238 @@ class TestGraphNodeCount:
             g for g in response.data["result"]["graphs"] if g["id"] == str(graph.id)
         )
         assert graph_data["node_count"] == 0
+
+
+# ==================== Template Graph Access Tests ====================
+
+
+def _with_template_flag(url):
+    return f"{url}?is_template=true"
+
+
+def _live_version_count(graph):
+    return GraphVersion.no_workspace_objects.filter(graph=graph, deleted=False).count()
+
+
+class TestTemplateGraphReadAccess:
+    """Template graphs stay readable through the is_template query flag."""
+
+    def test_list_with_template_flag_returns_templates(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(reverse("graph-list"))
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        graph_ids = [g["id"] for g in response.data["result"]["graphs"]]
+        assert str(template_graph.id) in graph_ids
+
+    def test_retrieve_with_template_flag_returns_template(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["id"] == str(template_graph.id)
+        assert response.data["result"]["name"] == template_graph.name
+
+    def test_list_versions_with_template_flag_returns_versions(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-versions", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        version_ids = [v["id"] for v in response.data["result"]["versions"]]
+        assert str(active_template_graph_version.id) in version_ids
+
+    def test_retrieve_version_with_template_flag_returns_version(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse(
+                "graph-version-detail",
+                kwargs={
+                    "pk": str(template_graph.id),
+                    "version_id": str(active_template_graph_version.id),
+                },
+            )
+        )
+        response = authenticated_client.get(url)
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["id"] == str(active_template_graph_version.id)
+
+
+class TestTemplateGraphReadOnly:
+    """Organization members cannot modify template graphs."""
+
+    def test_patch_template_returns_404_and_keeps_name(
+        self, authenticated_client, template_graph
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.patch(
+            url, data={"name": "Renamed Template"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.name == "Test Template Graph"
+
+    def test_put_template_returns_404_and_keeps_metadata(
+        self, authenticated_client, template_graph
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.put(
+            url,
+            data={"name": "Replaced Template", "description": "Replaced"},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.name == "Test Template Graph"
+        assert template_graph.description == "A system template graph"
+
+    def test_delete_template_returns_404_and_keeps_graph(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-detail", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.delete(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.deleted is False
+        active_template_graph_version.refresh_from_db()
+        assert active_template_graph_version.deleted is False
+
+    def test_bulk_delete_select_all_with_template_flag_deletes_nothing(
+        self, authenticated_client, graph, template_graph
+    ):
+        url = _with_template_flag(reverse("graph-bulk-delete"))
+        response = authenticated_client.post(
+            url, data={"select_all": True}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.deleted is False
+        graph.refresh_from_db()
+        assert graph.deleted is False
+
+    def test_bulk_delete_ids_with_template_flag_deletes_nothing(
+        self, authenticated_client, template_graph
+    ):
+        url = _with_template_flag(reverse("graph-bulk-delete"))
+        response = authenticated_client.post(
+            url, data={"ids": [str(template_graph.id)]}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        template_graph.refresh_from_db()
+        assert template_graph.deleted is False
+
+    def test_create_version_on_template_returns_404(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        url = _with_template_flag(
+            reverse("graph-versions", kwargs={"pk": str(template_graph.id)})
+        )
+        response = authenticated_client.post(url, format="json")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert _live_version_count(template_graph) == 1
+
+    def test_update_version_on_template_returns_404(
+        self, authenticated_client, template_graph
+    ):
+        draft = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=1,
+            status=GraphVersionStatus.DRAFT,
+        )
+        url = _with_template_flag(
+            reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(template_graph.id), "version_id": str(draft.id)},
+            )
+        )
+        response = authenticated_client.patch(
+            url, data={"commit_message": "Changed"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        draft.refresh_from_db()
+        assert draft.commit_message != "Changed"
+        assert draft.status == GraphVersionStatus.DRAFT
+
+    def test_delete_version_on_template_returns_404(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        extra = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = _with_template_flag(
+            reverse(
+                "graph-version-detail",
+                kwargs={"pk": str(template_graph.id), "version_id": str(extra.id)},
+            )
+        )
+        response = authenticated_client.delete(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        extra.refresh_from_db()
+        assert extra.deleted is False
+        assert _live_version_count(template_graph) == 2
+
+    def test_activate_version_on_template_returns_404(
+        self, authenticated_client, template_graph, active_template_graph_version
+    ):
+        inactive = GraphVersion.no_workspace_objects.create(
+            graph=template_graph,
+            version_number=2,
+            status=GraphVersionStatus.INACTIVE,
+        )
+        url = _with_template_flag(
+            reverse(
+                "graph-version-activate",
+                kwargs={
+                    "pk": str(template_graph.id),
+                    "version_id": str(inactive.id),
+                },
+            )
+        )
+        response = authenticated_client.post(url)
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        inactive.refresh_from_db()
+        assert inactive.status == GraphVersionStatus.INACTIVE
+        active_template_graph_version.refresh_from_db()
+        assert active_template_graph_version.status == GraphVersionStatus.ACTIVE
+
+    def test_own_graph_still_editable_alongside_templates(
+        self, authenticated_client, graph, template_graph
+    ):
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"name": "Own Graph Renamed"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        graph.refresh_from_db()
+        assert graph.name == "Own Graph Renamed"
+        template_graph.refresh_from_db()
+        assert template_graph.name == "Test Template Graph"

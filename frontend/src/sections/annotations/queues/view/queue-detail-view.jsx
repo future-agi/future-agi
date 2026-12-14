@@ -22,13 +22,8 @@ import {
   Tabs,
   ToggleButton,
   Typography,
-  useTheme,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import {
-  getAnnotationTabSx,
-  getAnnotationTabIndicatorProps,
-} from "../../view/annotation-tab-styles";
 import {
   annotateKeys,
   annotationQueueKeys,
@@ -38,6 +33,7 @@ import {
   useQueueProgress,
   useRemoveQueueItem,
   useBulkRemoveQueueItems,
+  useBulkReviewItems,
   useAssignQueueItems,
   useDownloadAnnotationQueueExport,
   useUpdateAnnotationQueueStatus,
@@ -53,32 +49,19 @@ import ExportToDatasetDialog from "./export-to-dataset-dialog";
 import AutomationRulesTab from "./automation-rules-tab";
 import { paths } from "src/routes/paths";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { QUEUE_ROLES, hasQueueRole, isQueueAnnotatorRole } from "../constants";
 import {
   canOpenSubmissionWorkspace,
   resolveQueueItemWorkspaceMode,
 } from "../annotate/annotation-view-mode";
-
-const STATUS_OPTIONS = [
-  { value: "", label: "All Statuses" },
-  { value: "pending", label: "Pending" },
-  { value: "in_progress", label: "In Progress" },
-  { value: "in_review", label: "In Review" },
-  { value: "needs_changes", label: "Needs Changes" },
-  { value: "resubmitted", label: "Resubmitted" },
-  { value: "completed", label: "Completed" },
-  { value: "skipped", label: "Skipped" },
-];
-
-const SOURCE_OPTIONS = [
-  { value: "", label: "All Sources" },
-  { value: "dataset_row", label: "Dataset Row" },
-  { value: "trace", label: "Trace" },
-  { value: "observation_span", label: "Span" },
-  { value: "trace_session", label: "Session" },
-  { value: "prototype_run", label: "Prototype" },
-  { value: "call_execution", label: "Simulation" },
-];
+import {
+  ALL_SOURCE_VALUES,
+  ALL_STATUS_VALUES,
+  ITEM_SOURCE_FILTER_OPTIONS,
+  ITEM_STATUS_FILTER_OPTIONS,
+  buildQueueItemQueryFilters,
+} from "./queue-item-filters";
 
 const REVIEW_STATUS_OPTIONS = [
   { value: "", label: "All Reviews" },
@@ -87,15 +70,20 @@ const REVIEW_STATUS_OPTIONS = [
   { value: "rejected", label: "Rejected" },
 ];
 
+const pruneToMembers = (userIds, memberIds) =>
+  new Set(Array.from(userIds).filter((uid) => memberIds.has(uid)));
+
+const BULK_ASSIGN_CHOICE_LEFT_QUEUE_WARNING_ID =
+  "bulk-assign-choice-left-queue-warning";
+
 export default function QueueDetailView() {
   const { queueId } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const theme = useTheme();
   const { user } = useAuthContext();
   const [filters, setFilters] = useState({
-    status: "",
-    source_type: "",
+    status: ALL_STATUS_VALUES,
+    source_type: ALL_SOURCE_VALUES,
     assigned_to: "",
     review_status: "",
   });
@@ -110,6 +98,10 @@ export default function QueueDetailView() {
   const gridRef = useRef(null);
 
   const { data: queue } = useAnnotationQueueDetail(queueId);
+  const itemQueryFilters = useMemo(
+    () => buildQueueItemQueryFilters(filters),
+    [filters],
+  );
   const {
     data: itemsData,
     isLoading,
@@ -117,13 +109,15 @@ export default function QueueDetailView() {
     hasNextPage,
     isFetchingNextPage,
   } = useQueueItems(queueId, {
-    ...filters,
+    ...itemQueryFilters,
     ordering: itemOrdering,
     limit: 25,
   });
   const { mutate: removeItem } = useRemoveQueueItem();
   const { mutate: bulkRemove, isPending: isBulkRemoving } =
     useBulkRemoveQueueItems();
+  const { mutate: bulkReview, isPending: isBulkReviewing } =
+    useBulkReviewItems();
   const { mutate: assignItems, isPending: isAssigningItems } =
     useAssignQueueItems();
   const { mutate: downloadExport, isPending: isDownloadingExport } =
@@ -137,11 +131,8 @@ export default function QueueDetailView() {
 
   const currentUserId = String(
     user?.id ||
-      user?.pk ||
-      user?.user_id ||
-      user?.userId ||
       (typeof window !== "undefined"
-        ? window.sessionStorage.getItem("currentUserId")
+        ? window.sessionStorage.getItem(SS_KEY_USER_ID)
         : "") ||
       "",
   );
@@ -167,6 +158,23 @@ export default function QueueDetailView() {
       ),
     [queue?.annotators],
   );
+  const queueAnnotatorIds = useMemo(
+    () =>
+      new Set(queueAnnotators.map((annotator) => String(annotator.user_id))),
+    [queueAnnotators],
+  );
+  // Annotators can leave the queue while the bulk-assign dialog is open, and
+  // one departed id fails the whole "set". Send only those still in the queue.
+  const bulkAssignMemberIds = useMemo(
+    () => pruneToMembers(bulkAssignUserIds, queueAnnotatorIds),
+    [bulkAssignUserIds, queueAnnotatorIds],
+  );
+  // Every chosen annotator left: wait for a new choice rather than clearing.
+  const bulkAssignChoiceLeftQueue =
+    bulkAssignUserIds.size > 0 && bulkAssignMemberIds.size === 0;
+  // With no annotators left at all, the "none configured" line shows instead.
+  const showBulkAssignChoiceLeftQueueWarning =
+    bulkAssignChoiceLeftQueue && queueAnnotators.length > 0;
 
   const queueItemCount = progress?.total ?? totalCount;
   const canStartWork =
@@ -178,6 +186,15 @@ export default function QueueDetailView() {
     canViewSubmissions,
     queueStatus: queue?.status,
   });
+
+  const selectedReviewableItems = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          selectedIds.has(item.id) && item.review_status === "pending_review",
+      ),
+    [items, selectedIds],
+  );
 
   // Ordered tab labels based on role — items is always 0
   const tabLabels = useMemo(
@@ -194,8 +211,24 @@ export default function QueueDetailView() {
 
   const currentTab = tabLabels[activeTab] || "items";
 
+  const handleBack = useCallback(() => {
+    if (currentTab === "settings") {
+      setActiveTab(0);
+      return;
+    }
+    navigate(paths.dashboard.annotations.queues);
+  }, [currentTab, navigate]);
+
   const handleFilterChange = useCallback((field, value) => {
     setFilters((prev) => ({ ...prev, [field]: value, page: 0 }));
+  }, []);
+
+  const handleMultiFilterChange = useCallback((field, value) => {
+    setFilters((prev) => ({
+      ...prev,
+      [field]: Array.isArray(value) ? value : [],
+      page: 0,
+    }));
   }, []);
 
   const handleSelectToggle = useCallback((id) => {
@@ -234,12 +267,29 @@ export default function QueueDetailView() {
     );
   }, [queueId, selectedIds, bulkRemove, clearSelectedItems, isBulkRemoving]);
 
+  const handleBulkApprove = useCallback(() => {
+    if (selectedReviewableItems.length === 0 || isBulkReviewing) return;
+    bulkReview(
+      {
+        queueId,
+        itemIds: selectedReviewableItems.map((item) => item.id),
+        action: "approve",
+      },
+      { onSuccess: clearSelectedItems },
+    );
+  }, [
+    bulkReview,
+    clearSelectedItems,
+    isBulkReviewing,
+    queueId,
+    selectedReviewableItems,
+  ]);
+
   const handleAssign = useCallback(
-    ({ itemIds, userId, userIds, action }) => {
+    ({ itemIds, userIds, action }) => {
       assignItems({
         queueId,
         itemIds,
-        userId,
         userIds,
         action,
         assignees: queueAnnotators,
@@ -252,6 +302,25 @@ export default function QueueDetailView() {
     setBulkAssignUserIds(new Set());
     setBulkAssignOpen(true);
   }, []);
+
+  const allAssigneesSelected = useMemo(
+    () =>
+      queueAnnotators.length > 0 &&
+      queueAnnotators.every((annotator) =>
+        bulkAssignUserIds.has(String(annotator.user_id)),
+      ),
+    [queueAnnotators, bulkAssignUserIds],
+  );
+
+  const handleToggleAllAssignees = useCallback(() => {
+    setBulkAssignUserIds(
+      allAssigneesSelected
+        ? new Set()
+        : new Set(
+            queueAnnotators.map((annotator) => String(annotator.user_id)),
+          ),
+    );
+  }, [allAssigneesSelected, queueAnnotators]);
 
   const handleAddedSortChange = useCallback((direction) => {
     setItemOrdering(direction === "asc" ? "created_at" : "-created_at");
@@ -289,6 +358,7 @@ export default function QueueDetailView() {
     if (
       selectedIds.size === 0 ||
       queueAnnotators.length === 0 ||
+      bulkAssignChoiceLeftQueue ||
       isAssigningItems
     ) {
       return;
@@ -298,7 +368,7 @@ export default function QueueDetailView() {
       {
         queueId,
         itemIds: Array.from(selectedIds),
-        userIds: Array.from(bulkAssignUserIds),
+        userIds: Array.from(bulkAssignMemberIds),
         action: "set",
         assignees: queueAnnotators,
       },
@@ -314,7 +384,8 @@ export default function QueueDetailView() {
     assignItems,
     queueId,
     selectedIds,
-    bulkAssignUserIds,
+    bulkAssignMemberIds,
+    bulkAssignChoiceLeftQueue,
     queueAnnotators,
     isAssigningItems,
     clearSelectedItems,
@@ -323,8 +394,8 @@ export default function QueueDetailView() {
   const isEmpty =
     !isLoading &&
     items.length === 0 &&
-    !filters.status &&
-    !filters.source_type &&
+    filters.status.length === ALL_STATUS_VALUES.length &&
+    filters.source_type.length === ALL_SOURCE_VALUES.length &&
     !filters.assigned_to &&
     !filters.review_status;
 
@@ -348,12 +419,15 @@ export default function QueueDetailView() {
         flexShrink={0}
       >
         <IconButton
-          onClick={() => navigate(paths.dashboard.annotations.queues)}
+          aria-label={
+            currentTab === "settings" ? "Back to queue items" : "Back to queues"
+          }
+          onClick={handleBack}
           size="small"
         >
-          <Iconify icon="eva:arrow-back-fill" />
+          <Iconify icon="solar:arrow-left-linear" />
         </IconButton>
-        <Typography variant="h4" sx={{ minWidth: 0 }} noWrap>
+        <Typography variant="h2" sx={{ minWidth: 0 }} noWrap>
           {queue?.name || "Queue"}
         </Typography>
         {queue?.status && <StatusBadge status={queue.status} />}
@@ -362,7 +436,7 @@ export default function QueueDetailView() {
           <Button
             variant="outlined"
             disabled={isUpdatingStatus}
-            startIcon={<Iconify icon="eva:play-circle-fill" />}
+            startIcon={<Iconify icon="solar:play-circle-linear" />}
             onClick={() => updateStatus({ id: queueId, status: "active" })}
           >
             Activate
@@ -371,8 +445,8 @@ export default function QueueDetailView() {
         <Button
           variant="outlined"
           disabled={totalCount === 0 || isDownloadingExport}
-          startIcon={<Iconify icon="eva:download-fill" />}
-          endIcon={<Iconify icon="eva:arrow-ios-downward-fill" />}
+          startIcon={<Iconify icon="solar:download-minimalistic-linear" />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" />}
           onClick={(event) => setExportMenuAnchor(event.currentTarget)}
         >
           Export
@@ -383,11 +457,11 @@ export default function QueueDetailView() {
           onClose={() => setExportMenuAnchor(null)}
         >
           <MenuItem onClick={handleDownloadExport}>
-            <Iconify icon="eva:download-outline" sx={{ mr: 1 }} />
+            <Iconify icon="solar:download-minimalistic-linear" sx={{ mr: 1 }} />
             Download
           </MenuItem>
           <MenuItem onClick={handleOpenDatasetExport}>
-            <Iconify icon="eva:archive-outline" sx={{ mr: 1 }} />
+            <Iconify icon="solar:archive-linear" sx={{ mr: 1 }} />
             Export to Dataset
           </MenuItem>
         </Menu>
@@ -405,7 +479,7 @@ export default function QueueDetailView() {
           <Button
             variant="contained"
             color="primary"
-            startIcon={<Iconify icon="eva:edit-2-fill" />}
+            startIcon={<Iconify icon="solar:pen-linear" />}
             onClick={() => handleOpenAnnotationWorkspace("annotate")}
           >
             {queue?.status === "completed"
@@ -476,21 +550,24 @@ export default function QueueDetailView() {
       )}
 
       {/* Tabs */}
-      <Tabs
-        value={activeTab}
-        onChange={(_, v) => setActiveTab(v)}
-        TabIndicatorProps={getAnnotationTabIndicatorProps(theme)}
-        sx={{
-          ...getAnnotationTabSx(theme),
-          px: 3,
-        }}
-      >
-        <Tab label="Items" />
-        {isManager && <Tab label="Settings" />}
-        <Tab label="Analytics" />
-        <Tab label="Agreement" />
-        {isManager && <Tab label="Rules" />}
-      </Tabs>
+      {/* Design system tab rail: full-width hairline under the tabs, 12px to the toolbar. */}
+      <Box sx={{ mb: 1.5, px: 3 }}>
+        <Tabs
+          value={activeTab}
+          onChange={(_, v) => setActiveTab(v)}
+          sx={{
+            boxShadow: "none",
+            borderBottom: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Tab label="Items" />
+          {isManager && <Tab label="Settings" />}
+          <Tab label="Analytics" />
+          <Tab label="Agreement" />
+          {isManager && <Tab label="Rules" />}
+        </Tabs>
+      </Box>
 
       {currentTab === "settings" && (
         <Box sx={{ px: 3, overflow: "auto", flex: 1 }}>
@@ -508,7 +585,10 @@ export default function QueueDetailView() {
       )}
       {currentTab === "agreement" && (
         <Box sx={{ px: 3, overflow: "auto", flex: 1 }}>
-          <QueueAgreementTab queueId={queueId} />
+          <QueueAgreementTab
+            queueId={queueId}
+            canViewSubmissions={canViewSubmissions}
+          />
         </Box>
       )}
       {currentTab === "rules" && (
@@ -550,28 +630,38 @@ export default function QueueDetailView() {
                 <FormSearchSelectFieldState
                   size="small"
                   value={filters.status}
-                  onChange={(e) => handleFilterChange("status", e.target.value)}
-                  options={STATUS_OPTIONS.map((o) => ({
+                  onChange={(e) =>
+                    handleMultiFilterChange("status", e.target.value)
+                  }
+                  options={ITEM_STATUS_FILTER_OPTIONS.map((o) => ({
                     label: o.label,
                     value: o.value,
                   }))}
-                  placeholder="All Statuses"
-                  showClear={!!filters.status}
-                  sx={{ minWidth: 140, flex: "1 1 150px" }}
+                  placeholder="All Item Statuses"
+                  multiple
+                  checkbox
+                  selectAll
+                  multipleAllLabel="All Item Statuses"
+                  showClear={false}
+                  sx={{ minWidth: 160, flex: "1 1 170px" }}
                 />
                 <FormSearchSelectFieldState
                   size="small"
                   value={filters.source_type}
                   onChange={(e) =>
-                    handleFilterChange("source_type", e.target.value)
+                    handleMultiFilterChange("source_type", e.target.value)
                   }
-                  options={SOURCE_OPTIONS.map((o) => ({
+                  options={ITEM_SOURCE_FILTER_OPTIONS.map((o) => ({
                     label: o.label,
                     value: o.value,
                   }))}
                   placeholder="All Sources"
-                  showClear={!!filters.source_type}
-                  sx={{ minWidth: 140, flex: "1 1 150px" }}
+                  multiple
+                  checkbox
+                  selectAll
+                  multipleAllLabel="All Sources"
+                  showClear={false}
+                  sx={{ minWidth: 160, flex: "1 1 170px" }}
                 />
                 {queue?.requires_review && (
                   <FormSearchSelectFieldState
@@ -599,12 +689,7 @@ export default function QueueDetailView() {
                     )
                   }
                   size="small"
-                  sx={{
-                    textTransform: "none",
-                    px: 2,
-                    flexShrink: 0,
-                    whiteSpace: "nowrap",
-                  }}
+                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
                 >
                   My Items
                 </ToggleButton>
@@ -631,17 +716,15 @@ export default function QueueDetailView() {
               >
                 {isManager && selectedIds.size > 0 && (
                   <>
-                    {isManager && !queue?.auto_assign && (
-                      <LoadingButton
-                        variant="outlined"
-                        size="medium"
-                        onClick={handleOpenBulkAssign}
-                        loading={isAssigningItems}
-                        disabled={isAssigningItems || isBulkRemoving}
-                      >
-                        Assign Selected ({selectedIds.size})
-                      </LoadingButton>
-                    )}
+                    <LoadingButton
+                      variant="outlined"
+                      size="medium"
+                      onClick={handleOpenBulkAssign}
+                      loading={isAssigningItems}
+                      disabled={isAssigningItems || isBulkRemoving}
+                    >
+                      Assign Selected ({selectedIds.size})
+                    </LoadingButton>
                     <LoadingButton
                       color="error"
                       variant="outlined"
@@ -654,11 +737,23 @@ export default function QueueDetailView() {
                     </LoadingButton>
                   </>
                 )}
+                {canViewSubmissions && selectedReviewableItems.length > 0 && (
+                  <LoadingButton
+                    variant="outlined"
+                    size="medium"
+                    color="success"
+                    onClick={handleBulkApprove}
+                    loading={isBulkReviewing}
+                    disabled={isBulkReviewing}
+                  >
+                    Approve Selected ({selectedReviewableItems.length})
+                  </LoadingButton>
+                )}
                 {isManager && (
                   <Button
                     variant="contained"
                     color="primary"
-                    startIcon={<Iconify icon="mingcute:add-line" />}
+                    startIcon={<Iconify icon="solar:add-linear" />}
                     onClick={() => setAddDialogOpen(true)}
                   >
                     Add Items
@@ -698,6 +793,17 @@ export default function QueueDetailView() {
               onSelectAll={handleSelectAll}
               onRemove={isManager ? handleRemove : undefined}
               onItemClick={(item) => {
+                const assignedUsers = item?.assigned_users || [];
+                const assignedToOther =
+                  queue?.auto_assign === false &&
+                  !assignedUsers?.some((a) => String(a.id) === currentUserId);
+                if (assignedToOther && !canViewSubmissions && !isManager) {
+                  enqueueSnackbar(
+                    "You cannot annotate items that are not assigned to you",
+                    { variant: "warning" },
+                  );
+                  return;
+                }
                 if (
                   queue?.status === "active" ||
                   queue?.status === "completed"
@@ -721,6 +827,7 @@ export default function QueueDetailView() {
               onAssign={isManager ? handleAssign : undefined}
               autoAssign={queue?.auto_assign ?? false}
               canManageItems={isManager}
+              canSelectItems={isManager || canViewSubmissions}
               addedSortDirection={
                 itemOrdering === "created_at" ? "asc" : "desc"
               }
@@ -748,12 +855,31 @@ export default function QueueDetailView() {
         onClose={() => {
           if (!isAssigningItems) setBulkAssignOpen(false);
         }}
-        maxWidth="xs"
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 560 } }}
         fullWidth
       >
         <DialogTitle>Assign Selected Items</DialogTitle>
         <DialogContent>
           <Stack spacing={0.5} sx={{ mt: 1 }}>
+            {queueAnnotators.length > 1 && (
+              <Stack direction="row" spacing={1}>
+                <Button
+                  size="small"
+                  onClick={handleToggleAllAssignees}
+                  disabled={isAssigningItems}
+                >
+                  {allAssigneesSelected ? "Deselect All" : "Select All"}
+                </Button>
+                <Button
+                  size="small"
+                  onClick={() => setBulkAssignUserIds(new Set())}
+                  disabled={isAssigningItems}
+                >
+                  Select None
+                </Button>
+              </Stack>
+            )}
             {queueAnnotators.map((annotator) => {
               const uid = String(annotator.user_id);
               return (
@@ -765,7 +891,7 @@ export default function QueueDetailView() {
                       disabled={isAssigningItems}
                       onChange={(event) => {
                         setBulkAssignUserIds((prev) => {
-                          const next = new Set(prev);
+                          const next = pruneToMembers(prev, queueAnnotatorIds);
                           if (event.target.checked) next.add(uid);
                           else next.delete(uid);
                           return next;
@@ -782,6 +908,18 @@ export default function QueueDetailView() {
                 No annotators are configured for this queue.
               </Typography>
             )}
+            {showBulkAssignChoiceLeftQueueWarning && (
+              <Typography
+                id={BULK_ASSIGN_CHOICE_LEFT_QUEUE_WARNING_ID}
+                role="status"
+                aria-live="polite"
+                variant="body2"
+                color="status.warning.fg"
+              >
+                The annotators you chose are no longer in this queue. Choose
+                again to assign or clear these items.
+              </Typography>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -795,7 +933,16 @@ export default function QueueDetailView() {
             variant="contained"
             onClick={handleApplyBulkAssign}
             loading={isAssigningItems}
-            disabled={queueAnnotators.length === 0 || selectedIds.size === 0}
+            disabled={
+              queueAnnotators.length === 0 ||
+              selectedIds.size === 0 ||
+              bulkAssignChoiceLeftQueue
+            }
+            aria-describedby={
+              showBulkAssignChoiceLeftQueueWarning
+                ? BULK_ASSIGN_CHOICE_LEFT_QUEUE_WARNING_ID
+                : undefined
+            }
           >
             Assign
           </LoadingButton>

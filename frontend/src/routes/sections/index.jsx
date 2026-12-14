@@ -1,5 +1,7 @@
-import React, { Suspense, useMemo } from "react";
+import React, { Suspense, useLayoutEffect, useMemo } from "react";
+import { initGoogleAnalytics } from "src/utils/googleAnalytics";
 import lazyWithRetry from "src/utils/lazyWithRetry";
+import { registerPreloadRoutes } from "src/routes/preload";
 import { Navigate, useRoutes } from "react-router-dom";
 
 import { mainRoutes } from "./main";
@@ -9,78 +11,114 @@ import { useAuthContext } from "src/auth/hooks";
 import { AuthGuard } from "src/auth/guard";
 import { SplashScreen } from "src/components/loading-screen";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
-import { useDeploymentMode, usePostLoginPath } from "src/hooks/useDeploymentMode";
+import {
+  useDeploymentMode,
+  usePostLoginPath,
+} from "src/hooks/useDeploymentMode";
 import SOSLoginPage from "src/pages/SOSLoginPage";
+import { paths } from "src/routes/paths";
+import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+const OssSetupView = lazyWithRetry(
+  () => import("src/sections/oss-first-run/OssSetupView"),
+);
 
 // ----------------------------------------------------------------------
 
 export default function Router() {
   const { user } = useAuthContext();
   const { currentWorkspaceRole } = useWorkspace();
-  const { isOSS, isLoading: isDeploymentModeLoading } = useDeploymentMode();
+  const {
+    isOSS,
+    isSuccess: isDeploymentModeConfirmed,
+    isLoading: isDeploymentModeLoading,
+    isCloud,
+  } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
 
   const dashboardRoutesArray = useMemo(
-    () => dashboardRoutes(user, currentWorkspaceRole, { isOSS }),
-    [user, currentWorkspaceRole, isOSS],
+    () => dashboardRoutes(user, currentWorkspaceRole, { isCloud }),
+    [user, currentWorkspaceRole, isCloud],
   );
+  registerPreloadRoutes(dashboardRoutesArray);
 
-  const element = useRoutes([
-    {
-      path: "/",
-      element: (
-        <Navigate
-          to={postLoginPath}
-          replace
-        />
-      ),
-    },
-    {
-      path: "/sos",
-      element: <SOSLoginPage />,
-    },
+  // Confirmed read required, or a failed probe sends cloud users to /setup.
+  let rootTarget = postLoginPath;
+  if (isDeploymentModeConfirmed && isOSS && !isValidationDone()) {
+    rootTarget = paths.ossSetup;
+  }
 
-    // MCP OAuth consent (standalone, no dashboard layout, requires auth)
-    {
-      path: "/mcp/authorize",
-      element: (
-        <AuthGuard>
+  // Stable between renders, so the GA binding below only rebinds when the
+  // route tree actually changes.
+  const routes = useMemo(
+    () => [
+      {
+        path: "/",
+        element: <Navigate to={rootTarget} replace />,
+      },
+      {
+        path: paths.ossSetup,
+        element: (
           <Suspense fallback={<SplashScreen />}>
-            <OAuthConsent />
+            <OssSetupView />
           </Suspense>
-        </AuthGuard>
-      ),
-    },
+        ),
+      },
+      {
+        path: "/sos",
+        element: <SOSLoginPage />,
+      },
 
-    // Auth routes
-    ...authRoutes,
+      // MCP OAuth consent (standalone, no dashboard layout, requires auth)
+      {
+        path: "/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <OAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
 
-    // Dashboard routes
-    ...dashboardRoutesArray,
+      // Auth routes
+      ...authRoutes,
 
-    // Shared resource viewer (public — no dashboard layout, no auth guard)
-    {
-      path: "/shared/:token",
-      element: (
-        <Suspense fallback={<SplashScreen />}>
-          <SharedView />
-        </Suspense>
-      ),
-    },
+      // Dashboard routes
+      ...dashboardRoutesArray,
 
-    // Main routes
-    ...mainRoutes,
+      // Shared resource viewer (public — no dashboard layout, no auth guard)
+      {
+        path: "/shared/:token",
+        element: (
+          <Suspense fallback={<SplashScreen />}>
+            <SharedView />
+          </Suspense>
+        ),
+      },
 
-    // No match 404
-    { path: "*", element: <Navigate to="/404" replace /> },
-  ]);
+      // Main routes
+      ...mainRoutes,
+
+      // No match 404
+      { path: "*", element: <Navigate to="/404" replace /> },
+    ],
+    [rootTarget, dashboardRoutesArray],
+  );
+  const element = useRoutes(routes);
+
+  // Publish exactly the tree useRoutes committed, before passive redirects.
+  // Abandoned renders and the provisional deployment-mode tree never start GA.
+  useLayoutEffect(() => {
+    if (!isDeploymentModeLoading) return initGoogleAnalytics(routes);
+    return undefined;
+  }, [isDeploymentModeLoading, routes]);
 
   // Wait for deployment-mode resolution before rendering the route tree.
-  // Otherwise the first render uses the hook's default `isOSS=true`, which
-  // omits non-OSS routes (billing/pricing/etc.). Stripe Checkout redirects
+  // Otherwise the first render uses the hook's default (self-hosted), which
+  // omits cloud routes (billing/pricing/etc.). Stripe Checkout redirects
   // back to /dashboard/settings/pricing?upgrade=success&session_id=... — if
   // that route isn't registered yet, the catch-all sends users to /404 and
   // the session_id is lost before PricingPage can confirm the upgrade.

@@ -10,7 +10,6 @@ from enum import Enum
 from urllib.parse import urlparse
 
 import pandas as pd
-import requests
 import structlog
 from PIL import Image
 
@@ -23,6 +22,7 @@ from agentic_eval.core_evals.fi_evals.eval_type import (
     GroundedEvalTypeId,
     LlmEvalTypeId,
 )
+from tfc.utils.ssrf_guard import safe_fetch
 
 
 class ModalityType(str, Enum):
@@ -56,6 +56,28 @@ class ModelTypes(Enum):
     @classmethod
     def get_choices(cls):
         return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+
+    @classmethod
+    def coerce_value(cls, value):
+        if value is None:
+            return value
+        if isinstance(value, cls):
+            return value.value
+
+        value_str = str(value).strip()
+        if not value_str:
+            return value_str
+
+        lookup = {}
+        for tag in cls:
+            canonical = tag.value
+            lookup[canonical] = canonical
+            lookup[canonical.lower()] = canonical
+            lookup[tag.name.lower()] = canonical
+            lookup[tag.name.lower().replace("_", "-")] = canonical
+            lookup[tag.name.lower().replace("_", " ")] = canonical
+
+        return lookup.get(value_str, lookup.get(value_str.lower(), value_str))
 
 
 class ModelChoices(Enum):
@@ -537,7 +559,7 @@ def is_document_url(url):
             return False
 
         # Check for data URLs
-        if url.startswith("data:application/") or url.startswith("data:text/"):
+        if _is_document_data_url(url):
             return True
 
         # Check for HTTP/HTTPS URLs
@@ -547,18 +569,14 @@ def is_document_url(url):
             if not parsed_url.netloc:  # No domain/host
                 return False
 
-            # Make a HEAD request to check if the URL is accessible
-            headers = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
-            }
-            response = requests.head(
-                url, headers=headers, timeout=10, allow_redirects=True
-            )
+            try:
+                response = safe_fetch(url, method="HEAD")
+            except ValueError:
+                return False
 
             if response.status_code != 200:
                 return False
 
-            # Check if the response indicates it's a downloadable document
             content_type = response.headers.get("content-type", "").lower()
             content_length = response.headers.get("content-length")
 
@@ -1127,22 +1145,31 @@ def _check_media_strings(str_values, media_type):
     return True
 
 
+def _is_document_data_url(val):
+    """Return True for document data URLs (no network call)."""
+    return isinstance(val, str) and val.lower().startswith(
+        ("data:application/", "data:text/")
+    )
+
+
+# is_document_url is the only network-bound check below; cap how many values it ever runs against so a big column can't cost hundreds of blocking HEAD requests (TH-5648 follow-up).
+_MAX_DOCUMENT_CHECK_SAMPLES = 20
+
+
 def _classify_url_column(str_values):
     """
     Classify a column of URLs by checking if all are of the same media type.
     """
-    all_audio_urls = all(is_audio_url(url) for url in str_values)
-    all_image_urls = all(is_image_url(url) for url in str_values)
-    all_document_urls = all(is_document_url(url) for url in str_values)
-
-    if all_audio_urls:
+    if all(is_audio_url(url) for url in str_values):
         return DataTypeChoices.AUDIO.value
-    elif all_image_urls:
+    if all(is_image_url(url) for url in str_values):
         return DataTypeChoices.IMAGE.value
-    elif all_document_urls:
+
+    sample = str_values[:_MAX_DOCUMENT_CHECK_SAMPLES]
+    if sample and all(is_document_url(url) for url in sample):
         return DataTypeChoices.DOCUMENT.value
-    else:
-        return DataTypeChoices.TEXT.value
+
+    return DataTypeChoices.TEXT.value
 
 
 def determine_data_type(column_values):
@@ -1216,6 +1243,8 @@ def determine_data_type(column_values):
         return DataTypeChoices.IMAGE.value
     if _check_media_strings(non_null_strs, "audio"):
         return DataTypeChoices.AUDIO.value
+    if non_null_strs and all(_is_document_data_url(v) for v in non_null_strs):
+        return DataTypeChoices.DOCUMENT.value
 
     # 7. Check for document/image/audio URLs
     if non_null_strs and all(
@@ -1267,6 +1296,12 @@ def determine_cell_type(value):
     # Convert to string for further checks
     str_value = str(value)
 
+    # Data URLs contain commas, so detect them before the datetime/JSON/array checks
+    if _is_document_data_url(str_value):
+        return DataTypeChoices.DOCUMENT.value
+    if str_value.startswith(("data:image", "iVBORw0KGgo")):
+        return DataTypeChoices.IMAGE.value
+
     # Check if string is a date
     try:
         pd.to_datetime(str_value)
@@ -1284,10 +1319,6 @@ def determine_cell_type(value):
     # Check if value is array (assuming comma-separated values)
     if "," in str_value:
         return DataTypeChoices.ARRAY.value
-
-    # Check if value is image bytes (assuming base64 encoded)
-    if str_value.startswith(("data:image", "iVBORw0KGgo")):
-        return DataTypeChoices.IMAGE.value
 
     # Check if value is image URL
     url_pattern = re.compile(
@@ -1353,12 +1384,29 @@ class LiteLlmModelProvider(Enum):
     HUME = "hume"
     CARTESIA = "cartesia"
     LMNT = "lmnt"
+    # Jev evaluator models (System One API); keys are used by ee.jev, not LiteLLM.
+    TYPESAFE = "typesafe"
     # VERTEX_AI_CHAT_MODELS = "vertex_ai-chat-models"
     # VERTEX_AI_CODE_CHAT_MODELS = "vertex_ai-code-chat-models"
 
     @classmethod
     def get_choices(cls):
-        return [(tag.value, tag.name.replace("_", " ").title()) for tag in cls]
+        return [
+            (
+                tag.value,
+                _PROVIDER_DISPLAY_NAMES.get(
+                    tag.value, tag.name.replace("_", " ").title()
+                ),
+            )
+            for tag in cls
+        ]
+
+
+# Brand casing that title() gets wrong. Labels only; stored values are unchanged.
+_PROVIDER_DISPLAY_NAMES = {
+    LiteLlmModelProvider.TYPESAFE.value: "TypeSafe",
+    LiteLlmModelProvider.OPENROUTER.value: "OpenRouter",
+}
 
 
 class ProviderLogoUrls(Enum):
@@ -1439,6 +1487,7 @@ class DatasetStatus(Enum):
     COMPLETED = "Completed"
     PARTIAL_UPLOAD = "PartialUploadProgress"
     RUNNING = "Running"
+    FAILED = "Failed"
 
     @classmethod
     def get_choices(cls):

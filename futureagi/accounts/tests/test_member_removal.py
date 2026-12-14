@@ -9,6 +9,8 @@ Tests the complete user-removal lifecycle:
 - Removed user can be re-invited to the original org
 """
 
+from unittest.mock import patch
+
 import pytest
 from rest_framework import status
 
@@ -121,6 +123,57 @@ class TestMemberRemoval:
         assert not OrganizationMembership.objects.filter(
             user=member_user, organization=organization, is_active=True
         ).exists()
+
+    def test_remove_member_updates_only_seats_in_target_org(
+        self,
+        auth_client,
+        member_user,
+        organization,
+        user,
+        django_capture_on_commit_callbacks,
+        monkeypatch,
+    ):
+        manager = WorkspaceMembership.no_workspace_objects
+        membership = member_user.get_membership(organization)
+        other_org = Organization.objects.create(name="Other organization")
+        other_membership = OrganizationMembership.no_workspace_objects.create(
+            user=member_user,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+        )
+
+        def add_seat(org, name, org_membership):
+            workspace = Workspace.objects.create(
+                name=name, organization=org, created_by=user
+            )
+            return manager.create(
+                workspace=workspace,
+                user=member_user,
+                organization_membership=org_membership,
+            )
+
+        linked = add_seat(organization, "Research", membership)
+        legacy = add_seat(organization, "Support", None)
+        other = add_seat(other_org, "Research", other_membership)
+
+        invalidations = []
+        monkeypatch.setattr(
+            "accounts.views.workspace_management.clear_user_redis_cache",
+            invalidations.append,
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            _remove_member(auth_client, member_user)
+            assert not invalidations
+        assert invalidations == [member_user.pk]
+
+        for seat in (linked, legacy, other):
+            seat.refresh_from_db()
+        assert not linked.is_active
+        assert not legacy.is_active
+        assert other.is_active
+        other_membership.refresh_from_db()
+        assert other_membership.is_active
 
     def test_remove_member_preserves_data(self, auth_client, member_user, organization):
         """Soft-delete preserves the membership row for audit/re-invite."""
@@ -275,6 +328,10 @@ class TestRemovedUserLogin:
 class TestOrganizationCreate:
     """Tests for POST /accounts/organizations/create/"""
 
+    def _assert_unknown_field(self, response, field_name):
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert field_name in response.json()["details"]
+
     def _get_orgless_client(self, api_client, member_user, auth_client):
         """Helper: remove member and return an authenticated client for them."""
         _remove_member(auth_client, member_user)
@@ -313,22 +370,32 @@ class TestOrganizationCreate:
         assert new_membership.organization.name == "My New Org"
         assert new_membership.role == "Owner"
 
+    @pytest.mark.usefixtures("listed_example_provider")
+    @pytest.mark.parametrize(
+        ("domain", "expected_name"),
+        [
+            ("futureagi.com", "futureagi"),
+            ("café\N{IDEOGRAPHIC FULL STOP}example.invalid", "café"),
+            ("\N{FULLWIDTH LATIN SMALL LETTER I}cloud.com", ""),
+            ("provider.example.invalid", ""),
+            ("inbox.mailinator.com", ""),
+            ("example.com", ""),
+        ],
+    )
     def test_create_org_auto_name_from_email(
-        self, api_client, member_user, auth_client
+        self, api_client, member_user, auth_client, domain, expected_name
     ):
-        """Org name auto-derived from email domain when not provided."""
+        member_user.email = f"member@{domain}"
+        member_user.save(update_fields=["email"])
         client = self._get_orgless_client(api_client, member_user, auth_client)
 
-        response = client.post(
-            "/accounts/organizations/create/",
-            {},
-            format="json",
-        )
+        with patch("accounts.views.organization_views.process_post_registration"):
+            response = client.post("/accounts/organizations/create/", {}, format="json")
+
         assert response.status_code == status.HTTP_201_CREATED
         data = response.json()
         result = data.get("result", data)
-        # member@futureagi.com → "futureagi"
-        assert result.get("organization_name") == "futureagi"
+        assert result.get("organization_name") == expected_name
 
     def test_create_org_creates_default_workspace(
         self, api_client, member_user, auth_client
@@ -368,6 +435,22 @@ class TestOrganizationCreate:
             status.HTTP_401_UNAUTHORIZED,
             status.HTTP_403_FORBIDDEN,
         ]
+
+    def test_create_org_rejects_unknown_request_fields(
+        self, api_client, member_user, auth_client
+    ):
+        """Org-less create accepts only the documented snake_case request body."""
+        client = self._get_orgless_client(api_client, member_user, auth_client)
+
+        response = client.post(
+            "/accounts/organizations/create/",
+            {
+                "organization_name": "My New Org",
+                "organizationName": "legacy camel alias",
+            },
+            format="json",
+        )
+        self._assert_unknown_field(response, "organizationName")
 
 
 # ---------------------------------------------------------------------------

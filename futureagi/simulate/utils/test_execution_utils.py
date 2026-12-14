@@ -2,23 +2,175 @@
 Utility functions for generating dynamic prompts for SimulatorAgent based on agent definitions.
 """
 
+import math
 import re
+import uuid
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 
-from django.db import connection, models
+import structlog
+from django.core.exceptions import EmptyResultSet
+from django.db import connection, models, transaction
+from django.db.models import Case, DateTimeField, F, Value, When
+from django.db.models.functions import Cast
+from django.utils import timezone
+from django.utils.dateparse import parse_date
 
+from model_hub.models.develop_dataset import Column, Row
 from simulate.models.agent_definition import AgentDefinition
+from simulate.models.agent_fix import AgentFixEvalTopUp
 from simulate.models.agent_version import AgentVersion
+from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.utils.persona_filtering import (
     UnsupportedPersonaFilter,
     apply_persona_filter,
     is_persona_filter_column,
 )
 from simulate.utils.sql_query import get_grouped_call_execution_metrics_query
+from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
+
+logger = structlog.get_logger(__name__)
+
+
+def is_fix_check_run(test_execution_id: uuid.UUID) -> bool:
+    """Whether a fix started this run to check one of its versions. A check run is graded
+    only once its fix has a winner, and never by the error localizer. A deleted job is still
+    its fix's check run, as accrue_run_eval_cost counts it."""
+    return HostedHarnessJob.all_objects.filter(
+        test_execution_id=test_execution_id, fix_run__isnull=False
+    ).exists()
+
+
+def eval_source(test_execution_id: uuid.UUID, default: str = "simulate") -> str:
+    """Where a call's evals are logged from: a fix's check runs have a source of their own."""
+    return FIX_CHECK_RUN_EVAL_SOURCE if is_fix_check_run(test_execution_id) else default
+
+
+def accrue_run_eval_cost(test_execution_id, credits, *, top_up_for=None) -> None:
+    """Add what one platform eval billed to its run, in US dollars (a credit is $0.01).
+
+    Applies to every hosted run (ordinary runs and fix check runs alike) as well as native
+    runs that track ``run_budget`` in ``TestExecution.execution_metadata``. If the run's cost
+    was already finalized, ``cost_adjusted_at`` is stamped so late usage is visible. The eval
+    has billed the organization already, so a failure here is logged and the eval goes on.
+
+    ``top_up_for`` names the fix whose winner queued this eval on a check run another fix
+    claimed (``AgentFixEvalTopUp``): the run still counts it, and that fix pays for it.
+    """
+    usd = (Decimal(str(credits or 0)) * Decimal("0.01")).quantize(Decimal("0.0001"))
+    if usd <= 0:
+        return
+    try:
+        now = timezone.now()
+        # The run's count and its payer's top-up move together, or neither does.
+        with transaction.atomic():
+            updated = HostedHarnessJob._base_manager.filter(
+                test_execution_id=test_execution_id
+            ).update(
+                fix_eval_cost_usd=F("fix_eval_cost_usd") + usd,
+                cost_adjusted_at=Case(
+                    When(cost_final_at__isnull=False, then=Value(now)),
+                    default=F("cost_adjusted_at"),
+                    output_field=DateTimeField(),
+                ),
+            )
+            if updated and top_up_for:
+                _accrue_top_up(test_execution_id, top_up_for, usd)
+        if not updated:
+            from simulate.models.test_execution import TestExecution
+            from simulate.services.harness_usage import (
+                NATIVE_RUN_BUDGET_KEY,
+                is_cloud_billing_active,
+            )
+
+            with transaction.atomic():
+                execution = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if execution is None:
+                    return
+                metadata = dict(execution.execution_metadata or {})
+                budget = metadata.get(NATIVE_RUN_BUDGET_KEY)
+                if not isinstance(budget, dict):
+                    if not is_cloud_billing_active():
+                        return
+                    budget = {}
+                else:
+                    budget = dict(budget)
+                prev = Decimal(str(budget.get("eval_cost_usd") or "0"))
+                budget["eval_cost_usd"] = str((prev + usd).quantize(Decimal("0.0001")))
+                if budget.get("cost_final_at"):
+                    budget["cost_adjusted_at"] = now.isoformat()
+                metadata[NATIVE_RUN_BUDGET_KEY] = budget
+                execution.execution_metadata = metadata
+                execution.save(update_fields=["execution_metadata", "updated_at"])
+    except Exception:
+        logger.exception(
+            "run_eval_cost_not_counted",
+            test_execution_id=str(test_execution_id),
+            usd=str(usd),
+        )
+
+
+def _accrue_top_up(test_execution_id, fix_run_id, usd: Decimal) -> None:
+    """Charge a top-up eval to the fix that queued it. The fix's row exists from the moment
+    its winner's grading queued the top-up; without it the run's owner pays, as it did before
+    the top-up was tracked, and the miss is logged."""
+    charged = AgentFixEvalTopUp.no_workspace_objects.filter(
+        fix_run_id=fix_run_id, run__test_execution_id=test_execution_id
+    ).update(eval_cost_usd=F("eval_cost_usd") + usd)
+    if not charged:
+        logger.error(
+            "agent_fix_top_up_not_charged",
+            test_execution_id=str(test_execution_id),
+            fix_run=str(fix_run_id),
+            usd=str(usd),
+        )
+
+
+def _numeric_group_key(key: object, *, integer: bool) -> int | float | None:
+    """Return a comparable bucket value, or None if this key cannot name one."""
+    if isinstance(key, bool) or not isinstance(key, (int, float, str)):
+        return None
+    try:
+        number = float(key)
+        if not math.isfinite(number):
+            return None
+        if not integer:
+            return number
+        # response_time_ms is an IntegerField. Compare the original key, not
+        # its rounded float: e.g. "200.00000000000000001" is not bucket 200.
+        # The ORM's IntegerField exact lookup handles integers outside its DB range.
+        milliseconds = int(number)
+        return milliseconds if Decimal(str(key)) == milliseconds else None
+    except (ValueError, OverflowError, InvalidOperation):
+        return None
+
+
+def _unique_matching_calls(call_executions):
+    """Return each matching call once, read from the same database and order.
+
+    Search joins transcripts, so a call can repeat once rows are grouped. The
+    ids are read by running the incoming query as it is, not nested inside
+    another query, because the search adds raw SQL that names the table.
+    """
+    database = call_executions.db
+    call_ids = list(call_executions.order_by().values_list("pk", flat=True).distinct())
+    unique_calls = call_executions.model._base_manager.db_manager(database).filter(
+        pk__in=call_ids
+    )
+    query = call_executions.query
+    if query.order_by:
+        # The display fallback groups by the incoming created_at order too.
+        return unique_calls.order_by(*query.order_by)
+    if not query.default_ordering:
+        return unique_calls.order_by()
+    return unique_calls
 
 
 class TestExecutionUtils:
-
     def _apply_filters(
         self,
         call_executions,
@@ -30,7 +182,11 @@ class TestExecutionUtils:
         """Apply filters to call executions with support for new response structure"""
         # Build dynamic column maps from column_order. The simulation grid sends
         # raw scenario dataset column IDs, while older automation rules may still
-        # send scenario_<id>_dataset_<column_id>.
+        # send scenario_<id>_dataset_<column_id>. Post-reconcile the `id` field on
+        # each entry is the canonical column name (e.g. "priority"), so we index
+        # by both the canonical name AND each raw dataset column UUID so that
+        # grid-style filters (raw UUIDs) and rule-style filters (canonical name
+        # or scenario_<id>_dataset_<uuid>) all land on the same handler.
         scenario_dataset_columns = {}
         tool_eval_columns = {}
         if column_order:
@@ -40,6 +196,8 @@ class TestExecutionUtils:
                     continue
                 if col.get("type") == "scenario_dataset_column":
                     scenario_dataset_columns[str(column_id)] = col
+                    for raw_id in col.get("dataset_column_ids") or []:
+                        scenario_dataset_columns[str(raw_id)] = col
                 elif col.get("type") == "tool_evaluation":
                     tool_eval_columns[str(column_id)] = col
 
@@ -52,11 +210,11 @@ class TestExecutionUtils:
 
         def apply_text_filter(queryset, field, op, value, *, exact_lookup="iexact"):
             values = as_list(value)
-            if op in ("equals", "eq"):
+            if op == "equals":
                 if len(values) == 1:
                     return queryset.filter(**{f"{field}__{exact_lookup}": values[0]})
                 return queryset.filter(**{f"{field}__in": values})
-            if op in ("not_equals", "ne"):
+            if op == "not_equals":
                 if len(values) == 1:
                     return queryset.exclude(**{f"{field}__{exact_lookup}": values[0]})
                 return queryset.exclude(**{f"{field}__in": values})
@@ -64,31 +222,37 @@ class TestExecutionUtils:
                 return queryset.filter(**{f"{field}__in": values})
             if op == "not_in":
                 return queryset.exclude(**{f"{field}__in": values})
-            if op in ("contains", "icontains"):
+            if op == "contains":
                 return queryset.filter(**{f"{field}__icontains": value})
             if op == "not_contains":
                 return queryset.exclude(**{f"{field}__icontains": value})
             return queryset
 
         def apply_number_filter(queryset, field, op, value, transform=lambda v: v):
+            if op in ("is_null", "is_not_null"):
+                return queryset.filter(**{f"{field}__isnull": op == "is_null"})
             values = as_list(value)
-            if op in ("equals", "eq"):
+            if op == "equals":
                 return queryset.filter(**{field: transform(values[0])})
-            if op in ("not_equals", "ne"):
+            if op == "not_equals":
                 return queryset.exclude(**{field: transform(values[0])})
             if op == "in":
-                return queryset.filter(**{f"{field}__in": [transform(v) for v in values]})
+                return queryset.filter(
+                    **{f"{field}__in": [transform(v) for v in values]}
+                )
             if op == "not_in":
-                return queryset.exclude(**{f"{field}__in": [transform(v) for v in values]})
-            if op in ("greater_than", "more_than", "gt"):
+                return queryset.exclude(
+                    **{f"{field}__in": [transform(v) for v in values]}
+                )
+            if op == "greater_than":
                 return queryset.filter(**{f"{field}__gt": transform(value)})
-            if op in ("less_than", "lt"):
+            if op == "less_than":
                 return queryset.filter(**{f"{field}__lt": transform(value)})
-            if op in ("greater_than_or_equal", "more_than_or_equal", "gte"):
+            if op == "greater_than_or_equal":
                 return queryset.filter(**{f"{field}__gte": transform(value)})
-            if op in ("less_than_or_equal", "lte"):
+            if op == "less_than_or_equal":
                 return queryset.filter(**{f"{field}__lte": transform(value)})
-            if op in ("between", "not_between", "not_in_between") and len(values) >= 2:
+            if op in ("between", "not_between") and len(values) >= 2:
                 start, end = transform(values[0]), transform(values[1])
                 if op == "between":
                     return queryset.filter(**{f"{field}__range": (start, end)})
@@ -98,8 +262,6 @@ class TestExecutionUtils:
         def apply_number_any_field_filter(
             queryset, fields, op, value, transform=lambda v: v
         ):
-            values = as_list(value)
-
             def q_for(field, lookup, val):
                 key = field if lookup is None else f"{field}__{lookup}"
                 return models.Q(**{key: val})
@@ -110,23 +272,34 @@ class TestExecutionUtils:
                     condition |= q_for(field, lookup, val)
                 return condition
 
-            if op in ("equals", "eq"):
+            if op == "is_null":
+                # A value in either cost field makes the column non-null.
+                return queryset.filter(**{f"{field}__isnull": True for field in fields})
+            if op == "is_not_null":
+                return queryset.filter(any_field_q("isnull", False))
+
+            values = as_list(value)
+            if op == "equals":
                 return queryset.filter(any_field_q(None, transform(values[0])))
-            if op in ("not_equals", "ne"):
+            if op == "not_equals":
                 return queryset.exclude(any_field_q(None, transform(values[0])))
             if op == "in":
-                return queryset.filter(any_field_q("in", [transform(v) for v in values]))
+                return queryset.filter(
+                    any_field_q("in", [transform(v) for v in values])
+                )
             if op == "not_in":
-                return queryset.exclude(any_field_q("in", [transform(v) for v in values]))
-            if op in ("greater_than", "more_than", "gt"):
+                return queryset.exclude(
+                    any_field_q("in", [transform(v) for v in values])
+                )
+            if op == "greater_than":
                 return queryset.filter(any_field_q("gt", transform(value)))
-            if op in ("less_than", "lt"):
+            if op == "less_than":
                 return queryset.filter(any_field_q("lt", transform(value)))
-            if op in ("greater_than_or_equal", "more_than_or_equal", "gte"):
+            if op == "greater_than_or_equal":
                 return queryset.filter(any_field_q("gte", transform(value)))
-            if op in ("less_than_or_equal", "lte"):
+            if op == "less_than_or_equal":
                 return queryset.filter(any_field_q("lte", transform(value)))
-            if op in ("between", "not_between", "not_in_between") and len(values) >= 2:
+            if op in ("between", "not_between") and len(values) >= 2:
                 range_value = (transform(values[0]), transform(values[1]))
                 if op == "between":
                     return queryset.filter(any_field_q("range", range_value))
@@ -134,8 +307,12 @@ class TestExecutionUtils:
             return queryset
 
         def apply_scenario_dataset_column_filter(
-            queryset, dataset_column_id, op, value, filter_type, scenario_id=None
+            queryset, dataset_column_ids, op, value, filter_type, scenario_id=None
         ):
+
+            if not isinstance(dataset_column_ids, (list, tuple)):
+                dataset_column_ids = [dataset_column_ids]
+            dataset_column_ids = [str(cid) for cid in dataset_column_ids if cid]
             base = queryset.filter(row_id__isnull=False)
             if scenario_id:
                 base = base.filter(scenario__id=scenario_id)
@@ -145,13 +322,13 @@ class TestExecutionUtils:
                     where=[
                         "EXISTS ("
                         "SELECT 1 FROM model_hub_cell "
-                        "WHERE model_hub_cell.column_id = %s "
+                        "WHERE model_hub_cell.column_id = ANY(%s::uuid[]) "
                         "AND model_hub_cell.row_id = simulate_call_execution.row_id "
                         "AND model_hub_cell.deleted = false "
                         f"AND {value_sql}"
                         ")"
                     ],
-                    params=[dataset_column_id, *params],
+                    params=[dataset_column_ids, *params],
                 )
 
             def not_exists(value_sql, params):
@@ -159,22 +336,22 @@ class TestExecutionUtils:
                     where=[
                         "NOT EXISTS ("
                         "SELECT 1 FROM model_hub_cell "
-                        "WHERE model_hub_cell.column_id = %s "
+                        "WHERE model_hub_cell.column_id = ANY(%s::uuid[]) "
                         "AND model_hub_cell.row_id = simulate_call_execution.row_id "
                         "AND model_hub_cell.deleted = false "
                         f"AND {value_sql}"
                         ")"
                     ],
-                    params=[dataset_column_id, *params],
+                    params=[dataset_column_ids, *params],
                 )
 
             if filter_type in ("text", "string", "categorical"):
                 values = [str(item) for item in as_list(value)]
-                if op in ("equals", "eq"):
+                if op == "equals":
                     if len(values) == 1:
                         return exists("model_hub_cell.value = %s", [values[0]])
                     return exists("model_hub_cell.value = ANY(%s)", [values])
-                if op in ("not_equals", "ne"):
+                if op == "not_equals":
                     if len(values) == 1:
                         return not_exists("model_hub_cell.value = %s", [values[0]])
                     return not_exists("model_hub_cell.value = ANY(%s)", [values])
@@ -182,7 +359,7 @@ class TestExecutionUtils:
                     return exists("model_hub_cell.value = ANY(%s)", [values])
                 if op == "not_in":
                     return not_exists("model_hub_cell.value = ANY(%s)", [values])
-                if op in ("contains", "icontains"):
+                if op == "contains":
                     return exists("model_hub_cell.value ILIKE %s", [f"%{value}%"])
                 if op == "not_contains":
                     return not_exists("model_hub_cell.value ILIKE %s", [f"%{value}%"])
@@ -190,29 +367,31 @@ class TestExecutionUtils:
             if filter_type == "number":
                 values = as_list(value)
                 numeric_expr = "CAST(NULLIF(model_hub_cell.value, '') AS NUMERIC)"
-                if op in ("equals", "eq"):
+                if op == "equals":
                     return exists(f"{numeric_expr} = %s", [float(values[0])])
-                if op in ("not_equals", "ne"):
+                if op == "not_equals":
                     return not_exists(f"{numeric_expr} = %s", [float(values[0])])
-                if op in ("greater_than", "more_than", "gt"):
+                if op == "greater_than":
                     return exists(f"{numeric_expr} > %s", [float(value)])
-                if op in ("less_than", "lt"):
+                if op == "less_than":
                     return exists(f"{numeric_expr} < %s", [float(value)])
-                if op in ("greater_than_or_equal", "more_than_or_equal", "gte"):
+                if op == "greater_than_or_equal":
                     return exists(f"{numeric_expr} >= %s", [float(value)])
-                if op in ("less_than_or_equal", "lte"):
+                if op == "less_than_or_equal":
                     return exists(f"{numeric_expr} <= %s", [float(value)])
-                if op in ("between", "not_between", "not_in_between") and len(values) >= 2:
+                if op in ("between", "not_between") and len(values) >= 2:
                     params = [float(values[0]), float(values[1])]
                     if op == "between":
                         return exists(f"{numeric_expr} BETWEEN %s AND %s", params)
                     return not_exists(f"{numeric_expr} BETWEEN %s AND %s", params)
 
             if filter_type == "boolean":
-                bool_value = "true" if str(value).lower() in ["true", "1", "yes"] else "false"
-                if op in ("equals", "eq"):
+                bool_value = (
+                    "true" if str(value).lower() in ["true", "1", "yes"] else "false"
+                )
+                if op == "equals":
                     return exists("LOWER(model_hub_cell.value) = %s", [bool_value])
-                if op in ("not_equals", "ne"):
+                if op == "not_equals":
                     return not_exists("LOWER(model_hub_cell.value) = %s", [bool_value])
 
             return queryset
@@ -227,31 +406,21 @@ class TestExecutionUtils:
 
         for filter_item in filters:
             try:
-                column_id = filter_item.get("column_id") or filter_item.get("columnId")
-                filter_config = filter_item.get("filter_config", {}) or filter_item.get(
-                    "filterConfig", {}
-                )
+                column_id = filter_item.get("column_id")
+                filter_config = filter_item.get("filter_config") or {}
 
                 if not column_id or not filter_config:
                     continue
 
-                filter_type = filter_config.get("filter_type") or filter_config.get(
-                    "filterType"
-                )
-                filter_op = filter_config.get("filter_op") or filter_config.get(
-                    "filterOp"
-                )
-                filter_value = (
-                    filter_config.get("filter_value")
-                    if "filter_value" in filter_config
-                    else filter_config.get("filterValue")
-                )
+                filter_type = filter_config.get("filter_type")
+                filter_op = filter_config.get("filter_op")
+                filter_value = filter_config.get("filter_value")
 
                 # Handle different column types based on new response structure
                 if column_id in ["timestamp", "created_at"]:
                     # Filter by timestamp
                     if filter_type == "datetime":
-                        if filter_op in ["between", "not_between", "not_in_between"]:
+                        if filter_op in ["between", "not_between"]:
                             if (
                                 isinstance(filter_value, list)
                                 and len(filter_value) == 2
@@ -349,7 +518,7 @@ class TestExecutionUtils:
 
                 elif column_id == "call_execution_id":
                     # Filter by call execution IDs
-                    if filter_type == "list" and isinstance(filter_value, list):
+                    if filter_type == "categorical" and isinstance(filter_value, list):
                         # Handle list of IDs
                         if filter_op == "in":
                             call_executions = call_executions.filter(
@@ -360,7 +529,11 @@ class TestExecutionUtils:
                     # Filter by overall score
                     if filter_type == "number":
                         call_executions = apply_number_filter(
-                            call_executions, "overall_score", filter_op, filter_value, float
+                            call_executions,
+                            "overall_score",
+                            filter_op,
+                            filter_value,
+                            float,
                         )
 
                 elif column_id in ["duration_seconds", "duration"]:
@@ -396,6 +569,11 @@ class TestExecutionUtils:
                 elif column_id in ["responseTime", "response_time"]:
                     # Filter by response time (convert to milliseconds for database comparison)
                     if filter_type == "number":
+                        if filter_op in ("is_null", "is_not_null"):
+                            call_executions = call_executions.filter(
+                                response_time_ms__isnull=filter_op == "is_null"
+                            )
+                            continue
                         filter_value = float(filter_value)
                         # Convert seconds to milliseconds for database comparison
                         filter_value_ms = filter_value * 1000
@@ -428,25 +606,36 @@ class TestExecutionUtils:
                         )
 
                 elif column_id in ["callType", "call_type"]:
-                    # Filter by call type (Inbound/Outbound)
+                    # Filter by derived call type ("Inbound" / "Outbound"),
+                    # matching CallExecutionSerializer.get_call_type.
                     if filter_type in ["text", "string", "categorical"]:
-                        # Map frontend values to database values
-                        def map_call_type(value):
-                            normalized = str(value).lower()
-                            if normalized == "inbound":
-                                return "inboundPhoneCall"
-                            if normalized == "outbound":
-                                return "outboundPhoneCall"
-                            return normalized
+
+                        def normalize_call_type(value):
+                            normalized = str(value).strip().lower()
+                            if normalized in ("inbound", "inboundphonecall"):
+                                return "Inbound"
+                            if normalized in ("outbound", "outboundphonecall"):
+                                return "Outbound"
+                            return str(value).strip()
 
                         mapped_value = (
-                            [map_call_type(value) for value in filter_value]
+                            [normalize_call_type(value) for value in filter_value]
                             if isinstance(filter_value, list)
-                            else map_call_type(filter_value)
+                            else normalize_call_type(filter_value)
+                        )
+                        call_executions = call_executions.annotate(
+                            _effective_call_type=Case(
+                                When(
+                                    call_metadata__call_direction="outbound",
+                                    then=Value("Outbound"),
+                                ),
+                                default=Value("Inbound"),
+                                output_field=models.CharField(),
+                            )
                         )
                         call_executions = apply_text_filter(
                             call_executions,
-                            "call_type",
+                            "_effective_call_type",
                             filter_op,
                             mapped_value,
                         )
@@ -501,20 +690,32 @@ class TestExecutionUtils:
                                 ~models.Q(scenario__name__icontains=filter_value)
                             )
 
-                elif (
-                    column_id in scenario_dataset_columns
-                    or column_id.startswith("scenario_") and "dataset" in column_id
+                elif column_id in scenario_dataset_columns or (
+                    column_id.startswith("scenario_") and "_dataset_" in column_id
                 ):
                     column_meta = scenario_dataset_columns.get(str(column_id), {})
-                    scenario_id = column_meta.get("scenario_id")
-                    dataset_column_id = column_id
-                    if column_id not in scenario_dataset_columns:
-                        scenario_id, dataset_column_id = scenario_column_parts(column_id)
+                    # Name-based scenario columns carry every dataset's Column
+                    # UUID in dataset_column_ids; matching ANY of them filters
+                    # across all scenarios, so we do not scope by scenario_id.
+                    dataset_column_ids = list(
+                        column_meta.get("dataset_column_ids") or []
+                    )
+                    scenario_id = None
+                    if not dataset_column_ids:
+                        # Legacy: column_id is a raw Column UUID, or the
+                        # scenario_<id>_dataset_<uuid> form.
+                        legacy_id = column_id
+                        if column_id not in scenario_dataset_columns:
+                            scenario_id, legacy_id = scenario_column_parts(column_id)
+                        else:
+                            scenario_id = column_meta.get("scenario_id")
+                        if legacy_id:
+                            dataset_column_ids = [legacy_id]
 
-                    if dataset_column_id:
+                    if dataset_column_ids:
                         call_executions = apply_scenario_dataset_column_filter(
                             call_executions,
-                            dataset_column_id,
+                            dataset_column_ids,
                             filter_op,
                             filter_value,
                             filter_type,
@@ -537,8 +738,8 @@ class TestExecutionUtils:
                         output_field = "eval_outputs"
 
                     if filter_type == "number":
-                        # Handle between/not_in_between operations
-                        if filter_op in ["between", "not_in_between"]:
+                        # Handle between/not_between operations
+                        if filter_op in ["between", "not_between"]:
                             if (
                                 isinstance(filter_value, list)
                                 and len(filter_value) == 2
@@ -563,7 +764,7 @@ class TestExecutionUtils:
                                             f"{output_field}__{eval_id}__output__lte": db_end_value
                                         },
                                     )
-                                else:  # not_in_between
+                                else:  # not_between
                                     call_executions = call_executions.filter(
                                         **{f"{output_field}__has_key": eval_id}
                                     ).filter(
@@ -700,29 +901,38 @@ class TestExecutionUtils:
         self, call_executions, row_groups, group_keys, default_columns=None
     ):
         """Apply basic grouping using Django ORM"""
-        # Build group_by_fields from default_columns
-        group_by_fields = []
-
-        if default_columns:
+        # Search marks its transcript join distinct. Grouping it directly would
+        # count transcript rows, but ordinary call queries need no ID round trip.
+        if call_executions.query.distinct:
+            call_executions = _unique_matching_calls(call_executions)
+        basic_fields = {
+            "timestamp": "created_at__date",
+            "status": "status",
+            "call_type": "call_type",
+            "callType": "call_type",
+            "scenario": "scenario__name",
+            "overall_score": "overall_score",
+            "overallScore": "overall_score",
+            "response_time": "response_time_ms",
+            "responseTime": "response_time_ms",
+        }
+        # Unrecognised ids in a mixed request are not grouping dimensions.
+        requested_fields = [
+            basic_fields[field] for field in row_groups if field in basic_fields
+        ]
+        if requested_fields:
+            group_by_fields = requested_fields
+            # Ordering by individual calls' created_at also groups by that timestamp.
+            call_executions = call_executions.order_by(*group_by_fields)
+        elif default_columns:
+            # Keep the display-based fallback when no requested group is recognised.
+            group_by_fields = []
             for column in default_columns:
                 column_id = column.get("id")
                 column_type = column.get("type", "")
 
-                # Map column IDs to Django field names. Accept both snake_case
-                # (canonical) and legacy camelCase ids so stored/legacy row_groups
-                # payloads still work.
-                if column_id == "timestamp":
-                    group_by_fields.append("created_at__date")
-                elif column_id == "status":
-                    group_by_fields.append("status")
-                elif column_id in ("call_type", "callType"):
-                    group_by_fields.append("call_type")
-                elif column_id == "scenario":
-                    group_by_fields.append("scenario__name")
-                elif column_id in ("overall_score", "overallScore"):
-                    group_by_fields.append("overall_score")
-                elif column_id in ("response_time", "responseTime"):
-                    group_by_fields.append("response_time_ms")
+                if isinstance(column_id, str) and column_id in basic_fields:
+                    group_by_fields.append(basic_fields[column_id])
                 elif column_type == "evaluation":
                     # For evaluation columns, we'll include them in annotations
                     continue
@@ -744,6 +954,18 @@ class TestExecutionUtils:
             ]
 
         if group_by_fields:
+
+            def nullable_chat_average(key, output_field):
+                lookup = f"conversation_metrics_data__{key}"
+                # PostgreSQL cannot cast a JSON null. AVG skips SQL NULL instead.
+                return models.Avg(
+                    models.Case(
+                        models.When(**{lookup: None}, then=None),
+                        default=Cast(lookup, output_field),
+                        output_field=output_field,
+                    )
+                )
+
             # Apply grouping with annotations for counts and chat metrics
             # Extract chat metrics from conversation_metrics_data JSONField
             call_executions = call_executions.values(*group_by_fields).annotate(
@@ -752,81 +974,71 @@ class TestExecutionUtils:
                 avg_response_time=models.Avg("response_time_ms"),
                 # Chat metrics from conversation_metrics_data JSONField
                 total_tokens=models.Avg(
-                    models.Cast(
+                    Cast(
                         models.F("conversation_metrics_data__total_tokens"),
                         models.IntegerField(),
                     )
                 ),
                 input_tokens=models.Avg(
-                    models.Cast(
+                    Cast(
                         models.F("conversation_metrics_data__input_tokens"),
                         models.IntegerField(),
                     )
                 ),
                 output_tokens=models.Avg(
-                    models.Cast(
+                    Cast(
                         models.F("conversation_metrics_data__output_tokens"),
                         models.IntegerField(),
                     )
                 ),
-                avg_latency_ms=models.Avg(
-                    models.Cast(
-                        models.F("conversation_metrics_data__avg_latency_ms"),
-                        models.IntegerField(),
-                    )
+                avg_latency_ms=nullable_chat_average(
+                    "avg_latency_ms", models.IntegerField()
                 ),
                 turn_count=models.Avg(
-                    models.Cast(
+                    Cast(
                         models.F("conversation_metrics_data__turn_count"),
                         models.IntegerField(),
                     )
                 ),
-                csat_score=models.Avg(
-                    models.Cast(
-                        models.F("conversation_metrics_data__csat_score"),
-                        models.FloatField(),
-                    )
-                ),
+                csat_score=nullable_chat_average("csat_score", models.FloatField()),
             )
 
             # Apply group_keys filtering if provided
             if group_keys:
                 group_filter_conditions = models.Q()
 
-                for i, group_key in enumerate(group_keys):
-                    if i < len(row_groups):
-                        group_field = row_groups[i]
+                for group_id, key in zip(row_groups, group_keys, strict=False):
+                    field = basic_fields.get(group_id)
+                    if field is None:
+                        continue
+                    if key is None:
+                        group_filter_conditions &= models.Q(
+                            **{f"{field}__isnull": True}
+                        )
+                        continue
 
-                        if group_field == "timestamp":
-                            group_filter_conditions &= models.Q(
-                                created_at__date=group_key
-                            )
-                        elif group_field == "status":
-                            group_filter_conditions &= models.Q(status=group_key)
-                        elif group_field in ("call_type", "callType"):
-                            group_filter_conditions &= models.Q(
-                                call_type__icontains=group_key.lower()
-                            )
-                        elif group_field == "scenario":
-                            group_filter_conditions &= models.Q(
-                                scenario__name=group_key
-                            )
-                        elif group_field in ("overall_score", "overallScore"):
-                            try:
-                                numeric_key = float(group_key)
-                                group_filter_conditions &= models.Q(
-                                    overall_score=numeric_key
-                                )
-                            except (ValueError, TypeError):
-                                pass
-                        elif group_field in ("response_time", "responseTime"):
-                            try:
-                                numeric_key = float(group_key)
-                                group_filter_conditions &= models.Q(
-                                    response_time_ms=numeric_key
-                                )
-                            except (ValueError, TypeError):
-                                pass
+                    # Keys are conjunctive: one unmatchable dimension means no groups.
+                    if field in ("overall_score", "response_time_ms"):
+                        key = _numeric_group_key(
+                            key, integer=field == "response_time_ms"
+                        )
+                        if key is None:
+                            return []
+                    elif field == "created_at__date":
+                        if not isinstance(key, str):
+                            return []
+                        try:
+                            key = parse_date(key)
+                        except ValueError:  # Date-shaped string outside the calendar.
+                            return []
+                        if key is None:
+                            return []
+                    elif field == "call_type":
+                        if not isinstance(key, str):
+                            return []
+                        field = "call_type__icontains"
+                        key = key.lower()
+                    group_filter_conditions &= models.Q(**{field: key})
 
                 if group_filter_conditions:
                     call_executions = call_executions.filter(group_filter_conditions)
@@ -912,64 +1124,55 @@ class TestExecutionUtils:
                 column_type = column.get("type", "")
 
                 if column_type == "scenario_dataset_column":
-                    # Extract the actual column ID from the prefixed ID
-                    actual_column_id = column.get("id")
-                    if actual_column_id and "_dataset_" in actual_column_id:
-                        # If it's a prefixed ID, extract the actual column ID
-                        parts = actual_column_id.split("_dataset_")
-                        if len(parts) == 2:
-                            actual_column_id = parts[1]
+                    # Name-based scenario columns carry every dataset's Column
+                    # UUID in dataset_column_ids. A row belongs to exactly one
+                    # dataset, so matching cells against ANY of the UUIDs makes
+                    # grouping work regardless of which scenario the row is from.
+                    actual_column_ids = list(column.get("dataset_column_ids") or [])
+                    if not actual_column_ids:
+                        # Legacy: single UUID id, or scenario_<id>_dataset_<uuid>.
+                        legacy_id = column.get("id")
+                        if (
+                            legacy_id
+                            and legacy_id.startswith("scenario_")
+                            and "_dataset_" in legacy_id
+                        ):
+                            parts = legacy_id.split("_dataset_")
+                            if len(parts) == 2:
+                                legacy_id = parts[1]
+                        if legacy_id:
+                            actual_column_ids = [legacy_id]
+                    if not actual_column_ids:
+                        continue
 
-                    # Create a safe column alias (replace hyphens with underscores)
-                    safe_alias = column_id.replace("-", "_").replace(".", "_")
-                    dataset_id = column.get("dataset_id")
+                    safe_alias = re.sub(r"[^A-Za-z0-9_]", "_", str(column_id))
 
-                    # Properly escape SQL string values to prevent SQL injection
-                    # Use connection.cursor().mogrify to safely escape parameters
+                    # Properly escape column UUIDs to prevent SQL injection.
                     cursor = connection.cursor()
                     try:
-                        # Use mogrify to get properly escaped SQL string
-                        escaped_dataset_id = cursor.mogrify("%s", [dataset_id]).decode(
-                            "utf-8"
+                        escaped_column_ids = ", ".join(
+                            cursor.mogrify("%s", [cid]).decode("utf-8")
+                            for cid in actual_column_ids
                         )
-                        escaped_column_id = cursor.mogrify(
-                            "%s", [actual_column_id]
-                        ).decode("utf-8")
                     except AttributeError:
-                        # Fallback for backends that don't support mogrify (like SQLite)
-                        # Escape single quotes by doubling them (SQL standard)
-                        escaped_dataset_id = "'{}'".format(
-                            str(dataset_id).replace("'", "''")
-                        )
-                        escaped_column_id = "'{}'".format(
-                            str(actual_column_id).replace("'", "''")
+                        # Fallback for backends without mogrify (like SQLite).
+                        escaped_column_ids = ", ".join(
+                            "'{}'".format(str(cid).replace("'", "''"))
+                            for cid in actual_column_ids
                         )
                     finally:
                         cursor.close()
 
-                    # Add dataset column value to grouping with properly escaped values
-                    select_fields.append(
-                        f"""
+                    cell_value_subquery = f"""
                         (SELECT model_hub_cell.value
                             FROM model_hub_cell
-                            WHERE model_hub_cell.dataset_id = {escaped_dataset_id}
-                            AND model_hub_cell.column_id = {escaped_column_id}
-                            AND model_hub_cell.row_id = simulate_call_execution.row_id
-                            AND model_hub_cell.deleted = false
-                            LIMIT 1) as {safe_alias}
-                    """
-                    )
-                    group_by_fields.append(
-                        f"""
-                        (SELECT model_hub_cell.value
-                            FROM model_hub_cell
-                            WHERE model_hub_cell.dataset_id = {escaped_dataset_id}
-                            AND model_hub_cell.column_id = {escaped_column_id}
+                            WHERE model_hub_cell.column_id IN ({escaped_column_ids})
                             AND model_hub_cell.row_id = simulate_call_execution.row_id
                             AND model_hub_cell.deleted = false
                             LIMIT 1)
                     """
-                    )
+                    select_fields.append(f'{cell_value_subquery} as "{safe_alias}"')
+                    group_by_fields.append(cell_value_subquery)
 
         for group_field in row_groups:
             # Skip fields that are already included in basic context
@@ -996,16 +1199,38 @@ class TestExecutionUtils:
                         scenario_id = parts[0].replace("scenario_", "")
                         dataset_column_id = parts[1]
 
-                        # Create a safe column alias (replace hyphens with underscores)
-                        safe_alias = group_field.replace("-", "_")
+                        try:
+                            uuid.UUID(str(scenario_id))
+                            uuid.UUID(str(dataset_column_id))
+                        except (ValueError, AttributeError, TypeError):
+                            continue
 
-                        # Add dataset column value to grouping
+                        safe_alias = re.sub(r"[^A-Za-z0-9_]", "_", group_field)
+
+                        cursor = connection.cursor()
+                        try:
+                            escaped_scenario_id = cursor.mogrify(
+                                "%s", [scenario_id]
+                            ).decode("utf-8")
+                            escaped_dataset_column_id = cursor.mogrify(
+                                "%s", [dataset_column_id]
+                            ).decode("utf-8")
+                        except AttributeError:
+                            escaped_scenario_id = "'{}'".format(
+                                str(scenario_id).replace("'", "''")
+                            )
+                            escaped_dataset_column_id = "'{}'".format(
+                                str(dataset_column_id).replace("'", "''")
+                            )
+                        finally:
+                            cursor.close()
+
                         select_fields.append(
                             f"""
                             (SELECT model_hub_cell.value
                                 FROM model_hub_cell
-                                WHERE model_hub_cell.dataset_id = (SELECT dataset_id FROM simulate_scenarios WHERE id = '{scenario_id}')
-                                AND model_hub_cell.column_id = '{dataset_column_id}'
+                                WHERE model_hub_cell.dataset_id = (SELECT own.dataset_id FROM simulate_scenarios own WHERE own.id = {escaped_scenario_id} AND own.organization_id = simulate_scenarios.organization_id)
+                                AND model_hub_cell.column_id = {escaped_dataset_column_id}
                                 AND model_hub_cell.row_id = simulate_call_execution.row_id
                                 AND model_hub_cell.deleted = false
                                 LIMIT 1) as {safe_alias}
@@ -1015,8 +1240,8 @@ class TestExecutionUtils:
                             f"""
                             (SELECT model_hub_cell.value
                                 FROM model_hub_cell
-                                WHERE model_hub_cell.dataset_id = (SELECT dataset_id FROM simulate_scenarios WHERE id = '{scenario_id}')
-                                AND model_hub_cell.column_id = '{dataset_column_id}'
+                                WHERE model_hub_cell.dataset_id = (SELECT own.dataset_id FROM simulate_scenarios own WHERE own.id = {escaped_scenario_id} AND own.organization_id = simulate_scenarios.organization_id)
+                                AND model_hub_cell.column_id = {escaped_dataset_column_id}
                                 AND model_hub_cell.row_id = simulate_call_execution.row_id
                                 AND model_hub_cell.deleted = false
                                 LIMIT 1)
@@ -1030,45 +1255,76 @@ class TestExecutionUtils:
         select_clause = ", ".join(select_fields)
         group_by_clause = ", ".join(group_by_fields)
 
+        # Group only the executions passed in: the caller's queryset holds
+        # this test execution's calls, already filtered and searched.
+        try:
+            # No ordering: with a search, the queryset is DISTINCT, and an
+            # ordered DISTINCT would add the order column to the subquery.
+            ids_sql, ids_params = (
+                call_executions.order_by().values("id").query.sql_with_params()
+            )
+        except EmptyResultSet:
+            # A filter that can match nothing (an empty "in" list) leaves no
+            # calls to group.
+            return []
+        with connection.cursor() as cursor:
+            own_ids = cursor.mogrify(ids_sql, ids_params)
+        if isinstance(own_ids, bytes):
+            own_ids = own_ids.decode("utf-8")
+        where_conditions = [
+            "simulate_call_execution.deleted = false",
+            f"simulate_call_execution.id IN ({own_ids})",
+        ]
         # Add group_keys filtering if provided
-        where_conditions = ["simulate_call_execution.deleted = false"]
         if group_keys:
-            for i, group_key in enumerate(group_keys):
-                if i < len(row_groups):
-                    group_field = row_groups[i]
+            cursor = connection.cursor()
+            try:
 
-                    if group_field == "timestamp":
-                        where_conditions.append(
-                            f"DATE(simulate_call_execution.created_at) = '{group_key}'"
-                        )
-                    elif group_field == "status":
-                        where_conditions.append(
-                            f"simulate_call_execution.status = '{group_key}'"
-                        )
-                    elif group_field in ("call_type", "callType"):
-                        where_conditions.append(
-                            f"LOWER(simulate_call_execution.call_type) LIKE '%{group_key.lower()}%'"
-                        )
-                    elif group_field == "scenario":
-                        where_conditions.append(
-                            f"simulate_scenarios.name = '{group_key}'"
-                        )
-                    elif group_field in ("overall_score", "overallScore"):
-                        try:
-                            numeric_key = float(group_key)
+                def _lit(value):
+                    try:
+                        return cursor.mogrify("%s", [value]).decode("utf-8")
+                    except AttributeError:
+                        return "'{}'".format(str(value).replace("'", "''"))
+
+                for i, group_key in enumerate(group_keys):
+                    if i < len(row_groups):
+                        group_field = row_groups[i]
+
+                        if group_field == "timestamp":
                             where_conditions.append(
-                                f"simulate_call_execution.overall_score = {numeric_key}"
+                                f"DATE(simulate_call_execution.created_at) = {_lit(group_key)}"
                             )
-                        except (ValueError, TypeError):
-                            pass
-                    elif group_field in ("response_time", "responseTime"):
-                        try:
-                            numeric_key = float(group_key)
+                        elif group_field == "status":
                             where_conditions.append(
-                                f"simulate_call_execution.response_time_ms = {numeric_key}"
+                                f"simulate_call_execution.status = {_lit(group_key)}"
                             )
-                        except (ValueError, TypeError):
-                            pass
+                        elif group_field in ("call_type", "callType"):
+                            where_conditions.append(
+                                "LOWER(simulate_call_execution.call_type) LIKE "
+                                f"{_lit('%' + str(group_key).lower() + '%')}"
+                            )
+                        elif group_field == "scenario":
+                            where_conditions.append(
+                                f"simulate_scenarios.name = {_lit(group_key)}"
+                            )
+                        elif group_field in ("overall_score", "overallScore"):
+                            try:
+                                numeric_key = float(group_key)
+                                where_conditions.append(
+                                    f"simulate_call_execution.overall_score = {numeric_key}"
+                                )
+                            except (ValueError, TypeError):
+                                pass
+                        elif group_field in ("response_time", "responseTime"):
+                            try:
+                                numeric_key = float(group_key)
+                                where_conditions.append(
+                                    f"simulate_call_execution.response_time_ms = {numeric_key}"
+                                )
+                            except (ValueError, TypeError):
+                                pass
+            finally:
+                cursor.close()
 
         where_clause = " AND ".join(where_conditions)
 
@@ -1113,7 +1369,6 @@ class TestExecutionUtils:
 
         # Search in scenario dataset columns (if call has row_id)
         try:
-
             # Search in dataset cell values for calls that have row_id
             # We need to apply this search separately since it uses extra()
             call_executions_with_dataset_search = call_executions.filter(
@@ -1239,3 +1494,227 @@ def generate_simulator_agent_prompt(
         "Please respond naturally and stay consistent with your persona throughout the conversation."
         f"{end_call_instruction}"
     )
+
+
+def canonical_scenario_column_name(raw_name):
+    """Canonical display name for a scenario dataset column."""
+    return "Ideal Outcome" if raw_name == "outcome" else raw_name
+
+
+def reconcile_scenario_column_order(*, scenarios, call_executions, column_order):
+    """Collapse per-dataset scenario columns into one entry per canonical name.
+
+    Each scenario has its own dataset, and each dataset has its own ``Column``
+    rows with distinct UUIDs, so a field like ``outcome`` exists once per
+    dataset. This collapses those per-dataset columns into a single entry keyed
+    by the canonical column name, carrying every dataset's matching ``Column``
+    UUID in ``dataset_column_ids`` so the filter/grouping paths can match a cell
+    against any of them.
+
+    Kept here - alongside the filter/grouping logic that consumes
+    ``dataset_column_ids`` - so requests, celery jobs and Temporal activities
+    can share the same computation. The caller persists ``column_order`` when
+    ``changed`` is True.
+
+    Args:
+        scenarios: iterable of ``Scenarios`` (dataset select_related recommended).
+        call_executions: ``CallExecution`` queryset, used only for the fallback
+            that recovers columns from the first call's dataset row.
+        column_order: the current persisted column order (list of dicts).
+
+    Returns:
+        ``(column_order, changed)`` - the reconciled order and whether it
+        differs from the input.
+    """
+    existing_scenario_visibility = {}
+    first_scenario_idx = None
+    for idx, col in enumerate(column_order):
+        if not isinstance(col, dict):
+            continue
+        if col.get("type") == "scenario_dataset_column":
+            if first_scenario_idx is None:
+                first_scenario_idx = idx
+            vis_key = canonical_scenario_column_name(
+                col.get("column_name") or str(col.get("id"))
+            )
+            existing_scenario_visibility[vis_key] = col.get("visible", True)
+
+    norm_all_col_ids = set()
+    for scenario in scenarios:
+        if scenario.dataset and scenario.dataset.column_order:
+            norm_all_col_ids.update(scenario.dataset.column_order)
+
+    ordered_names = []
+    scenario_cols_by_name = {}
+
+    def _register_scenario_column(col_obj, scenario_id, dataset_id):
+        name = canonical_scenario_column_name(col_obj.name)
+        entry = scenario_cols_by_name.get(name)
+        if entry is None:
+            ordered_names.append(name)
+            scenario_cols_by_name[name] = {
+                "id": name,
+                "column_name": name,
+                "visible": existing_scenario_visibility.get(name, True),
+                "data_type": col_obj.data_type,
+                "type": "scenario_dataset_column",
+                "scenario_id": scenario_id,
+                "dataset_id": dataset_id,
+                "dataset_column_ids": [str(col_obj.id)],
+            }
+        else:
+            cid = str(col_obj.id)
+            if cid not in entry["dataset_column_ids"]:
+                entry["dataset_column_ids"].append(cid)
+
+    if norm_all_col_ids:
+        norm_columns_by_id = {
+            str(col.id): col
+            for col in Column.objects.filter(id__in=norm_all_col_ids, deleted=False)
+        }
+        for scenario in scenarios:
+            if not (scenario.dataset and scenario.dataset.column_order):
+                continue
+            for col_id in scenario.dataset.column_order:
+                col_obj = norm_columns_by_id.get(str(col_id))
+                if col_obj:
+                    _register_scenario_column(
+                        col_obj,
+                        str(scenario.id),
+                        str(scenario.dataset.id),
+                    )
+
+    if not ordered_names:
+        fb_first_call = call_executions.first()
+        fb_row_id = (
+            fb_first_call.call_metadata.get("row_id")
+            if fb_first_call and fb_first_call.call_metadata
+            else None
+        )
+        if fb_row_id:
+            fb_row = (
+                Row.all_objects.filter(id=fb_row_id).select_related("dataset").first()
+            )
+            if fb_row and fb_row.dataset and fb_row.dataset.column_order:
+                for col_obj in Column.all_objects.filter(
+                    id__in=fb_row.dataset.column_order, deleted=False
+                ):
+                    _register_scenario_column(col_obj, None, str(fb_row.dataset.id))
+
+    new_scenario_columns = [scenario_cols_by_name[name] for name in ordered_names]
+
+    non_scenario_columns = [
+        col
+        for col in column_order
+        if not (isinstance(col, dict) and col.get("type") == "scenario_dataset_column")
+    ]
+    if first_scenario_idx is None:
+        # No scenario columns yet: place them before the first evaluation
+        # column, else at the end.
+        insert_idx = next(
+            (
+                i
+                for i, col in enumerate(non_scenario_columns)
+                if isinstance(col, dict) and col.get("type") == "evaluation"
+            ),
+            len(non_scenario_columns),
+        )
+    else:
+        # Preserve the original position of the scenario column block.
+        insert_idx = sum(
+            1
+            for col in column_order[:first_scenario_idx]
+            if not (
+                isinstance(col, dict) and col.get("type") == "scenario_dataset_column"
+            )
+        )
+
+    rebuilt_column_order = (
+        non_scenario_columns[:insert_idx]
+        + new_scenario_columns
+        + non_scenario_columns[insert_idx:]
+    )
+
+    changed = rebuilt_column_order != column_order
+    return rebuilt_column_order, changed
+
+
+def build_eval_column(eval_config):
+    return {
+        "column_name": eval_config.name,
+        "id": str(eval_config.id),
+        "eval_config": eval_config.eval_template.config,
+        "visible": True,
+        "type": "evaluation",
+    }
+
+
+def reconcile_eval_column_order(
+    *, column_order, eval_configs, evaluated_eval_ids, harness_eval_outputs=None
+):
+    """Keep the evaluation columns backed by ``eval_configs``, refresh their
+    names + configs, and append a config's own column only when its id is in
+    ``evaluated_eval_ids`` (i.e. attempted on at least one call of this
+    execution). Which configs count is the caller's choice: pass a live-only
+    collection to prune a removed eval's column, or one that also holds
+    soft-deleted rows to keep it."""
+    current_eval_by_id = {str(ec.id): ec for ec in eval_configs}
+    harness_eval_outputs = {
+        str(eval_id): value
+        for eval_id, value in (harness_eval_outputs or {}).items()
+        if isinstance(value, dict) and value.get("source") == "harness"
+    }
+    changed = False
+    reconciled = []
+    for col in column_order:
+        if not (isinstance(col, dict) and col.get("type") == "evaluation"):
+            reconciled.append(col)
+            continue
+        ec = current_eval_by_id.get(str(col.get("id")))
+        if ec is None:
+            harness_output = harness_eval_outputs.get(str(col.get("id")))
+            if harness_output is not None:
+                expected_name = harness_output.get("name") or col.get("column_name")
+                if expected_name and col.get("column_name") != expected_name:
+                    col["column_name"] = expected_name
+                    changed = True
+                reconciled.append(col)
+                continue
+            changed = True
+            continue
+        if col.get("column_name") != ec.name:
+            col["column_name"] = ec.name
+            changed = True
+        if col.get("eval_config") != ec.eval_template.config:
+            col["eval_config"] = ec.eval_template.config
+            changed = True
+        reconciled.append(col)
+    preserved = {
+        str(c.get("id"))
+        for c in reconciled
+        if isinstance(c, dict) and c.get("type") == "evaluation"
+    }
+    for eval_config in eval_configs:
+        ec_id = str(eval_config.id)
+        if ec_id in preserved or ec_id not in evaluated_eval_ids:
+            continue
+        reconciled.append(build_eval_column(eval_config))
+        changed = True
+    for eval_id, eval_output in harness_eval_outputs.items():
+        if eval_id in preserved:
+            continue
+        reconciled.append(
+            {
+                "column_name": eval_output.get("name") or eval_id,
+                "id": eval_id,
+                "eval_config": {
+                    "output_type": eval_output.get("output_type", "Pass/Fail")
+                },
+                "visible": True,
+                "type": "evaluation",
+                "source": "harness",
+            }
+        )
+        preserved.add(eval_id)
+        changed = True
+    return reconciled, changed

@@ -11,6 +11,12 @@ from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_dataset import Column, Dataset
 from tfc.utils.base_model import BaseModel
 from tracer.models.project import Project
+from tracer.services.derived_metrics.pg_response_hooks import (
+    PgResponseAllManager,
+    PgResponseBaseManager,
+    PgResponseNoWorkspaceManager,
+    pg_response_save,
+)
 
 
 class Annotations(BaseModel):
@@ -69,16 +75,12 @@ class Annotations(BaseModel):
                 if not column_id:
                     raise ValidationError("Each static field must have a column_id")
 
-                try:
-                    column = Column.objects.get(id=column_id, deleted=False)
-                    if column.dataset != self.dataset:
-                        raise ValidationError(
-                            f"Column ID {column_id} does not belong to the dataset"
-                        )
-                except Column.DoesNotExist as e:
+                if not Column.objects.filter(
+                    id=column_id, dataset=self.dataset, deleted=False
+                ).exists():
                     raise ValidationError(
                         f"Column ID {column_id} is not valid or is deleted"
-                    ) from e
+                    )
 
                 if "type" not in field or field["type"] not in valid_types:
                     raise ValidationError(
@@ -107,16 +109,12 @@ class Annotations(BaseModel):
                 if not column_id:
                     raise ValidationError("Each response field must have a column_id")
 
-                try:
-                    column = Column.objects.get(id=column_id, deleted=False)
-                    if column.dataset != self.dataset:
-                        raise ValidationError(
-                            f"Column ID {column_id} does not belong to the dataset"
-                        )
-                except Column.DoesNotExist as e:
+                if not Column.objects.filter(
+                    id=column_id, dataset=self.dataset, deleted=False
+                ).exists():
                     raise ValidationError(
                         f"Column ID {column_id} is not valid or is deleted"
-                    ) from e
+                    )
 
                 if "type" not in field or field["type"] not in valid_types:
                     raise ValidationError(
@@ -144,7 +142,10 @@ class Annotations(BaseModel):
             )
 
         for user in users:
-            if user.organization != organization:
+            # Membership, as authentication checks it: the legacy
+            # User.organization FK can name an organization the user does not
+            # work in or was removed from, and miss one they do work in.
+            if user.get_membership_level(organization) is None:
                 raise ValidationError(
                     f"User {user.name} does not belong to the organization."
                 )
@@ -179,6 +180,12 @@ def validate_annotation_type_choice(value):
 
 
 class AnnotationsLabels(BaseModel):
+    # Django managers are class attributes; mypy reads these unannotated
+    # overrides of BaseModel's managers as instance variables.
+    objects = PgResponseBaseManager()  # type: ignore[misc]
+    all_objects = PgResponseAllManager()  # type: ignore[misc]
+    no_workspace_objects = PgResponseNoWorkspaceManager()  # type: ignore[misc]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)
     type = models.CharField(
@@ -231,8 +238,14 @@ class AnnotationsLabels(BaseModel):
                         raise ValidationError(f"{field} cannot be null")
                     if not isinstance(self.settings.get(field), int | float):
                         raise ValidationError(f"{field} must be an float")
+                if self.settings["min"] < 0:
+                    raise ValidationError("min cannot be negative")
+                if self.settings["max"] < 0:
+                    raise ValidationError("max cannot be negative")
                 if self.settings["min"] >= self.settings["max"]:
                     raise ValidationError("min must be less than max")
+                if self.settings["step_size"] <= 0:
+                    raise ValidationError("step_size must be greater than 0")
                 if not isinstance(
                     self.settings.get("display_type"), str
                 ) or self.settings["display_type"] not in ["slider", "button"]:
@@ -284,6 +297,14 @@ class AnnotationsLabels(BaseModel):
                         raise ValidationError(
                             "Each option must be a dictionary with a 'label' field"
                         )
+                option_labels = [
+                    str(option.get("label") or "").strip().casefold()
+                    for option in self.settings["options"]
+                ]
+                if any(not label for label in option_labels):
+                    raise ValidationError("Option labels cannot be empty")
+                if len(option_labels) != len(set(option_labels)):
+                    raise ValidationError("Categorical option labels must be unique")
                 if len(self.settings["options"]) < 2:
                     raise ValidationError("There must be at least two options")
                 if not isinstance(self.settings["multi_choice"], bool):
@@ -331,6 +352,7 @@ class AnnotationsLabels(BaseModel):
         validate_annotation_type_choice(self.type)
         self.validate_settings()
 
+    @pg_response_save
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)

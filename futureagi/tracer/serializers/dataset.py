@@ -1,5 +1,28 @@
 from rest_framework import serializers
 
+from model_hub.models.choices import DatasetSourceChoices
+from model_hub.models.develop_dataset import Dataset
+
+
+class ObserveDatasetSerializer(serializers.ModelSerializer):
+    organization = serializers.PrimaryKeyRelatedField(read_only=True)
+    user = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    class Meta:
+        model = Dataset
+        fields = ["id", "name", "organization", "model_type", "source", "user"]
+
+    def create(self, validated_data):
+        request = self.context.get("request")
+        if request is not None:
+            validated_data["organization"] = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            validated_data["workspace"] = getattr(request, "workspace", None)
+            validated_data["user"] = request.user
+        validated_data.setdefault("source", DatasetSourceChoices.OBSERVE.value)
+        return Dataset.no_workspace_objects.create(**validated_data)
+
 
 class AddToNewDatasetObserveSerializer(serializers.Serializer):
     span_ids = serializers.ListField(child=serializers.CharField(), required=False)
@@ -7,6 +30,10 @@ class AddToNewDatasetObserveSerializer(serializers.Serializer):
     mapping_config = serializers.ListField(child=serializers.DictField(), required=True)
     new_dataset_name = serializers.CharField(required=True)
     select_all = serializers.BooleanField(required=False)
+    # With select_all: the grid's list filters (time window included). The
+    # server resolves exactly the rows the grid counted, minus the ids sent
+    # as exclusions. Omitted means the legacy whole-project select-all.
+    filters = serializers.ListField(child=serializers.DictField(), required=False)
     # A trace/span already belongs to exactly one project, so the view
     # derives `project` from trace_ids / span_ids when the client doesn't
     # send one. Still required for `select_all` (it's the scope bound).
@@ -22,6 +49,8 @@ class AddToExistingDatasetObserveSerializer(serializers.Serializer):
     span_ids = serializers.ListField(child=serializers.CharField(), required=False)
     trace_ids = serializers.ListField(child=serializers.UUIDField(), required=False)
     select_all = serializers.BooleanField(required=False)
+    # See AddToNewDatasetObserveSerializer.filters.
+    filters = serializers.ListField(child=serializers.DictField(), required=False)
     project = serializers.UUIDField(required=False)
     mapping_config = serializers.ListField(
         child=serializers.DictField(), required=False

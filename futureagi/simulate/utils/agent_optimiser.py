@@ -1,6 +1,7 @@
-from typing import Optional
+from datetime import timedelta
 
 import structlog
+from django.utils import timezone
 
 from tfc.ee_stub import _ee_stub
 
@@ -11,8 +12,7 @@ try:
 except ImportError:
     SimulationAnalysisAgent = _ee_stub("SimulationAnalysisAgent")
 
-logger = structlog.get_logger(__name__)
-from model_hub.models.develop_dataset import Cell, Column, Row
+from model_hub.models.develop_dataset import Cell, Row
 from simulate.models import (
     AgentDefinition,
     AgentOptimiser,
@@ -22,13 +22,19 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
-from simulate.models.agent_prompt_optimiser_run_step import (
-    AgentPromptOptimiserRunStep,
-)
+from simulate.services.run_results_v3_scoring import live_eval_specs
 from simulate.utils.eval_explaination_summary import (
     _get_eval_configs,
 )
+from simulate.utils.recording_visibility import (
+    _bounded_lookup,
+    prime_recordings_kept,
+    run_test_recordings_kept,
+    without_urls,
+)
 from simulate.utils.test_execution import calculate_aggregate_metrics
+
+logger = structlog.get_logger(__name__)
 
 
 def _resolve_simulation_type(
@@ -85,7 +91,9 @@ def _resolve_simulation_type(
     return "voice"
 
 
-def _build_chat_aggregate_metrics(call_executions) -> dict[str, float]:
+def _build_chat_aggregate_metrics(
+    call_executions: list,
+) -> dict[str, float]:
     """
     Build chat aggregate metrics from per-call conversation metrics.
 
@@ -141,7 +149,7 @@ def _build_chat_aggregate_metrics(call_executions) -> dict[str, float]:
 
 
 def _build_fix_your_agent_eval_templates(
-    eval_configs,
+    eval_configs: list,
 ) -> tuple[list[dict], set[str], dict[str, str]]:
     """
     Build a deduplicated eval template list (unique by eval_template_id) for
@@ -172,12 +180,6 @@ def _build_fix_your_agent_eval_templates(
             if isinstance(eval_template_config, dict)
             else None
         )
-        eval_template_eval_type_id = (
-            eval_template_config.get("eval_type_id")
-            if isinstance(eval_template_config, dict)
-            else None
-        )
-
         allowed_choices = None
         raw_choices = getattr(eval_template, "choices", None)
         if isinstance(raw_choices, list):
@@ -232,7 +234,7 @@ def _build_fix_your_agent_eval_templates(
     )
 
 
-def prepare_simulation_analysis_input(test_execution_id: str) -> Optional[dict]:
+def prepare_simulation_analysis_input(test_execution_id: str) -> dict | None:
     """
     Prepare input data for simulation analysis agent.
 
@@ -316,7 +318,9 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> Optional[dict]:
             allowed_eval_template_ids=allowed_eval_template_ids,
         )
         # Calculate aggregate metrics
-        aggregate_metrics = calculate_aggregate_metrics(call_executions)
+        aggregate_metrics = calculate_aggregate_metrics(
+            call_executions, live_evals=live_eval_specs(test_execution.run_test_id)
+        )
 
         simulation_type = _resolve_simulation_type(test_execution, scenarios)
         logger.info(
@@ -338,22 +342,15 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> Optional[dict]:
             )
             return None
 
-        if test_execution.eval_explanation_summary is None:
-            # The analysis step relies on clustered eval explanations.
-            from simulate.tasks.eval_summary_tasks import run_eval_summary_task
-
-            logger.info(
-                "sim_analysis_input_eval_summary_missing",
-                test_execution_id=test_execution_id,
-            )
-            run_eval_summary_task(str(test_execution.id))
-            test_execution.refresh_from_db(fields=["eval_explanation_summary"])
-
+        # The summary is resolved by the queued optimiser job when it starts,
+        # from the run as it is then: a current one is used, and a missing or
+        # out-of-date one is made first. No model runs while preparing, which
+        # happens inside a web request.
         input_data = {
             "test_execution_id": test_execution_id,
             "scenarios": scenarios,
             "aggregate_metrics": aggregate_metrics,
-            "cluster_dict_by_eval": test_execution.eval_explanation_summary,
+            "cluster_dict_by_eval": None,
             # Global, deduplicated eval templates/metadata (avoid repeating per scenario).
             "eval_templates": eval_templates_list,
             "metadata": {
@@ -372,22 +369,24 @@ def prepare_simulation_analysis_input(test_execution_id: str) -> Optional[dict]:
             simulation_type=simulation_type,
             scenario_count=len(scenarios),
             call_count=call_count,
-            has_eval_explanation_summary=bool(test_execution.eval_explanation_summary),
+            eval_explanation_summary_status=test_execution.eval_explanation_summary_status,
         )
         return input_data
 
-    except Exception as e:
-        logger.exception(
-            f"Failed to prepare simulation analysis input for {test_execution_id}: {str(e)}"
+    except Exception as e:  # noqa: BLE001 - any failure leaves no input
+        logger.error(
+            "sim_analysis_input_failed",
+            test_execution_id=test_execution_id,
+            error_type=type(e).__name__,
         )
         return None
 
 
 def construct_scenarios_from_calls(
     call_executions,
-    allowed_eval_config_ids: Optional[set[str]] = None,
-    eval_config_id_to_template_id: Optional[dict[str, str]] = None,
-    allowed_eval_template_ids: Optional[set[str]] = None,
+    allowed_eval_config_ids: set[str] | None = None,
+    eval_config_id_to_template_id: dict[str, str] | None = None,
+    allowed_eval_template_ids: set[str] | None = None,
 ) -> list[dict]:
     """
     Construct scenario payloads from call execution data.
@@ -536,7 +535,7 @@ def execute_simulation_analysis(input_data: dict) -> dict:
         eval_templates_list = input_data.get("eval_templates", [])
         test_execution_id = input_data.get("test_execution_id")
         simulation_type = str(
-            ((input_data.get("metadata") or {}).get("simulation_type") or "voice")
+            (input_data.get("metadata") or {}).get("simulation_type") or "voice"
         ).lower()
 
         logger.info(
@@ -603,7 +602,7 @@ def get_or_create_optimiser_for_test_execution(
 
     optimiser = AgentOptimiser.objects.create(
         name=f"Optimiser for {test_execution.run_test.name}",
-        description=f"Simulation analysis optimiser for test execution runs",
+        description="Simulation analysis optimiser for test execution runs",
         configuration={"type": "simulation_analysis"},
     )
 
@@ -617,44 +616,135 @@ def get_or_create_optimiser_for_test_execution(
     return optimiser
 
 
-def get_latest_optimiser_result(
-    optimiser: AgentOptimiser, test_execution: TestExecution
-) -> dict:
+# The optimiser job's time limit: the analysis (up to an hour) after the run's
+# summary, which the job makes first when it is not current (the summary job's
+# own limit is 1800 s). A run still pending or running past it, with room for
+# a wait in the queue, was killed with its job and is not waited for.
+OPTIMISER_RUN_TIME_LIMIT_SECONDS = 3600 + 1800
+# How long the job may wait in the queue. One that would start later never
+# starts, so the run is read as lost only once no job can still be working.
+OPTIMISER_RUN_QUEUE_WAIT_SECONDS = 1200
+_OPTIMISER_RUN_GIVE_UP = timedelta(
+    seconds=OPTIMISER_RUN_QUEUE_WAIT_SECONDS + OPTIMISER_RUN_TIME_LIMIT_SECONDS
+) + timedelta(minutes=10)
+# The latest a run's job may start after the run was made: later, it could
+# still be running when the run is read as lost and a person presses again, so
+# it starts nothing and marks the run failed.
+OPTIMISER_RUN_LATEST_START = _OPTIMISER_RUN_GIVE_UP - timedelta(
+    seconds=OPTIMISER_RUN_TIME_LIMIT_SECONDS
+)
+
+
+def analysis_on_its_way(optimiser: AgentOptimiser | None) -> AgentOptimiserRun | None:
+    """The optimiser's latest run when it is still pending or running and has
+    not outlived its job, else None."""
+    latest_run: AgentOptimiserRun | None = (
+        optimiser.latest_run if optimiser is not None else None
+    )
+    if latest_run is None or latest_run.status not in (
+        AgentOptimiserRun.OptimiserStatus.PENDING,
+        AgentOptimiserRun.OptimiserStatus.RUNNING,
+    ):
+        return None
+    if latest_run.created_at < timezone.now() - _OPTIMISER_RUN_GIVE_UP:
+        return None
+    return latest_run
+
+
+def _optimiser_recordings_kept(optimiser: AgentOptimiser) -> bool:
+    """Whether every run the optimiser analysed keeps call recordings.
+
+    Asked of the run test of each run that uses the optimiser, deleted runs
+    included (``run_test_recordings_kept``), in one query for the runs and one
+    for the levels, each under its own statement timeout as every recording
+    lookup is (``_bounded_lookup``). An optimiser no run uses, and a lookup
+    that fails or runs past its timeout, read as not kept.
     """
-    Get the latest optimiser run result.
+    try:
+        runs = TestExecution._base_manager.filter(agent_optimiser_id=optimiser.id)
+        with _bounded_lookup():
+            run_test_ids = set(runs.values_list("run_test_id", flat=True))
+        if not run_test_ids:
+            return False
+        memo = prime_recordings_kept(
+            [{"run_test_id": run_test_id} for run_test_id in run_test_ids]
+        )
+        return all(
+            run_test_recordings_kept(run_test_id, memo) for run_test_id in run_test_ids
+        )
+    except Exception as error:  # noqa: BLE001 - any failure reads as not kept
+        logger.warning(
+            "optimiser_result_recordings_unresolved",
+            error_type=type(error).__name__,
+        )
+        return False
 
-    Args:
-        optimiser: AgentOptimiser instance
-        test_execution: TestExecution instance
-    Returns:
-        dict with response data including status and result
+
+def _served_optimiser_result(optimiser: AgentOptimiser, result):
+    """The latest run's result as the analysis read serves it.
+
+    The analysis may quote what it read of the calls, a recording URL
+    included. A result that holds no URL is served as it is; one that does is
+    served as it is only where every run the optimiser analysed keeps call
+    recordings (``_optimiser_recordings_kept``), else with no URL at all
+    (``without_urls``).
     """
-    latest_run = optimiser.latest_run
+    served = without_urls(result)
+    if served == result or _optimiser_recordings_kept(optimiser):
+        return result
+    return served
 
-    if not latest_run:
-        run = create_optimiser_run_for_test_execution(test_execution, optimiser)
 
-        if not run:
-            return {
-                "response": None,
-                "status": "completed",
-                "message": "No optimiser runs found. Trigger a refresh to start analysis.",
-            }
+def get_latest_optimiser_result(optimiser: AgentOptimiser | None) -> dict:
+    """The latest optimiser run's result, read only.
 
-        latest_run = run
+    A run never analysed gets the message to trigger a refresh: reading
+    creates no optimiser run and queues no analysis. A run left pending or
+    running by a job that is gone is told failed, so a page polling it
+    stops; what is stored is not changed. Either way the result is served
+    as ``_served_optimiser_result`` serves it.
+    """
+    latest_run = optimiser.latest_run if optimiser is not None else None
+
+    if optimiser is None or not latest_run:
+        return {
+            "response": None,
+            "status": "completed",
+            "message": "No optimiser runs found. Trigger a refresh to start analysis.",
+        }
+
+    if (
+        latest_run.status
+        in (
+            AgentOptimiserRun.OptimiserStatus.PENDING,
+            AgentOptimiserRun.OptimiserStatus.RUNNING,
+        )
+        and analysis_on_its_way(optimiser) is None
+    ):
+        return {
+            "response": _served_optimiser_result(optimiser, latest_run.result),
+            "status": AgentOptimiserRun.OptimiserStatus.FAILED,
+            "message": (
+                "The last analysis stopped before it finished. "
+                "Trigger a refresh to start a new one."
+            ),
+            "last_updated": latest_run.updated_at.isoformat(),
+        }
 
     return {
-        "response": latest_run.result,
+        "response": _served_optimiser_result(optimiser, latest_run.result),
         "status": latest_run.status,
         "last_updated": latest_run.updated_at.isoformat(),
     }
 
 
 def create_optimiser_run_for_test_execution(
-    test_execution: TestExecution, optimiser: AgentOptimiser
-) -> Optional[AgentOptimiserRun]:
+    test_execution: TestExecution,
+    optimiser: AgentOptimiser,
+) -> AgentOptimiserRun | None:
     """
-    Create a new optimiser run for a test execution.
+    Create a new optimiser run for a test execution. The caller hands its job
+    over, with ``dispatch_optimiser_run``, once the run is committed.
 
     Args:
         test_execution: TestExecution instance
@@ -662,7 +752,18 @@ def create_optimiser_run_for_test_execution(
 
     Returns:
         AgentOptimiserRun instance or None if input data couldn't be prepared
+
+    Raises:
+        SimulationInvestigationConflict: Debug failures' rule refuses the run.
     """
+    # Imported here: the rule's run-results queries import simulate.tasks, which
+    # imports this module.
+    from tracer.services.simulation_investigation import debug_failures_refusal
+
+    refusal = debug_failures_refusal(test_execution)
+    if refusal is not None:
+        raise refusal
+
     input_data = prepare_simulation_analysis_input(str(test_execution.id))
 
     if not input_data:
@@ -680,17 +781,43 @@ def create_optimiser_run_for_test_execution(
         f"Created optimiser run {run.id} for test execution {test_execution.id}"
     )
 
+    return run
+
+
+def dispatch_optimiser_run(run: AgentOptimiserRun, test_execution_id) -> None:
+    """Hand the run's job over; a hand-off that fails marks the run failed,
+    only while it is still pending: a worker that took the job before the
+    answer was lost has it running, and that is left as it is."""
     from simulate.tasks.agent_optimiser_tasks import execute_optimiser_run
 
-    execute_optimiser_run.delay(str(run.id))
-
-    return run
+    try:
+        execute_optimiser_run.delay(str(run.id))
+    except Exception as dispatch_error:
+        metadata = {
+            **(run.metadata or {}),
+            "error": {"dispatch_error": str(dispatch_error)},
+        }
+        if AgentOptimiserRun.objects.filter(
+            id=run.id, status=AgentOptimiserRun.OptimiserStatus.PENDING
+        ).update(
+            status=AgentOptimiserRun.OptimiserStatus.FAILED,
+            metadata=metadata,
+            updated_at=timezone.now(),
+        ):
+            run.status = AgentOptimiserRun.OptimiserStatus.FAILED
+            run.metadata = metadata
+        logger.exception(
+            "optimiser_run_dispatch_failed",
+            optimiser_run_id=str(run.id),
+            test_execution_id=str(test_execution_id),
+            error=str(dispatch_error),
+        )
 
 
 def get_agent_definition_prompt(
     agent_definition_id: str,
-    agent_version_id: Optional[str] = None,
-) -> Optional[dict]:
+    agent_version_id: str | None = None,
+) -> dict | None:
     """
     Get the agent definition's prompt/description.
 
@@ -759,7 +886,7 @@ def get_agent_definition_prompt(
         return None
 
 
-def get_call_executions_with_details(test_execution_id: str) -> Optional[list[dict]]:
+def get_call_executions_with_details(test_execution_id: str) -> list[dict] | None:
     """
     Get all call executions with transcripts, scenario data, and evaluations.
 
@@ -789,9 +916,17 @@ def get_call_executions_with_details(test_execution_id: str) -> Optional[list[di
             status__in=status_filter,
         ).select_related("scenario")
 
+        # Fetch eval configs once (not per-call) to avoid N+1.
+        run_test = test_execution.run_test
+        eval_configs = list(
+            SimulateEvalConfig.objects.filter(run_test=run_test).select_related(
+                "eval_template"
+            )
+        )
+
         results = []
         for call in call_executions:
-            call_data = _build_call_execution_data(call, test_execution)
+            call_data = _build_call_execution_data(call, test_execution, eval_configs)
             results.append(call_data)
 
         return results
@@ -807,11 +942,12 @@ def get_call_executions_with_details(test_execution_id: str) -> Optional[list[di
 def _build_call_execution_data(
     call: CallExecution,
     test_execution: TestExecution,
+    eval_configs: list,
 ) -> dict:
     """Build a complete call execution data dict."""
     transcripts = _get_transcripts_for_call(call)
     scenario_data = _get_scenario_data(call)
-    evaluations = _get_evaluations_for_call(call, test_execution)
+    evaluations = _get_evaluations_for_call(call, eval_configs)
 
     return {
         "call_execution_id": str(call.id),
@@ -907,17 +1043,8 @@ def _fetch_dataset_row_columns(dataset_id: str, row_id: str) -> dict:
 
 def _get_evaluations_for_call(
     call: CallExecution,
-    test_execution: TestExecution,
+    eval_configs: list,
 ) -> list[dict]:
-    """
-    Get evaluations for a call with inputs filtered into
-    require_audio_inputs and require_text_inputs.
-    """
-    run_test = test_execution.run_test
-    eval_configs = SimulateEvalConfig.objects.filter(run_test=run_test).select_related(
-        "eval_template"
-    )
-
     evaluations = []
     for config in eval_configs:
         eval_data = _build_evaluation_data(config, call)
@@ -965,6 +1092,7 @@ def _build_evaluation_data(
         "config": config.config,
         "eval_tags": template.eval_tags,
         "model": config.model or template.model,
+        "binding_model": config.model,
         "result": eval_result,
         "eval_type_id": template.config.get("eval_type_id"),
         "template_config": template.config,
@@ -1038,7 +1166,35 @@ def _get_transcript_text(call: CallExecution) -> str:
     return "\n".join(transcript_lines)
 
 
-def get_full_test_execution_data(test_execution_id: str) -> Optional[dict]:
+def _get_prompt_from_run_test(run_test) -> dict | None:
+    from model_hub.models.run_prompt import PromptVersion
+
+    if run_test.source_type != "prompt" or not run_test.prompt_version_id:
+        return None
+    try:
+        version = PromptVersion.objects.get(id=run_test.prompt_version_id)
+        snapshot = version.prompt_config_snapshot or {}
+        messages = snapshot.get("messages", [])
+        texts = []
+        for msg in messages:
+            content = msg.get("content", "")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("text"):
+                        texts.append(part["text"])
+            elif isinstance(content, str) and content:
+                texts.append(content)
+        description = "\n".join(texts)
+        return {
+            "description": description,
+            "inbound": True,
+        }
+    except PromptVersion.DoesNotExist:
+        logger.warning(f"Prompt version {run_test.prompt_version_id} not found")
+        return None
+
+
+def get_full_test_execution_data(test_execution_id: str) -> dict | None:
     """
     Get complete test execution data including agent prompts,
     simulator prompt, and all call executions.
@@ -1052,7 +1208,7 @@ def get_full_test_execution_data(test_execution_id: str) -> Optional[dict]:
             "test_execution_id": str,
             "status": str,
             "run_test_name": str,
-            "agent_definition_prompt": dict | None,
+            "agent_definition_prompt": dict,
             "simulator_agent_prompt": dict | None,
             "call_executions": list[dict],
             "metadata": dict,
@@ -1060,22 +1216,24 @@ def get_full_test_execution_data(test_execution_id: str) -> Optional[dict]:
     """
     try:
         test_execution = TestExecution.objects.select_related(
-            "run_test",
+            "run_test__prompt_version",
             "simulator_agent",
             "agent_definition",
             "agent_version",
         ).get(id=test_execution_id)
 
         agent_prompt = get_agent_definition_prompt(
-            test_execution.agent_definition.id, test_execution.agent_version.id
+            test_execution.agent_definition_id, test_execution.agent_version_id
         )
+        if agent_prompt is None:
+            agent_prompt = _get_prompt_from_run_test(test_execution.run_test)
         call_executions = get_call_executions_with_details(test_execution_id)
 
         return {
             "test_execution_id": str(test_execution.id),
             "status": test_execution.status,
             "run_test_name": test_execution.run_test.name,
-            "agent_definition_prompt": agent_prompt,
+            "agent_definition_prompt": agent_prompt or {},
             "call_executions": call_executions or [],
             "metadata": {
                 "total_scenarios": test_execution.total_scenarios,

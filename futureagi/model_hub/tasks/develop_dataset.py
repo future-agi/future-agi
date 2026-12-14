@@ -1,17 +1,18 @@
 import asyncio
 import json
-import os
 import random
-import shutil
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
 import structlog
-from django.conf import settings
 
 from accounts.models.organization import Organization
+from model_hub.utils.compare_cleanup import (
+    sweep_local_compare_root,
+    sweep_remote_compare_prefixes,
+)
 
 # Activity-aware stub: invocations raise a Temporal non-retryable
 # ApplicationError (these tasks run inside Temporal evaluation activities).
@@ -48,12 +49,13 @@ from model_hub.utils.kb_helpers import is_kb_deleted_or_cancelled
 from model_hub.utils.kb_indexer import KB_TABLE_NAME, KBIndexer
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from tfc.temporal import temporal_activity
-from tfc.utils.storage import (
-    delete_compare_folder,
-)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+
 try:
-    from ee.usage.utils.usage_entries import count_text_tokens, log_and_deduct_cost_for_api_request
+    from ee.usage.utils.usage_entries import (
+        count_text_tokens,
+        log_and_deduct_cost_for_api_request,
+    )
 except ImportError:
     count_text_tokens = None
     log_and_deduct_cost_for_api_request = None
@@ -344,6 +346,36 @@ def generate_new_columns(
             cell.save()
 
 
+def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
+    """Return ``kb_id`` as a string if the dataset's workspace can use it.
+
+    Checks against the dataset's stored organization and workspace, since the
+    knowledge base may have been deleted or moved after the job was queued.
+    Returns ``None`` when no knowledge base was selected and raises
+    ``KnowledgeBaseUnavailable`` when the selected one cannot be used.
+    """
+    if not kb_id:
+        return None
+
+    from model_hub.services.knowledge_base_scope import (
+        KnowledgeBaseUnavailable,
+        resolve_scoped_knowledge_base,
+    )
+
+    dataset = Dataset.no_workspace_objects.filter(
+        id=dataset_id,
+        organization_id=organization_id,
+    ).first()
+    if dataset is None:
+        raise KnowledgeBaseUnavailable()
+    kb = resolve_scoped_knowledge_base(
+        kb_id,
+        organization_id=dataset.organization_id,
+        workspace_id=dataset.workspace_id,
+    )
+    return str(kb.pk)
+
+
 @temporal_activity(time_limit=3600 * 12, queue="tasks_xl")
 def create_synthetic_dataset(
     validated_data,
@@ -354,6 +386,10 @@ def create_synthetic_dataset(
 ):
     try:
         organization = Organization.objects.get(id=organization_id)
+        # Check the knowledge base before any task state, agent or retrieval.
+        kb_id = _dataset_knowledge_base_id(
+            validated_data.get("kb_id"), dataset_id, organization.id
+        )
 
         # If no request_uuid provided, try to get it from the task manager
         task_manager = SyntheticTaskManager()
@@ -361,6 +397,7 @@ def create_synthetic_dataset(
             request_uuid = task_manager.start_task(str(dataset_id))
 
         from tfc.constants.api_calls import APICallTypeChoices
+
         try:
             from ee.usage.schemas.event_types import BillingEventType
         except ImportError:
@@ -414,7 +451,6 @@ def create_synthetic_dataset(
             },
             "batch_size": validated_data["num_rows"],
         }
-        kb_id = validated_data.get("kb_id", None)
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(
@@ -440,9 +476,13 @@ def create_synthetic_dataset(
         tik_total_tokens = 0
         for col in synthetic_df.columns:
             for value in synthetic_df[col]:
-                tik_total_tokens += (count_text_tokens(str(value)) if count_text_tokens else 0)
+                tik_total_tokens += (
+                    count_text_tokens(str(value)) if count_text_tokens else 0
+                )
 
-        rows = list(Row.objects.filter(dataset=dataset))
+        rows = list(
+            Row.objects.filter(dataset=dataset, deleted=False).order_by("order")
+        )
 
         if len(rows) < synthetic_df.shape[0]:
             logger.error(
@@ -459,6 +499,7 @@ def create_synthetic_dataset(
                 column = Column.objects.get(
                     name=column_name,
                     dataset=dataset,
+                    deleted=False,
                 )
 
                 for df_index in range(min(synthetic_df.shape[0], len(rows))):
@@ -466,7 +507,10 @@ def create_synthetic_dataset(
                         value = synthetic_df.iloc[df_index][column_name]
 
                         cell = Cell.objects.get(
-                            dataset=dataset, column=column, row=rows[df_index]
+                            dataset=dataset,
+                            column=column,
+                            row=rows[df_index],
+                            deleted=False,
                         )
 
                         cell.value = value
@@ -495,6 +539,12 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
+        dataset.dataset_config = (
+            dict(dataset.dataset_config)
+            if isinstance(dataset.dataset_config, dict)
+            else {}
+        )
+        dataset.dataset_config.pop("synthetic_generation_error", None)
         dataset.dataset_config.update({"eval_recommendations": recommend_evals})
         dataset.save()
 
@@ -552,30 +602,72 @@ def create_synthetic_dataset(
 
                 if emit is not None and UsageEvent is not None:
                     emit(
-                    UsageEvent(
-                        org_id=str(organization.id),
-                        event_type=api_call_type,
-                        amount=credits,
-                        properties={
-                            "source": "synthetic_dataset",
-                            "source_id": str(dataset.id),
-                            "raw_cost_usd": str(actual_cost),
-                            **llm_usage_properties(agent),
-                        },
+                        UsageEvent(
+                            org_id=str(organization.id),
+                            event_type=api_call_type,
+                            amount=credits,
+                            properties={
+                                "source": "synthetic_dataset",
+                                "source_id": str(dataset.id),
+                                "raw_cost_usd": str(actual_cost),
+                                **llm_usage_properties(agent),
+                            },
+                        )
                     )
-                )
             except Exception:
                 pass  # Metering failure must not break the action
 
     except Exception as e:
         logger.exception(f"Error in create_synthetic_dataset: {str(e)}")
-        try:
-            dataset = Dataset.objects.get(id=dataset_id)
-            dataset.status = StatusType.FAILED.value
-            dataset.save()
-        except Exception as inner_e:
-            logger.error(f"Error updating dataset status: {str(inner_e)}")
+        mark_synthetic_dataset_failed(dataset_id, str(e))
         raise e
+
+
+def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
+    """Mark running synthetic columns/cells as failed and record the error on dataset_config."""
+    reason = str(error_message or "Synthetic dataset generation failed")
+    try:
+        Column.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=StatusType.RUNNING.value,
+            deleted=False,
+        ).update(status=StatusType.FAILED.value)
+        Cell.no_workspace_objects.filter(
+            dataset_id=dataset_id,
+            status=CellStatus.RUNNING.value,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value_infos={"reason": reason},
+        )
+        dataset = Dataset.no_workspace_objects.filter(id=dataset_id).first()
+        if dataset is not None:
+            config = (
+                dict(dataset.dataset_config)
+                if isinstance(dataset.dataset_config, dict)
+                else {}
+            )
+            config["synthetic_generation_error"] = reason
+            dataset.dataset_config = config
+            dataset.save(update_fields=["dataset_config", "updated_at"])
+    except Exception:
+        logger.exception(
+            "synthetic_dataset_failure_state_update_failed",
+            dataset_id=str(dataset_id),
+        )
+
+
+def _file_metadata_with_error(metadata, error):
+    """Return a file's metadata with ``error`` set, as the JSON string the files view reads."""
+    meta = metadata or {}
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except ValueError:
+            meta = {}
+    if not isinstance(meta, dict):
+        meta = {}
+    return json.dumps({**meta, "error": error[:10000]})
 
 
 def remove_from_kb(deleted_files, kb_file_id, org_id):
@@ -677,7 +769,7 @@ def ingest_files_to_s3(files, kb_id, org):
     try:
         ingest_futures = []
         docs = []
-        error_files = []
+        file_errors = {}
         latest_error = None
         kb_file = KnowledgeBaseFile.objects.get(id=kb_id)
         kb_file.status = StatusType.PROCESSING.value
@@ -715,7 +807,7 @@ def ingest_files_to_s3(files, kb_id, org):
                     result = future.result()
                     if result and "file_id" in result:
                         if result.get("error"):
-                            error_files.append(result["file_id"])
+                            file_errors[str(result["file_id"])] = result["error"]
                             latest_error = result["error"]
                         else:
                             docs.append(result["file_id"])
@@ -730,9 +822,13 @@ def ingest_files_to_s3(files, kb_id, org):
 
         if docs:
             Files.objects.filter(id__in=docs).update(status=StatusType.COMPLETED.value)
-        if error_files:
-            Files.objects.filter(id__in=error_files).update(
-                status=StatusType.FAILED.value
+        # Keep each file's own error so the files table can show why it failed.
+        for failed_file in Files.objects.filter(id__in=list(file_errors)):
+            Files.objects.filter(id=failed_file.id).update(
+                status=StatusType.FAILED.value,
+                metadata=_file_metadata_with_error(
+                    failed_file.metadata, file_errors[str(failed_file.id)]
+                ),
             )
 
         kb_file.refresh_from_db()
@@ -831,10 +927,10 @@ def remove_kb_files(files, org, kb_id):
                 try:
                     file_instance = Files.objects.filter(id=res["file_id"]).first()
                     if file_instance:
-                        meta = json.loads(file_instance.metadata)
                         if res.get("error", None):
-                            meta.update({"error": res["error"]})
-                        file_instance.metadata = json.dumps(meta)
+                            file_instance.metadata = _file_metadata_with_error(
+                                file_instance.metadata, res["error"]
+                            )
                         file_instance.status = res["status"]
                         file_instance.deleted = (
                             True
@@ -866,22 +962,16 @@ def remove_kb_files(files, org, kb_id):
         return None
 
 
-@temporal_activity(time_limit=60, queue="default")
+# The remote sweep stops starting deletions two minutes before the time limit.
+_REMOTE_SWEEP_BUDGET_SECONDS = 8 * 60
+
+
+@temporal_activity(time_limit=10 * 60, queue="default")
 def delete_unused_compare_folder():
-    try:
-        compare_folder_path = os.path.join(settings.BASE_DIR, "compare")
-        for folder in os.listdir(compare_folder_path):
-            folder_path = os.path.join(compare_folder_path, folder)
-            if os.path.isdir(folder_path):
-                creation_time = os.path.getctime(folder_path)
-                if (time.time() - creation_time) > 7200:
-                    try:
-                        delete_compare_folder(folder)
-                    except Exception as e:
-                        logger.error(
-                            f"Error deleting compare folder {folder}: {str(e)}"
-                        )
-                    shutil.rmtree(folder_path)
-                    logger.info(f"Deleted folder: {folder_path}")
-    except Exception as e:
-        logger.error(f"Error deleting unused compare folder: {str(e)}")
+    deadline = time.monotonic() + _REMOTE_SWEEP_BUDGET_SECONDS
+    # Markers are visible here only when this worker shares the API's root
+    # (standalone, or a shared volume); API processes sweep their own roots.
+    sweep_local_compare_root()
+    # Pages are reachable from any process, including those whose marker
+    # lives in another container or was lost with it.
+    sweep_remote_compare_prefixes(deadline=deadline)

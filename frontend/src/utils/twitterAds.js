@@ -1,3 +1,6 @@
+// Disabled: no module imports this file, so the X (Twitter) pixel never loads.
+// Kept so it can be restored by uncommenting its calls in main.jsx,
+// auth-guard.jsx and jwt-register-view.jsx.
 import {
   TWITTER_PIXEL_ID,
   TWITTER_ADS_ENABLED,
@@ -63,7 +66,6 @@ export function trackTwitterSignup({ email, method = "email", userId } = {}) {
   if (!normalizedEmail) return;
 
   try {
-
     window.twq("event", "Signup", {
       value: AD_CONVERSION_VALUE,
       currency: AD_CONVERSION_CURRENCY,

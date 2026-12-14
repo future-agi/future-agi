@@ -1,14 +1,20 @@
-from datetime import datetime, timedelta
-from datetime import timezone as dt_tz
+from datetime import UTC, datetime, timedelta
 
 import structlog
-from django.db.models import DecimalField, Sum, Value
+from django.db.models import DecimalField, OuterRef, Subquery, Sum, TextField, Value
+from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Coalesce
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
-from agentcc.models import AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccRequestLog
 from agentcc.permissions import IsAdminToken
+from agentcc.serializers.contracts import (
+    AgentccErrorResponseSerializer,
+    SpendSummaryQuerySerializer,
+    SpendSummaryResponseSerializer,
+)
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -16,7 +22,7 @@ logger = structlog.get_logger(__name__)
 
 def _period_start(period):
     """Calculate the start of the current budget period (UTC)."""
-    now = datetime.now(dt_tz.utc)
+    now = datetime.now(UTC)
     if period == "daily":
         return now.replace(hour=0, minute=0, second=0, microsecond=0)
     elif period == "weekly":
@@ -26,7 +32,7 @@ def _period_start(period):
     elif period == "monthly":
         return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     elif period == "total":
-        return datetime.min.replace(tzinfo=dt_tz.utc)
+        return datetime.min.replace(tzinfo=UTC)
     # default monthly
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
@@ -47,7 +53,7 @@ class SpendSummaryView(APIView):
         "orgs": {
           "<org_id>": {
             "total_spend": 82.50,
-            "per_key": {"key-abc": 40.0, ...},
+            "per_key": {"build-service": 40.0, ...},
             "per_user": {"alice": 30.0, ...},
             "per_model": {"gpt-4o": 50.0, ...}
           }
@@ -61,9 +67,17 @@ class SpendSummaryView(APIView):
     renderer_classes = [JSONRenderer]
     _gm = GeneralMethods()
 
+    @validated_request(
+        query_serializer=SpendSummaryQuerySerializer,
+        responses={
+            200: SpendSummaryResponseSerializer,
+            500: AgentccErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
     def get(self, request):
         try:
-            period = request.query_params.get("period", "monthly")
+            period = request.validated_query_data.get("period", "monthly")
             start = _period_start(period)
 
             logs = AgentccRequestLog.no_workspace_objects.filter(
@@ -90,17 +104,32 @@ class SpendSummaryView(APIView):
                     "per_model": {},
                 }
 
-            # Per-org, per-key spend
+            # The gateway charges the name at request time, even if the key is
+            # later renamed. For ID-only logs, resolve the name within the org.
+            stored_name = (
+                AgentccAPIKey.no_workspace_objects.filter(
+                    organization_id=OuterRef("organization_id"),
+                    gateway_key_id=OuterRef("api_key_id"),
+                )
+                .order_by()
+                .values("name")[:1]
+            )
             for row in (
-                logs.exclude(api_key_id__isnull=True)
-                .exclude(api_key_id="")
-                .values("organization_id", "api_key_id")
+                logs.annotate(
+                    key_name=Coalesce(
+                        KeyTextTransform("auth_key_name", "metadata"),
+                        Subquery(stored_name),
+                        output_field=TextField(),
+                    ),
+                )
+                .values("organization_id", "key_name")
+                .exclude(key_name="")
                 .annotate(total=cost_sum)
                 .filter(total__gt=0)
             ):
                 org_str = str(row["organization_id"])
-                if org_str in result:
-                    result[org_str]["per_key"][row["api_key_id"]] = float(row["total"])
+                if org_str in result and row["key_name"]:
+                    result[org_str]["per_key"][row["key_name"]] = float(row["total"])
 
             # Per-org, per-user spend
             for row in (

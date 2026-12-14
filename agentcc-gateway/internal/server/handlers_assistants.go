@@ -1,12 +1,10 @@
 package server
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,20 +14,56 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// Helper: resolve provider for Assistants endpoints
+// Helper: resolve provider for Assistants and Vector Stores endpoints
 // ---------------------------------------------------------------------------
 
-// resolveAssistantsProvider resolves the provider for an Assistants API request.
-// If modelName is non-empty, it resolves using that model; otherwise it uses "gpt-4o" as default.
-// Returns the AssistantsProvider and any error.
-func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.RequestContext, modelName string) (providers.AssistantsProvider, error) {
-	if modelName == "" {
-		modelName = "gpt-4o"
+// openAIProviderID names the provider Assistants and Vector Stores requests go
+// to. Both are OpenAI APIs proxied path for path, so they need OpenAI itself;
+// any OpenAI-compatible provider has the same Go type but not these APIs, and
+// assistants, threads and stores live wherever they were created.
+const openAIProviderID = "openai"
+
+// resolveOpenAIProvider returns the org's own "openai" provider when it has
+// one configured, and otherwise the global one, which keys limited to their
+// org's providers may not use. An org whose config could not be built gets
+// neither (unbuiltOrgError).
+func (h *Handlers) resolveOpenAIProvider(ctx context.Context, rc *models.RequestContext) (providers.Provider, error) {
+	orgID, orgCfg := h.resolveOrgConfig(rc)
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, err
+	}
+	if orgID != "" && orgCfg != nil && h.orgProviderCache != nil {
+		if pcfg := orgCfg.Providers[openAIProviderID]; pcfg != nil && pcfg.Enabled && pcfg.HasCredentials() {
+			p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, openAIProviderID, pcfg.APIKey, pcfg)
+			if err != nil {
+				return nil, &models.APIError{
+					Status:  http.StatusBadGateway,
+					Type:    models.ErrTypeServer,
+					Code:    "provider_unavailable",
+					Message: "your organization's OpenAI provider could not be set up; check its configuration",
+				}
+			}
+			rc.Provider = openAIProviderID
+			return p, nil
+		}
 	}
 
-	orgID := rc.Metadata["org_id"]
-	_, orgCfg := h.resolveOrgConfig(rc)
-	provider, err := h.resolveProviderWithOrgFallback(ctx, rc, orgID, orgCfg, modelName)
+	p, ok := h.registry.GetProvider(openAIProviderID)
+	if !ok || h.orgProvidersOnly(ctx, rc) {
+		return nil, &models.APIError{
+			Status:  http.StatusNotImplemented,
+			Type:    models.ErrTypeServer,
+			Code:    "not_supported",
+			Message: fmt.Sprintf("this API is served by an OpenAI provider with id %q, and none is configured for this key", openAIProviderID),
+		}
+	}
+	rc.Provider = openAIProviderID
+	return p, nil
+}
+
+// resolveAssistantsProvider resolves the provider for an Assistants API request.
+func (h *Handlers) resolveAssistantsProvider(ctx context.Context, rc *models.RequestContext) (providers.AssistantsProvider, error) {
+	provider, err := h.resolveOpenAIProvider(ctx, rc)
 	if err != nil {
 		return nil, err
 	}
@@ -56,20 +90,11 @@ func (h *Handlers) setupAssistantsRC(r *http.Request, operation string) *models.
 	rc.TraceID = r.Header.Get("x-agentcc-trace-id")
 	rc.EndpointType = "assistants"
 	rc.Metadata["assistants_operation"] = operation
-	rc.Metadata["client_ip"] = extractClientIP(r)
+	rc.Metadata["client_ip"] = h.clientIP(r)
 
 	setAuthMetadataFromRequest(rc, r)
-	if meta := r.Header.Get("x-agentcc-metadata"); meta != "" {
-		var m map[string]string
-		if err := json.Unmarshal([]byte(meta), &m); err == nil {
-			for k, v := range m {
-				if isBlockedMetadataKey(k) {
-					continue
-				}
-				rc.Metadata[k] = v
-			}
-		}
-	}
+	// Caller dimensions, from the x-agentcc-metadata header.
+	applyCallerMetadata(rc, r, nil)
 
 	// Peek key org_id before resolving org config (same as ChatCompletion).
 	h.peekKeyOrgID(rc)
@@ -100,98 +125,28 @@ func (h *Handlers) setupAssistantsRC(r *http.Request, operation string) *models.
 // ---------------------------------------------------------------------------
 
 func (h *Handlers) proxyAssistantsNonStream(w http.ResponseWriter, ctx context.Context, rc *models.RequestContext, ap providers.AssistantsProvider, method, upstreamPath string, body []byte, queryParams url.Values) []byte {
+	// These calls skip the pipeline, but not its access checks.
+	if apiErr := h.engine.CheckAccess(ctx, rc); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return nil
+	}
+	if rc.Model != "" {
+		if err := h.keyModelAllowed(rc, rc.Model); err != nil {
+			models.WriteErrorFromError(w, err)
+			return nil
+		}
+		if apiErr := h.engine.AdmitModel(ctx, rc, rc.Model); apiErr != nil {
+			models.WriteError(w, apiErr)
+			return nil
+		}
+	}
 	respBody, statusCode, respHeaders, err := ap.ProxyAssistantsRequest(ctx, method, upstreamPath, body, queryParams)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return nil
 	}
-
-	h.setAgentccHeaders(w, rc)
-
-	// Forward upstream headers.
-	if respHeaders != nil {
-		for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-			if v := respHeaders.Get(key); v != "" {
-				w.Header().Set(key, v)
-			}
-		}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	if statusCode == 0 {
-		statusCode = http.StatusOK
-	}
-	w.WriteHeader(statusCode)
-	w.Write(respBody)
+	h.writeAssistantsResponse(w, rc, respBody, statusCode, respHeaders)
 	return respBody
-}
-
-// ---------------------------------------------------------------------------
-// Helper: proxy streaming Assistants request (SSE relay)
-// ---------------------------------------------------------------------------
-
-func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, ctx context.Context, rc *models.RequestContext, ap providers.AssistantsProvider, upstreamPath string, body []byte) {
-	stream, _, respHeaders, err := ap.StreamAssistantsRequest(ctx, "POST", upstreamPath, body, nil)
-	if err != nil {
-		models.WriteErrorFromError(w, err)
-		return
-	}
-	defer stream.Close()
-
-	h.setAgentccHeaders(w, rc)
-
-	// Forward upstream headers.
-	if respHeaders != nil {
-		for _, key := range []string{"openai-organization", "openai-processing-ms", "openai-version", "x-request-id"} {
-			if v := respHeaders.Get(key); v != "" {
-				w.Header().Set(key, v)
-			}
-		}
-	}
-
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(http.StatusOK)
-
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		slog.Warn("streaming not supported by server", "request_id", rc.RequestID)
-		return
-	}
-	flusher.Flush()
-
-	// Line-by-line relay with selective event inspection.
-	scanner := bufio.NewScanner(stream)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-
-	for scanner.Scan() {
-		line := scanner.Text()
-
-		// Write the line and newline to the client.
-		if _, writeErr := fmt.Fprintf(w, "%s\n", line); writeErr != nil {
-			slog.Warn("error writing assistants stream", "request_id", rc.RequestID, "error", writeErr)
-			return
-		}
-
-		// Flush on empty lines (SSE event separator).
-		if line == "" {
-			flusher.Flush()
-		}
-
-		// Check for context cancellation.
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		if err != io.EOF {
-			slog.Warn("error reading assistants stream", "request_id", rc.RequestID, "error", err)
-		}
-	}
 }
 
 // ---------------------------------------------------------------------------
@@ -231,18 +186,20 @@ func (h *Handlers) CreateAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelName := models.ExtractModelFromBody(body)
+	// Check key, access-group, and RBAC model lists against the requested name.
+	rc.Model = modelName
 	timeout := h.resolveTimeout(rc, r)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, modelName)
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
 	}
 
 	// Replace model name with resolved (strip prefix).
-	if modelName != "" && rc.Model != modelName {
+	if modelName != "" {
 		if replaced, replErr := models.ReplaceModelInBody(body, resolveModelNameForAssistants(modelName)); replErr == nil {
 			body = replaced
 		}
@@ -260,7 +217,7 @@ func (h *Handlers) ListAssistants(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -293,7 +250,7 @@ func (h *Handlers) GetAssistant(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -320,11 +277,12 @@ func (h *Handlers) UpdateAssistant(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelName := models.ExtractModelFromBody(body)
+	rc.Model = modelName
 	timeout := h.resolveTimeout(rc, r)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, modelName)
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -355,7 +313,7 @@ func (h *Handlers) DeleteAssistant(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -382,7 +340,7 @@ func (h *Handlers) CreateThread(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -407,7 +365,7 @@ func (h *Handlers) GetThread(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -437,7 +395,7 @@ func (h *Handlers) UpdateThread(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -462,7 +420,7 @@ func (h *Handlers) DeleteThread(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -496,7 +454,7 @@ func (h *Handlers) CreateMessage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -521,7 +479,7 @@ func (h *Handlers) ListMessages(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -556,7 +514,7 @@ func (h *Handlers) GetMessage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -588,7 +546,7 @@ func (h *Handlers) UpdateMessage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -615,7 +573,7 @@ func (h *Handlers) DeleteMessage(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -646,6 +604,9 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelName := models.ExtractModelFromBody(body)
+	// The name as requested, before the provider prefix is stripped: key
+	// model lists are checked against it.
+	rc.Model = modelName
 	isStream := models.ExtractStreamFromBody(body)
 	rc.IsStream = isStream
 
@@ -653,9 +614,13 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, modelName)
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+
+	if !h.enforceRunModelAccess(w, ctx, rc, ap, body) {
 		return
 	}
 
@@ -665,20 +630,7 @@ func (h *Handlers) CreateRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	upstreamPath := "/v1/threads/" + threadID + "/runs"
-
-	if isStream {
-		h.proxyAssistantsStream(w, ctx, rc, ap, upstreamPath, body)
-	} else {
-		respBody := h.proxyAssistantsNonStream(w, ctx, rc, ap, "POST", upstreamPath, body, nil)
-		// Extract usage for cost tracking.
-		if respBody != nil {
-			if usage := models.ExtractRunUsage(respBody); usage != nil {
-				rc.Metadata["prompt_tokens"] = fmt.Sprintf("%d", usage.PromptTokens)
-				rc.Metadata["completion_tokens"] = fmt.Sprintf("%d", usage.CompletionTokens)
-			}
-		}
-	}
+	h.proxyRunCall(w, ctx, rc, ap, "/v1/threads/"+threadID+"/runs", body, true)
 }
 
 // ListRuns handles GET /v1/threads/{thread_id}/runs.
@@ -697,7 +649,7 @@ func (h *Handlers) ListRuns(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -731,19 +683,17 @@ func (h *Handlers) GetRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
 	}
 
 	respBody := h.proxyAssistantsNonStream(w, ctx, rc, ap, "GET", "/v1/threads/"+threadID+"/runs/"+runID, nil, nil)
-	// Extract usage from completed run for cost tracking on polling.
-	if respBody != nil {
-		if usage := models.ExtractRunUsage(respBody); usage != nil {
-			rc.Metadata["prompt_tokens"] = fmt.Sprintf("%d", usage.PromptTokens)
-			rc.Metadata["completion_tokens"] = fmt.Sprintf("%d", usage.CompletionTokens)
-		}
+	// A poll stays outside the pipeline, unless it is the first to see the
+	// run finish: then it charges the run, as the call that started it.
+	if respBody != nil && h.observeRun(ctx, rc, respBody, false) {
+		h.engine.RunPostPlugins(ctx, rc)
 	}
 }
 
@@ -770,7 +720,7 @@ func (h *Handlers) UpdateRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -797,7 +747,7 @@ func (h *Handlers) CancelRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -828,7 +778,7 @@ func (h *Handlers) ListRunSteps(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -870,7 +820,7 @@ func (h *Handlers) GetRunStep(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
@@ -901,6 +851,9 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	modelName := models.ExtractModelFromBody(body)
+	// The name as requested, before the provider prefix is stripped: key
+	// model lists are checked against it.
+	rc.Model = modelName
 	isStream := models.ExtractStreamFromBody(body)
 	rc.IsStream = isStream
 
@@ -908,9 +861,13 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, modelName)
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
+		return
+	}
+
+	if !h.enforceRunModelAccess(w, ctx, rc, ap, body) {
 		return
 	}
 
@@ -920,17 +877,7 @@ func (h *Handlers) CreateThreadAndRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if isStream {
-		h.proxyAssistantsStream(w, ctx, rc, ap, "/v1/threads/runs", body)
-	} else {
-		respBody := h.proxyAssistantsNonStream(w, ctx, rc, ap, "POST", "/v1/threads/runs", body, nil)
-		if respBody != nil {
-			if usage := models.ExtractRunUsage(respBody); usage != nil {
-				rc.Metadata["prompt_tokens"] = fmt.Sprintf("%d", usage.PromptTokens)
-				rc.Metadata["completion_tokens"] = fmt.Sprintf("%d", usage.CompletionTokens)
-			}
-		}
-	}
+	h.proxyRunCall(w, ctx, rc, ap, "/v1/threads/runs", body, true)
 }
 
 // SubmitToolOutputs handles POST /v1/threads/{thread_id}/runs/{run_id}/submit_tool_outputs.
@@ -959,25 +906,14 @@ func (h *Handlers) SubmitToolOutputs(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 
-	ap, err := h.resolveAssistantsProvider(ctx, rc, "")
+	ap, err := h.resolveAssistantsProvider(ctx, rc)
 	if err != nil {
 		models.WriteErrorFromError(w, err)
 		return
 	}
 
-	upstreamPath := "/v1/threads/" + threadID + "/runs/" + runID + "/submit_tool_outputs"
-
-	if isStream {
-		h.proxyAssistantsStream(w, ctx, rc, ap, upstreamPath, body)
-	} else {
-		respBody := h.proxyAssistantsNonStream(w, ctx, rc, ap, "POST", upstreamPath, body, nil)
-		if respBody != nil {
-			if usage := models.ExtractRunUsage(respBody); usage != nil {
-				rc.Metadata["prompt_tokens"] = fmt.Sprintf("%d", usage.PromptTokens)
-				rc.Metadata["completion_tokens"] = fmt.Sprintf("%d", usage.CompletionTokens)
-			}
-		}
-	}
+	// Continues a run started earlier, which holds the pending charge.
+	h.proxyRunCall(w, ctx, rc, ap, "/v1/threads/"+threadID+"/runs/"+runID+"/submit_tool_outputs", body, false)
 }
 
 // ---------------------------------------------------------------------------
@@ -989,4 +925,119 @@ func resolveModelNameForAssistants(model string) string {
 		return model[idx+1:]
 	}
 	return model
+}
+
+// hasRunModelRestrictions reports whether the caller or pipeline enforces any
+// model-level access restrictions that must be checked against an assistant's
+// configured model when a run request omits an explicit model override.
+func (h *Handlers) hasRunModelRestrictions(rc *models.RequestContext) bool {
+	if key := h.lookupRequestKey(rc); key != nil && len(key.AllowedModels) > 0 {
+		return true
+	}
+	if h.accessGroupChecker.IsEnabled() && len(splitCSV(rc.Metadata["key_access_groups"])) > 0 {
+		return true
+	}
+	return h.engine != nil && h.engine.HasModelAdmission()
+}
+
+// extractAssistantIDFromBody parses assistant_id from a run creation body and
+// rejects non-string values or path-traversal characters.
+func extractAssistantIDFromBody(body []byte) (string, *models.APIError) {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", nil
+	}
+	raw, ok := payload["assistant_id"]
+	if !ok || len(raw) == 0 || string(raw) == "null" {
+		return "", nil
+	}
+	var id string
+	if err := json.Unmarshal(raw, &id); err != nil {
+		return "", models.ErrBadRequest("invalid_assistant_id", "assistant_id must be a string")
+	}
+	if id == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(id, "/\\?#") || strings.Contains(id, "..") {
+		return "", models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters")
+	}
+	for _, ch := range id {
+		if ch < 0x20 || ch == 0x7f {
+			return "", models.ErrBadRequest("invalid_assistant_id", "assistant_id contains invalid characters")
+		}
+	}
+	return id, nil
+}
+
+// enforceRunModelAccess checks caller model permissions for CreateRun and
+// CreateThreadAndRun. When the request omits an explicit model and the caller
+// or pipeline has model restrictions, it resolves the assistant's configured
+// model from upstream and validates it against key, access-group, and RBAC
+// model permissions before starting the run.
+func (h *Handlers) enforceRunModelAccess(w http.ResponseWriter, ctx context.Context, rc *models.RequestContext, ap providers.AssistantsProvider, body []byte) bool {
+	if apiErr := h.engine.CheckAccess(ctx, rc); apiErr != nil {
+		models.WriteError(w, apiErr)
+		return false
+	}
+	if rc.Model != "" {
+		if err := h.keyModelAllowed(rc, rc.Model); err != nil {
+			models.WriteErrorFromError(w, err)
+			return false
+		}
+		return true
+	}
+	if !h.hasRunModelRestrictions(rc) {
+		return true
+	}
+	assistantID, idErr := extractAssistantIDFromBody(body)
+	if idErr != nil {
+		models.WriteError(w, idErr)
+		return false
+	}
+	if assistantID == "" {
+		models.WriteError(w, models.ErrBadRequest("missing_id", "assistant_id is required"))
+		return false
+	}
+	asstBody, statusCode, respHeaders, err := ap.ProxyAssistantsRequest(ctx, http.MethodGet, "/v1/assistants/"+url.PathEscape(assistantID), nil, nil)
+	if err != nil {
+		models.WriteErrorFromError(w, err)
+		return false
+	}
+	if statusCode >= http.StatusBadRequest {
+		h.writeAssistantsResponse(w, rc, asstBody, statusCode, respHeaders)
+		return false
+	}
+	asstModel := models.ExtractModelFromBody(asstBody)
+	if asstModel == "" {
+		models.WriteError(w, models.ErrForbidden("cannot verify assistant model against caller permissions"))
+		return false
+	}
+	// OpenAI stores the model without the provider prefix, while key model
+	// lists may name it with one ("openai/gpt-4o-mini"). Try both forms and
+	// keep the first one admitted in rc.Model, because the pipeline's auth
+	// and RBAC plugins check rc.Model again.
+	candidates := []string{asstModel}
+	if !strings.HasPrefix(asstModel, openAIProviderID+"/") {
+		candidates = append(candidates, openAIProviderID+"/"+asstModel)
+	}
+	var firstErr error
+	for _, candidate := range candidates {
+		rc.Model = candidate
+		if err := h.keyModelAllowed(rc, candidate); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if apiErr := h.engine.AdmitModel(ctx, rc, candidate); apiErr != nil {
+			if firstErr == nil {
+				firstErr = apiErr
+			}
+			continue
+		}
+		return true
+	}
+	rc.Model = asstModel
+	models.WriteErrorFromError(w, firstErr)
+	return false
 }

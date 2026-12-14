@@ -1,18 +1,19 @@
-/* eslint-disable react/prop-types */
+import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import EmptyState from "src/components/empty-state";
 import React, {
   forwardRef,
   useCallback,
+  useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
   useState,
 } from "react";
+import PropTypes from "prop-types";
 import {
   Box,
   Breadcrumbs,
   Button,
-  Card,
-  CardContent,
   Chip,
   CircularProgress,
   ClickAwayListener,
@@ -29,8 +30,11 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import { useNavigate, useParams } from "react-router-dom";
+import Section from "src/components/section";
+import { LoadingScreen } from "src/components/loading-screen";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { paths } from "src/routes/paths";
+import { metricDashboardDescription } from "../derived-metrics/metric_dashboard_description";
 import {
   useDashboardDetail,
   useUpdateDashboard,
@@ -41,8 +45,30 @@ import {
   useDuplicateWidget,
   useCreateWidget,
 } from "src/hooks/useDashboards";
+import { format } from "date-fns";
 import Iconify from "src/components/iconify";
+import {
+  DATE_PRESETS,
+  WIDTH_OPTIONS,
+  MIN_WIDGET_HEIGHT,
+  DEFAULT_WIDGET_HEIGHT,
+  DATE_CHIP_SX,
+} from "./constants";
+import CustomDateRangePicker from "src/components/custom-datepicker/DatePicker";
+import { ConfirmDialog } from "src/components/custom-dialog";
+import { ShareDialog } from "src/components/share-dialog";
+import { useSnackbar } from "src/components/snackbar";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import WidgetChart from "./WidgetChart";
+import SQLQueryWidget from "src/sections/projects/SQLQuery/SQLQueryWidget";
+import {
+  dashboardCustomDates,
+  dashboardDisplayDates,
+  dashboardTimeSearch,
+  resolveGlobalDateRange,
+} from "./dashboardDateRange";
+import useCanEditDashboard from "./hooks/useCanEditDashboard";
+import TruncatedTooltipText from "./TruncatedTooltipText";
 import {
   DndContext,
   DragOverlay,
@@ -53,67 +79,6 @@ import {
   useDraggable,
   useDroppable,
 } from "@dnd-kit/core";
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-const DATE_PRESETS = [
-  { label: "Custom", value: "custom" },
-  { label: "Today", value: "today" },
-  { label: "Yesterday", value: "yesterday" },
-  { label: "7D", value: "7D" },
-  { label: "30D", value: "30D" },
-  { label: "3M", value: "3M" },
-  { label: "6M", value: "6M" },
-  { label: "12M", value: "12M" },
-];
-
-const WIDTH_OPTIONS = [
-  { label: "1/4 width", value: 3, icon: "mdi:view-column-outline" },
-  { label: "1/3 width", value: 4, icon: "mdi:view-column-outline" },
-  { label: "1/2 width", value: 6, icon: "mdi:view-split-vertical" },
-  { label: "Full width", value: 12, icon: "mdi:view-sequential-outline" },
-];
-
-const MIN_WIDGET_HEIGHT = 120;
-const DEFAULT_WIDGET_HEIGHT = 320;
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-function getDateRange(preset) {
-  const now = new Date();
-  const start = new Date();
-  switch (preset) {
-    case "today":
-      start.setHours(0, 0, 0, 0);
-      break;
-    case "yesterday":
-      start.setDate(start.getDate() - 1);
-      start.setHours(0, 0, 0, 0);
-      now.setDate(now.getDate() - 1);
-      now.setHours(23, 59, 59, 999);
-      break;
-    case "7D":
-      start.setDate(start.getDate() - 7);
-      break;
-    case "30D":
-      start.setDate(start.getDate() - 30);
-      break;
-    case "3M":
-      start.setMonth(start.getMonth() - 3);
-      break;
-    case "6M":
-      start.setMonth(start.getMonth() - 6);
-      break;
-    case "12M":
-      start.setMonth(start.getMonth() - 12);
-      break;
-    default:
-      return null;
-  }
-  return { start: start.toISOString(), end: now.toISOString() };
-}
 
 /** Group a flat sorted widget list into rows based on cumulative widths.
  *  Widgets in each row are normalized so their widths sum to exactly 12. */
@@ -138,24 +103,46 @@ function computeRows(widgets) {
   return rows;
 }
 
+// Widget editor routes carry the dashboard's time selection (`timeQuery`, from
+// dashboardTimeSearch) so the editor opens on, and returns to, the same window.
+const widgetEditorPath = (dashboardId, widgetId, timeQuery = "") =>
+  `/dashboard/dashboards/${dashboardId}/widget/${widgetId}${timeQuery}`;
+
+const widgetEditPath = (widget, dashboardId, timeQuery) =>
+  widget.query_config?.source === "sql"
+    ? `/dashboard/observe/${encodeURIComponent(widget.query_config.project_id)}/query?saved=${encodeURIComponent(widget.query_config.saved_query_id)}`
+    : widgetEditorPath(dashboardId, widget.id, timeQuery);
+
+const widgetPropType = PropTypes.shape({
+  id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+  name: PropTypes.string,
+  description: PropTypes.string,
+  position: PropTypes.number,
+  width: PropTypes.number,
+  height: PropTypes.number,
+  query_config: PropTypes.object,
+  chart_config: PropTypes.object,
+});
+
 // ---------------------------------------------------------------------------
 // InlineEdit — click-to-edit text field
 // ---------------------------------------------------------------------------
 const InlineEdit = forwardRef(function InlineEdit(
-  { value, onSave, placeholder, typographyProps, multiline },
+  { value, onSave, placeholder, typographyProps, multiline, readOnly = false },
   ref,
 ) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value || "");
   const inputRef = useRef(null);
 
-  const startEdit = () => {
+  const startEdit = useCallback(() => {
+    if (readOnly) return;
     setDraft(value || "");
     setEditing(true);
     setTimeout(() => inputRef.current?.focus(), 0);
-  };
+  }, [readOnly, value]);
 
-  useImperativeHandle(ref, () => ({ startEdit }), [value]);
+  useImperativeHandle(ref, () => ({ startEdit }), [startEdit]);
 
   const save = () => {
     setEditing(false);
@@ -207,15 +194,17 @@ const InlineEdit = forwardRef(function InlineEdit(
       {...typographyProps}
       onClick={startEdit}
       sx={{
-        cursor: "pointer",
+        cursor: readOnly ? "default" : "pointer",
         borderRadius: 1,
         px: 1,
         py: 0.5,
         border: "2px solid transparent",
-        "&:hover": {
-          border: "2px solid",
-          borderColor: "divider",
-        },
+        "&:hover": readOnly
+          ? undefined
+          : {
+              border: "2px solid",
+              borderColor: "divider",
+            },
         transition: "border-color 0.15s",
         ...typographyProps?.sx,
       }}
@@ -226,6 +215,15 @@ const InlineEdit = forwardRef(function InlineEdit(
     </Typography>
   );
 });
+
+InlineEdit.propTypes = {
+  value: PropTypes.string,
+  onSave: PropTypes.func.isRequired,
+  placeholder: PropTypes.string,
+  typographyProps: PropTypes.object,
+  multiline: PropTypes.bool,
+  readOnly: PropTypes.bool,
+};
 
 // ---------------------------------------------------------------------------
 // DropZone — droppable area that shows a blue indicator line when hovered
@@ -288,6 +286,12 @@ function DropZone({ id, direction = "vertical", isDragging }) {
     </Box>
   );
 }
+
+DropZone.propTypes = {
+  id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+  direction: PropTypes.oneOf(["horizontal", "vertical"]),
+  isDragging: PropTypes.bool,
+};
 
 // ---------------------------------------------------------------------------
 // ResizeHandle — draggable divider between adjacent widgets in a row
@@ -410,6 +414,13 @@ function ResizeHandle({
   );
 }
 
+ResizeHandle.propTypes = {
+  leftWidget: widgetPropType.isRequired,
+  rightWidget: widgetPropType.isRequired,
+  containerWidth: PropTypes.number.isRequired,
+  onResizeEnd: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // RowResizeHandle — a single horizontal bar below the entire row
 // ---------------------------------------------------------------------------
@@ -474,6 +485,11 @@ function RowResizeHandle({ row, onRowResize }) {
   );
 }
 
+RowResizeHandle.propTypes = {
+  row: PropTypes.arrayOf(widgetPropType).isRequired,
+  onRowResize: PropTypes.func.isRequired,
+};
+
 // ---------------------------------------------------------------------------
 // DraggableWidgetCard — individual widget card with drag handle
 // ---------------------------------------------------------------------------
@@ -485,13 +501,18 @@ function DraggableWidgetCard({
   globalDateRange,
   _isDragActive,
   rowHeight,
-  datePreset,
+  timeQuery,
+  isReadOnly,
+  refreshRequestId,
+  onQuerySettled,
+  onRestoreSavedWindow,
 }) {
-  const theme = useTheme();
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: widget.id,
     data: { widget },
+    disabled: isReadOnly,
   });
+  const description = widget.description?.trim();
 
   const widgetHeight =
     rowHeight ||
@@ -515,105 +536,165 @@ function DraggableWidgetCard({
         "&:hover .drag-handle": { opacity: 1 },
       }}
     >
-      <Card
-        variant="outlined"
+      <Section
+        variant="panel"
         sx={{
           height: widgetHeight,
           display: "flex",
           flexDirection: "column",
-          transition: "border-color 0.2s, box-shadow 0.2s",
-          "&:hover": {
-            borderColor: theme.palette.divider,
-            boxShadow: theme.shadows[2],
-          },
           overflow: "hidden",
         }}
       >
-        <CardContent
+        <Box
           sx={{
-            p: 2,
-            "&:last-child": { pb: 2 },
             flex: 1,
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
           }}
         >
-          {/* Header row — entire bar is the drag activator */}
+          {/* Header — title row plus description; the block is the drag activator */}
           <div
-            {...attributes}
-            {...listeners}
+            {...(isReadOnly ? {} : { ...attributes, ...listeners })}
             style={{
               display: "flex",
-              flexDirection: "row",
-              alignItems: "center",
+              flexDirection: "column",
               marginBottom: 4,
-              minHeight: 24,
-              cursor: "grab",
+              cursor: isReadOnly ? "default" : "grab",
             }}
           >
-            <Iconify
-              icon="mdi:drag"
-              width={16}
-              sx={{ color: "text.disabled", mr: 0.5, flexShrink: 0 }}
-            />
-
-            <Typography
-              variant="subtitle2"
-              fontWeight="fontWeightSemiBold"
-              noWrap
-              sx={{
-                flex: 1,
-                cursor: "pointer",
-                "&:hover": { textDecoration: "underline" },
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "row",
+                alignItems: "center",
+                minHeight: 24,
               }}
-              onPointerDown={(e) => e.stopPropagation()}
-              onClick={() =>
-                navigate(
-                  `/dashboard/dashboards/${dashboardId}/widget/${widget.id}${datePreset ? `?timePreset=${datePreset}` : ""}`,
-                )
-              }
             >
-              {widget.name}
-            </Typography>
+              {!isReadOnly && (
+                <Iconify
+                  icon="solar:grip-vertical-linear"
+                  width={16}
+                  sx={{ color: "text.disabled", mr: 0.5, flexShrink: 0 }}
+                />
+              )}
 
-            {/* Actions */}
-            <Stack
-              className="widget-actions"
-              direction="row"
-              spacing={0}
-              onPointerDown={(e) => e.stopPropagation()}
-              sx={{ opacity: 0, transition: "opacity 0.15s" }}
-            >
-              <Tooltip title="Edit">
-                <IconButton
-                  size="small"
-                  onClick={() =>
-                    navigate(
-                      `/dashboard/dashboards/${dashboardId}/widget/${widget.id}${datePreset ? `?timePreset=${datePreset}` : ""}`,
-                    )
-                  }
+              <Typography
+                variant="subtitle2"
+                fontWeight="fontWeightSemiBold"
+                noWrap
+                sx={{
+                  flex: 1,
+                  cursor: "pointer",
+                  "&:hover": { textDecoration: "underline" },
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() =>
+                  navigate(widgetEditPath(widget, dashboardId, timeQuery))
+                }
+              >
+                {widget.name}
+              </Typography>
+
+              {/* Actions */}
+              {!isReadOnly && (
+                <Stack
+                  className="widget-actions"
+                  direction="row"
+                  spacing={0}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  sx={{ opacity: 0, transition: "opacity 0.15s" }}
                 >
-                  <Iconify icon="mdi:pencil-outline" width={16} />
-                </IconButton>
-              </Tooltip>
-              <Tooltip title="More">
-                <IconButton size="small" onClick={(e) => onMenuOpen(e, widget)}>
-                  <Iconify icon="mdi:dots-vertical" width={16} />
-                </IconButton>
-              </Tooltip>
-            </Stack>
+                  <Tooltip title="Edit">
+                    <IconButton
+                      size="small"
+                      onClick={() =>
+                        navigate(widgetEditPath(widget, dashboardId, timeQuery))
+                      }
+                    >
+                      <Iconify icon="solar:pen-linear" width={16} />
+                    </IconButton>
+                  </Tooltip>
+                  <Tooltip title="More">
+                    <IconButton
+                      size="small"
+                      aria-label="Widget options"
+                      onClick={(e) => onMenuOpen(e, widget)}
+                    >
+                      <Iconify
+                        icon="solar:menu-dots-vertical-linear"
+                        width={16}
+                      />
+                    </IconButton>
+                  </Tooltip>
+                </Stack>
+              )}
+            </div>
+
+            {description && (
+              <TruncatedTooltipText text={description}>
+                {(measureRef) => (
+                  <Typography
+                    ref={measureRef}
+                    variant="caption"
+                    noWrap
+                    onPointerDown={(e) => e.stopPropagation()}
+                    sx={{
+                      color: "text.secondary",
+                      pl: isReadOnly ? 0 : "20px",
+                      pr: 1,
+                      mt: 0.25,
+                    }}
+                  >
+                    {description}
+                  </Typography>
+                )}
+              </TruncatedTooltipText>
+            )}
           </div>
 
           {/* Chart */}
           <Box sx={{ flex: 1, minHeight: 0, overflow: "hidden" }}>
-            <WidgetChart widget={widget} globalDateRange={globalDateRange} />
+            {widget.query_config?.source === "sql" ? (
+              <SQLQueryWidget
+                widget={widget}
+                dashboardId={dashboardId}
+                onQuerySettled={onQuerySettled}
+                globalDateRange={globalDateRange}
+                refreshRequestId={refreshRequestId}
+              />
+            ) : (
+              <WidgetChart
+                widget={widget}
+                dashboardId={dashboardId}
+                globalDateRange={globalDateRange}
+                refreshRequestId={refreshRequestId}
+                onQuerySettled={onQuerySettled}
+                onRestoreSavedWindow={onRestoreSavedWindow}
+              />
+            )}
           </Box>
-        </CardContent>
-      </Card>
+        </Box>
+      </Section>
     </Box>
   );
 }
+
+DraggableWidgetCard.propTypes = {
+  widget: widgetPropType.isRequired,
+  dashboardId: PropTypes.oneOfType([PropTypes.string, PropTypes.number])
+    .isRequired,
+  navigate: PropTypes.func.isRequired,
+  onMenuOpen: PropTypes.func.isRequired,
+  globalDateRange: PropTypes.object,
+  _isDragActive: PropTypes.bool,
+  rowHeight: PropTypes.number,
+  timeQuery: PropTypes.string,
+  isReadOnly: PropTypes.bool,
+  refreshRequestId: PropTypes.number,
+  onQuerySettled: PropTypes.func,
+  onRestoreSavedWindow: PropTypes.func,
+};
 
 // ---------------------------------------------------------------------------
 // DragOverlayCard — compact preview shown while dragging
@@ -621,45 +702,53 @@ function DraggableWidgetCard({
 function DragOverlayCard({ widget }) {
   const theme = useTheme();
   return (
-    <Card
-      variant="outlined"
+    <Section
+      variant="panel"
       sx={{
         width: 280,
         height: 120,
+        // Section is transparent; the drag preview floats over widgets.
+        bgcolor: "background.paper",
         opacity: 0.9,
         boxShadow: theme.shadows[16],
         pointerEvents: "none",
         overflow: "hidden",
       }}
     >
-      <CardContent sx={{ p: 1.5, "&:last-child": { pb: 1.5 } }}>
-        <Stack direction="row" alignItems="center" spacing={0.5}>
-          <Iconify icon="mdi:drag" width={14} sx={{ color: "text.disabled" }} />
-          <Typography variant="subtitle2" noWrap>
-            {widget.name}
-          </Typography>
-        </Stack>
-        <Box
-          sx={{
-            mt: 1,
-            height: 60,
-            borderRadius: 1,
-            bgcolor: "action.hover",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <Iconify
-            icon="mdi:chart-line"
-            width={24}
-            sx={{ color: "text.disabled" }}
-          />
-        </Box>
-      </CardContent>
-    </Card>
+      <Stack direction="row" alignItems="center" spacing={0.5}>
+        <Iconify
+          icon="solar:grip-vertical-linear"
+          width={14}
+          sx={{ color: "text.disabled" }}
+        />
+        <Typography variant="subtitle2" noWrap>
+          {widget.name}
+        </Typography>
+      </Stack>
+      <Box
+        sx={{
+          mt: 1,
+          height: 60,
+          borderRadius: 1,
+          bgcolor: "action.hover",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Iconify
+          icon="solar:graph-up-linear"
+          width={24}
+          sx={{ color: "text.disabled" }}
+        />
+      </Box>
+    </Section>
   );
 }
+
+DragOverlayCard.propTypes = {
+  widget: widgetPropType.isRequired,
+};
 
 // ---------------------------------------------------------------------------
 // Main Component
@@ -667,6 +756,9 @@ function DragOverlayCard({ widget }) {
 export default function DashboardDetailView() {
   const navigate = useNavigate();
   const { dashboardId } = useParams();
+  const { enqueueSnackbar } = useSnackbar();
+
+  const { canUpdate, isReadOnly } = useCanEditDashboard();
 
   const { data: dashboard, isLoading } = useDashboardDetail(dashboardId);
   const updateDashboard = useUpdateDashboard();
@@ -677,17 +769,76 @@ export default function DashboardDetailView() {
   const duplicateWidget = useDuplicateWidget();
   const createWidget = useCreateWidget();
 
-  // Global date filter
-  const [datePreset, setDatePreset] = useState(null);
+  // Global date filter — restore from URL so returning from widget editor
+  // preserves the previously selected preset and, for a custom range, its
+  // exact bounds.
+  const [searchParams] = useSearchParams();
+  const [datePreset, setDatePreset] = useState(
+    () => searchParams.get("timePreset") || null,
+  );
+  // [start, end] exact wire bounds. The calendar and the chip label read the
+  // millisecond Dates derived from them.
+  const [customDateRange, setCustomDateRange] = useState(() =>
+    dashboardCustomDates(searchParams),
+  );
+  const calendarDates = useMemo(
+    () => dashboardDisplayDates(customDateRange),
+    [customDateRange],
+  );
+  // Every link into the widget editor carries this; the editor hands it back.
+  const timeQuery = dashboardTimeSearch(datePreset, customDateRange);
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
+  const customDateAnchorRef = useRef(null);
+  // The applied preset and the time its relative range is resolved from.
+  // Refresh moves that time to now; custom and Default ranges ignore it.
+  const [appliedDate, setAppliedDate] = useState(() => ({
+    preset: datePreset,
+    reference: new Date(),
+  }));
+  const setAppliedDatePreset = (preset) => {
+    const reference = new Date();
+    setAppliedDate((current) =>
+      current.preset === preset ? current : { preset, reference },
+    );
+  };
+  const presetTimerRef = useRef(null);
+  useEffect(() => () => clearTimeout(presetTimerRef.current), []);
+
+  const selectDatePreset = (preset) => {
+    setDatePreset(preset);
+    clearTimeout(presetTimerRef.current);
+    presetTimerRef.current = setTimeout(
+      () => setAppliedDatePreset(preset),
+      500,
+    );
+  };
+
+  const restoreSavedWindow = () => {
+    clearTimeout(presetTimerRef.current);
+    setDatePreset(null);
+    setAppliedDatePreset(null);
+  };
+
+  const applyCustomDatePreset = () => {
+    clearTimeout(presetTimerRef.current);
+    setDatePreset("custom");
+    setAppliedDatePreset("custom");
+  };
+
   const globalDateRange = useMemo(
-    () => (datePreset ? getDateRange(datePreset) : null),
-    [datePreset],
+    () =>
+      resolveGlobalDateRange(
+        appliedDate.preset,
+        customDateRange,
+        appliedDate.reference,
+      ),
+    [appliedDate, customDateRange],
   );
 
   // Widget context menu
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [menuWidget, setMenuWidget] = useState(null);
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [shareDialogOpen, setShareDialogOpen] = useState(false);
 
   // Width submenu
   const [widthMenuAnchor, setWidthMenuAnchor] = useState(null);
@@ -695,11 +846,37 @@ export default function DashboardDetailView() {
   // Dashboard more menu
   const [dashMenuAnchor, setDashMenuAnchor] = useState(null);
 
+  const [confirmDelete, setConfirmDelete] = useState(null);
+  const lastConfirmDeleteRef = useRef(null);
+
+  if (confirmDelete) lastConfirmDeleteRef.current = confirmDelete;
+  const confirmDeleteView = confirmDelete ?? lastConfirmDeleteRef.current;
+
   // Grid container ref (for measuring column widths during resize)
   const gridContainerRef = useRef(null);
 
   // Drag state
   const [activeWidget, setActiveWidget] = useState(null);
+  const refreshSequenceRef = useRef(0);
+  const pendingRefreshWidgetsRef = useRef(new Set());
+  const refreshFailedRef = useRef(false);
+  const refreshPausedRef = useRef(false);
+  const refreshTimesRef = useRef([]);
+  const [refreshRequestId, setRefreshRequestId] = useState(0);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const activeDashboardIdRef = useRef(dashboardId);
+  activeDashboardIdRef.current = dashboardId;
+
+  useEffect(() => {
+    pendingRefreshWidgetsRef.current.clear();
+    refreshFailedRef.current = false;
+    refreshPausedRef.current = false;
+    refreshTimesRef.current = [];
+    setIsRefreshing(false);
+    setLastUpdated(null);
+    setShareDialogOpen(false);
+  }, [dashboardId]);
 
   // DnD sensors
   const sensors = useSensors(
@@ -715,6 +892,91 @@ export default function DashboardDetailView() {
   );
 
   const rows = useMemo(() => computeRows(widgets), [widgets]);
+
+  // The time filter only acts on widgets — hide the bar until one exists
+  // (an interactive-but-inert bar on an empty dashboard reads as broken).
+  const hasWidgets = widgets.length > 0;
+
+  const handleRefreshDashboard = useCallback(() => {
+    const queryableWidgetIds = widgets
+      .filter(
+        (widget) =>
+          widget.query_config?.metrics?.length > 0 ||
+          widget.query_config?.source === "sql",
+      )
+      .map((widget) => widget.id);
+    if (!queryableWidgetIds.length) return;
+
+    refreshSequenceRef.current += 1;
+    pendingRefreshWidgetsRef.current = new Set(queryableWidgetIds);
+    refreshFailedRef.current = false;
+    refreshPausedRef.current = false;
+    refreshTimesRef.current = [];
+    // Re-anchor the applied relative preset; a pending selection still
+    // applies on its own timer.
+    const reference = new Date();
+    setAppliedDate((current) =>
+      current.preset && current.preset !== "custom"
+        ? { ...current, reference }
+        : current,
+    );
+    setIsRefreshing(true);
+    setRefreshRequestId(refreshSequenceRef.current);
+  }, [widgets]);
+
+  const handleWidgetQuerySettled = useCallback(
+    ({
+      dashboardId: settledDashboardId,
+      widgetId,
+      refreshRequestId: requestId,
+      manualRefresh,
+      exact,
+      pollingPaused,
+      updatedAt,
+    }) => {
+      if (
+        String(settledDashboardId || "") !==
+        String(activeDashboardIdRef.current || "")
+      ) {
+        return;
+      }
+      const parsedUpdatedAt = updatedAt ? new Date(updatedAt) : null;
+      const validUpdatedAt =
+        parsedUpdatedAt && !Number.isNaN(parsedUpdatedAt.getTime())
+          ? parsedUpdatedAt
+          : null;
+
+      if (!manualRefresh) {
+        if (exact && validUpdatedAt) {
+          setLastUpdated((current) =>
+            !current || validUpdatedAt > current ? validUpdatedAt : current,
+          );
+        }
+        return;
+      }
+
+      if (requestId !== refreshSequenceRef.current) return;
+      const pending = pendingRefreshWidgetsRef.current;
+      if (!pending.has(widgetId)) return;
+
+      pending.delete(widgetId);
+      if (!exact && !pollingPaused) refreshFailedRef.current = true;
+      if (pollingPaused) refreshPausedRef.current = true;
+      if (exact && validUpdatedAt) refreshTimesRef.current.push(validUpdatedAt);
+
+      if (pending.size === 0) {
+        setIsRefreshing(false);
+        if (!refreshFailedRef.current && !refreshPausedRef.current) {
+          const completedAt = refreshTimesRef.current.reduce(
+            (latest, value) => (!latest || value > latest ? value : latest),
+            null,
+          );
+          if (completedAt) setLastUpdated(completedAt);
+        }
+      }
+    },
+    [],
+  );
 
   // --- Handlers ---
 
@@ -885,9 +1147,7 @@ export default function DashboardDetailView() {
   };
 
   const handleDeleteWidget = () => {
-    if (menuWidget) {
-      deleteWidget.mutate({ dashboardId, widgetId: menuWidget.id });
-    }
+    setConfirmDelete({ type: "widget", target: menuWidget });
     closeWidgetMenu();
   };
 
@@ -911,9 +1171,31 @@ export default function DashboardDetailView() {
 
   const handleDeleteDashboard = () => {
     setDashMenuAnchor(null);
-    deleteDashboard.mutate(dashboardId, {
-      onSuccess: () => navigate(paths.dashboard.dashboards.root),
-    });
+    setConfirmDelete({ type: "dashboard" });
+  };
+
+  // Single confirm handler for both delete dialogs; branches on the key.
+  // Closes only once the request settles (not synchronously mid-flight).
+  const handleConfirmDelete = () => {
+    if (confirmDelete?.type === "widget") {
+      if (!confirmDelete.target) return;
+      deleteWidget.mutate(
+        { dashboardId, widgetId: confirmDelete.target.id },
+        {
+          onSuccess: () =>
+            enqueueSnackbar("Widget deleted", { variant: "success" }),
+          onSettled: () => setConfirmDelete(null),
+        },
+      );
+    } else if (confirmDelete?.type === "dashboard") {
+      deleteDashboard.mutate(dashboardId, {
+        onSuccess: () => {
+          enqueueSnackbar("Dashboard deleted", { variant: "success" });
+          navigate(paths.dashboard.dashboards.root);
+        },
+        onSettled: () => setConfirmDelete(null),
+      });
+    }
   };
 
   const handleRowResize = useCallback(
@@ -1001,29 +1283,18 @@ export default function DashboardDetailView() {
         await reorderWidgets.mutateAsync({ dashboardId, order: newOrder });
 
         // Navigate to edit the new widget
-        navigate(`/dashboard/dashboards/${dashboardId}/widget/${newWidgetId}`);
+        navigate(widgetEditorPath(dashboardId, newWidgetId, timeQuery));
       } catch (err) {
         // error handled silently
       }
     },
-    [dashboardId, rows, createWidget, reorderWidgets, navigate],
+    [dashboardId, rows, createWidget, reorderWidgets, navigate, timeQuery],
   );
 
   // --- Render ---
 
   if (isLoading) {
-    return (
-      <Box
-        sx={{
-          display: "flex",
-          justifyContent: "center",
-          alignItems: "center",
-          height: "60vh",
-        }}
-      >
-        <CircularProgress />
-      </Box>
-    );
+    return <LoadingScreen sx={{ height: "60vh" }} />;
   }
 
   if (!dashboard) {
@@ -1061,102 +1332,158 @@ export default function DashboardDetailView() {
         sx={{ px: 3, pt: 2, pb: 0 }}
       >
         <Breadcrumbs
-          separator={<Iconify icon="mdi:chevron-right" width={16} />}
+          separator={<Iconify icon="solar:alt-arrow-right-linear" width={16} />}
         >
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "14px" }}
+            sx={{ cursor: "pointer", fontSize: "12px" }}
             onClick={() => navigate(paths.dashboard.dashboards.root)}
           >
             Dashboards
           </Link>
-          <Typography color="text.primary" fontSize="14px">
+          <Typography color="text.primary" fontSize="12px">
             {dashboard.name}
           </Typography>
         </Breadcrumbs>
 
         <Stack direction="row" spacing={0.5} alignItems="center">
-          <Tooltip title={linkCopied ? "Copied!" : "Copy link to share"}>
-            <IconButton
-              size="small"
-              onClick={() => {
-                navigator.clipboard.writeText(window.location.href);
-                setLinkCopied(true);
-                setTimeout(() => setLinkCopied(false), 2000);
-              }}
-              sx={{
-                color: linkCopied ? "primary.main" : "text.secondary",
-              }}
+          {hasWidgets && lastUpdated && (
+            <Stack
+              direction="row"
+              spacing={0.5}
+              alignItems="center"
+              sx={{ mr: 0.5 }}
             >
               <Iconify
-                icon={linkCopied ? "mdi:check" : "mdi:share-variant-outline"}
-                width={18}
+                icon="solar:clock-circle-linear"
+                width={14}
+                sx={{ color: "text.secondary" }}
               />
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="More options">
+              <Typography variant="caption" color="text.secondary" noWrap>
+                Last updated {format(lastUpdated, "MMM d, yyyy, h:mm a")}
+              </Typography>
+            </Stack>
+          )}
+          {hasWidgets && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={
+                isRefreshing ? (
+                  <CircularProgress size={14} color="inherit" />
+                ) : (
+                  <Iconify icon="solar:refresh-linear" width={16} />
+                )
+              }
+              onClick={handleRefreshDashboard}
+              disabled={isRefreshing}
+            >
+              {isRefreshing ? "Refreshing" : "Refresh"}
+            </Button>
+          )}
+          <Tooltip title="Share dashboard">
             <IconButton
               size="small"
-              onClick={(e) => setDashMenuAnchor(e.currentTarget)}
+              aria-label="Share dashboard"
+              onClick={() => setShareDialogOpen(true)}
+              sx={{ color: "text.secondary" }}
             >
-              <Iconify icon="mdi:dots-horizontal" width={20} />
+              <Iconify icon="solar:share-linear" width={20} />
             </IconButton>
           </Tooltip>
+          {!isReadOnly && (
+            <Tooltip title="More options">
+              <IconButton
+                size="small"
+                aria-label="Dashboard options"
+                onClick={(e) => setDashMenuAnchor(e.currentTarget)}
+              >
+                <Iconify icon="solar:menu-dots-linear" width={20} />
+              </IconButton>
+            </Tooltip>
+          )}
         </Stack>
       </Stack>
 
-      {/* ---- Global date filter bar ---- */}
-      <Stack
-        direction="row"
-        alignItems="center"
-        spacing={0.5}
-        sx={{
-          px: 3,
-          py: 1.5,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-          flexWrap: "wrap",
-          gap: 0.5,
-        }}
-      >
-        <Iconify
-          icon="mdi:calendar-outline"
-          width={18}
-          sx={{ color: "text.secondary", mr: 0.5 }}
-        />
-        {DATE_PRESETS.filter((p) => p.value !== "custom").map((preset) => (
-          <Chip
-            key={preset.value}
-            label={preset.label}
-            size="small"
-            variant={datePreset === preset.value ? "filled" : "outlined"}
-            color={datePreset === preset.value ? "primary" : "default"}
-            onClick={() =>
-              setDatePreset(datePreset === preset.value ? null : preset.value)
-            }
+      {/* ---- Global date filter bar (hidden until the dashboard has widgets) ---- */}
+      {hasWidgets && (
+        <>
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.5}
             sx={{
-              fontWeight: 500,
-              fontSize: "12px",
-              height: 28,
-              borderRadius: "6px",
+              px: 3,
+              py: 1.5,
+              borderBottom: "1px solid",
+              borderColor: "divider",
+              flexWrap: "wrap",
+              gap: 0.5,
             }}
+          >
+            <Chip
+              ref={customDateAnchorRef}
+              icon={
+                <Iconify
+                  icon="solar:calendar-linear"
+                  width={16}
+                  sx={{ color: "inherit !important" }}
+                />
+              }
+              label={
+                datePreset === "custom" && calendarDates
+                  ? `${format(calendarDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(calendarDates), "MMM dd")}`
+                  : "Custom"
+              }
+              size="small"
+              variant={datePreset === "custom" ? "filled" : "outlined"}
+              color={datePreset === "custom" ? "primary" : "default"}
+              onClick={() => setIsDatePickerOpen(true)}
+              sx={DATE_CHIP_SX}
+            />
+            {DATE_PRESETS.filter((p) => p.value !== "custom").map((preset) => (
+              <Chip
+                key={preset.value}
+                label={preset.label}
+                size="small"
+                variant={datePreset === preset.value ? "filled" : "outlined"}
+                color={datePreset === preset.value ? "primary" : "default"}
+                onClick={() =>
+                  selectDatePreset(
+                    datePreset === preset.value ? null : preset.value,
+                  )
+                }
+                sx={DATE_CHIP_SX}
+              />
+            ))}
+            <Chip
+              label="Default"
+              size="small"
+              variant={!datePreset ? "filled" : "outlined"}
+              color={!datePreset ? "primary" : "default"}
+              onClick={() => selectDatePreset(null)}
+              sx={DATE_CHIP_SX}
+            />
+          </Stack>
+
+          <CustomDateRangePicker
+            open={isDatePickerOpen}
+            onClose={() => setIsDatePickerOpen(false)}
+            anchorEl={customDateAnchorRef.current}
+            value={customDateRange}
+            displayValue={calendarDates}
+            setDateFilter={(filter) => {
+              // Store the bounds as given, not as Dates: an unchanged
+              // selection comes back with its exact wire bounds.
+              if (filter?.[0] && filter?.[1]) {
+                setCustomDateRange([filter[0], filter[1]]);
+              }
+            }}
+            setDateOption={applyCustomDatePreset}
           />
-        ))}
-        <Chip
-          label="Default"
-          size="small"
-          variant={!datePreset ? "filled" : "outlined"}
-          color={!datePreset ? "primary" : "default"}
-          onClick={() => setDatePreset(null)}
-          sx={{
-            fontWeight: 500,
-            fontSize: "12px",
-            height: 28,
-            borderRadius: "6px",
-          }}
-        />
-      </Stack>
+        </>
+      )}
 
       {/* ---- Dashboard title & description (inline editable) ---- */}
       <Box sx={{ px: 3, pt: 2 }}>
@@ -1165,27 +1492,32 @@ export default function DashboardDetailView() {
           value={dashboard.name}
           onSave={handleNameSave}
           placeholder="Untitled Dashboard"
+          readOnly={!canUpdate}
           typographyProps={{
             variant: "h4",
             sx: {
-              fontSize: "28px",
-              fontWeight: 700,
+              fontSize: "24px",
+              fontWeight: 600,
               color: "text.primary",
               lineHeight: 1.3,
+              wordBreak: "break-word",
             },
           }}
         />
         <InlineEdit
-          value={dashboard.description}
+          value={metricDashboardDescription(dashboard.description)}
           onSave={handleDescSave}
           placeholder="+ Add description..."
           multiline
+          readOnly={!canUpdate}
           typographyProps={{
             variant: "body2",
             sx: {
               color: dashboard.description ? "text.secondary" : "text.disabled",
               mt: 0.5,
-              fontSize: "14px",
+              fontSize: "12px",
+              whiteSpace: "pre-wrap",
+              wordBreak: "break-word",
             },
           }}
         />
@@ -1196,40 +1528,36 @@ export default function DashboardDetailView() {
         ref={gridContainerRef}
         sx={{ px: 3, pt: 2, pb: 4, flex: 1, overflow: "visible" }}
       >
-        {widgets.length === 0 ? (
-          <Box
-            sx={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              height: "50vh",
-              gap: 2,
-            }}
-          >
-            <Iconify
-              icon="mdi:chart-line"
-              width={64}
-              sx={{ color: "text.disabled" }}
-            />
-            <Typography variant="h6" color="text.secondary">
-              No widgets yet
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Add your first widget to start visualizing data
-            </Typography>
-            <Button
-              variant="outlined"
-              startIcon={<Iconify icon="mdi:plus" />}
-              onClick={() =>
-                navigate(
-                  `/dashboard/dashboards/${dashboardId}/widget/new${datePreset ? `?timePreset=${datePreset}` : ""}`,
-                )
-              }
-            >
-              Add Widget
-            </Button>
-          </Box>
+        {!hasWidgets ? (
+          <EmptyState
+            icon="solar:graph-up-linear"
+            title="No widgets yet"
+            description="Add a widget to start visualizing data."
+            action={
+              <CustomTooltip
+                show={isReadOnly}
+                type=""
+                title="You don't have permission to add widgets."
+                size="small"
+                arrow
+              >
+                <span>
+                  <Button
+                    variant="contained"
+                    color="primary"
+                    size="small"
+                    disabled={isReadOnly}
+                    onClick={() =>
+                      navigate(widgetEditorPath(dashboardId, "new", timeQuery))
+                    }
+                  >
+                    Add widget
+                  </Button>
+                </span>
+              </CustomTooltip>
+            }
+            sx={{ pt: 6, pb: 6 }}
+          />
         ) : (
           <>
             <DndContext
@@ -1272,7 +1600,7 @@ export default function DashboardDetailView() {
                       }}
                     >
                       {/* Add-to-row button */}
-                      {!activeWidget && row.length < 4 && (
+                      {!activeWidget && row.length < 4 && !isReadOnly && (
                         <Tooltip title="Add widget to row" placement="left">
                           <IconButton
                             className="row-add-btn"
@@ -1284,10 +1612,8 @@ export default function DashboardDetailView() {
                               top: "50%",
                               transform: "translateY(-50%)",
                               width: 22,
-                              height: 22,
                               minWidth: 22,
                               padding: 0,
-                              borderRadius: "50%",
                               opacity: 0,
                               transition: "opacity 0.15s",
                               bgcolor: "background.paper",
@@ -1298,7 +1624,7 @@ export default function DashboardDetailView() {
                               },
                             }}
                           >
-                            <Iconify icon="mdi:plus" width={14} />
+                            <Iconify icon="solar:add-linear" width={14} />
                           </IconButton>
                         </Tooltip>
                       )}
@@ -1327,18 +1653,24 @@ export default function DashboardDetailView() {
                               globalDateRange={globalDateRange}
                               isDragActive={!!activeWidget}
                               rowHeight={rowHeight}
-                              datePreset={datePreset}
+                              timeQuery={timeQuery}
+                              isReadOnly={isReadOnly}
+                              refreshRequestId={refreshRequestId}
+                              onQuerySettled={handleWidgetQuerySettled}
+                              onRestoreSavedWindow={restoreSavedWindow}
                             />
 
                             {/* Resize handle between adjacent widgets */}
-                            {!activeWidget && widgetIdx < row.length - 1 && (
-                              <ResizeHandle
-                                leftWidget={widget}
-                                rightWidget={row[widgetIdx + 1]}
-                                containerWidth={containerWidth}
-                                onResizeEnd={handleWidthResize}
-                              />
-                            )}
+                            {!activeWidget &&
+                              widgetIdx < row.length - 1 &&
+                              !isReadOnly && (
+                                <ResizeHandle
+                                  leftWidget={widget}
+                                  rightWidget={row[widgetIdx + 1]}
+                                  containerWidth={containerWidth}
+                                  onResizeEnd={handleWidthResize}
+                                />
+                              )}
                           </React.Fragment>
                         ))}
 
@@ -1351,7 +1683,7 @@ export default function DashboardDetailView() {
                     </Box>
 
                     {/* Row-level height resize handle */}
-                    {!activeWidget && (
+                    {!activeWidget && !isReadOnly && (
                       <RowResizeHandle
                         row={row}
                         onRowResize={handleRowResize}
@@ -1377,20 +1709,20 @@ export default function DashboardDetailView() {
             </DndContext>
 
             {/* Add widget button below grid */}
-            <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
-              <Button
-                variant="outlined"
-                startIcon={<Iconify icon="mdi:plus" />}
-                onClick={() =>
-                  navigate(
-                    `/dashboard/dashboards/${dashboardId}/widget/new${datePreset ? `?timePreset=${datePreset}` : ""}`,
-                  )
-                }
-                sx={{ borderStyle: "dashed" }}
-              >
-                Add Widget
-              </Button>
-            </Box>
+            {!isReadOnly && (
+              <Box sx={{ display: "flex", justifyContent: "center", mt: 3 }}>
+                <Button
+                  variant="outlined"
+                  startIcon={<Iconify icon="solar:add-linear" />}
+                  onClick={() =>
+                    navigate(widgetEditorPath(dashboardId, "new", timeQuery))
+                  }
+                  sx={{ borderStyle: "dashed" }}
+                >
+                  Add Widget
+                </Button>
+              </Box>
+            )}
           </>
         )}
       </Box>
@@ -1402,44 +1734,42 @@ export default function DashboardDetailView() {
         onClose={() => {
           if (!widthMenuAnchor) closeWidgetMenu();
         }}
-        slotProps={{ paper: { sx: { minWidth: 180 } } }}
+        slotProps={{ paper: { sx: { minWidth: 200 } } }}
       >
         <MenuItem
           onClick={() => {
             if (menuWidget) {
-              navigate(
-                `/dashboard/dashboards/${dashboardId}/widget/${menuWidget.id}`,
-              );
+              navigate(widgetEditPath(menuWidget, dashboardId, timeQuery));
             }
             closeWidgetMenu();
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:pencil-outline" width={18} />
+            <Iconify icon="solar:pen-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Edit</ListItemText>
         </MenuItem>
         <MenuItem onClick={handleDuplicateWidget}>
           <ListItemIcon>
-            <Iconify icon="mdi:content-copy" width={18} />
+            <Iconify icon="solar:copy-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Duplicate</ListItemText>
         </MenuItem>
         <MenuItem onClick={(e) => setWidthMenuAnchor(e.currentTarget)}>
           <ListItemIcon>
-            <Iconify icon="mdi:resize" width={18} />
+            <Iconify icon="solar:scaling-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Resize Width</ListItemText>
-          <Iconify icon="mdi:chevron-right" width={16} sx={{ ml: 1 }} />
+          <Iconify
+            icon="solar:alt-arrow-right-linear"
+            width={16}
+            sx={{ ml: 1 }}
+          />
         </MenuItem>
         <Divider />
-        <MenuItem onClick={handleDeleteWidget} sx={{ color: "error.main" }}>
+        <MenuItem onClick={handleDeleteWidget}>
           <ListItemIcon>
-            <Iconify
-              icon="mdi:delete-outline"
-              width={18}
-              sx={{ color: "error.main" }}
-            />
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Delete</ListItemText>
         </MenuItem>
@@ -1460,7 +1790,7 @@ export default function DashboardDetailView() {
             onClick={() => handleWidthChange(opt.value)}
           >
             <ListItemIcon>
-              <Iconify icon={opt.icon} width={18} />
+              <Iconify icon={opt.icon} width={16} />
             </ListItemIcon>
             <ListItemText>{opt.label}</ListItemText>
           </MenuItem>
@@ -1472,7 +1802,7 @@ export default function DashboardDetailView() {
         anchorEl={dashMenuAnchor}
         open={Boolean(dashMenuAnchor)}
         onClose={() => setDashMenuAnchor(null)}
-        slotProps={{ paper: { sx: { minWidth: 180 } } }}
+        slotProps={{ paper: { sx: { minWidth: 200 } } }}
       >
         <MenuItem
           onClick={() => {
@@ -1482,33 +1812,62 @@ export default function DashboardDetailView() {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:pencil-outline" width={18} />
+            <Iconify icon="solar:pen-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Rename</ListItemText>
         </MenuItem>
         <MenuItem
           onClick={() => {
             setDashMenuAnchor(null);
-            navigate(`/dashboard/dashboards/${dashboardId}/widget/new`);
+            navigate(widgetEditorPath(dashboardId, "new", timeQuery));
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:plus" width={18} />
+            <Iconify icon="solar:add-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Add Widget</ListItemText>
         </MenuItem>
         <Divider />
-        <MenuItem onClick={handleDeleteDashboard} sx={{ color: "error.main" }}>
+        <MenuItem onClick={handleDeleteDashboard}>
           <ListItemIcon>
-            <Iconify
-              icon="mdi:delete-outline"
-              width={18}
-              sx={{ color: "error.main" }}
-            />
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
           </ListItemIcon>
           <ListItemText>Delete Dashboard</ListItemText>
         </MenuItem>
       </Menu>
+
+      <ShareDialog
+        open={shareDialogOpen}
+        onClose={() => setShareDialogOpen(false)}
+        resourceType="dashboard"
+        resourceId={dashboardId}
+      />
+
+      <ConfirmDialog
+        open={!!confirmDelete}
+        onClose={() => setConfirmDelete(null)}
+        title={
+          confirmDeleteView?.type === "widget"
+            ? "Delete Widget"
+            : "Delete Dashboard"
+        }
+        content={
+          confirmDeleteView?.type === "widget"
+            ? `Are you sure you want to delete "${confirmDeleteView.target?.name}"? This action cannot be undone.`
+            : `Are you sure you want to delete "${dashboard?.name}"? This action cannot be undone.`
+        }
+        action={
+          <Button
+            variant="contained"
+            color="error"
+            size="small"
+            onClick={handleConfirmDelete}
+            disabled={deleteWidget.isPending || deleteDashboard.isPending}
+          >
+            Delete
+          </Button>
+        }
+      />
     </Box>
   );
 }

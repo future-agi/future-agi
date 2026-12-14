@@ -1,14 +1,13 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
   useTheme,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
@@ -25,7 +24,7 @@ import { z } from "zod";
 const ConfigureDatasetModal = ({
   open,
   onClose,
-  datasetName,
+  datasetName = "",
   title = "Configure Dataset",
 }) => {
   const theme = useTheme();
@@ -63,13 +62,13 @@ const ConfigureDatasetModal = ({
   };
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={onClose}
         PaperProps={{
           sx: {
             p: theme.spacing(2),
-            width: "480px",
+            width: "560px",
             height: "180px",
           },
         }}
@@ -87,19 +86,6 @@ const ConfigureDatasetModal = ({
           >
             {title}
           </Typography>
-          <IconButton
-            aria-label="close-share"
-            onClick={onClose}
-            sx={{
-              padding: 0,
-              width: "24px",
-              height: "24px",
-              display: "flex",
-              alignItems: "center",
-            }}
-          >
-            <Iconify icon="line-md:close" />
-          </IconButton>
         </DialogTitle>
         <DialogContent
           sx={{
@@ -150,20 +136,14 @@ const ConfigureDatasetModal = ({
             onClick={handleDelete}
             size="small"
             startIcon={
-              <SvgColor
-                sx={{
-                  width: "16px",
-                  height: "16px",
-                }}
-                src="/assets/icons/ic_delete.svg"
-              />
+              <SvgColor width={16} src="/assets/icons/ic_delete.svg" />
             }
             sx={{
-              bgcolor: "red.500",
+              bgcolor: "status.danger.solid",
               color: "common.white",
               minWidth: "90px",
               ":hover": {
-                bgcolor: "red.700",
+                bgcolor: "status.danger.solid",
               },
             }}
           >
@@ -182,7 +162,7 @@ const ConfigureDatasetModal = ({
             }}
             startIcon={
               <Iconify
-                icon="grommet-icons:update"
+                icon="solar:refresh-linear"
                 width={14}
                 height={14}
                 sx={{
@@ -196,7 +176,7 @@ const ConfigureDatasetModal = ({
             <Typography variant="s2">Update</Typography>
           </Button>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
       <DeleteDataset
         open={openDelete}
         onClose={() => setOpenDelete(false)}
@@ -212,6 +192,6 @@ export default ConfigureDatasetModal;
 ConfigureDatasetModal.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
-  datasetName: PropTypes.string.isRequired,
-  title: PropTypes.string.isRequired,
+  datasetName: PropTypes.string,
+  title: PropTypes.string,
 };

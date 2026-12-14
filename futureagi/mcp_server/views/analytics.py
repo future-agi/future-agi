@@ -2,31 +2,78 @@
 
 from datetime import timedelta
 
-from django.conf import settings
-from django.db.models import Avg, Count, F, Q
+from django.db.models import Avg, Count, Q
 from django.db.models.functions import TruncHour
 from django.utils import timezone
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from mcp_server.models.session import MCPSession
 from mcp_server.models.usage import MCPUsageRecord
+from mcp_server.serializers.contracts import (
+    MCPAnalyticsSummaryResponseSerializer,
+    MCPAnalyticsTimelineResponseSerializer,
+    MCPAnalyticsToolsResponseSerializer,
+    MCPErrorResponseSerializer,
+)
+from mcp_server.session_manager import active_session_filter
+from tfc.utils.api_errors import build_error_envelope
+
+DEFAULT_DAYS = 7
+MAX_DAYS = 3650
+
+
+def _parse_days(request):
+    """Return ``(days, None)`` or ``(None, error_response)`` for ``?days=``."""
+    raw = request.query_params.get("days")
+    if raw is None or raw == "":
+        return DEFAULT_DAYS, None
+
+    message = f"Invalid days: must be an integer between 1 and {MAX_DAYS}"
+    try:
+        days = int(raw)
+        if not 1 <= days <= MAX_DAYS:
+            raise ValueError(message)
+    except (ValueError, TypeError):
+        return None, Response(
+            build_error_envelope(
+                message,
+                status_code=400,
+                details={"days": [message]},
+            ),
+            status=400,
+        )
+    return days, None
 
 
 class MCPAnalyticsSummaryView(APIView):
     """Usage summary (total calls, sessions, latency)."""
 
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={
+            200: MCPAnalyticsSummaryResponseSerializer,
+            403: MCPErrorResponseSerializer,
+        },
+    )
     def get(self, request):
         organization = getattr(request, "organization", None) or getattr(
             request.user, "organization", None
         )
         if not organization:
             return Response(
-                {"status": False, "error": "No organization context"}, status=403
+                build_error_envelope("No organization context", status_code=403),
+                status=403,
             )
 
-        days = int(request.query_params.get("days", 7))
-        since = timezone.now() - timedelta(days=days)
+        days, error = _parse_days(request)
+        if error is not None:
+            return error
+        now = timezone.now()
+        since = now - timedelta(days=days)
 
         usage_qs = MCPUsageRecord.objects.filter(
             organization=organization,
@@ -44,8 +91,7 @@ class MCPAnalyticsSummaryView(APIView):
         ).count()
 
         active_sessions = MCPSession.objects.filter(
-            organization=organization,
-            status="active",
+            active_session_filter(now), organization=organization
         ).count()
 
         error_count = usage_qs.filter(response_status="error").count()
@@ -69,16 +115,27 @@ class MCPAnalyticsSummaryView(APIView):
 class MCPAnalyticsToolsView(APIView):
     """Per-tool usage breakdown."""
 
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={
+            200: MCPAnalyticsToolsResponseSerializer,
+            403: MCPErrorResponseSerializer,
+        },
+    )
     def get(self, request):
         organization = getattr(request, "organization", None) or getattr(
             request.user, "organization", None
         )
         if not organization:
             return Response(
-                {"status": False, "error": "No organization context"}, status=403
+                build_error_envelope("No organization context", status_code=403),
+                status=403,
             )
 
-        days = int(request.query_params.get("days", 7))
+        days, error = _parse_days(request)
+        if error is not None:
+            return error
         since = timezone.now() - timedelta(days=days)
 
         breakdown = (
@@ -115,16 +172,27 @@ class MCPAnalyticsToolsView(APIView):
 class MCPAnalyticsTimelineView(APIView):
     """Tool calls over time (hourly buckets)."""
 
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={
+            200: MCPAnalyticsTimelineResponseSerializer,
+            403: MCPErrorResponseSerializer,
+        },
+    )
     def get(self, request):
         organization = getattr(request, "organization", None) or getattr(
             request.user, "organization", None
         )
         if not organization:
             return Response(
-                {"status": False, "error": "No organization context"}, status=403
+                build_error_envelope("No organization context", status_code=403),
+                status=403,
             )
 
-        days = int(request.query_params.get("days", 7))
+        days, error = _parse_days(request)
+        if error is not None:
+            return error
         since = timezone.now() - timedelta(days=days)
 
         timeline = (

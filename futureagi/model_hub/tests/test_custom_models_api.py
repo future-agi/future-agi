@@ -14,26 +14,46 @@ Endpoints covered:
 """
 
 import uuid
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
-from django.urls import reverse
+import requests
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
+from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from agentic_eval.core_evals.run_prompt.available_models import (
+    VERTEX_SDK_MISSING_MESSAGE,
+)
+from model_hub.models.ai_model import AIModel
 from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.metric import Metric
+from model_hub.utils.custom_model_credentials import API_KEY_REQUIRED
+from model_hub.views import custom_model as custom_model_views
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
     set_workspace_context,
 )
+from tfc.utils.error_codes import get_error_message
 
 # Base URL prefix for model_hub endpoints
 BASE_URL = "/model-hub"
+# A synthetic Vertex AI service account key; the private key is a plain
+# placeholder string.
+VERTEX_SERVICE_ACCOUNT = {
+    "type": "service_account",
+    "project_id": "my-gcp-project",
+    "private_key_id": "synthetic-private-key-id",
+    "private_key": "synthetic-private-key",
+    "client_email": "synthetic@my-gcp-project.iam.gserviceaccount.com",
+    "client_id": "000000000000000000000",
+    "token_uri": "https://oauth2.googleapis.com/token",
+}
 
 
 @pytest.mark.django_db
@@ -69,17 +89,25 @@ class CustomModelsAPITestCase(APITestCase):
             is_default=True,
             created_by=cls.user,
         )
+        cls.same_org_other_workspace = Workspace.objects.create(
+            name="Secondary Workspace",
+            organization=cls.organization,
+            is_default=False,
+            created_by=cls.user,
+        )
         cls.other_workspace = Workspace.objects.create(
             name="Default Workspace",
             organization=cls.other_organization,
             is_default=True,
             created_by=cls.other_user,
         )
-        cls.organization_membership = OrganizationMembership.no_workspace_objects.create(
-            user=cls.user,
-            organization=cls.organization,
-            role=OrganizationRoles.OWNER,
-            is_active=True,
+        cls.organization_membership = (
+            OrganizationMembership.no_workspace_objects.create(
+                user=cls.user,
+                organization=cls.organization,
+                role=OrganizationRoles.OWNER,
+                is_active=True,
+            )
         )
         cls.other_organization_membership = (
             OrganizationMembership.no_workspace_objects.create(
@@ -91,6 +119,13 @@ class CustomModelsAPITestCase(APITestCase):
         )
         WorkspaceMembership.no_workspace_objects.create(
             workspace=cls.workspace,
+            user=cls.user,
+            role=OrganizationRoles.WORKSPACE_ADMIN,
+            organization_membership=cls.organization_membership,
+            is_active=True,
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=cls.same_org_other_workspace,
             user=cls.user,
             role=OrganizationRoles.WORKSPACE_ADMIN,
             organization_membership=cls.organization_membership,
@@ -132,6 +167,7 @@ class CustomModelsAPITestCase(APITestCase):
         user=None,
         workspace=None,
         deleted=False,
+        key_config=None,
     ):
         """Helper method to create a custom model."""
         org = organization or self.organization
@@ -146,9 +182,30 @@ class CustomModelsAPITestCase(APITestCase):
             organization=org,
             workspace=ws,
             user=user or self.user,
-            key_config={"key": "test-api-key"},
+            key_config=key_config or {"key": "test-api-key"},
             deleted=deleted,
         )
+
+    def create_metric_for_custom_model(self, custom_model, metric_name="test-metric"):
+        ai_model = AIModel.objects.create(
+            id=custom_model.id,
+            user_model_id=f"ai-{custom_model.user_model_id}",
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            organization=custom_model.organization,
+            workspace=custom_model.workspace,
+        )
+        return Metric.objects.create(
+            name=metric_name,
+            text_prompt="Score the output.",
+            model=ai_model,
+            metric_type=Metric.MetricTypes.WHOLE_USER_OUTPUT,
+            used_in=Metric.UsedIn.MODEL,
+            datasets=[],
+        )
+
+    def assert_unknown_field(self, response, field_name):
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(field_name, response.data["details"])
 
 
 # =============================================================================
@@ -185,6 +242,35 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
         self.assertEqual(response.data["results"][0]["id"], str(model1.id))
+
+    def test_list_custom_models_excludes_same_org_other_workspace(self, mock_volume):
+        """Test that same-organization models in another workspace are hidden."""
+        visible_model = self.create_custom_model(user_model_id="visible-model")
+        hidden_model = self.create_custom_model(
+            user_model_id="hidden-model",
+            workspace=self.same_org_other_workspace,
+        )
+
+        response = self.client.get(f"{BASE_URL}/custom-models/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        result_ids = {row["id"] for row in response.data["results"]}
+        self.assertIn(str(visible_model.id), result_ids)
+        self.assertNotIn(str(hidden_model.id), result_ids)
+
+    def test_list_custom_models_defaults_volume_when_clickhouse_unavailable(
+        self, mock_volume
+    ):
+        """Test model listing still succeeds if volume lookup is unavailable."""
+        self.create_custom_model(user_model_id="my-model")
+        mock_volume.side_effect = RuntimeError("clickhouse unavailable")
+
+        response = self.client.get(f"{BASE_URL}/custom-models/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(response.data["results"][0]["volume"], 0)
+        self.assertEqual(response.data["results"][0]["total_count"], 0)
 
     def test_list_custom_models_excludes_deleted(self, mock_volume):
         """Test that deleted models are not returned."""
@@ -306,6 +392,21 @@ class TestCustomModelsSimplifiedListView(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
 
+    def test_simplified_list_excludes_same_org_other_workspace(self):
+        """Test simplified list uses the active workspace scope."""
+        visible_model = self.create_custom_model(user_model_id="visible-model")
+        hidden_model = self.create_custom_model(
+            user_model_id="hidden-model",
+            workspace=self.same_org_other_workspace,
+        )
+
+        response = self.client.get(f"{BASE_URL}/custom-models/list/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        result_ids = {row["id"] for row in response.data["results"]}
+        self.assertIn(str(visible_model.id), result_ids)
+        self.assertNotIn(str(hidden_model.id), result_ids)
+
 
 # =============================================================================
 # Create Endpoint Tests
@@ -314,6 +415,22 @@ class TestCustomModelsSimplifiedListView(CustomModelsAPITestCase):
 
 class TestCustomModelsCreateView(CustomModelsAPITestCase):
     """Tests for POST custom_models/create/ endpoint."""
+
+    def test_create_rejects_unknown_request_fields(self):
+        data = {
+            "model_provider": "openai",
+            "model_name": "gpt-4-turbo",
+            "input_token_cost": 0.01,
+            "output_token_cost": 0.03,
+            "config_json": {"key": "sk-test-key"},
+            "modelProvider": "legacy camel alias",
+        }
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", data, format="json"
+        )
+
+        self.assert_unknown_field(response, "modelProvider")
 
     @patch("model_hub.views.custom_model.validate_model_working")
     def test_create_openai_model_success(self, mock_validate):
@@ -342,6 +459,31 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
         model = CustomAIModel.objects.get(id=response.data["result"]["data"]["id"])
         self.assertEqual(model.user_model_id, "gpt-4-turbo")
         self.assertEqual(model.provider, "openai")
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_model_with_zero_token_cost(self, mock_validate):
+        """Self-hosted models are free, so a cost of 0 must be stored as 0."""
+        mock_validate.return_value = True
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/",
+            {
+                "model_provider": "openai",
+                "model_name": "llama-3-local",
+                "input_token_cost": 0,
+                "output_token_cost": 0,
+                "config_json": {
+                    "key": "sk-local",
+                    "api_base": "http://llm.internal:8000/v1",
+                },
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        model = CustomAIModel.objects.get(id=response.data["result"]["data"]["id"])
+        self.assertEqual(model.input_token_cost, 0)
+        self.assertEqual(model.output_token_cost, 0)
 
     def test_create_model_missing_provider(self):
         """Test creating model without provider returns error."""
@@ -461,6 +603,175 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_duplicate_name_in_other_workspace(self, mock_validate):
+        """A name registered in another workspace of the org returns a clear 400."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="shared-model",
+            provider="openai",
+            workspace=self.workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        data = {
+            "model_provider": "openai",
+            "model_name": "shared-model",
+            "input_token_cost": 0.01,
+            "output_token_cost": 0.03,
+            "config_json": {"key": "sk-test-key"},
+        }
+
+        with capture_logs() as logs:
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/", data, format="json"
+            )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        self.assertEqual(response.data["result"], expected)
+        error_logs = [e for e in logs if e.get("log_level") in {"error", "critical"}]
+        self.assertEqual(error_logs, [])
+        count = CustomAIModel.no_workspace_objects.filter(
+            organization=self.organization,
+            user_model_id="shared-model",
+        ).count()
+        self.assertEqual(count, 1)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_duplicate_name_different_provider(self, mock_validate):
+        """Duplicate org model names fail cleanly even when the provider differs."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="shared-model",
+            provider="openai",
+            workspace=self.workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        data = {
+            "model_provider": "custom",
+            "model_name": "shared-model",
+            "input_token_cost": 0.0,
+            "output_token_cost": 0.0,
+            "config_json": {
+                "api_base": "https://llm.example.test/v1",
+                "api_key": "sk-custom",
+            },
+        }
+
+        with capture_logs() as logs:
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/", data, format="json"
+            )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        error_logs = [e for e in logs if e.get("log_level") in {"error", "critical"}]
+        self.assertEqual(error_logs, [])
+        count = CustomAIModel.no_workspace_objects.filter(
+            organization=self.organization,
+            user_model_id="shared-model",
+        ).count()
+        self.assertEqual(count, 1)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_duplicate_name_integrity_error_race(self, mock_validate):
+        """A concurrent unique-constraint hit returns the duplicate-name 400."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="race-model",
+            provider="openai",
+            workspace=self.workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        original_exists = custom_model_views._org_model_name_exists
+        calls = 0
+
+        def stale_then_real(request, model_name, *, exclude_id=None):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return False
+            return original_exists(request, model_name, exclude_id=exclude_id)
+
+        data = {
+            "model_provider": "openai",
+            "model_name": "race-model",
+            "input_token_cost": 0.01,
+            "output_token_cost": 0.03,
+            "config_json": {"key": "sk-test-key"},
+        }
+
+        with (
+            capture_logs() as logs,
+            patch.object(
+                custom_model_views,
+                "_org_model_name_exists",
+                side_effect=stale_then_real,
+            ),
+        ):
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/", data, format="json"
+            )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(calls, 2)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        error_logs = [e for e in logs if e.get("log_level") in {"error", "critical"}]
+        self.assertEqual(error_logs, [])
+        count = CustomAIModel.no_workspace_objects.filter(
+            organization=self.organization,
+            user_model_id="race-model",
+        ).count()
+        self.assertEqual(count, 1)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_allows_other_org_and_deleted_names(self, mock_validate):
+        """Names from another org or soft-deleted rows remain available."""
+        mock_validate.return_value = True
+        self.create_custom_model(
+            user_model_id="other-org-shared",
+            organization=self.other_organization,
+            user=self.other_user,
+            workspace=self.other_workspace,
+        )
+        self.create_custom_model(
+            user_model_id="deleted-shared",
+            workspace=self.same_org_other_workspace,
+            deleted=True,
+        )
+
+        for model_name in ("other-org-shared", "deleted-shared"):
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/",
+                {
+                    "model_provider": "openai",
+                    "model_name": model_name,
+                    "input_token_cost": 0.01,
+                    "output_token_cost": 0.03,
+                    "config_json": {"key": "sk-test-key"},
+                },
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
     def test_create_model_validation_failure(self, mock_validate):
         """Test model creation fails when validation fails."""
         mock_validate.return_value = Exception("Invalid API key")
@@ -489,11 +800,9 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "model_name": "gemini-pro",
             "input_token_cost": 0.00025,
             "output_token_cost": 0.0005,
-            "config_json": {
-                "project_id": "my-gcp-project",
-                "location": "us-central1",
-                "credentials": {"type": "service_account"},
-            },
+            # A flat service account key; a nested "credentials" object is
+            # not a service account key and is refused.
+            "config_json": {**VERTEX_SERVICE_ACCOUNT, "location": "us-central1"},
         }
 
         response = self.client.post(
@@ -506,6 +815,35 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
         model_id = response.data["result"]["data"]["id"]
         model = CustomAIModel.objects.get(id=model_id)
         self.assertTrue(model.user_model_id.startswith("vertex_ai/"))
+
+    @patch("model_hub.views.custom_model.vertex_ai_sdk_available", return_value=False)
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_vertex_partner_model_without_the_sdk_is_refused(
+        self, mock_validate, _sdk
+    ):
+        """An image without the gcp extra cannot call Vertex partner models."""
+        data = {
+            "model_provider": "vertex_ai",
+            # Prefixed with vertex_ai/ by the view before the check.
+            "model_name": "claude-3-5-sonnet-v2@20241022",
+            "input_token_cost": 0.003,
+            "output_token_cost": 0.015,
+            # Valid credentials, so the refusal can only come from the SDK check.
+            "config_json": {**VERTEX_SERVICE_ACCOUNT, "location": "us-east5"},
+        }
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", data, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["result"], VERTEX_SDK_MISSING_MESSAGE)
+        mock_validate.assert_not_called()
+        self.assertFalse(
+            CustomAIModel.objects.filter(
+                user_model_id="vertex_ai/claude-3-5-sonnet-v2@20241022"
+            ).exists()
+        )
 
     @patch("model_hub.views.custom_model.validate_model_working")
     def test_create_vertex_ai_model_missing_config(self, mock_validate):
@@ -545,6 +883,91 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    @patch("model_hub.utils.utils.post_custom_endpoint")
+    def test_create_custom_provider_base_url_404_asks_for_full_endpoint(
+        self, mock_post
+    ):
+        """A /v1 base that 404s says to use the full chat-completions URL.
+
+        The check POSTs to api_base as given, as the model's own calls do, so a
+        bare /v1 base 404s; the raw requests error left the user guessing.
+        """
+        api_base = "http://mock-llm:8080/v1"
+        not_found = requests.Response()
+        not_found.status_code = 404
+        not_found.reason = "Not Found"
+        not_found.url = api_base
+        mock_post.return_value = not_found
+
+        # The payload the Configure Custom Model form sends.
+        data = {
+            "model_provider": "custom",
+            "model_name": "my-custom-model",
+            "input_token_cost": 0,
+            "output_token_cost": 0,
+            "config_json": {
+                "headers": {"x_api_key": "custom-key"},
+                "api_base": api_base,
+                "custom_provider": True,
+            },
+        }
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", data, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(mock_post.call_args.kwargs["url"], api_base)
+        message = response.data["message"]
+        self.assertNotIn(api_base, message)
+        self.assertIn("Custom model endpoint answered 404 Not Found.", message)
+        self.assertIn("full chat-completions URL", message)
+        self.assertIn("/v1/chat/completions", message)
+        self.assertFalse(
+            CustomAIModel.objects.filter(user_model_id="my-custom-model").exists()
+        )
+
+    @patch("model_hub.utils.utils.post_custom_endpoint")
+    def test_create_custom_provider_full_url_404_names_the_model(self, mock_post):
+        """A 404 from the full URL also points at the model name.
+
+        OpenAI-compatible servers answer 404 for an unknown model too, so the
+        message must not blame only the URL. It never repeats the body.
+        """
+        api_base = "http://mock-llm:8080/v1/chat/completions"
+        not_found = requests.Response()
+        not_found.status_code = 404
+        not_found.reason = ""  # the server sent no reason phrase
+        not_found._content = b"internal-body-marker"
+        not_found.url = api_base
+        mock_post.return_value = not_found
+
+        data = {
+            "model_provider": "custom",
+            "model_name": "my-custom-model",
+            "input_token_cost": 0,
+            "output_token_cost": 0,
+            "config_json": {
+                "headers": {"x_api_key": "custom-key"},
+                "api_base": api_base,
+                "custom_provider": True,
+            },
+        }
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", data, format="json"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        message = response.data["message"]
+        self.assertIn("answered 404 Not Found.", message)
+        self.assertIn("full chat-completions URL", message)
+        self.assertIn("my-custom-model", message)
+        self.assertNotIn("internal-body-marker", message)
+        self.assertFalse(
+            CustomAIModel.objects.filter(user_model_id="my-custom-model").exists()
+        )
 
     @patch("model_hub.views.custom_model.validate_model_working")
     def test_create_sagemaker_model_success(self, mock_validate):
@@ -652,6 +1075,17 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_get_model_details_same_org_other_workspace(self):
+        """Test cannot get a same-organization model from another workspace."""
+        model = self.create_custom_model(
+            user_model_id="other-workspace-model",
+            workspace=self.same_org_other_workspace,
+        )
+
+        response = self.client.get(f"{BASE_URL}/custom-models/{model.id}/")
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_update_model_details_success(self):
         """Test updating model details via POST."""
         model = self.create_custom_model(
@@ -677,6 +1111,17 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
         self.assertEqual(model.user_model_id, "new-name")
         self.assertEqual(model.input_token_cost, 0.02)
         self.assertEqual(model.output_token_cost, 0.04)
+
+    def test_update_model_details_rejects_unknown_request_fields(self):
+        model = self.create_custom_model()
+
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{model.id}/",
+            {"model_name": "new-name", "modelName": "legacy camel alias"},
+            format="json",
+        )
+
+        self.assert_unknown_field(response, "modelName")
 
     def test_update_model_details_not_found(self):
         """Test updating non-existent model returns 404."""
@@ -718,6 +1163,23 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
         other_model.refresh_from_db()
         self.assertEqual(other_model.user_model_id, "other-model")
 
+    def test_update_model_details_same_org_other_workspace(self):
+        """Test cannot update a same-organization model from another workspace."""
+        hidden_model = self.create_custom_model(
+            user_model_id="other-workspace-model",
+            workspace=self.same_org_other_workspace,
+        )
+
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{hidden_model.id}/",
+            {"model_name": "hacked-name"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        hidden_model = CustomAIModel.no_workspace_objects.get(id=hidden_model.id)
+        self.assertEqual(hidden_model.user_model_id, "other-workspace-model")
+
     def test_update_model_details_partial_update(self):
         """Test partial update only changes specified fields."""
         model = self.create_custom_model(
@@ -743,6 +1205,47 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
         self.assertEqual(model.user_model_id, "original-name")  # unchanged
         self.assertEqual(model.output_token_cost, 0.02)  # unchanged
 
+    def test_update_model_details_with_null_key_config(self):
+        """Test updating a model whose optional key config is unset."""
+        model = CustomAIModel.objects.create(
+            user_model_id="null-key-config-model",
+            provider="openai",
+            input_token_cost=0.01,
+            output_token_cost=0.02,
+            organization=self.organization,
+            workspace=self.workspace,
+            user=self.user,
+            key_config=None,
+            deleted=False,
+        )
+
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{model.id}/",
+            {"input_token_cost": 0.05},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        model.refresh_from_db()
+        self.assertEqual(model.input_token_cost, 0.05)
+        self.assertEqual(model.user_model_id, "null-key-config-model")
+        self.assertIsNone(model.key_config)
+
+        # A rename keeps the saved credentials, which are checked again; with
+        # none saved the model could only run on the environment's
+        # credentials, so the rename is refused and nothing changes.
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{model.id}/",
+            {"model_name": "null-key-config-model-updated"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn(API_KEY_REQUIRED, str(response.data))
+        model.refresh_from_db()
+        self.assertEqual(model.user_model_id, "null-key-config-model")
+        self.assertIsNone(model.key_config)
+
     def test_update_model_details_duplicate_name(self):
         """Test cannot update to a name that already exists."""
         self.create_custom_model(user_model_id="existing-name")
@@ -757,6 +1260,34 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_model_details_duplicate_name_in_other_workspace(self):
+        """Renaming to a name used in another workspace returns a clear 400."""
+        self.create_custom_model(
+            user_model_id="existing-name",
+            workspace=self.workspace,
+        )
+        model = self.create_custom_model(
+            user_model_id="other-ws-model",
+            workspace=self.same_org_other_workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        response = self.client.post(
+            f"{BASE_URL}/custom-models/{model.id}/",
+            {"model_name": "existing-name"},
+            format="json",
+        )
+
+        expected = get_error_message("MODEL_NAME_IS_USED")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        saved = CustomAIModel.no_workspace_objects.get(id=model.id)
+        self.assertEqual(saved.user_model_id, "other-ws-model")
 
 
 # =============================================================================
@@ -782,6 +1313,24 @@ class TestUpdateBaselineView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["status"], "success")
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.baseline_model_environment, "Production")
+        self.assertEqual(saved_model.baseline_model_version, "v2.0")
+
+    def test_update_baseline_rejects_unknown_request_fields(self):
+        model = self.create_custom_model()
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/update-baseline/{model.id}/",
+            {
+                "environment": "production",
+                "model_version": "v2.0",
+                "modelVersion": "legacy camel alias",
+            },
+            format="json",
+        )
+
+        self.assert_unknown_field(response, "modelVersion")
 
     def test_update_baseline_not_found(self):
         """Test updating baseline for non-existent model."""
@@ -818,6 +1367,87 @@ class TestUpdateBaselineView(CustomModelsAPITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_update_baseline_same_org_other_workspace(self):
+        """Test cannot update baseline for a same-organization hidden workspace."""
+        hidden_model = self.create_custom_model(
+            user_model_id="hidden-baseline-model",
+            workspace=self.same_org_other_workspace,
+        )
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/update-baseline/{hidden_model.id}/",
+            {"environment": "Production", "model_version": "v-hidden"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        hidden_model = CustomAIModel.no_workspace_objects.get(id=hidden_model.id)
+        self.assertIsNone(hidden_model.baseline_model_environment)
+        self.assertIsNone(hidden_model.baseline_model_version)
+
+
+class TestUpdateDefaultMetricView(CustomModelsAPITestCase):
+    """Tests for POST custom_models/update-metric/<uuid:id>/ endpoint."""
+
+    def test_update_metric_success_persists_default_metric(self):
+        """Test default metric update persists on the custom model."""
+        model = self.create_custom_model()
+        metric = self.create_metric_for_custom_model(model)
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/update-metric/{model.id}/",
+            {"metric_id": str(metric.id)},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.default_metric_id, metric.id)
+
+    def test_update_metric_missing_metric_returns_not_found(self):
+        """Test missing metrics return a contract 404 instead of a server error."""
+        model = self.create_custom_model()
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/update-metric/{model.id}/",
+            {"metric_id": str(uuid.uuid4())},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertIsNone(saved_model.default_metric_id)
+
+    def test_update_metric_same_org_other_workspace_model_returns_not_found(self):
+        """Test hidden workspace custom models cannot be assigned a metric."""
+        hidden_model = self.create_custom_model(
+            user_model_id="hidden-metric-model",
+            workspace=self.same_org_other_workspace,
+        )
+        metric = self.create_metric_for_custom_model(hidden_model)
+
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/update-metric/{hidden_model.id}/",
+            {"metric_id": str(metric.id)},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        hidden_model = CustomAIModel.no_workspace_objects.get(id=hidden_model.id)
+        self.assertIsNone(hidden_model.default_metric_id)
+
+    def test_update_metric_rejects_unknown_request_fields(self):
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/update-metric/{uuid.uuid4()}/",
+            {
+                "metric_id": str(uuid.uuid4()),
+                "metricId": "legacy camel alias",
+            },
+            format="json",
+        )
+
+        self.assert_unknown_field(response, "metricId")
 
 
 # =============================================================================
@@ -872,6 +1502,19 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_get_edit_model_same_org_other_workspace(self):
+        """Test cannot get edit data for a same-organization hidden workspace."""
+        hidden_model = self.create_custom_model(
+            user_model_id="hidden-edit-model",
+            workspace=self.same_org_other_workspace,
+        )
+
+        response = self.client.get(
+            f"{BASE_URL}/custom_models/edit/?id={hidden_model.id}"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     @patch("model_hub.views.custom_model.validate_model_working")
     def test_patch_edit_model_success(self, mock_validate):
         """Test patching model successfully."""
@@ -902,6 +1545,89 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
         self.assertEqual(model.user_model_id, "new-name")
         self.assertEqual(model.input_token_cost, 0.02)
 
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_patch_edit_model_partial_cost_update_preserves_existing_fields(
+        self, mock_validate
+    ):
+        """Test patching one cost does not clear the other cost or key config."""
+        model = self.create_custom_model(
+            user_model_id="cost-only",
+            input_token_cost=0.01,
+            output_token_cost=0.02,
+        )
+        original_key_config = model.key_config.copy()
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {
+                "id": str(model.id),
+                "input_token_cost": 0.05,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_validate.assert_not_called()
+        model.refresh_from_db()
+        self.assertEqual(model.input_token_cost, 0.05)
+        self.assertEqual(model.output_token_cost, 0.02)
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.key_config, original_key_config)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_patch_edit_model_preserves_custom_config_after_validation(
+        self, mock_validate
+    ):
+        """Test custom provider validation cannot mutate the config that is saved."""
+
+        def mutate_validation_config(model_name, api_key, provider):
+            del model_name, provider
+            api_key["config_json"].pop("api_base")
+            api_key["config_json"].pop("headers")
+            return "ok"
+
+        mock_validate.side_effect = mutate_validation_config
+        model = self.create_custom_model(
+            user_model_id="custom-model",
+            provider="custom",
+            key_config={
+                "api_base": "https://old.example.test/chat",
+                "headers": {"x_api_key": "old-key"},
+                "custom_provider": True,
+            },
+        )
+        config_json = {
+            "api_base": "https://new.example.test/chat",
+            "headers": {"x_api_key": "new-key"},
+            "custom_provider": True,
+        }
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {
+                "id": str(model.id),
+                "config_json": config_json,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.actual_json, config_json)
+
+    def test_patch_edit_model_rejects_unknown_request_fields(self):
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {
+                "id": str(uuid.uuid4()),
+                "model_name": "new-name",
+                "modelName": "legacy camel alias",
+            },
+            format="json",
+        )
+
+        self.assert_unknown_field(response, "modelName")
+
     def test_patch_edit_model_missing_id(self):
         """Test patching model without ID returns error."""
         data = {
@@ -931,6 +1657,46 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    @patch("model_hub.views.custom_model.vertex_ai_sdk_available", return_value=False)
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_patch_new_credentials_for_an_sdk_only_vertex_model_are_refused(
+        self, mock_validate, _sdk
+    ):
+        """New credentials are validated with a call the image cannot make."""
+        mock_validate.return_value = True
+        model = self.create_custom_model(
+            user_model_id="vertex_ai/meta/llama3-405b-instruct-maas",
+            provider="vertex_ai",
+            input_token_cost=0.01,
+        )
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {
+                "id": str(model.id),
+                "input_token_cost": 0.05,
+                "config_json": dict(VERTEX_SERVICE_ACCOUNT),
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["result"], VERTEX_SDK_MISSING_MESSAGE)
+        mock_validate.assert_not_called()
+        model.refresh_from_db()
+        self.assertEqual(model.input_token_cost, 0.01)
+
+        # Without new credentials there is nothing to call: costs still save.
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {"id": str(model.id), "input_token_cost": 0.05},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        model.refresh_from_db()
+        self.assertEqual(model.input_token_cost, 0.05)
 
     def test_patch_edit_model_not_found(self):
         """Test patching non-existent model."""
@@ -974,6 +1740,53 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
         other_model.refresh_from_db()
         self.assertEqual(other_model.user_model_id, "other-model")
 
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_patch_edit_model_same_org_other_workspace(self, mock_validate):
+        """Test cannot patch a same-organization hidden workspace model."""
+        mock_validate.return_value = True
+        hidden_model = self.create_custom_model(
+            user_model_id="hidden-edit-model",
+            workspace=self.same_org_other_workspace,
+        )
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {"id": str(hidden_model.id), "model_name": "hacked-name"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        hidden_model = CustomAIModel.no_workspace_objects.get(id=hidden_model.id)
+        self.assertEqual(hidden_model.user_model_id, "hidden-edit-model")
+
+    def test_patch_edit_model_duplicate_name_in_other_workspace(self):
+        """Patching to a name used in another workspace returns a clear 400."""
+        self.create_custom_model(
+            user_model_id="existing-name",
+            workspace=self.workspace,
+        )
+        model = self.create_custom_model(
+            user_model_id="other-ws-model",
+            workspace=self.same_org_other_workspace,
+        )
+        set_workspace_context(
+            workspace=self.same_org_other_workspace,
+            organization=self.organization,
+            user=self.user,
+        )
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {"id": str(model.id), "model_name": "existing-name"},
+            format="json",
+        )
+
+        expected = get_error_message("MODEL_NAME_ALREADY_EXISTS")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.data["message"], expected)
+        saved = CustomAIModel.no_workspace_objects.get(id=model.id)
+        self.assertEqual(saved.user_model_id, "other-ws-model")
+
 
 # =============================================================================
 # Delete Endpoint Tests
@@ -982,6 +1795,15 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
 
 class TestDeleteCustomModelView(CustomModelsAPITestCase):
     """Tests for DELETE custom_models/delete/ endpoint."""
+
+    def test_delete_rejects_unknown_request_fields(self):
+        response = self.client.delete(
+            f"{BASE_URL}/custom_models/delete/",
+            {"ids": [], "modelIds": ["legacy camel alias"]},
+            format="json",
+        )
+
+        self.assert_unknown_field(response, "modelIds")
 
     def test_delete_single_model_success(self):
         """Test deleting a single model."""
@@ -1196,6 +2018,7 @@ class TestCustomModelsOrganizationIsolation(CustomModelsAPITestCase):
             f"{BASE_URL}/custom_models/delete/", data, format="json"
         )
 
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
         # Model should still exist and not be deleted
         other_model.refresh_from_db()
         self.assertFalse(other_model.deleted)

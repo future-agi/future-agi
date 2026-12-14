@@ -1,11 +1,11 @@
 package server
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 
+	gatewayadmin "github.com/futureagi/agentcc-gateway/internal/contracts/generated"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -41,6 +41,9 @@ func redactOrgConfig(cfg *tenant.OrgConfig) *tenant.OrgConfig {
 			if cp.AWSSessionToken != "" {
 				cp.AWSSessionToken = redactAPIKey(cp.AWSSessionToken)
 			}
+			if cp.ServiceAccountJSON != "" {
+				cp.ServiceAccountJSON = "****"
+			}
 			rp[name] = &cp
 		}
 		redacted.Providers = rp
@@ -48,19 +51,43 @@ func redactOrgConfig(cfg *tenant.OrgConfig) *tenant.OrgConfig {
 	return &redacted
 }
 
+func gatewayContractOrgConfigToTenant(cfg *gatewayadmin.OrgConfig) (*tenant.OrgConfig, error) {
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	var out tenant.OrgConfig
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func gatewayContractOrgConfigMapToTenant(configs map[string]*gatewayadmin.OrgConfig) (map[string]*tenant.OrgConfig, error) {
+	body, err := json.Marshal(configs)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]*tenant.OrgConfig
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // OrgConfigHandlers provides admin CRUD for per-org gateway configurations.
 type OrgConfigHandlers struct {
 	store            *tenant.Store
-	adminToken       string
+	checkBearer      adminBearerCheck
 	orgProviderCache *providers.OrgProviderCache // nil-safe
 	onConfigChange   func(orgID string)          // called after org config changes (e.g. invalidate caches)
 }
 
 // NewOrgConfigHandlers creates org config admin handlers.
-func NewOrgConfigHandlers(store *tenant.Store, adminToken string, orgProviderCache *providers.OrgProviderCache) *OrgConfigHandlers {
+func NewOrgConfigHandlers(store *tenant.Store, checkBearer adminBearerCheck, orgProviderCache *providers.OrgProviderCache) *OrgConfigHandlers {
 	return &OrgConfigHandlers{
 		store:            store,
-		adminToken:       adminToken,
+		checkBearer:      checkBearer,
 		orgProviderCache: orgProviderCache,
 	}
 }
@@ -71,14 +98,13 @@ func (h *OrgConfigHandlers) SetOnConfigChange(fn func(orgID string)) {
 }
 
 func (h *OrgConfigHandlers) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
-	if h.adminToken == "" {
+	configured, authorized := h.checkBearer(r.Header.Get("Authorization"))
+	if !configured {
 		slog.Warn("admin request denied: no admin token configured")
 		http.Error(w, `{"error":"admin token not configured"}`, http.StatusForbidden)
 		return false
 	}
-	token := r.Header.Get("Authorization")
-	expected := "Bearer " + h.adminToken
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+	if !authorized {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"unauthorized - admin token required"}`))
@@ -99,13 +125,20 @@ func (h *OrgConfigHandlers) SetOrgConfig(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	var cfg tenant.OrgConfig
-	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+	var contractCfg gatewayadmin.OrgConfig
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&contractCfg); err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
 		return
 	}
+	cfg, err := gatewayContractOrgConfigToTenant(&contractCfg)
+	if err != nil {
+		models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config: "+err.Error()))
+		return
+	}
 
-	h.store.Set(orgID, &cfg)
+	h.store.Set(orgID, cfg)
 
 	// Evict cached provider instances so they pick up new API keys.
 	if h.orgProviderCache != nil {
@@ -210,21 +243,34 @@ func (h *OrgConfigHandlers) BulkLoadOrgConfigs(w http.ResponseWriter, r *http.Re
 		return
 	}
 
-	var configs map[string]*tenant.OrgConfig
-	if err := json.NewDecoder(r.Body).Decode(&configs); err != nil {
+	var contractConfigs map[string]*gatewayadmin.OrgConfig
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&contractConfigs); err != nil {
 		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON: "+err.Error()))
 		return
 	}
+	configs, err := gatewayContractOrgConfigMapToTenant(contractConfigs)
+	if err != nil {
+		models.WriteError(w, models.ErrBadRequest("invalid_contract", "Invalid gateway org config map: "+err.Error()))
+		return
+	}
 
-	h.store.LoadBulk(configs)
+	// The store reports the orgs the load removed, read under the same lock
+	// as the swap, so an org written concurrently is never missed.
+	removed := h.store.LoadBulk(configs)
 
 	// Evict all cached provider instances since all configs changed.
 	if h.orgProviderCache != nil {
 		h.orgProviderCache.EvictAll()
 	}
-	// Invalidate all dynamic guardrail caches.
+	// Invalidate all dynamic guardrail caches, including those of orgs the
+	// new set drops: their guardrail snapshots must be replaced as well.
 	if h.onConfigChange != nil {
 		for orgID := range configs {
+			h.onConfigChange(orgID)
+		}
+		for _, orgID := range removed {
 			h.onConfigChange(orgID)
 		}
 	}

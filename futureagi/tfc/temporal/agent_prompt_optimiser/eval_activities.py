@@ -13,8 +13,14 @@ import structlog
 from django.conf import settings
 from django.db import close_old_connections
 
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from tfc.temporal.common.client import get_workflow_result_sync
 from tfc.temporal.drop_in.decorator import temporal_activity
+from tfc.utils.evaluation_denials import EvaluationDenied, raise_if_evaluation_denied
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 logger = structlog.get_logger(__name__)
 
@@ -59,8 +65,8 @@ def serialize_evaluator_config(
     eval_configs: List[Any],
     issues: List[Dict[str, Any]],
     use_synthetic: bool = True,
-    simulator_model: str = "gemini-2.5-flash",
-    customer_model: str = "gemini-2.5-flash",
+    simulator_model: str = "gemini-3.7-flash",
+    customer_model: str = "gemini-3.7-flash",
     max_parallel_evals: int = 5,
     use_issues: bool = True,
     use_evals: bool = True,
@@ -148,7 +154,10 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         from ee.agenthub.fix_your_agent.fix_your_agent import SimulationEvaluator
     except ImportError:
         if settings.DEBUG:
-            logger.warning("Could not import ee.agenthub.fix_your_agent.fix_your_agent", exc_info=True)
+            logger.warning(
+                "Could not import ee.agenthub.fix_your_agent.fix_your_agent",
+                exc_info=True,
+            )
         return None
 
     # Convert serialized eval configs to proxy objects
@@ -176,8 +185,8 @@ def _reconstruct_evaluator(config: Dict[str, Any]):
         user_eval_configs=eval_config_proxies,
         issues=config.get("issues", []),
         use_synthetic=config.get("use_synthetic", True),
-        simulator_model=config.get("simulator_model", "gemini-2.5-flash"),
-        customer_model=config.get("customer_model", "gemini-2.5-flash"),
+        simulator_model=config.get("simulator_model", "gemini-3.7-flash"),
+        customer_model=config.get("customer_model", "gemini-3.7-flash"),
         max_parallel_evals=config.get("max_parallel_evals", 5),
         use_issues=config.get("use_issues", True),
         use_evals=config.get("use_evals", True),
@@ -239,7 +248,23 @@ def evaluate_scenario_task(
             }
 
         result = results[0]
-        return {
+        if not result.measured:
+            # Every eval of the scenario was refused before anything was sent:
+            # sent back as refused, so the parent keeps it unmeasured rather
+            # than reading its placeholder score.
+            not_measured = result.metadata.get("not_measured") or []
+            return {
+                "call_execution_id": scenario.get("call_execution_id", ""),
+                "agent_prompt": agent_prompt,
+                "transcript": result.metadata.get("output", ""),
+                "not_measured": not_measured,
+                "refused": {
+                    "code": INPUT_TOO_LARGE_NOT_SENT,
+                    "message": (not_measured[0].get("reason") if not_measured else None)
+                    or result.reason,
+                },
+            }
+        scored = {
             "call_execution_id": scenario.get("call_execution_id", ""),
             "agent_prompt": agent_prompt,
             "score": result.score,
@@ -247,14 +272,35 @@ def evaluate_scenario_task(
             "transcript": result.metadata.get("output", ""),
             "component_evals": result.metadata.get("component_evals", {}),
         }
+        if result.metadata.get("not_measured"):
+            scored["not_measured"] = result.metadata["not_measured"]
+        return scored
 
-    except Exception as e:
-        logger.exception(f"[EVAL_TASK] Scenario evaluation failed: {e}")
+    except EvaluationDenied as denial:
+        # Return a serializable refusal, never a numeric failed grading. The
+        # parent terminates optimization before aggregating/persisting trials.
+        return {
+            "call_execution_id": scenario.get("call_execution_id", ""),
+            "agent_prompt": scenario.get("agent_prompt", ""),
+            "denial": denial.as_dict(),
+        }
+    except Exception as e:  # noqa: BLE001 - sanitize errors at the activity boundary
+        refusal = input_too_large_refusal(e)
+        if refusal is not None:
+            # Every eval of the scenario was refused before anything was sent:
+            # not measured, never a zero. The parent raises it, as the local
+            # route does.
+            return {
+                "call_execution_id": scenario.get("call_execution_id", ""),
+                "agent_prompt": scenario.get("agent_prompt", ""),
+                "refused": {"code": INPUT_TOO_LARGE_NOT_SENT, "message": str(refusal)},
+            }
+        logger.error("Scenario activity failed", **error_log_fields(e))
         return {
             "call_execution_id": scenario.get("call_execution_id", ""),
             "agent_prompt": scenario.get("agent_prompt", ""),
             "score": 0.0,
-            "reason": f"Evaluation failed: {str(e)}",
+            "reason": neutral_provider_error_reason(e, default="evaluation failed"),
             "transcript": "",
             "component_evals": {},
         }
@@ -285,21 +331,20 @@ def _cancel_running_scenario_workflows(
     )
 
     try:
-        from tfc.temporal.common.client import get_client_sync
-
-        client = get_client_sync()
+        from tfc.temporal.common.client import cancel_workflow_sync
 
         for workflow_id in remaining_workflow_ids:
             try:
-                handle = client.get_workflow_handle(workflow_id)
-                # Cancel the workflow (non-blocking)
-                # Note: This returns immediately; actual cancellation is async
-                handle.cancel()
-                logger.debug(f"[EVAL_CLEANUP] Canceled workflow {workflow_id}")
+                if cancel_workflow_sync(workflow_id):
+                    logger.debug(f"[EVAL_CLEANUP] Canceled workflow {workflow_id}")
+                else:
+                    logger.warning(
+                        f"[EVAL_CLEANUP] Workflow was not canceled: {workflow_id}"
+                    )
             except Exception as e:
                 # Best effort - log but don't fail
                 logger.warning(
-                    f"[EVAL_CLEANUP] Failed to cancel workflow {workflow_id}: {e}"
+                    "Failed to cancel scenario workflow", **error_log_fields(e)
                 )
 
         logger.info(
@@ -308,7 +353,7 @@ def _cancel_running_scenario_workflows(
 
     except Exception as e:
         # Best effort cleanup - don't raise
-        logger.error(f"[EVAL_CLEANUP] Cleanup failed: {e}")
+        logger.error("Scenario cleanup failed", **error_log_fields(e))
 
 
 def evaluate_scenarios_parallel(
@@ -375,9 +420,14 @@ def evaluate_scenarios_parallel(
                     f"[EVAL_PARALLEL] Scenario {i} score: {actual_result.get('score', 'N/A')}"
                 )
                 results.append(actual_result)
+                raise_if_evaluation_denied(actual_result)
+            except EvaluationDenied:
+                # Keep the denial out of the generic zero-score fallback. The
+                # finally block cancels any uncollected scenario workflows.
+                raise
             except Exception as e:
                 logger.error(
-                    f"[EVAL_PARALLEL] Failed to get result for scenario {i}: {e}"
+                    "Scenario result unavailable", index=i, **error_log_fields(e)
                 )
                 # Add a failed result to maintain order
                 results.append(
@@ -385,7 +435,9 @@ def evaluate_scenarios_parallel(
                         "call_execution_id": scenarios[i].get("call_execution_id", ""),
                         "agent_prompt": scenarios[i].get("agent_prompt", ""),
                         "score": 0.0,
-                        "reason": f"Failed to get result: {str(e)}",
+                        "reason": neutral_provider_error_reason(
+                            e, default="evaluation failed"
+                        ),
                         "transcript": "",
                         "component_evals": {},
                     }

@@ -1,18 +1,29 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import { Suspense } from "react";
-import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { Navigate, Outlet, useLocation, useParams } from "react-router-dom";
+import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 
 import { AuthGuard } from "src/auth/guard";
 import DashboardLayout from "src/layouts/dashboard";
 
 import { LoadingScreen } from "src/components/loading-screen";
+import EmptyContent from "src/components/empty-content";
 import { Events, getPageViewEvent, trackEvent } from "src/utils/Mixpanel";
+import HarnessToEnvironment from "../components/harness-to-environment";
+import LegacyMetricsRedirect from "../components/legacy_metrics_redirect";
+import MetricsGate from "src/sections/derived-metrics/MetricsGate";
 import RoleProtection from "../components/role-protection";
 import WorkspaceRoleProtection from "../components/workspace-role-protection";
 import { GatewayProvider } from "src/sections/gateway/context/GatewayContext";
 import GatewayGuard from "src/sections/gateway/components/GatewayGuard";
 import lazyWithRetry from "src/utils/lazyWithRetry";
+import CapabilityGate from "src/components/capability-gate";
+import { CAPABILITY } from "src/hooks/useCapabilities";
+import { paths } from "src/routes/paths";
+import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
+import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
+import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
@@ -59,6 +70,9 @@ const AIProviders = lazyWithRetry(
 const IntegrationsPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/Integrations"),
 );
+const DeveloperSettingsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/settings/Developer"),
+);
 const MCPServerPage = lazyWithRetry(
   () => import("src/pages/dashboard/settings/MCPServer"),
 );
@@ -91,14 +105,56 @@ const UserManagementV2 = lazyWithRetry(
 const BillingPageV2 = lazyWithRetry(
   () => import("src/sections/settings/BillingV2/BillingPage"),
 );
-const EELicensesPage = lazyWithRetry(
-  () => import("src/sections/settings/EELicenses/EELicensesPage"),
+const HostUpdatesPage = lazyWithRetry(
+  () => import("src/sections/settings/Updates/HostUpdatesPage"),
+);
+const LicensePage = lazyWithRetry(
+  () => import("src/sections/settings/License/LicensePage"),
 );
 const ProfileSettings = lazyWithRetry(
   () => import("src/pages/dashboard/settings/ProfileSettings"),
 );
 const OrgSettings = lazyWithRetry(
   () => import("src/pages/dashboard/settings/OrgSettings"),
+);
+const SkillsSpendPolicyPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsSpendPolicyPage"),
+);
+const SkillsWorkspaceLayout = lazyWithRetry(
+  () => import("src/sections/skills/components/SkillsWorkspaceLayout"),
+);
+const ContextLibraryPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextLibraryPage"),
+);
+const ContextDetailPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextDetailPage"),
+);
+const ContextEditorPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextEditorPage"),
+);
+const ContextReviewPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextReviewPage"),
+);
+const ContextCampaignPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/contexts/ContextCampaignPage"),
+);
+const SkillsReviewsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsReviewsPage"),
+);
+const ArchivedSkillsPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/ArchivedSkillsPage"),
+);
+const SkillsLibraryPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillsLibraryPage"),
+);
+const SkillDetailPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillDetailPage"),
+);
+const SkillEditorPage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillEditorPage"),
+);
+const SkillComparePage = lazyWithRetry(
+  () => import("src/pages/dashboard/skills/SkillComparePage"),
 );
 const Prompt = lazyWithRetry(() => import("src/pages/dashboard/Prompt/Prompt"));
 const Evals = lazyWithRetry(() => import("src/pages/dashboard/evals/Evals"));
@@ -107,9 +163,6 @@ const EvalsUsage = lazyWithRetry(
 );
 const EvalCreate = lazyWithRetry(
   () => import("src/pages/dashboard/evals/EvalCreate"),
-);
-const EvalDetailView = lazyWithRetry(
-  () => import("src/sections/evals/EvalDetails/EvalDetailView"),
 );
 const EvalDetail = lazyWithRetry(
   () => import("src/pages/dashboard/evals/EvalDetail"),
@@ -122,9 +175,6 @@ const EvalsIndividualGroup = lazyWithRetry(
 );
 const AddNewPrompt = lazyWithRetry(
   () => import("src/pages/dashboard/Prompt/AddNewPrompt"),
-);
-const ProjectList = lazyWithRetry(
-  () => import("src/pages/dashboard/projects/ProjectList"),
 );
 const GatewayOverview = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayOverview"),
@@ -174,11 +224,42 @@ const ObserveList = lazyWithRetry(
 const ProjectWrapper = lazyWithRetry(
   () => import("src/pages/dashboard/projects/ProjectWrapper"),
 );
-const ProjectDetail = lazyWithRetry(
-  () => import("src/pages/dashboard/projects/ProjectDetail"),
-);
 const HuggingFacePage = lazyWithRetry(
   () => import("src/pages/dashboard/huggingface/HuggingFace"),
+);
+const Models = lazyWithRetry(() => import("src/pages/dashboard/models/Models"));
+const ModelDetail = lazyWithRetry(
+  () => import("src/pages/dashboard/models/ModelDetail"),
+);
+const Performance = lazyWithRetry(
+  () => import("src/pages/dashboard/models/Performance/Performance"),
+);
+const CustomMetric = lazyWithRetry(
+  () => import("src/pages/dashboard/models/CustomMetric/CustomMetric"),
+);
+const Datasets = lazyWithRetry(
+  () => import("src/sections/model/datasets/Datasets"),
+);
+const DatasetDetail = lazyWithRetry(
+  () => import("src/pages/dashboard/models/DatasetDetail"),
+);
+const OptimizeList = lazyWithRetry(
+  () => import("src/sections/model/optimize/OptimizeList"),
+);
+const OptimizeDetail = lazyWithRetry(
+  () => import("src/pages/dashboard/models/OptimizeDetail"),
+);
+const PerformanceReport = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/models/PerformanceReport/PerformanceReport"),
+);
+const ModeConfig = lazyWithRetry(
+  () => import("src/pages/dashboard/models/ModelConfig/ModeConfig"),
+);
+const DatasetContextProvider = lazyWithRetry(() =>
+  import("src/pages/dashboard/models/DatasetContext").then((module) => ({
+    default: module.DatasetContextProvider,
+  })),
 );
 const IndividualExperimentWrapper = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/IndividualExperimentWrapper"),
@@ -192,8 +273,8 @@ const IndividualExperimentSummary = lazyWithRetry(
 const PreviewScreen = lazyWithRetry(
   () => import("src/sections/develop-detail/AnnotationsTab/PreviewScreen"),
 );
-const RunInsidePage = lazyWithRetry(
-  () => import("src/pages/dashboard/run-inside/run-inside"),
+const SQLQueryView = lazyWithRetry(
+  () => import("src/sections/projects/SQLQuery/SQLQueryView"),
 );
 const ObserverWrapper = lazyWithRetry(
   () => import("src/pages/dashboard/observe/ObserverWrapper"),
@@ -209,6 +290,12 @@ const VoiceFullPage = lazyWithRetry(
 // );
 const SessionsView = lazyWithRetry(
   () => import("src/sections/projects/SessionsView/Sessions-view"),
+);
+const InsightsView = lazyWithRetry(
+  () => import("src/sections/projects/Insights/InsightsView"),
+);
+const AskPage = lazyWithRetry(
+  () => import("src/sections/projects/LLMTracing/InstantEval/page/AskPage"),
 );
 const LLMTracingView = lazyWithRetry(
   () => import("src/sections/projects/LLMTracing/LLMTracingView"),
@@ -263,17 +350,11 @@ const CreatePrompt = lazyWithRetry(
 const Scenarios = lazyWithRetry(
   () => import("src/pages/dashboard/scenarios/Scenarios"),
 );
-const Personas = lazyWithRetry(
-  () => import("src/pages/dashboard/personas/Personas"),
-);
 const CreateScenario = lazyWithRetry(
   () => import("src/pages/dashboard/scenarios/CreateScenario"),
 );
 const ScenarioDatasetView = lazyWithRetry(
   () => import("src/sections/scenarios/scenario-detail/ScenarioDatasetView"),
-);
-const AgentDefinitions = lazyWithRetry(
-  () => import("src/pages/dashboard/agent-definitions/AgentDefinitions"),
 );
 const AgentDetails = lazyWithRetry(
   () => import("src/pages/dashboard/agent-definitions/AgentDetails"),
@@ -287,6 +368,41 @@ const CreateNewAgentDefinition = lazyWithRetry(
 // );
 const RunTests = lazyWithRetry(
   () => import("src/pages/dashboard/run-tests/RunTests"),
+);
+const SimulateEnvironmentsHome = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/environments/EnvironmentsHome"),
+);
+const SimulatePrebuiltEnvironments = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/simulate/environments/PrebuiltEnvironments"),
+);
+const SimulateEnvironmentDesign = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/environments/design"),
+);
+const SimulateEnvironmentWorkspace = lazyWithRetry(
+  () =>
+    import("src/pages/dashboard/simulate/environments/EnvironmentWorkspace"),
+);
+const WorkspaceExecutionDetail = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/simulate/environments/workspace/runs/WorkspaceExecutionDetail"
+    ),
+);
+const WorkspaceRunCompare = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/simulate/environments/workspace/runs/compare/WorkspaceRunCompare"
+    ),
+);
+const SimulateEpochs = lazyWithRetry(
+  () => import("src/pages/dashboard/simulate/Epochs"),
+);
+const WorkspaceImprovementDetail = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/simulate/environments/workspace/improvements/WorkspaceImprovementDetail"
+    ),
 );
 const RunTestDetail = lazyWithRetry(
   () => import("src/pages/dashboard/run-tests/RunTestDetail"),
@@ -363,15 +479,21 @@ const WorkspaceGeneral = lazyWithRetry(
 const FalconAIPage = lazyWithRetry(
   () => import("src/pages/dashboard/falcon-ai/FalconAI"),
 );
-const Feed = lazyWithRetry(() => import("src/pages/dashboard/feed/Feed"));
-const FeedDetail = lazyWithRetry(
-  () => import("src/pages/dashboard/feed/FeedDetail"),
-);
 const ErrorFeed = lazyWithRetry(
   () => import("src/pages/dashboard/error-feed/ErrorFeed"),
 );
+const ErrorFeedAlerts = lazyWithRetry(
+  () => import("src/pages/dashboard/error-feed/ErrorFeedAlerts"),
+);
 const ErrorFeedDetail = lazyWithRetry(
   () => import("src/pages/dashboard/error-feed/ErrorFeedDetail"),
+);
+// The Insights hub (behind the insightsHub flag).
+const InsightsHubPage = lazyWithRetry(
+  () => import("src/sections/insights-hub/InsightsHubPage"),
+);
+const InsightsHubPickProject = lazyWithRetry(
+  () => import("src/sections/insights-hub/PickProject"),
 );
 const AnnotationLabelsPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/labels"),
@@ -379,11 +501,30 @@ const AnnotationLabelsPage = lazyWithRetry(
 const AnnotationQueuesPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/queues"),
 );
+
+function LegacyFeedDetailRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/dashboard/error-feed/${id}`} replace />;
+}
+function ModelDetailDefaultRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/dashboard/models/${id}/performance`} replace />;
+}
 const QueueDetailPage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/queue-detail"),
 );
 const AnnotateWorkspacePage = lazyWithRetry(
   () => import("src/pages/dashboard/annotations/annotate-workspace"),
+);
+
+const MetricsListPage = lazyWithRetry(
+  () => import("src/sections/derived-metrics/MetricsListPage"),
+);
+const MetricDetailPage = lazyWithRetry(
+  () => import("src/sections/derived-metrics/MetricDetailPage"),
+);
+const MetricBuilderPage = lazyWithRetry(
+  () => import("src/sections/derived-metrics/MetricBuilderPage"),
 );
 
 const DashboardsListView = lazyWithRetry(
@@ -413,6 +554,64 @@ const WidgetEditorView = lazyWithRetry(
 const Agents = lazyWithRetry(
   () => import("src/sections/agent-playground/Agents"),
 );
+const AgentsIndexRedirect = lazyWithRetry(
+  () => import("src/sections/agent-playground/AgentsIndexRedirect"),
+);
+const ConnectedAgentsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/ConnectedAgentsTab"),
+);
+const ConnectAgentPage = lazyWithRetry(
+  () => import("src/sections/agent-playground/connect/ConnectAgentPage"),
+);
+const PlaygroundAgentsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/PlaygroundAgentsTab"),
+);
+const AgentDetailLayout = lazyWithRetry(
+  () =>
+    import("src/sections/agent-playground/connected/detail/AgentDetailLayout"),
+);
+const AgentDetailIndexRedirect = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentDetailIndexRedirect"
+    ),
+);
+const AgentOverviewTab = lazyWithRetry(
+  () =>
+    import("src/sections/agent-playground/connected/detail/AgentOverviewTab"),
+);
+const AgentSkillsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentSkillsTab"),
+);
+const AgentDefinitionTab = lazyWithRetry(
+  () =>
+    import("src/sections/agent-playground/connected/detail/AgentDefinitionTab"),
+);
+const AgentVersionsTab = lazyWithRetry(
+  () =>
+    import("src/sections/agent-playground/connected/detail/AgentVersionsTab"),
+);
+const AgentEnvironmentsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentEnvironmentsTab"
+    ),
+);
+const AgentEpochsTab = lazyWithRetry(
+  () => import("src/sections/agent-playground/connected/detail/AgentEpochsTab"),
+);
+const AgentConstraintsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConstraintsTab"
+    ),
+);
+const AgentConnectionsTab = lazyWithRetry(
+  () =>
+    import(
+      "src/sections/agent-playground/connected/detail/AgentConnectionsTab"
+    ),
+);
 const AgentPlayground = lazyWithRetry(
   () => import("src/sections/agent-playground/AgentPlayground"),
 );
@@ -425,11 +624,6 @@ const Overview = lazyWithRetry(
 const Executions = lazyWithRetry(
   () => import("src/sections/agent-playground/Executions/Executions"),
 );
-
-// TODO: Remove after verifying the error boundary
-const ErrorBoundaryTest = () => {
-  throw new Error("This is a test error to preview the error boundary UI");
-};
 
 const DashboardRoutes = () => {
   const location = useLocation();
@@ -456,15 +650,19 @@ const DashboardRoutes = () => {
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isOSS = false } = {},
+  { isCloud = false } = {},
 ) => {
-  const userOrgRole = user?.organization_role ?? user?.organizationRole;
-  const userDefaultWsRole =
-    user?.default_workspace_role ?? user?.defaultWorkspaceRole;
+  const userOrgRole = user?.organization_role;
+  const userDefaultWsRole = user?.default_workspace_role;
   const isOwner = user === null ? true : userOrgRole === "Owner";
   const effectiveWsRole = workspaceRole || userDefaultWsRole;
   const isAdmin =
     userOrgRole === "Admin" || effectiveWsRole === "workspace_admin";
+  // Orgs created after the cutoff see only Environments in Simulate; the other
+  // Simulate pages are not registered for them, so their URLs reach the 404.
+  const restrictSimulateToEnvironments = Boolean(
+    user?.restrict_simulate_to_environments,
+  );
   const settingsRoute = [
     {
       index: true,
@@ -498,6 +696,9 @@ export const dashboardRoutes = (
       ),
     },
 
+    // The page owns the strict organization/deployment gate, including direct
+    // navigation; workspace-inclusive RoleProtection is not sufficient here.
+    { path: "updates", element: <HostUpdatesPage /> },
     {
       path: "org-settings",
       element: (
@@ -631,6 +832,24 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "developer",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "Viewer",
+            "workspace_admin",
+            "workspace_member",
+            "workspace_viewer",
+          ]}
+        >
+          <DeveloperSettingsPage />
+        </RoleProtection>
+      ),
+    },
+    {
       path: "mcp-server",
       element: (
         <RoleProtection allowedRoles={["Owner", "Admin"]}>
@@ -638,26 +857,27 @@ export const dashboardRoutes = (
         </RoleProtection>
       ),
     },
-    ...(!isOSS
-      ? [
-          {
-            path: "falcon-ai-connectors",
-            element: (
-              <RoleProtection
-                allowedRoles={[
-                  "Owner",
-                  "Admin",
-                  "Member",
-                  "workspace_admin",
-                  "workspace_member",
-                ]}
-              >
-                <FalconAIConnectorsPage />
-              </RoleProtection>
-            ),
-          },
-        ]
-      : []),
+    // Old address of Connectors (was "Falcon AI Connectors"); keeps saved links working.
+    {
+      path: "falcon-ai-connectors",
+      element: <Navigate to="/dashboard/settings/connectors" replace />,
+    },
+    {
+      path: "connectors",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <FalconAIConnectorsPage />
+        </RoleProtection>
+      ),
+    },
   ];
 
   // Conditionally include billing routes:
@@ -665,7 +885,7 @@ export const dashboardRoutes = (
   // - Role-gated in Cloud/EE mode
   const billingAllowedRoles = ["Owner", "Admin", "workspace_admin"];
   const hasBillingAccess =
-    !isOSS && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
+    isCloud && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
 
   if (hasBillingAccess) {
     settingsRoute.push(
@@ -682,7 +902,7 @@ export const dashboardRoutes = (
           path: "ee-licenses",
           element: (
             <RoleProtection allowedRoles={billingAllowedRoles}>
-              <EELicensesPage />
+              <LicensePage />
             </RoleProtection>
           ),
         },
@@ -698,7 +918,23 @@ export const dashboardRoutes = (
     );
   }
 
-  if (user === null || (user?.ws_enabled ?? user?.wsEnabled)) {
+  // License management is available on self-hosted (EE) deployments too. The
+  // nav shows Settings → License for org admins off-cloud, so the route must
+  // register there or it 404s. (billing/pricing above stay cloud-only.)
+  const hasLicenseAccess =
+    !isCloud && (isOwner || billingAllowedRoles.includes(effectiveWsRole));
+  if (hasLicenseAccess) {
+    settingsRoute.push({
+      path: "ee-licenses",
+      element: (
+        <RoleProtection allowedRoles={billingAllowedRoles}>
+          <LicensePage />
+        </RoleProtection>
+      ),
+    });
+  }
+
+  if (user === null || user?.ws_enabled) {
     settingsRoute.push({
       path: "workspace",
       children: [
@@ -764,6 +1000,16 @@ export const dashboardRoutes = (
               ),
             },
             {
+              path: "integrations/:connectionId",
+              element: (
+                <WorkspaceRoleProtection
+                  allowedRoles={["workspace_admin", "workspace_member"]}
+                >
+                  <IntegrationDetailPage />
+                </WorkspaceRoleProtection>
+              ),
+            },
+            {
               path: "ai-providers",
               element: (
                 <WorkspaceRoleProtection
@@ -782,7 +1028,7 @@ export const dashboardRoutes = (
   const dashboardChildren = [
     {
       index: true,
-      element: <Navigate to="/dashboard/prototype" replace />,
+      element: <Navigate to="/dashboard/develop" replace />,
     },
     {
       path: "/dashboard/get-started",
@@ -793,61 +1039,52 @@ export const dashboardRoutes = (
         },
       ],
     },
-    // {
-    //   path: "models",
-    //   children: [
-    //     { element: <Models />, index: true },
-    //     {
-    //       path: ":id",
-    //       element: (
-    //         <DatasetContextProvider>
-    //           <ModelDetail />
-    //         </DatasetContextProvider>
-    //       ),
-    //       children: [
-    //         {
-    //           index: true,
-    //           element: <Navigate to="/dashboard/models" replace />,
-    //         },
-    //         { path: "performance", element: <Performance /> },
-    //         { path: "custom-metrics", element: <CustomMetric /> },
-    //         {
-    //           path: "datasets",
+    {
+      path: "models",
+      children: [
+        { element: <Models />, index: true },
+        {
+          path: ":id",
+          element: (
+            <DatasetContextProvider>
+              <ModelDetail />
+            </DatasetContextProvider>
+          ),
+          children: [
+            { index: true, element: <ModelDetailDefaultRedirect /> },
+            { path: "performance", element: <Performance /> },
+            { path: "custom-metrics", element: <CustomMetric /> },
+            {
+              path: "datasets",
+              children: [
+                { index: true, element: <Datasets /> },
+                {
+                  path: ":dataset",
+                  element: <DatasetDetail />,
+                },
+              ],
+            },
+            {
+              path: "optimize",
+              children: [
+                { index: true, element: <OptimizeList /> },
+                {
+                  path: ":optimizeId",
+                  element: <OptimizeDetail />,
+                },
+              ],
+            },
+            { path: "report", element: <PerformanceReport /> },
+            { path: "config", element: <ModeConfig /> },
+          ],
+        },
+      ],
+    },
 
-    //           children: [
-    //             { index: true, element: <Datasets /> },
-
-    //             {
-    //               path: ":dataset",
-    //               element: <DatasetDetail />,
-    //             },
-    //           ],
-    //         },
-    //         {
-    //           path: "optimize",
-    //           children: [
-    //             { index: true, element: <OptimizeList /> },
-    //             {
-    //               path: ":optimizeId",
-    //               element: <OptimizeDetail />,
-    //             },
-    //           ],
-    //         },
-    //         { path: "report", element: <PerformanceReport /> },
-    //         { path: "config", element: <ModeConfig /> },
-    //       ],
-    //     },
-    //   ],
-    // },
-
-    ...(!isOSS
-      ? [
-          {
-            path: "falcon-ai/:conversationId?",
-            element: <FalconAIPage />,
-          },
-        ]
-      : []),
+    {
+      path: "falcon-ai/:conversationId?",
+      element: <FalconAIPage />,
+    },
     {
       path: "tasks",
       children: [
@@ -962,29 +1199,29 @@ export const dashboardRoutes = (
     //     },
     //   ],
     // },
-    {
-      path: "prototype",
-      element: <ProjectWrapper />,
-      children: [
-        {
-          index: true,
-          element: <ProjectList />,
-        },
-      ],
-    },
-    {
-      path: "prototype/:projectId",
-      children: [
-        {
-          index: true,
-          element: <ProjectDetail />,
-        },
-        {
-          path: ":runId",
-          element: <RunInsidePage />,
-        },
-      ],
-    },
+    // {
+    //   path: "prototype",
+    //   element: <ProjectWrapper />,
+    //   children: [
+    //     {
+    //       index: true,
+    //       element: <ProjectList />,
+    //     },
+    //   ],
+    // },
+    // {
+    //   path: "prototype/:projectId",
+    //   children: [
+    //     {
+    //       index: true,
+    //       element: <ProjectDetail />,
+    //     },
+    //     {
+    //       path: ":runId",
+    //       element: <RunInsidePage />,
+    //     },
+    //   ],
+    // },
     // {
     //   path: "projects",
     //   element: <ProjectWrapper />,
@@ -1055,16 +1292,16 @@ export const dashboardRoutes = (
         //   element: <LogsView />,
         // },
         {
+          path: "query",
+          element: <SQLQueryView />,
+        },
+        {
           path: "llm-tracing",
           element: <LLMTracingView />,
         },
         {
           path: "voice",
-          element: (
-            <div style={{ padding: 32, color: "#888", textAlign: "center" }}>
-              Voice observability coming soon.
-            </div>
-          ),
+          element: <EmptyContent title="Voice observability coming soon" />,
         },
         {
           path: "sessions",
@@ -1073,6 +1310,25 @@ export const dashboardRoutes = (
         {
           path: "users",
           element: <UsersView />,
+        },
+        // Insights and Instant eval are Enterprise: without the capability
+        // (e.g. open source) the route shows the upgrade gate, as Error Feed.
+        {
+          path: "insights",
+          element: (
+            <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+              <InsightsView />
+            </CapabilityGate>
+          ),
+        },
+        // Instant eval: a question answered for every row of a view.
+        {
+          path: "ask",
+          element: (
+            <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+              <AskPage />
+            </CapabilityGate>
+          ),
         },
       ],
     },
@@ -1083,18 +1339,26 @@ export const dashboardRoutes = (
           index: true,
           element: <Develop />,
         },
-        ...(!isOSS
-          ? [
-              {
-                path: "create-synthetic-dataset",
-                element: <CreateSyntheticData />,
-              },
-              {
-                path: "edit-synthetic-dataset/:dataset",
-                element: <EditSyntheticDataDrawer />,
-              },
-            ]
-          : []),
+        // Synthetic data ships open on self-hosted; cloud plans enforce via
+        // the backend capability check. Gate the routes too (not just the
+        // AddDatasetDrawer tile) so a deep-link on a deployment/plan without
+        // it shows the upgrade screen instead of a page that 402s on generate.
+        {
+          path: "create-synthetic-dataset",
+          element: (
+            <CapabilityGate feature={CAPABILITY.SYNTHETIC_DATA}>
+              <CreateSyntheticData />
+            </CapabilityGate>
+          ),
+        },
+        {
+          path: "edit-synthetic-dataset/:dataset",
+          element: (
+            <CapabilityGate feature={CAPABILITY.SYNTHETIC_DATA}>
+              <EditSyntheticDataDrawer />
+            </CapabilityGate>
+          ),
+        },
 
         {
           path: ":dataset",
@@ -1171,6 +1435,28 @@ export const dashboardRoutes = (
       ],
     },
     {
+      path: "skills",
+      element: <SkillsWorkspaceLayout />,
+      children: [
+        { index: true, element: <SkillsLibraryPage /> },
+        { path: "contexts", element: <ContextLibraryPage /> },
+        { path: "contexts/rollouts", element: <ContextCampaignPage /> },
+        {
+          path: "contexts/rollouts/:campaignId",
+          element: <ContextCampaignPage />,
+        },
+        { path: "contexts/:contextId/review", element: <ContextReviewPage /> },
+        { path: "contexts/:contextId/edit", element: <ContextEditorPage /> },
+        { path: "contexts/:contextId", element: <ContextDetailPage /> },
+        { path: "reviews", element: <SkillsReviewsPage /> },
+        { path: "archived", element: <ArchivedSkillsPage /> },
+        { path: "allowance", element: <SkillsSpendPolicyPage /> },
+        { path: ":skillId", element: <SkillDetailPage /> },
+        { path: ":skillId/edit", element: <SkillEditorPage /> },
+        { path: ":skillId/compare", element: <SkillComparePage /> },
+      ],
+    },
+    {
       path: "workbench",
       children: [
         {
@@ -1196,8 +1482,52 @@ export const dashboardRoutes = (
       path: "agents",
       children: [
         {
-          index: true,
           element: <Agents />,
+          children: [
+            { index: true, element: <AgentsIndexRedirect /> },
+            { path: "connected", element: <ConnectedAgentsTab /> },
+            { path: "playground", element: <PlaygroundAgentsTab /> },
+          ],
+        },
+        { path: "connect", element: <ConnectAgentPage /> },
+        {
+          path: "connected/:agentId",
+          element: <AgentDetailLayout />,
+          children: [
+            { index: true, element: <AgentDetailIndexRedirect /> },
+            { path: "overview", element: <AgentOverviewTab /> },
+            { path: "skills", element: <AgentSkillsTab /> },
+            { path: "definition", element: <AgentDefinitionTab /> },
+            {
+              path: "values",
+              element: <Navigate to="../definition" replace />,
+            },
+            { path: "versions", element: <AgentVersionsTab /> },
+            { path: "environments", element: <AgentEnvironmentsTab /> },
+            {
+              path: "epochs",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <AgentEpochsTab />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: "constraints",
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Constraints"
+                >
+                  <AgentConstraintsTab />
+                </CapabilityGate>
+              ),
+            },
+            { path: "connections", element: <AgentConnectionsTab /> },
+          ],
         },
         {
           path: "playground/:agentId",
@@ -1232,11 +1562,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Feed />,
+          element: <Navigate to="/dashboard/error-feed" replace />,
         },
         {
           path: ":id",
-          element: <FeedDetail />,
+          element: <LegacyFeedDetailRedirect />,
         },
       ],
     },
@@ -1245,11 +1575,67 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <ErrorFeed />,
+          element: (
+            <CapabilityGate feature={CAPABILITY.ERROR_FEED}>
+              <ErrorFeed />
+            </CapabilityGate>
+          ),
+        },
+        {
+          path: "alerts",
+          element: (
+            <CapabilityGate feature={CAPABILITY.ERROR_FEED}>
+              <ErrorFeedAlerts />
+            </CapabilityGate>
+          ),
         },
         {
           path: ":id",
-          element: <ErrorFeedDetail />,
+          element: (
+            <CapabilityGate feature={CAPABILITY.ERROR_FEED}>
+              <ErrorFeedDetail />
+            </CapabilityGate>
+          ),
+        },
+      ],
+    },
+    // The Insights hub: Ask and Reports (the Observe Insights tab) for any
+    // project. With the insightsHub flag off every path here opens Observe.
+    // The tabs mount the same pages, in the same gates, as the Observe routes.
+    {
+      path: "insights",
+      element: <InsightsHubGate />,
+      children: [
+        { index: true, element: <InsightsHubLanding /> },
+        {
+          path: HUB_TABS.ASK,
+          element: <InsightsHubPickProject tab={HUB_TABS.ASK} />,
+        },
+        {
+          path: HUB_TABS.REPORTS,
+          element: <InsightsHubPickProject tab={HUB_TABS.REPORTS} />,
+        },
+        {
+          path: ":observeId",
+          element: <InsightsHubPage />,
+          children: [
+            {
+              path: HUB_TABS.ASK,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+                  <AskPage />
+                </CapabilityGate>
+              ),
+            },
+            {
+              path: HUB_TABS.REPORTS,
+              element: (
+                <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                  <InsightsView />
+                </CapabilityGate>
+              ),
+            },
+          ],
         },
       ],
     },
@@ -1265,103 +1651,226 @@ export const dashboardRoutes = (
       path: "simulate",
       children: [
         {
-          path: "agent-definitions",
-          element: <AgentDefinitions />,
+          index: true,
+          element: (
+            <Navigate to={paths.dashboard.simulate.environments.root} replace />
+          ),
         },
         {
-          path: "agent-definitions/create-new-agent-definition",
-          element: <CreateNewAgentDefinition />,
+          path: "environments",
+          element: <SimulateEnvironmentsHome />,
         },
         {
-          path: "agent-definitions/:agentDefinitionId",
-          element: <AgentDetails />,
+          path: "environments/templates",
+          element: <SimulatePrebuiltEnvironments />,
         },
         {
-          path: "scenarios",
+          path: "improvements",
+          element: (
+            <CapabilityGate feature={CAPABILITY.FIX_MY_AGENT} label="Epochs">
+              <SimulateEpochs />
+            </CapabilityGate>
+          ),
+        },
+        {
+          // Build is no longer a page of its own — the source panels create the
+          // job and route straight to the workspace, which hosts the build. An
+          // old /build link lands back on the Build entry tab.
+          path: "environments/build",
+          element: (
+            <Navigate
+              to={`${paths.dashboard.simulate.environments.root}?tab=build`}
+              replace
+            />
+          ),
+        },
+        {
+          path: "environments/design/:draftId",
+          element: <SimulateEnvironmentDesign />,
+        },
+        {
+          path: "environments/:envId",
+          element: <SimulateEnvironmentWorkspace />,
           children: [
             {
-              index: true,
-              element: <Scenarios />,
+              path: "improvements/:fixId",
+              element: <WorkspaceImprovementDetail />,
             },
+            { path: "compare", element: <WorkspaceRunCompare /> },
             {
-              path: "create",
-              element: <CreateScenario />,
+              path: "runs/:testId/:executionId",
+              element: <WorkspaceExecutionDetail />,
+              children: [
+                {
+                  index: true,
+                  element: <Navigate to="call-details" replace />,
+                },
+                {
+                  path: "call-details",
+                  element: <TestExecutionCallDetail />,
+                },
+                {
+                  path: "performance",
+                  element: <TestExecutionPerformanceDetail />,
+                },
+                {
+                  path: "analytics",
+                  element: <TestExecutionAnalyticsDetail />,
+                },
+                {
+                  path: "optimization_runs",
+                  element: <TestExecutionOptimizationRunsDetail />,
+                },
+              ],
             },
           ],
         },
         {
-          path: "scenarios/:scenarioId",
-          element: <ScenarioDatasetView />,
+          // The harness pages were the first version of Environments.
+          path: "harness",
+          children: [
+            {
+              index: true,
+              element: (
+                <Navigate
+                  to={paths.dashboard.simulate.environments.root}
+                  replace
+                />
+              ),
+            },
+            {
+              path: "new",
+              element: (
+                <Navigate
+                  to={`${paths.dashboard.simulate.environments.root}?tab=build`}
+                  replace
+                />
+              ),
+            },
+            { path: ":jobId", element: <HarnessToEnvironment /> },
+            {
+              path: "*",
+              element: (
+                <Navigate
+                  to={paths.dashboard.simulate.environments.root}
+                  replace
+                />
+              ),
+            },
+          ],
         },
-        // {
-        //   path: "simulator-agent",
-        //   element: <SimulatorAgent />,
-        // },
+        {
+          path: "simulator-agent",
+          element: (
+            <Navigate to={paths.dashboard.simulate.environments.root} replace />
+          ),
+        },
+        // Agent Definition is retiring: its old list link opens Connected
+        // agents. The agent and version pages under it still work.
+        {
+          path: "agent-definitions",
+          element: <Navigate to={CONNECTED_AGENTS_PATH} replace />,
+        },
+        // Personas is a tab on Environments.
         {
           path: "personas",
-          element: <Personas />,
+          element: (
+            <Navigate
+              to={`${paths.dashboard.simulate.environments.root}?tab=personas`}
+              replace
+            />
+          ),
         },
-        {
-          path: "test",
-          element: <RunTests />,
-        },
-        {
-          path: "test/:testId",
-          element: <RunTestDetail />,
+        ...(restrictSimulateToEnvironments
+          ? []
+          : [
+              {
+                path: "agent-definitions/create-new-agent-definition",
+                element: <CreateNewAgentDefinition />,
+              },
+              {
+                path: "agent-definitions/:agentDefinitionId",
+                element: <AgentDetails />,
+              },
+              {
+                path: "scenarios",
+                children: [
+                  {
+                    index: true,
+                    element: <Scenarios />,
+                  },
+                  {
+                    path: "create",
+                    element: <CreateScenario />,
+                  },
+                ],
+              },
+              {
+                path: "scenarios/:scenarioId",
+                element: <ScenarioDatasetView />,
+              },
+              {
+                path: "test",
+                element: <RunTests />,
+              },
+              {
+                path: "test/:testId",
+                element: <RunTestDetail />,
 
-          children: [
-            {
-              index: true,
-              element: <Navigate to="runs" replace />,
-            },
-            {
-              path: "runs",
-              element: <TestRuns />,
-            },
-            {
-              path: "call-logs",
-              element: <CallLogs />,
-            },
-            {
-              path: "analytics",
-              element: <TestAnalytics />,
-            },
-          ],
-        },
-        {
-          path: "test/:testId/:executionId",
-          element: <TestDetail />,
-          children: [
-            {
-              index: true,
-              element: <Navigate to="call-details" replace />,
-            },
-            {
-              path: "call-details",
-              element: <TestExecutionCallDetail />,
-            },
-            {
-              path: "performance",
-              element: <TestExecutionPerformanceDetail />,
-            },
-            {
-              path: "analytics",
-              element: <TestExecutionAnalyticsDetail />,
-            },
-            {
-              path: "optimization_runs",
-              element: <TestExecutionOptimizationRunsDetail />,
-            },
-          ],
-        },
-        {
-          path: "test/:testId/:executionId/:optimizationId",
-          element: <TestExecutionOptimizationDetail />,
-        },
-        {
-          path: "test/:testId/:executionId/:optimizationId/:trialId",
-          element: <TestExecutionOptimizationTrialDetail />,
-        },
+                children: [
+                  {
+                    index: true,
+                    element: <Navigate to="runs" replace />,
+                  },
+                  {
+                    path: "runs",
+                    element: <TestRuns />,
+                  },
+                  {
+                    path: "call-logs",
+                    element: <CallLogs />,
+                  },
+                  {
+                    path: "analytics",
+                    element: <TestAnalytics />,
+                  },
+                ],
+              },
+              {
+                path: "test/:testId/:executionId",
+                element: <TestDetail />,
+                children: [
+                  {
+                    index: true,
+                    element: <Navigate to="call-details" replace />,
+                  },
+                  {
+                    path: "call-details",
+                    element: <TestExecutionCallDetail />,
+                  },
+                  {
+                    path: "performance",
+                    element: <TestExecutionPerformanceDetail />,
+                  },
+                  {
+                    path: "analytics",
+                    element: <TestExecutionAnalyticsDetail />,
+                  },
+                  {
+                    path: "optimization_runs",
+                    element: <TestExecutionOptimizationRunsDetail />,
+                  },
+                ],
+              },
+              {
+                path: "test/:testId/:executionId/:optimizationId",
+                element: <TestExecutionOptimizationDetail />,
+              },
+              {
+                path: "test/:testId/:executionId/:optimizationId/:trialId",
+                element: <TestExecutionOptimizationTrialDetail />,
+              },
+            ]),
       ],
     },
     {
@@ -1412,6 +1921,28 @@ export const dashboardRoutes = (
       ],
     },
     {
+      path: "metrics",
+      element: (
+        <MetricsGate>
+          <Outlet />
+        </MetricsGate>
+      ),
+      children: [
+        { index: true, element: <MetricsListPage /> },
+        { path: "new", element: <MetricBuilderPage /> },
+        { path: ":metricId", element: <MetricDetailPage /> },
+        { path: ":metricId/edit", element: <MetricBuilderPage /> },
+      ],
+    },
+    {
+      path: "derived-metrics/*",
+      element: (
+        <MetricsGate>
+          <LegacyMetricsRedirect />
+        </MetricsGate>
+      ),
+    },
+    {
       path: "dashboards",
       element: <DashboardsListView />,
     },
@@ -1422,11 +1953,6 @@ export const dashboardRoutes = (
     {
       path: "dashboards/:dashboardId/widget/:widgetId",
       element: <WidgetEditorView />,
-    },
-    // TODO: Remove this test route after verifying the error boundary
-    {
-      path: "error-test",
-      element: <ErrorBoundaryTest />,
     },
   ];
 

@@ -1,14 +1,28 @@
+import uuid
+
 import structlog
-from django.db.models import Q
-from django.utils import timezone
+from drf_yasg import openapi
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.renderers import JSONRenderer
 from rest_framework.views import APIView
 
-from agentcc.models import AgentccAPIKey
 from agentcc.permissions import IsAdminToken
+from agentcc.serializers.contracts import (
+    AgentccErrorResponseSerializer,
+    APIKeyBulkResponseSerializer,
+)
+from agentcc.services.auth_bridge import (
+    BULK_KEY_VALUE_FIELDS,
+    BulkKeyRow,
+    _live_keys,
+    gateway_key_payload,
+)
+from tfc.routers import force_primary
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+MAX_BULK_PAGE_SIZE = 5000
 
 
 class APIKeyBulkView(APIView):
@@ -16,6 +30,12 @@ class APIKeyBulkView(APIView):
     Bulk endpoint for gateway startup key sync.
     Returns all active keys with their hashes so the gateway can restore
     its in-memory KeyStore on restart.
+
+    A successful response carries ``complete: true`` when ``result`` is every
+    key the control plane holds, so an empty list means it holds none. While a
+    live key has no stored hash (the gateway cannot load it, so it is not in
+    ``result``) the marker is left out; an error response never carries it.
+    The payload and completeness marker use the same primary-database rows.
 
     Authenticated by admin token (not user JWT).
     """
@@ -25,34 +45,81 @@ class APIKeyBulkView(APIView):
     renderer_classes = [JSONRenderer]  # bypass camelCase — Go expects snake_case
     _gm = GeneralMethods()
 
+    @swagger_auto_schema(
+        manual_parameters=[
+            openapi.Parameter(
+                "limit",
+                openapi.IN_QUERY,
+                description=f"Optional page size (1 to {MAX_BULK_PAGE_SIZE}) for keyset pagination.",
+                type=openapi.TYPE_INTEGER,
+                required=False,
+            ),
+            openapi.Parameter(
+                "after_id",
+                openapi.IN_QUERY,
+                description="Optional UUID cursor returning keys with id strictly greater than after_id.",
+                type=openapi.TYPE_STRING,
+                format=openapi.FORMAT_UUID,
+                required=False,
+            ),
+        ],
+        responses={
+            200: APIKeyBulkResponseSerializer,
+            400: AgentccErrorResponseSerializer,
+        },
+    )
     def get(self, request):
-        try:
-            # Don't ship already-expired keys, even to gateways that predate
-            # real-time expiry enforcement.
-            now = timezone.now()
-            keys = AgentccAPIKey.no_workspace_objects.filter(
-                status=AgentccAPIKey.ACTIVE,
-                deleted=False,
-            ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
-
-            result = []
-            for key in keys:
-                if not key.key_hash:
-                    continue
-                result.append(
-                    {
-                        "id": key.gateway_key_id,
-                        "name": key.name,
-                        "owner": key.owner,
-                        "key_hash": key.key_hash,
-                        "models": key.allowed_models or [],
-                        "providers": key.allowed_providers or [],
-                        "metadata": key.metadata or {},
-                        "expires_at": key.expires_at,
-                    }
+        raw_limit = request.query_params.get("limit")
+        limit = None
+        if raw_limit is not None and raw_limit != "":
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError):
+                return self._gm.bad_request("limit must be a positive integer")
+            if limit < 1 or limit > MAX_BULK_PAGE_SIZE:
+                return self._gm.bad_request(
+                    f"limit must be between 1 and {MAX_BULK_PAGE_SIZE}"
                 )
 
-            return self._gm.success_response(result)
+        raw_after_id = request.query_params.get("after_id")
+        after_id = None
+        if raw_after_id is not None and raw_after_id != "":
+            try:
+                after_id = uuid.UUID(str(raw_after_id))
+            except (TypeError, ValueError):
+                return self._gm.bad_request("after_id must be a valid UUID")
+
+        try:
+            with force_primary():
+                # Walk active non-deleted rows in primary-key order via the partial
+                # index, projecting only the columns needed for SyncedKey payloads.
+                qs = _live_keys().order_by("id")
+                if after_id is not None:
+                    qs = qs.filter(id__gt=after_id)
+                values_qs = qs.values(*BULK_KEY_VALUE_FIELDS)
+                if limit is not None:
+                    rows = list(values_qs[: limit + 1])
+                    has_more = len(rows) > limit
+                    page_rows = rows[:limit]
+                else:
+                    page_rows = list(values_qs)
+                    has_more = False
+
+                result = [
+                    gateway_key_payload(BulkKeyRow(**row))
+                    for row in page_rows
+                    if row["key_hash"]
+                ]
+                complete = all(row["key_hash"] for row in page_rows)
+
+            response = self._gm.success_response(result)
+            if has_more:
+                response.data["next_after_id"] = str(page_rows[-1]["id"])
+            # Set only once every loadable key in this slice is in result: a key
+            # that fails to build raises before this line and the response is an error.
+            if complete:
+                response.data["complete"] = True
+            return response
         except Exception as e:
             logger.exception("api_key_bulk_error", error=str(e))
             return self._gm.internal_server_error_response("Internal server error")

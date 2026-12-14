@@ -1,0 +1,148 @@
+{
+  "generated_from": "api_contracts/openapi/swagger.json",
+  "summary": {
+    "mutation_endpoints_without_body_schema": 0,
+    "operations_without_response_schema": 0,
+    "broad_success_response_schemas": 0,
+    "operations_without_error_response_schema": 0,
+    "broad_error_response_schemas": 0
+  },
+  "by_group": {
+    "accounts": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "agent-playground": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "agentcc": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "ai-tools": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "api": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "call-websocket": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "falcon-ai": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "health": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "integrations": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "mcp": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "model-hub": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "saml2_auth": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "sdk": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "simulate": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "telemetry": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "tracer": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "usage": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "v1": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    },
+    "workspace-config": {
+      "mutation_endpoints_without_body_schema": 0,
+      "operations_without_response_schema": 0,
+      "broad_success_response_schemas": 0,
+      "operations_without_error_response_schema": 0,
+      "broad_error_response_schemas": 0
+    }
+  },
+  "mutation_endpoints_without_body_schema": [],
+  "operations_without_response_schema": [],
+  "broad_success_response_schemas": []
+}

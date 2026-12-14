@@ -1,39 +1,45 @@
 import gc
 import json
 import re
-import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from types import SimpleNamespace
 
 import structlog
 
 # from ee.agenthub.feedback_agent_updated.utils import RAG
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import Error as DjangoDbError
 from django.db import close_old_connections, models, transaction
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.utils import get_request_organization
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.utils.functions import detect_input_type, is_uuid
 from agentic_eval.core.utils.model_config import ModelConfigs
-from tfc.telemetry import wrap_for_thread
-
-logger = structlog.get_logger(__name__)
-from accounts.models.organization import Organization
-from accounts.utils import get_request_organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
-from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-from common.utils.data_injection import normalize as _di_normalize
+from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    InvalidCustomModelKeyError,
+    LiteLLMModelManager,
+)
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from common.utils.data_injection import normalize as _di_normalize
 from evaluations.constants import FUTUREAGI_EVAL_TYPES  # noqa: E402
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    input_too_large_refusal,
+)
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -49,36 +55,202 @@ from model_hub.models.develop_dataset import (
     KnowledgeBaseFile,
     Row,
 )
-from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
 from model_hub.models.run_prompt import RunPrompter
+from model_hub.serializers.contracts import (
+    MODEL_HUB_ERROR_RESPONSES,
+    CustomEvalTemplateCreateResponseSerializer,
+    DatasetEvalStatsResponseSerializer,
+    ModelHubStringResultResponseSerializer,
+)
 from model_hub.serializers.develop_optimisation import UserEvalMetricSerializer
 from model_hub.serializers.eval_runner import (
     CustomEvalTemplateCreateSerializer,
     EvalTemplateSerializer,
     EvalUserTemplateSerializer,
 )
+from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+from model_hub.utils.eval_metadata import (
+    EvaluationMetadataUnavailable,
+    read_evaluation_column_types,
+    read_evaluation_workspace,
+)
+from model_hub.utils.eval_prompt_variables import sync_required_keys_from_prompt
 from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.utils.evals import prepare_user_eval_config  # noqa: E402
 from model_hub.utils.json_path_resolver import (  # noqa: E402
     parse_json_safely,
     resolve_json_path,
 )
-from sdk.utils.helpers import _get_api_call_type
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _without_unconfigured_jev_label,
+)
+from tfc.constants.api_calls import APICallStatusChoices
+from tfc.middleware.workspace_context import get_current_workspace
+from tfc.telemetry import wrap_for_thread
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import (
+    UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
-    get_specific_error_message,
+    get_usage_error_code,
 )
 from tfc.utils.functions import get_eval_stats
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.parse_errors import parse_serialized_errors
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+logger = structlog.get_logger(__name__)
+
+
+def _failed_row_reason(error):
+    """The reason a failed run records for its cells, never the judge's text.
+
+    An input-too-large refusal and the refusal to grade an error cell keep the
+    backend's own text; anything else gets the shared fixed reason.
+    """
+    # evals.py imports this module, so the helper is imported when it is used.
+    from model_hub.views.utils.evals import failed_evaluation_reason
+
+    if isinstance(error, UsageLimitDeclined):
+        return str(error)
+    refusal = input_too_large_refusal(error)
+    if refusal is not None:
+        return str(refusal)
+    if str(error) == get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"):
+        return str(error)
+    return failed_evaluation_reason(error)
+
+
+def _log_provider_override(template_provider, credential_provider):
+    """Note when the saved credentials' provider replaces the template's."""
+    if template_provider and template_provider != credential_provider:
+        logger.warning(
+            "eval_provider_overridden_by_credentials",
+            template_provider=template_provider,
+            credential_provider=credential_provider,
+        )
+
+
+# Cell reasons for rows the runner cannot score; shown to users as is.
+EVAL_NO_MAPPING_REASON = (
+    "The evaluation has no input mapping. Map its inputs and run it again."
+)
+EVAL_NO_RESULT_REASON = "The evaluator returned no result."
+
 try:
-    from ee.usage.utils.usage_entries import count_tiktoken_tokens, log_and_deduct_cost_for_api_request, refund_cost_for_api_call
+    from ee.usage.utils.usage_entries import (
+        count_tiktoken_tokens,
+        log_and_deduct_cost_for_api_request,
+        refund_cost_for_api_call,
+    )
 except ImportError:
     count_tiktoken_tokens = None
     log_and_deduct_cost_for_api_request = None
     refund_cost_for_api_call = None
+
+
+def _evaluator_returned_no_result(eval_result):
+    """True when an evaluator run produced nothing to score.
+
+    Evaluators wrap their result as BatchRunResult(eval_results=[result]), and
+    an evaluator that could not run returns None inside that list. Other
+    non-list shapes are left to the formatter as before.
+    """
+    if eval_result is None:
+        return True
+    eval_results = getattr(eval_result, "eval_results", None)
+    if eval_results is None:
+        return True
+    if not isinstance(eval_results, (list, tuple)):
+        return False
+    if not eval_results or any(entry is None for entry in eval_results):
+        return True
+    first = eval_results[0]
+    # Some evaluators nest the result in one more list: [[{...}]].
+    return isinstance(first, list) and (not first or first[0] is None)
+
+
+def _holds_usage_limit_error(value_infos):
+    """True when a cell's value_infos holds the usage limiter's error code.
+
+    value_infos is stored either as a dict or as a JSON string of one.
+    """
+    if isinstance(value_infos, str):
+        try:
+            value_infos = json.loads(value_infos)
+        except ValueError:
+            return False
+    return (
+        isinstance(value_infos, dict)
+        and value_infos.get("error_code") == UsageLimitDeclined.error_code
+    )
+
+
+def _request_organization(request):
+    return getattr(request, "organization", None) or request.user.organization
+
+
+def _request_workspace_filter(request, field_name="workspace"):
+    workspace = getattr(request, "workspace", None) or get_current_workspace()
+    if not workspace:
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
+
+    if getattr(workspace, "is_default", False):
+        return (
+            models.Q(**{field_name: workspace})
+            | models.Q(
+                **{
+                    f"{field_name}__is_default": True,
+                    f"{field_name}__organization_id": workspace.organization_id,
+                }
+            )
+            | models.Q(**{f"{field_name}__isnull": True})
+        )
+
+    return models.Q(**{field_name: workspace})
+
+
+def _request_dataset_queryset(request):
+    return Dataset.objects.filter(
+        _request_workspace_filter(request),
+        organization=_request_organization(request),
+        deleted=False,
+    )
+
+
+def _request_eval_template_queryset(request):
+    organization = _request_organization(request)
+    return EvalTemplate.no_workspace_objects.filter(deleted=False).filter(
+        models.Q(owner=OwnerChoices.SYSTEM.value)
+        | (
+            models.Q(owner=OwnerChoices.USER.value, organization=organization)
+            & _request_workspace_filter(request)
+        )
+    )
+
+
+def _mapped_column_ids(config):
+    mapping = config.get("mapping") if isinstance(config, dict) else None
+    if not isinstance(mapping, dict):
+        return set()
+
+    column_ids = set()
+    for value in mapping.values():
+        if not isinstance(value, str):
+            continue
+        column_id_or_name, _json_path = _extract_column_id_and_path(value)
+        if is_uuid(str(column_id_or_name)):
+            column_ids.add(str(column_id_or_name))
+    return column_ids
 
 
 def _format_messages_to_prompt_chain(messages):
@@ -107,7 +279,12 @@ def _format_messages_to_prompt_chain(messages):
 
 @transaction.atomic
 def bulk_update_or_create_cells(
-    rows_list, column_id, dataset_id, new_values, user_eval_metric_id=None
+    rows_list,
+    column_id,
+    dataset_id,
+    new_values,
+    user_eval_metric_id=None,
+    skip_completed=False,
 ):
     """
     Bulk update or create cells matching the filter criteria
@@ -122,6 +299,11 @@ def bulk_update_or_create_cells(
             guard in EvaluationRunner._create_cell so that late Temporal
             workers can't overwrite the "User stopped evaluation" state
             set by StopUserEvalView.
+        skip_completed: When True, existing cells with status=PASS are left
+            untouched (missing cells are still created). Callers that reset
+            cells before a run or mark whole evals skipped/failed rely on
+            overwriting PASS cells, so this must stay opt-in — only error
+            paths that should never destroy a completed result set it.
     """
     # Stop guard: matches the _create_cell path in EvaluationRunner.
     if user_eval_metric_id:
@@ -157,8 +339,9 @@ def bulk_update_or_create_cells(
         key = (row_id, column_id, dataset_id)
 
         if key in existing_dict:
-            # Update existing cell
             cell = existing_dict[key]
+            if skip_completed and cell.status == CellStatus.PASS.value:
+                continue
             for field, value in new_values.items():
                 setattr(cell, field, value)
             cells_to_update.append(cell)
@@ -181,7 +364,7 @@ def bulk_update_or_create_cells(
     return len(cells_to_update), len(cells_to_create)
 
 
-def _is_knowledge_base_uuid(uuid_value):
+def _is_knowledge_base_uuid(uuid_value, dataset):
     """
     Check if a UUID value belongs to a KnowledgeBaseFile.
 
@@ -200,7 +383,17 @@ def _is_knowledge_base_uuid(uuid_value):
 
     # Check if it exists in KnowledgeBaseFile
     try:
-        return KnowledgeBaseFile.objects.filter(id=str(uuid_value)).exists()
+        workspace_scope = models.Q(workspace_id=dataset.workspace_id)
+        if dataset.workspace_id is None or dataset.workspace.is_default:
+            workspace_scope |= models.Q(workspace__isnull=True) | models.Q(
+                workspace__is_default=True,
+                workspace__organization_id=dataset.organization_id,
+            )
+        return KnowledgeBaseFile.no_workspace_objects.filter(
+            workspace_scope,
+            id=str(uuid_value),
+            organization_id=dataset.organization_id,
+        ).exists()
     except Exception:
         return False
 
@@ -298,11 +491,12 @@ def _resolve_column_reference(column_ref, dataset_id):
     Returns:
         Column object or None if not found
     """
-    # Try as UUID first
-    try:
-        return Column.objects.get(id=column_ref)
-    except (Column.DoesNotExist, ValueError):
-        pass
+    # Try as UUID first; a name such as "input" goes straight to the name lookup.
+    if is_uuid(str(column_ref)):
+        try:
+            return Column.objects.get(id=column_ref, dataset_id=dataset_id)
+        except (Column.DoesNotExist, ValueError, ValidationError):
+            pass
 
     # Try as column name within the dataset
     try:
@@ -448,7 +642,13 @@ def _resolve_special_value(value, row, runner):
         if not output_col:
             return None
         try:
-            cell = Cell.objects.get(column=output_col, row=row, deleted=False)
+            cell = Cell.objects.get(
+                column=output_col,
+                row=row,
+                deleted=False,
+                dataset_id=row.dataset_id,
+                column__dataset_id=row.dataset_id,
+            )
             if cell.status == CellStatus.ERROR.value:
                 raise ValueError(get_error_message("EVALUATION_NOT_FOR_ERROR_CELL"))
             return cell.value
@@ -547,14 +747,14 @@ def process_mapping(
                 if _is_special_mapping_value(item):
                     continue
                 data = item if str(item) != str(replace_column_id) else column_id
-                if data and not _is_knowledge_base_uuid(data):
+                if data and not _is_knowledge_base_uuid(data, row.dataset):
                     base_col_id, _ = _extract_column_id_and_path(str(data))
                     column_ids_to_fetch.add(str(base_col_id))
         else:
             if _is_special_mapping_value(value):
                 continue
             data = value if str(value) != str(replace_column_id) else column_id
-            if data and not _is_knowledge_base_uuid(data):
+            if data and not _is_knowledge_base_uuid(data, row.dataset):
                 base_col_id, _ = _extract_column_id_and_path(str(data))
                 column_ids_to_fetch.add(str(base_col_id))
 
@@ -562,7 +762,10 @@ def process_mapping(
     cells_by_column = {}
     if column_ids_to_fetch:
         cells = Cell.objects.filter(
-            column__id__in=column_ids_to_fetch, row=row
+            column__id__in=column_ids_to_fetch,
+            row=row,
+            column__dataset_id=row.dataset_id,
+            dataset_id=row.dataset_id,
         ).select_related("column")
         cells_by_column = {str(cell.column_id): cell for cell in cells}
 
@@ -585,7 +788,7 @@ def process_mapping(
                 try:
                     if data:
                         # Check if it's a KnowledgeBaseFile UUID
-                        if _is_knowledge_base_uuid(data):
+                        if _is_knowledge_base_uuid(data, row.dataset):
                             # Pass through UUID unchanged
                             data_list.append(str(data))
                         else:
@@ -634,12 +837,16 @@ def process_mapping(
                 eval_template_name == "prompt_instruction_adherence"
                 and key == "prompt"
                 and data
-                and not _is_knowledge_base_uuid(data)
+                and not _is_knowledge_base_uuid(data, row.dataset)
             ):
                 try:
                     base_col_id, _ = _extract_column_id_and_path(str(data))
-                    prompt_column = Column.objects.get(id=base_col_id)
-                    run_prompter = RunPrompter.objects.get(id=prompt_column.source_id)
+                    prompt_column = Column.objects.get(
+                        id=base_col_id, dataset_id=row.dataset_id
+                    )
+                    run_prompter = RunPrompter.objects.get(
+                        id=prompt_column.source_id, dataset_id=row.dataset_id
+                    )
 
                     system_messages = [
                         msg
@@ -658,18 +865,14 @@ def process_mapping(
                     }
                     mapping.append(prompt_dict)
                     required_field.append(key)
-                except (Column.DoesNotExist, RunPrompter.DoesNotExist) as e:
-                    logger.error(
-                        "failed_to_resolve_prompt_instruction_adherence_prompt",
-                        column_id=str(data),
-                        error=str(e),
-                    )
-                continue  # Skip normal cell resolution for this key
+                    continue  # Skip normal cell resolution for this key
+                except (Column.DoesNotExist, RunPrompter.DoesNotExist):
+                    pass  # Fall through to normal cell resolution below
 
             try:
                 if data:
                     # Check if it's a KnowledgeBaseFile UUID
-                    if _is_knowledge_base_uuid(data):
+                    if _is_knowledge_base_uuid(data, row.dataset):
                         # Pass through UUID unchanged
                         mapping.append(str(data))
                         required_field.append(key)
@@ -697,29 +900,50 @@ def process_mapping(
             if run_prompt_column:
                 if key == "output" and not mappings.get("input"):
                     # Skip if value is a KnowledgeBaseFile UUID
-                    if not _is_knowledge_base_uuid(value):
-                        output_column = Column.objects.get(id=value)
-                        prompt_column = RunPrompter.objects.get(
-                            id=output_column.source_id
-                        )
-                        # Get the user prompt from messages
-                        prompt = "\n".join(
-                            [
-                                runner._replace_dynamic_ids(
-                                    content["text"], row
-                                )  # Updated to handle new content structure
-                                for message in prompt_column.messages
-                                if message["role"] == "user"
-                                for content in message["content"]
-                                if content["type"] == "text"
-                            ]
-                        )
-                        mapping.insert(0, prompt)
-                        required_field.insert(0, "input")
+                    if not _is_knowledge_base_uuid(value, row.dataset):
+                        try:
+                            output_column = Column.objects.get(
+                                id=value, dataset_id=row.dataset_id
+                            )
+                            prompt_column = RunPrompter.objects.get(
+                                id=output_column.source_id, dataset_id=row.dataset_id
+                            )
+                            # Get the user prompt from messages
+                            prompt = "\n".join(
+                                [
+                                    runner._replace_dynamic_ids(content["text"], row)
+                                    for message in prompt_column.messages
+                                    if message["role"] == "user"
+                                    for content in message["content"]
+                                    if content["type"] == "text"
+                                ]
+                            )
+                            mapping.insert(0, prompt)
+                            required_field.insert(0, "input")
+                        except (Column.DoesNotExist, RunPrompter.DoesNotExist):
+                            pass
     return required_field, mapping
 
 
+class FewShotExamples(list):
+    """Few-shot content blocks, with how many feedback examples they hold.
+
+    An example's label block cannot be told apart, by its text, from an input
+    that starts the same way, so the code that asks for the examples says how
+    many it got. A copy that loses this attribute (serialised, or built
+    elsewhere) leaves the reader to count the blocks itself.
+    """
+
+    def __init__(self, blocks=(), example_count: int = 0):
+        super().__init__(blocks)
+        self.example_count = example_count
+
+
 class EvaluationRunner:
+    # Few-shot examples from past feedback join the evaluator's message. A caller
+    # that measures that message before sending turns them off.
+    examples_from_feedback = True
+
     def __init__(
         self,
         user_eval_metric_id,
@@ -739,7 +963,14 @@ class EvaluationRunner:
         organization_id=None,
         workspace_id=None,
         version_number=None,
+        update_metric_status=True,
+        use_working_copy=False,
+        log_version_lookup_failure=True,
     ):
+        if use_working_copy and version_number is not None:
+            raise ValueError(
+                "Cannot specify version_number when use_working_copy=True."
+            )
         self.user_eval_metric_id = user_eval_metric_id
         self.column = column
         self.user_eval_metric = None
@@ -760,6 +991,8 @@ class EvaluationRunner:
         self.cancel_event = cancel_event
         self.futureagi_eval = futureagi_eval
         self.dataset_feedback_groups = {}
+        self._optimizer_feedback_scope: tuple | None = None
+        self._optimizer_feedback_ids: list[str] = []
         self.df = None
         self.protect = protect
         self.protect_flash = protect_flash
@@ -770,9 +1003,23 @@ class EvaluationRunner:
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.version_number = version_number
+        self.use_working_copy = bool(use_working_copy)
+        self.log_version_lookup_failure = log_version_lookup_failure
         self._resolved_version = None
+        # Memoized effective config (template_config + snapshot overlay).
+        # Populated on first _get_effective_eval_config() call and reused
+        # for the rest of the run since neither eval_template nor the
+        # resolved version change per row. Invalidated in map_fields when
+        # a caller passes an explicit `eval_template` arg.
+        self._effective_config_cache: dict | None = None
+        self._effective_config_cache_key: tuple | None = None
         if not format_output:
-            self._initialize_eval_metric()
+            self._initialize_eval_metric(update_status=update_metric_status)
+
+    def _feedback_examples(self, mapping, required_field=None):
+        if not self.examples_from_feedback:
+            return []
+        return self.get_few_shot_examples(mapping, required_field)
 
     def get_few_shot_examples(self, mapping, required_field=None):
         """
@@ -784,28 +1031,62 @@ class EvaluationRunner:
         Returns:
             List of processed few-shot examples
         """
-        # get_fewshots = RAG()
-        embedding_manager = EmbeddingManager()
+        if self.eval_template is None:
+            return []
+        feedback_ids: list[str] | None = None
+        organization_id = self.organization_id
+        workspace_id = None
+        if self.optimize is not None:
+            from model_hub.utils.optimization_scope import optimization_feedback_ids
 
-        all_examples = []
+            dataset = self.optimize.dataset
+            scope = (
+                dataset.id,
+                dataset.organization_id,
+                dataset.workspace_id,
+                dataset.deleted,
+                self.eval_template.id,
+            )
+            # One eligibility snapshot per runner. Feedback recalculation creates
+            # a new runner, so submitted corrections are included immediately.
+            if self._optimizer_feedback_scope != scope:
+                self._optimizer_feedback_ids = optimization_feedback_ids(
+                    dataset, self.eval_template.id
+                )
+                self._optimizer_feedback_scope = scope
+            feedback_ids = self._optimizer_feedback_ids
+            if not feedback_ids:
+                return []
+            organization_id = dataset.organization_id
+            # Eligible IDs include legacy default-workspace records. Private
+            # workspaces also retain the exact vector workspace predicate.
+            if dataset.workspace_id and not dataset.workspace.is_default:
+                workspace_id = dataset.workspace_id
+        embedding_manager = EmbeddingManager()
+        if feedback_ids is not None:
+            from model_hub.utils.optimization_feedback import DatasetFeedbackVectorDB
+
+            # Searches return only vectors of this dataset's eligible feedback.
+            embedding_manager.db_client.close()
+            embedding_manager.db_client = DatasetFeedbackVectorDB(feedback_ids)
+
+        all_examples = FewShotExamples()
         try:
-            if not self.organization_id:
+            if not organization_id:
                 logger.warning(
                     "No organization_id available for filtering in get_few_shot_examples - returning empty examples"
                 )
                 # print(f"[FEEDBACK RAG] Skipped — no organization_id", flush=True)
                 return all_examples
 
-            # print(f"[FEEDBACK RAG] Querying eval_id={self.eval_template.id} org={self.organization_id} input_cols={required_field} inputs_preview={[str(v)[:60] for v in mapping]}", flush=True)
             start_time = datetime.now()
             examples = embedding_manager.retrieve_avg_rag_based_examples(
                 eval_id=self.eval_template.id,
                 inputs=mapping,
                 input_cols=required_field,
-                organization_id=self.organization_id,
-                workspace_id=None,  # feedback is stored without workspace_id in all write paths
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
-            # print(f"[FEEDBACK RAG] Retrieved {len(examples)} examples", flush=True)
             end_time = datetime.now()
             elapsed_time = (end_time - start_time).total_seconds()
             logger.info(
@@ -826,6 +1107,11 @@ class EvaluationRunner:
                 f"process_examples query took {elapsed_time:.2f} seconds to execute"
             )
             all_examples.extend(dataset_few_shots)
+            # process_examples writes one labelled example per one it is given,
+            # so the retrieved examples are the count (it can be high only when
+            # formatting fails part-way, which process_examples logs).
+            if dataset_few_shots:
+                all_examples.example_count += len(examples or [])
 
         except Exception as e:
             logger.info(f"Error processing dataset {str(e)}")
@@ -834,9 +1120,17 @@ class EvaluationRunner:
         embedding_manager.close()
         return all_examples
 
-    def _initialize_eval_metric(self):
-        """Initialize and set status of user eval metric"""
-        self.user_eval_metric = UserEvalMetric.objects.get(id=self.user_eval_metric_id)
+    def _initialize_eval_metric(self, *, update_status=True):
+        """Load metric metadata; batch row runners leave status to their task."""
+        from evaluations.engine.version_switch import (
+            build_from_version_enabled,
+            resolve_version_for_tracking,
+        )
+
+        metric_qs = UserEvalMetric.objects.all()
+        if build_from_version_enabled():
+            metric_qs = metric_qs.select_related("pinned_version")
+        self.user_eval_metric = metric_qs.get(id=self.user_eval_metric_id)
         self.dataset = self.user_eval_metric.dataset
 
         if not self.organization_id and self.dataset:
@@ -845,8 +1139,170 @@ class EvaluationRunner:
                 self.dataset.workspace.id if self.dataset.workspace else None
             )
 
-        self.user_eval_metric.status = StatusType.RUNNING.value
-        self.user_eval_metric.save(update_fields=["status"])
+        if not self.use_working_copy and self.version_number is None:
+            # Resolve the version that will actually run (pinned wins, else
+            # template default) so run records and usage logs agree.
+            self._resolved_version = resolve_version_for_tracking(
+                lambda: EvalTemplateVersion.objects.resolve_for_metric(
+                    self.user_eval_metric
+                ),
+                path="views.eval_runner.EvaluationRunner._initialize_eval_metric",
+                pinned=bool(self.user_eval_metric.pinned_version_id),
+                log_failure=self.log_version_lookup_failure,
+                metric_id=str(self.user_eval_metric_id),
+            )
+            if self._resolved_version:
+                self.version_number = self._resolved_version.version_number
+
+        if update_status:
+            self.user_eval_metric.status = StatusType.RUNNING.value
+            UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                status=StatusType.RUNNING.value
+            )
+
+    def _prepare_template(self, template):
+        """Return an unsaveable versioned template copy when the rollout switch is on."""
+        if template is None:
+            return None
+        from evaluations.engine import instance as eval_instance_module
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import (
+            is_template_version_copy,
+            template_as_of_version,
+            validate_pinned_version_template,
+        )
+
+        use_working_copy = bool(getattr(self, "use_working_copy", False))
+        if not build_from_version_enabled() or use_working_copy:
+            return template
+        if is_template_version_copy(template):
+            return template
+
+        resolved_version = getattr(self, "_resolved_version", None)
+        template_pk = getattr(template, "pk", None)
+        validate_pinned_version_template(resolved_version, template_pk)
+        if resolved_version is None:
+            version_number = getattr(self, "version_number", None)
+            metric = getattr(self, "user_eval_metric", None)
+            if version_number is not None:
+                org_id = getattr(self, "organization_id", None)
+                if org_id:
+                    from accounts.models.organization import Organization
+
+                    org = Organization.objects.filter(id=org_id).first()
+                else:
+                    org = getattr(template, "organization", None)
+                resolved_version = eval_instance_module.resolve_version(
+                    template, version_number=version_number, organization=org
+                )
+                self.version_number = (
+                    resolved_version.version_number if resolved_version else None
+                )
+            elif (
+                metric is not None
+                and getattr(metric, "template_id", None) == template_pk
+            ):
+                resolved_version = EvalTemplateVersion.objects.resolve_for_metric(
+                    metric
+                )
+                validate_pinned_version_template(resolved_version, template_pk)
+                if resolved_version:
+                    self.version_number = resolved_version.version_number
+            else:
+                org_id = getattr(self, "organization_id", None)
+                if org_id:
+                    from accounts.models.organization import Organization
+
+                    org = Organization.objects.filter(id=org_id).first()
+                else:
+                    org = getattr(template, "organization", None)
+                resolved_version = eval_instance_module.resolve_version(
+                    template, version_number=None, organization=org
+                )
+            self._resolved_version = resolved_version
+
+        return template_as_of_version(template, resolved_version)
+
+    def _get_effective_eval_config(self):
+        """Return template config with the resolved version applied."""
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        use_working_copy = bool(getattr(self, "use_working_copy", False))
+        if build_from_version_enabled():
+            template = getattr(self, "eval_template", None)
+            if template is not None and not use_working_copy:
+                template = self._prepare_template(template)
+                self.eval_template = template
+            template_config = getattr(template, "config", None) or {}
+            return dict(template_config) if isinstance(template_config, dict) else {}
+
+        cache_key = (
+            id(getattr(self, "eval_template", None)),
+            id(getattr(self, "_resolved_version", None)),
+            use_working_copy,
+        )
+        cached = getattr(self, "_effective_config_cache", None)
+        if (
+            cached is not None
+            and getattr(self, "_effective_config_cache_key", None) == cache_key
+        ):
+            return cached
+
+        template_config = getattr(self.eval_template, "config", None) or {}
+        effective_config = (
+            dict(template_config) if isinstance(template_config, dict) else {}
+        )
+
+        if use_working_copy:
+            self._effective_config_cache_key = cache_key
+            self._effective_config_cache = effective_config
+            return effective_config
+
+        resolved_version = getattr(self, "_resolved_version", None)
+        if resolved_version is None:
+            metric = getattr(self, "user_eval_metric", None)
+            try:
+                if (
+                    getattr(self, "version_number", None) is not None
+                    and getattr(self, "eval_template", None) is not None
+                ):
+                    resolved_version = EvalTemplateVersion.objects.filter(
+                        eval_template=self.eval_template,
+                        version_number=self.version_number,
+                        deleted=False,
+                    ).first()
+                    self._resolved_version = resolved_version
+                if resolved_version is None and metric:
+                    resolved_version = getattr(metric, "pinned_version", None)
+            except DjangoDbError:
+                # A pinned metric must not run without its pin.
+                pinned = bool(getattr(metric, "pinned_version_id", None))
+                logger.warning(
+                    (
+                        "effective_config_pinned_version_unreadable"
+                        if pinned
+                        else "effective_config_version_resolution_failed"
+                    ),
+                    path="eval_runner",
+                    eval_template_id=str(getattr(self.eval_template, "id", "")),
+                    version_number=getattr(self, "version_number", None),
+                    exc_info=True,
+                )
+                if pinned:
+                    raise
+
+        snapshot = getattr(resolved_version, "config_snapshot", None)
+        if isinstance(snapshot, dict):
+            effective_config.update(snapshot)
+
+        # Refresh the cache key in case _resolved_version got populated above.
+        self._effective_config_cache_key = (
+            id(getattr(self, "eval_template", None)),
+            id(getattr(self, "_resolved_version", None)),
+            use_working_copy,
+        )
+        self._effective_config_cache = effective_config
+        return effective_config
 
     def _get_column_config(self, dataset):
         """Get column configuration based on eval type"""
@@ -993,6 +1449,134 @@ class EvaluationRunner:
             input_type[key] = detect_input_type(value)
         return input_type
 
+    def _emit_cell_usage(self, eval_instance, api_call_log_row, row):
+        """Bill one evaluated cell. Billing never fails the cell, but a lost
+        charge is logged."""
+        try:
+            try:
+                from ee.usage.schemas.events import UsageEvent
+            except ImportError:
+                UsageEvent = None
+            try:
+                from ee.usage.services.config import BillingConfig
+            except ImportError:
+                BillingConfig = None
+            try:
+                from ee.usage.services.emitter import emit
+            except ImportError:
+                emit = None
+            try:
+                from ee.usage.utils.event_properties import token_usage_properties
+            except ImportError:
+
+                def token_usage_properties(token_usage):
+                    return {}
+
+            billing_config = None
+            if BillingConfig is not None:
+                billing_config = BillingConfig.get()
+            eval_cost = getattr(eval_instance, "cost", {})
+            llm_cost = eval_cost.get("total_cost", 0)
+            per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
+            actual_cost = llm_cost + per_run_fee
+            _token_usage = getattr(eval_instance, "token_usage", {})
+
+            # Also compute fallback cost for comparison logging
+            _fallback_cost = 0
+            try:
+                from agentic_eval.core_evals.fi_utils.token_count_helper import (
+                    calculate_total_cost,
+                )
+
+                _model = self.user_eval_metric.model or "unknown"
+                _fallback = calculate_total_cost(_model, _token_usage)
+                _fallback_cost = _fallback.get("total_cost", 0)
+            except Exception:
+                pass
+
+            logger.info(
+                "eval_cost_breakdown",
+                eval_id=str(self.user_eval_metric.id),
+                model=self.user_eval_metric.model,
+                llm_cost=llm_cost,
+                per_run_fee=per_run_fee,
+                actual_cost=actual_cost,
+                fallback_calculated_cost=_fallback_cost,
+                token_usage=getattr(eval_instance, "token_usage", {}),
+            )
+
+            credits = (
+                billing_config.calculate_ai_credits(actual_cost)
+                if billing_config
+                else 0
+            )
+            emit_org_id = str(
+                self.organization_id
+                or (
+                    self.user_eval_metric.organization.id
+                    if self.user_eval_metric
+                    else ""
+                )
+            )
+
+            try:
+                from ee.usage.schemas.event_types import BillingEventType
+            except ImportError:
+                BillingEventType = None
+
+            _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
+            column_model = self.user_eval_metric.model
+            eval_event_type = (
+                BillingEventType.CODE_EVALUATOR.value
+                if _is_code_eval and BillingEventType is not None
+                # Can only remove the Jev label from what the column gives.
+                else _without_unconfigured_jev_label(
+                    _get_api_call_type(column_model),
+                    column_model,
+                    self.eval_template,
+                    getattr(self.user_eval_metric, "config", None),
+                )
+            )
+            if (
+                emit is not None
+                and UsageEvent is not None
+                and BillingEventType is not None
+            ):
+                # Jev is billed the one way every eval path bills it (the
+                # flat per-run fee, attempt-stable ids); anything else, or
+                # a build without the Jev module, is billed as before.
+                if not _emit_jev_usage(
+                    eval_instance,
+                    org_id=emit_org_id,
+                    run_id=(
+                        str(api_call_log_row.log_id)
+                        if api_call_log_row is not None
+                        else f"{self.replace_column_id}:{row.id}"
+                    ),
+                ):
+                    emit(
+                        UsageEvent(
+                            org_id=emit_org_id,
+                            event_type=eval_event_type,
+                            amount=credits,
+                            properties={
+                                "source": self.source,
+                                "source_id": str(
+                                    self.source_id
+                                    or (
+                                        str(self.user_eval_metric.template.id)
+                                        if self.user_eval_metric
+                                        else ""
+                                    )
+                                ),
+                                "raw_cost_usd": str(actual_cost),
+                                **token_usage_properties(_token_usage),
+                            },
+                        )
+                    )
+        except Exception:
+            logger.warning("eval_usage_emit_failed", exc_info=True)
+
     def _process_eval_result(self, row, mappings):
         """Process evaluation for a single row"""
         config = self.update_config_list_values(
@@ -1002,6 +1586,8 @@ class EvaluationRunner:
         api_call_log_row = None
 
         try:
+            if not isinstance(mappings, dict):
+                raise EvalConfigError(EVAL_NO_MAPPING_REASON)
             # Extract base column IDs from mappings (remove JSON paths like uuid.field)
             # Skip special mapping values like "output" and "prompt_chain"
             base_column_ids = []
@@ -1011,10 +1597,9 @@ class EvaluationRunner:
                     if base_col_id:
                         base_column_ids.append(base_col_id)
 
-            cols = Column.objects.filter(id__in=base_column_ids).values(
-                "id", "data_type"
+            col_map = read_evaluation_column_types(
+                base_column_ids, dataset_id=row.dataset_id
             )
-            col_map = {str(col["id"]): col["data_type"] for col in cols}
             api_call_log_row = self._handle_api_call(row, mappings, config)
             (
                 eval_result,
@@ -1031,10 +1616,9 @@ class EvaluationRunner:
             # Reason column is always-on for experiments (matches dataset
             # behavior in develop_dataset.py:7102-7128). For datasets we
             # still respect the legacy config.reason_column flag.
-            wants_reason = (
-                bool(self.experiment_dataset)
-                or self.user_eval_metric.config.get("reason_column")
-            )
+            wants_reason = bool(
+                self.experiment_dataset
+            ) or self.user_eval_metric.config.get("reason_column")
             if wants_reason and not self.optimize:
                 reason_column_name = f"{self.user_eval_metric.name}-reason"
                 reason_column = self._create_reason_column(
@@ -1049,7 +1633,12 @@ class EvaluationRunner:
                         response.get("reason"),
                         CellStatus.PASS.value,
                     )
-            value = self.format_output(response, row)
+            formatter = getattr(eval_instance, "format_result", None)
+            value = (
+                formatter(response, self.eval_template)
+                if callable(formatter)
+                else self.format_output(response, row)
+            )
 
             if api_call_log_row is not None:
                 config_dict = json.loads(api_call_log_row.config)
@@ -1071,7 +1660,9 @@ class EvaluationRunner:
                     )
                     data_type = col_map.get(str(base_col_id)) if base_col_id else None
                     input_types[key] = (
-                        data_type if data_type in ["image", "images", "audio"] else "text"
+                        data_type
+                        if data_type in ["image", "images", "audio"]
+                        else "text"
                     )
                 config_dict.update({"input_data_types": input_types})
                 api_call_log_row.config = json.dumps(config_dict)
@@ -1080,159 +1671,144 @@ class EvaluationRunner:
                 self._handle_api_call_status(api_call_log_row, CellStatus.PASS.value)
 
             # Post-eval cost-based usage emit
-            try:
-                try:
-                    from ee.usage.schemas.events import UsageEvent
-                except ImportError:
-                    UsageEvent = None
-                try:
-                    from ee.usage.services.config import BillingConfig
-                except ImportError:
-                    BillingConfig = None
-                try:
-                    from ee.usage.services.emitter import emit
-                except ImportError:
-                    emit = None
-                try:
-                    from ee.usage.utils.event_properties import token_usage_properties
-                except ImportError:
-                    token_usage_properties = lambda token_usage: {}
-
-                billing_config = None
-                if BillingConfig is not None:
-                    billing_config = BillingConfig.get()
-                eval_cost = getattr(eval_instance, "cost", {})
-                llm_cost = eval_cost.get("total_cost", 0)
-                per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
-                actual_cost = llm_cost + per_run_fee
-                _token_usage = getattr(eval_instance, "token_usage", {})
-
-                # Also compute fallback cost for comparison logging
-                _fallback_cost = 0
-                try:
-                    from agentic_eval.core_evals.fi_utils.token_count_helper import (
-                        calculate_total_cost,
-                    )
-
-                    _model = self.user_eval_metric.model or "unknown"
-                    _fallback = calculate_total_cost(_model, _token_usage)
-                    _fallback_cost = _fallback.get("total_cost", 0)
-                except Exception:
-                    pass
-
-                logger.info(
-                    "eval_cost_breakdown",
-                    eval_id=str(self.user_eval_metric.id),
-                    model=self.user_eval_metric.model,
-                    llm_cost=llm_cost,
-                    per_run_fee=per_run_fee,
-                    actual_cost=actual_cost,
-                    fallback_calculated_cost=_fallback_cost,
-                    token_usage=getattr(eval_instance, "token_usage", {}),
-                )
-
-                credits = billing_config.calculate_ai_credits(actual_cost) if billing_config else 0
-                emit_org_id = str(
-                    self.organization_id
-                    or (
-                        self.user_eval_metric.organization.id
-                        if self.user_eval_metric
-                        else ""
-                    )
-                )
-
-                try:
-                    from ee.usage.schemas.event_types import BillingEventType
-                except ImportError:
-                    BillingEventType = None
-
-                _is_code_eval = getattr(self.eval_template, "eval_type", "") == "code"
-                eval_event_type = (
-                    BillingEventType.CODE_EVALUATOR.value
-                    if _is_code_eval and BillingEventType is not None
-                    else _get_api_call_type(self.user_eval_metric.model)
-                )
-                if emit is not None and UsageEvent is not None and BillingEventType is not None:
-
-                    emit(
-                    UsageEvent(
-                        org_id=emit_org_id,
-                        event_type=eval_event_type,
-                        amount=credits,
-                        properties={
-                            "source": self.source,
-                            "source_id": str(
-                                self.source_id
-                                or (
-                                    str(self.user_eval_metric.template.id)
-                                    if self.user_eval_metric
-                                    else ""
-                                )
-                            ),
-                            "raw_cost_usd": str(actual_cost),
-                            **token_usage_properties(_token_usage),
-                        },
-                    )
-                )
-            except Exception:
-                pass
+            self._emit_cell_usage(eval_instance, api_call_log_row, row)
 
             # Trigger error localization when enabled either on the dataset binding
             # (UserEvalMetric) or directly on the eval template.
+            effective_template = self.eval_template or self.user_eval_metric.template
             should_run_error_localizer = bool(
                 self.user_eval_metric.error_localizer
-                or getattr(self.user_eval_metric.template, "error_localizer_enabled", False)
+                or getattr(effective_template, "error_localizer_enabled", False)
             )
             if should_run_error_localizer:
                 from model_hub.tasks.user_evaluation import (
-                    _eval_passed,
                     trigger_error_localization_for_column,
                 )
 
-                if not _eval_passed(value):
-                    cell = Cell.objects.filter(
-                        column__id=self.replace_column_id, row=row, deleted=False
-                    ).first()
+                cell = Cell.objects.filter(
+                    column__id=self.replace_column_id,
+                    row=row,
+                    deleted=False,
+                    dataset_id=row.dataset_id,
+                    column__dataset_id=row.dataset_id,
+                ).first()
 
-                    trigger_error_localization_for_column(
-                        eval_template=self.user_eval_metric.template,
-                        config=config_error,
-                        required_field=required_field_error,
-                        mapping=mapping_error,
-                        eval_result=value,
-                        response=response,
-                        cell=cell,
-                        log_id=str(api_call_log_row.log_id) if api_call_log_row else None,
-                    )
+                trigger_error_localization_for_column(
+                    eval_template=effective_template,
+                    config=config_error,
+                    required_field=required_field_error,
+                    mapping=mapping_error,
+                    eval_result=value,
+                    response=response,
+                    cell=cell,
+                    log_id=str(api_call_log_row.log_id) if api_call_log_row else None,
+                    eval_config=(
+                        self.user_eval_metric.config if self.user_eval_metric else None
+                    ),
+                )
 
-        except Exception as e:
-            logger.exception(f"Error in evaluation of row: {str(e)}")
-            traceback.print_exc()
-
-            # Use the centralized error handling function
-            error_message = get_specific_error_message(e)
-
-            response, status, value = self._handle_error(error_message)
-            self._handle_api_call_status(api_call_log_row, CellStatus.ERROR.value)
-
-            # Create reason column and cell with error status. Always-on for
-            # experiments; respect legacy flag for datasets.
-            wants_reason = (
-                bool(self.experiment_dataset)
-                or self.user_eval_metric.config.get("reason_column")
+        except EvaluationMetadataUnavailable as error:
+            # No provider or usage call started. Terminalize the paired reason
+            # cell too, so reruns cannot retain stale reasoning or stay RUNNING.
+            # These writes are outside the metadata retry boundary.
+            logger.warning("evaluation_metadata_unavailable", error_code=error.code)
+            response = {"reason": str(error), "error_code": error.code}
+            status = value = CellStatus.ERROR.value
+            user_eval_metric = self.user_eval_metric
+            if user_eval_metric is None:
+                # Not reachable: this method reads the metric's config before
+                # the try. Without the metric there is no reason cell to close.
+                raise
+            wants_reason = bool(self.experiment_dataset) or user_eval_metric.config.get(
+                "reason_column"
             )
             if wants_reason and not self.optimize:
-                reason_column_name = f"{self.user_eval_metric.name}-reason"
                 reason_column = self._create_reason_column(
-                    self.dataset, reason_column_name
+                    self.dataset, f"{user_eval_metric.name}-reason"
                 )
                 if reason_column is not None:
                     self._create_reason_cell(
                         self.dataset,
                         reason_column,
                         row,
-                        {"reason": "No reasoning available. Please rerun the evaluation."},
-                        "No reasoning available. Please rerun the evaluation.",
+                        response,
+                        response["reason"],
+                        status,
+                    )
+        except Exception as e:  # noqa: BLE001 - a failed row records the fixed reason; class only
+            # Expected, handled validation failures (a required input was not
+            # mapped/provided, or the eval targets a cell that already errored)
+            # are user-driven, not bugs; the row is persisted as a failed result
+            # below. Downgrade only those to warning so genuine errors keep
+            # creating Sentry issues.
+            refusal = input_too_large_refusal(e)
+            if refusal is not None:
+                # Refused before any model call: the input's size, not a bug.
+                logger.warning(
+                    "Error in evaluation of row: input too large to grade",
+                    error_code=INPUT_TOO_LARGE_NOT_SENT,
+                )
+            elif isinstance(e, UsageLimitDeclined):
+                # Declined by the usage limiter before any model call.
+                logger.warning(
+                    "evaluation_row_usage_declined",
+                    eval_id=str(self.user_eval_metric_id),
+                    row_id=str(row.id),
+                    status=e.status,
+                )
+                # Set by update_cell and run_evaluation_for_row; set.add is
+                # thread safe.
+                declined_row_ids = getattr(self, "_usage_declined_row_ids", None)
+                if declined_row_ids is not None:
+                    declined_row_ids.add(str(row.id))
+            elif str(e).startswith("No input received") or str(e) == get_error_message(
+                "EVALUATION_NOT_FOR_ERROR_CELL"
+            ):
+                logger.warning(
+                    "Error in evaluation of row", error_type=type(e).__name__
+                )
+            else:
+                # The judge's text can quote a provider's reply: log the class
+                # and frames only.
+                logger.error(
+                    "Error in evaluation of row",
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
+
+            # Use the centralized error handling function
+            error_message = _failed_row_reason(e)
+
+            response, status, value = self._handle_error(error_message)
+
+            usage_error_code = get_usage_error_code(e)
+            if usage_error_code:
+                response["error_code"] = usage_error_code
+            self._handle_api_call_status(api_call_log_row, CellStatus.ERROR.value)
+
+            # Create reason column and cell with error status. Always-on for
+            # experiments; respect legacy flag for datasets.
+            wants_reason = bool(
+                self.experiment_dataset
+            ) or self.user_eval_metric.config.get("reason_column")
+            if wants_reason and not self.optimize:
+                reason_column_name = f"{self.user_eval_metric.name}-reason"
+                reason_column = self._create_reason_column(
+                    self.dataset, reason_column_name
+                )
+                if reason_column is not None:
+                    # A refusal says why; rerunning the same input cannot help.
+                    reason_text = (
+                        str(refusal)
+                        if refusal is not None
+                        else "No reasoning available. Please rerun the evaluation."
+                    )
+                    self._create_reason_cell(
+                        self.dataset,
+                        reason_column,
+                        row,
+                        {"reason": reason_text},
+                        reason_text,
                         CellStatus.ERROR.value,
                     )
 
@@ -1262,9 +1838,29 @@ class EvaluationRunner:
             if self.user_eval_metric
             else ModelChoices.TURING_LARGE.value
         )
-        api_call_type = _get_api_call_type(model)
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        runtime_config = self.user_eval_metric.config if self.user_eval_metric else None
+        billing_template = (
+            eval_template
+            if eval_template is not None
+            else (self.eval_template if build_from_version_enabled() else None)
+        )
+        api_call_type = _get_api_call_type(
+            model, template=billing_template, runtime_config=runtime_config
+        )
+        if eval_template is None:
+            # Can only remove the Jev label: the main call hands no template.
+            api_call_type = _without_unconfigured_jev_label(
+                api_call_type, model, self.eval_template, runtime_config
+            )
 
         is_futureagi_eval = self.futureagi_eval
+
+        # Resolve the lazy relations before mapping checks read them and before
+        # logging/billing. Only this read is replayable; the logger and provider
+        # must run at most once.
+        workspace = read_evaluation_workspace(row)
 
         if not config.get("preview", False):
             input_token_count = self._get_input_token_count(row, mappings, config)
@@ -1273,15 +1869,47 @@ class EvaluationRunner:
                 row, mappings, config={"mapping": mappings}
             )
 
-        api_call_config = {
+        server_fields = {
             "reference_id": reference_id,
             "is_futureagi_eval": is_futureagi_eval,
             "input_tokens": int(input_token_count),
         }
+        # ``source_configs`` are set by the code that constructs the runner.
         if self.source_configs:
-            api_call_config.update(self.source_configs)
-        # else:
-        api_call_config.update(config)
+            server_fields.update(self.source_configs)
+        # Version stamp for the Usage tab. A working-copy run records no
+        # version; otherwise the version this runner resolved is written over
+        # any version source_configs carried, so the record names the version
+        # that actually ran.
+        if getattr(self, "use_working_copy", False):
+            server_fields["working_copy"] = True
+            server_fields["version_id"] = None
+            server_fields["version_number"] = None
+        elif self._resolved_version:
+            server_fields["version_id"] = str(self._resolved_version.id)
+            server_fields["version_number"] = self._resolved_version.version_number
+        # ``config`` is the metric's stored runtime config, or on a preview the
+        # config ``process_eval_for_single_row`` built (with the dataset_id of
+        # the row it runs on). Its keys are copied first, without the run
+        # location keys (trace_id, project_id); the keys built above are
+        # written over them, so a stored key with the same name does not
+        # replace the value built here. ``dataset_id`` and ``source`` are in
+        # the built keys only when ``source_configs`` has them; outside a
+        # preview, the stored config's own dataset_id and source are left
+        # out either way, so the record has the dataset_id and source the
+        # runner was built with, or none (readers then use the row's own
+        # source). A stored ``inputs_as_text`` is not recorded on either path:
+        # the meter skips its audio check for it, and only a caller of the ask
+        # path sets it. The mappings below are also written after the stored
+        # keys.
+        server_only_keys = (
+            ("inputs_as_text",)
+            if preview
+            else ("dataset_id", "source", "inputs_as_text")
+        )
+        api_call_config = merge_under_server_fields(
+            server_fields, config, server_only_keys=server_only_keys
+        )
         if preview:
             required_field = req_map.get("required_field")
             mapping = req_map.get("mapping")
@@ -1319,15 +1947,22 @@ class EvaluationRunner:
                     else None
                 )
             ),
-            workspace=row.dataset.workspace,
+            workspace=workspace,
         )
 
         if not api_call_log_row:
-            raise ValueError("API call not allowed : Error validating the api call.")
+            raise EvalConfigError(
+                "API call not allowed : Error validating the api call."
+            )
+
+        if api_call_log_row.status == APICallStatusChoices.RATE_LIMITED.value:
+            # The usage limiter declined this row: nothing is sent to the
+            # model and nothing is charged.
+            raise UsageLimitDeclined(api_call_log_row.status)
 
         if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
             error_message = get_error_for_api_status(api_call_log_row.status)
-            raise ValueError(error_message)
+            raise EvalConfigError(error_message)
 
         return api_call_log_row
 
@@ -1387,6 +2022,10 @@ class EvaluationRunner:
             )
         except Exception as e:
             logger.exception(f"Error updating or creating cell: {str(e)}")
+            # The result was not stored, so the cell keeps its RUNNING state.
+            # Fail the row so the caller finishes it instead of counting it as
+            # a success.
+            raise
 
     def _get_required_fields_and_mappings(
         self, user_eval_metric=None, mapping=None, config=None, required_field=None
@@ -1402,12 +2041,13 @@ class EvaluationRunner:
 
         if user_eval_metric:
             self.user_eval_metric = user_eval_metric
-            self.eval_template = user_eval_metric.template
+            self.eval_template = self._prepare_template(user_eval_metric.template)
 
         if not self.user_eval_metric or not self.eval_template:
             return [], {}
 
-        run_prompt_column = self.eval_template.config.get("run_prompt_column", False)
+        effective_config = self._get_effective_eval_config()
+        run_prompt_column = effective_config.get("run_prompt_column", False)
         mappings = self.user_eval_metric.config.get("mapping")
 
         col_ids = list(mappings.values())
@@ -1416,13 +2056,26 @@ class EvaluationRunner:
         final_mapping = []
         final_required_field = []
 
+        can_infer_prompt = False
+        if run_prompt_column and col_ids:
+            try:
+                output_col = Column.objects.get(
+                    id=col_ids[0], dataset_id=self.user_eval_metric.dataset_id
+                )
+                RunPrompter.objects.get(
+                    id=output_col.source_id, dataset_id=self.user_eval_metric.dataset_id
+                )
+                can_infer_prompt = True
+            except (Column.DoesNotExist, RunPrompter.DoesNotExist):
+                pass
+
         for key, data in enumerate(mapping):
             if data:
                 final_mapping.append(data)
                 final_required_field.append(col_ids[key])
-            if run_prompt_column:
+            if can_infer_prompt:
                 break
-        if self.eval_template.config.get("eval_type_id") == "DeterministicEvaluator":
+        if effective_config.get("eval_type_id") == "DeterministicEvaluator":
             return final_required_field, final_mapping
 
         return final_required_field, final_mapping
@@ -1430,14 +2083,20 @@ class EvaluationRunner:
     def map_fields(
         self, required_field, mapping, eval_template=None, config=None, bypass=False
     ):
+        input_required_field = list(required_field or [])
         if eval_template:
-            self.eval_template = eval_template
+            self.eval_template = self._prepare_template(eval_template)
+            # Invalidate memoized effective config — caller swapped the template.
+            self._effective_config_cache = None
+            self._effective_config_cache_key = None
 
             if not self.organization_id and eval_template.organization:
                 self.organization_id = eval_template.organization.id
                 self.workspace_id = (
                     eval_template.workspace.id if eval_template.workspace else None
                 )
+
+        effective_config = self._get_effective_eval_config()
 
         if self.eval_template and self.futureagi_eval:
             if bypass:
@@ -1458,17 +2117,10 @@ class EvaluationRunner:
                     required_field=required_field,
                 )
 
-            few_shot_examples = self.get_few_shot_examples(
+            few_shot_examples = self._feedback_examples(
                 final_mapping, final_required_field
             )
 
-            shot_count = (
-                len(few_shot_examples)
-                if isinstance(few_shot_examples, list)
-                else (1 if few_shot_examples else 0)
-            )
-            # print(f"[FEEDBACK INJECT] map_fields injecting fewshots : {few_shot_examples} for AgentEvaluator/CustomPromptEvaluator eval",flush=True)
-            # print(f"[FEEDBACK INJECT] map_fields injecting {shot_count} few-shot examples for eval_template={self.eval_template.id if self.eval_template else None}", flush=True)
             required_field.append("few_shots")
             mapping.append(few_shot_examples)
 
@@ -1488,52 +2140,66 @@ class EvaluationRunner:
             mapping.append(self.eval_template.name)
 
             required_field.append("required_keys")
+            runtime_eval_config = (
+                config if bypass and isinstance(config, dict) else effective_config
+            )
             if bypass:
-                mapping.append(config.get("required_keys"))
+                mapping.append(runtime_eval_config.get("required_keys"))
             else:
-                mapping.append(self.eval_template.config.get("required_keys"))
+                mapping.append(effective_config.get("required_keys"))
 
             # Pass param_modalities for validation
-            if "param_modalities" in self.eval_template.config:
+            if "param_modalities" in runtime_eval_config:
                 required_field.append("param_modalities")
-                mapping.append(self.eval_template.config.get("param_modalities"))
+                mapping.append(runtime_eval_config.get("param_modalities"))
 
             # Pass parameter descriptions so deterministic evaluator can provide
             # explicit variable-to-key context to the model.
-            if "config_params_desc" in self.eval_template.config:
+            if "config_params_desc" in runtime_eval_config:
                 required_field.append("config_params_desc")
                 if bypass:
-                    mapping.append(config.get("config_params_desc", {}))
+                    mapping.append(runtime_eval_config.get("config_params_desc", {}))
                 else:
-                    mapping.append(self.eval_template.config.get("config_params_desc"))
+                    mapping.append(effective_config.get("config_params_desc"))
 
-        if self.eval_template.config.get("eval_type_id") in (
+        if effective_config.get("eval_type_id") in (
             "CustomPromptEvaluator",
             "AgentEvaluator",
         ):
             from model_hub.models.choices import OwnerChoices
 
-            # Fetch few-shot feedback examples for these eval types
-            # (not covered by the futureagi_eval block above)
             if not self.futureagi_eval and "few_shots" not in required_field:
-                print(
-                    f"[FEEDBACK DEBUG] get_few_shot_examples called with mapping={[str(v)[:80] for v in mapping]} required_field={required_field} org_id={self.organization_id} eval_template={self.eval_template.id if self.eval_template else None}",
-                    flush=True,
+                # Match the write side's column-id keying so retrieval hits.
+                if self.user_eval_metric:
+                    (
+                        resolved_required_field,
+                        resolved_mapping,
+                    ) = self._get_required_fields_and_mappings(
+                        user_eval_metric=self.user_eval_metric,
+                        mapping=mapping,
+                        config=config,
+                        required_field=required_field,
+                    )
+                else:
+                    resolved_required_field = list(required_field)
+                    resolved_mapping = list(mapping)
+                few_shot_examples = self._feedback_examples(
+                    resolved_mapping, resolved_required_field
                 )
-                few_shot_examples = self.get_few_shot_examples(mapping, required_field)
-                shot_count = (
-                    len(few_shot_examples)
-                    if isinstance(few_shot_examples, list)
-                    else (1 if few_shot_examples else 0)
-                )
-                # print(f"[FEEDBACK INJECT] map_fields injecting fewshots : {few_shot_examples} for AgentEvaluator/CustomPromptEvaluator eval",flush=True)
-                # print(f"[FEEDBACK INJECT] map_fields injecting {shot_count} few-shot examples for AgentEvaluator/CustomPromptEvaluator eval_template={self.eval_template.id if self.eval_template else None}", flush=True)
                 required_field.append("few_shots")
                 mapping.append(few_shot_examples)
 
-            template_required_keys = (
-                self.eval_template.config.get("required_keys") or []
-            )
+            template_required_keys = list(effective_config.get("required_keys") or [])
+            if getattr(self.eval_template, "owner", None) == OwnerChoices.USER.value:
+                runtime_key_config = {"required_keys": template_required_keys}
+                for key in ("rule_prompt", "system_prompt", "criteria", "messages"):
+                    if key in effective_config:
+                        runtime_key_config[key] = effective_config[key]
+                sync_required_keys_from_prompt(
+                    runtime_key_config,
+                    extra_allowed_keys=input_required_field,
+                )
+                template_required_keys = runtime_key_config.get("required_keys") or []
             required_field.append("required_keys")
             mapping.append(template_required_keys)
 
@@ -1551,7 +2217,7 @@ class EvaluationRunner:
                 getattr(self.eval_template, "owner", None) == OwnerChoices.SYSTEM.value
             )
             if is_system_eval:
-                declared_optional = self.eval_template.config.get("optional_keys")
+                declared_optional = effective_config.get("optional_keys")
                 if declared_optional is not None:
                     required_field.append("optional_keys")
                     mapping.append(declared_optional)
@@ -1576,7 +2242,7 @@ class EvaluationRunner:
             # (e.g., for base evaluations where experiment.dataset differs from user_eval_metric.dataset)
             if self.dataset is None:
                 self.dataset = self.user_eval_metric.dataset
-            self.eval_template = self.user_eval_metric.template
+            self.eval_template = self._prepare_template(self.user_eval_metric.template)
 
             if not self.organization_id and self.dataset:
                 self.organization_id = self.dataset.organization.id
@@ -1584,9 +2250,10 @@ class EvaluationRunner:
                     self.dataset.workspace.id if self.dataset.workspace else None
                 )
 
+            effective_config = self._get_effective_eval_config()
             self.futureagi_eval = (
                 True
-                if self.eval_template.config.get("eval_type_id") in FUTUREAGI_EVAL_TYPES
+                if effective_config.get("eval_type_id") in FUTUREAGI_EVAL_TYPES
                 else False
             )
             logger.info(
@@ -1620,8 +2287,11 @@ class EvaluationRunner:
                 "Invalid UserEvalMetric ID or EvalTemplate does not exist."
             )
 
-        # Fetch the eval class from the eval_type_id in the config
-        eval_type_id = self.eval_template.config.get("eval_type_id")
+        # Fetch the eval class from the eval_type_id in the config — read
+        # through the overlay so a pinned version that snapshots a different
+        # eval_type_id (rare, but possible for user templates) resolves to
+        # the correct class instead of the live template's.
+        eval_type_id = self._get_effective_eval_config().get("eval_type_id")
         from evaluations.engine.registry import get_eval_class
 
         self.eval_class = get_eval_class(eval_type_id)
@@ -1634,18 +2304,14 @@ class EvaluationRunner:
             config = config.copy()
             for key, value in config.items():
                 # Check if the value is a comma-separated string
-                if (
-                    isinstance(value, str)
-                    and "," in value
-                    and key not in PROMPT_KEYS
-                ):
+                if isinstance(value, str) and "," in value and key not in PROMPT_KEYS:
                     # Split the string by commas and update the value as a list
                     config[key] = value.split(",")
                 # Check if the key is 'comparator' and if its value matches a known function
                 elif key == "comparator" and isinstance(value, str):
                     comparator_class = globals().get(value)
                     if comparator_class is None:
-                        raise ValueError(f"Comparator '{value}' not found.")
+                        raise EvalConfigError(f"Comparator '{value}' not found.")
                     config[key] = comparator_class()  # Instantiate comparator
                 # Handle both string and list values for dynamic ID replacement
                 if isinstance(value, str):
@@ -1696,11 +2362,16 @@ class EvaluationRunner:
                                 column_ref, self.dataset.id
                             )
                             if not column:
-                                raise ValueError(
+                                raise EvalConfigError(
                                     f"Column '{column_ref}' not found in dataset"
                                 )
 
-                            cell = Cell.objects.get(column=column, row=row)
+                            cell = Cell.objects.get(
+                                column=column,
+                                row=row,
+                                dataset_id=row.dataset_id,
+                                column__dataset_id=row.dataset_id,
+                            )
                             if cell.status == CellStatus.ERROR.value:
                                 raise ValueError(
                                     get_error_message("EVALUATION_NOT_FOR_ERROR_CELL")
@@ -1712,7 +2383,7 @@ class EvaluationRunner:
                                 str(cell_value) if cell_value is not None else "",
                             )
                         except Cell.DoesNotExist:
-                            raise ValueError(  # noqa: B904
+                            raise EvalConfigError(  # noqa: B904
                                 f"Cell with column='{column_ref}' and row={row} not found."
                             )
                         except Exception as e:
@@ -1722,8 +2393,8 @@ class EvaluationRunner:
                                 raise ValueError(  # noqa: B904
                                     get_error_message("EVALUATION_NOT_FOR_ERROR_CELL")
                                 )
-                            raise ValueError(  # noqa: B904
-                                f"Error resolving column '{column_ref}': {str(e)}"
+                            raise EvalConfigError(  # noqa: B904
+                                f"Error resolving column '{column_ref}'."
                             )
                     else:
                         value = value.replace(f"{{{{{match}}}}}", match)
@@ -1734,7 +2405,7 @@ class EvaluationRunner:
 
     def format_output(self, result_data, row=None, eval_template=None):
         if not self.eval_template:
-            self.eval_template = eval_template
+            self.eval_template = self._prepare_template(eval_template)
 
             if (
                 eval_template
@@ -1768,7 +2439,7 @@ class EvaluationRunner:
             if isinstance(data, dict):
                 value = "Passed" if not result_data.get("failure") else "Failed"
             elif (
-                self.eval_template.config.get("eval_type_id")
+                self._get_effective_eval_config().get("eval_type_id")
                 == "DeterministicEvaluator"
             ):
                 if not self.eval_template.multi_choice:
@@ -1863,10 +2534,17 @@ class EvaluationRunner:
                 and isinstance(choice_result, list)
                 and choice_result
             ):
-                first = str(choice_result[0])
-                mapped = apply_choice_scores(first, self.eval_template.choice_scores)
+                picked_scores = [
+                    s
+                    for s in (
+                        apply_choice_scores(str(c), self.eval_template.choice_scores)
+                        for c in choice_result
+                    )
+                    if s is not None
+                ]
+                mean = sum(picked_scores) / len(picked_scores) if picked_scores else 0.0
                 value = {
-                    "score": mapped if mapped is not None else 0.0,
+                    "score": mean,
                     "choices": choice_result,
                 }
             else:
@@ -1880,6 +2558,7 @@ class EvaluationRunner:
         """Run one evaluation for a single row with input validation."""
         # Build ordered inputs from mapping keys and row values.
         required_field, mapping = self._prepare_mapping_data(row, mappings)
+        effective_config = self._get_effective_eval_config()
         config_copy = config.copy()
         kb_id = (
             str(self.user_eval_metric.kb_id)
@@ -1910,7 +2589,7 @@ class EvaluationRunner:
             for item in items:
                 if not item:
                     continue
-                if _is_knowledge_base_uuid(item):
+                if _is_knowledge_base_uuid(item, row.dataset):
                     return True
                 base_col_id, _ = _extract_column_id_and_path(str(item))
                 if _resolve_column_reference(base_col_id, dataset_id):
@@ -1923,12 +2602,10 @@ class EvaluationRunner:
         required_keys = []
         optional_keys = []
         is_user_custom_eval = False
-        if getattr(self.eval_template, "config", None):
-            required_keys = self.eval_template.config.get("required_keys", [])
-            optional_keys = self.eval_template.config.get("optional_keys", [])
-            is_user_custom_eval = self.eval_template.config.get(
-                "custom_eval", False
-            )
+        if effective_config:
+            required_keys = effective_config.get("required_keys", [])
+            optional_keys = effective_config.get("optional_keys", [])
+            is_user_custom_eval = effective_config.get("custom_eval", False)
 
         # Emptiness rules live in the shared validator so dataset,
         # playground, tracing, and SDK paths apply the same logic.
@@ -1955,16 +2632,16 @@ class EvaluationRunner:
                 # Raise if mapped key has no row value.
                 if key not in required_field:
                     if not _has_valid_mapping(mapping_config, row.dataset_id):
-                        raise ValueError(
+                        raise EvalConfigError(
                             f"Invalid mapping for '{key}'. Please check your input mapping."
                         )
-                    raise ValueError(
+                    raise EvalConfigError(
                         f"No input received for '{key}'. Please check your input."
                     )
                 # Map back from key to row value via the ordered lists.
                 value = mapping[required_field.index(key)]
                 if is_empty_value(value):
-                    raise ValueError(
+                    raise EvalConfigError(
                         f"No input received for '{key}'. Please check your input."
                     )
 
@@ -1977,16 +2654,19 @@ class EvaluationRunner:
         # Mapped-but-unresolved keys count as empty so the all-empty
         # safety net can still fire for custom evals.
         for key in keys_to_check:
-            mapping_config = (
-                mappings.get(key) if isinstance(mappings, dict) else None
-            )
+            mapping_config = mappings.get(key) if isinstance(mappings, dict) else None
             if _is_mapped(mapping_config):
                 mapped_keys_for_validation.add(key)
                 if key not in values_for_validation:
                     values_for_validation[key] = None
 
+        validation_template = self.eval_template
+        if effective_config != (getattr(self.eval_template, "config", None) or {}):
+            # Confirmed validate_eval_inputs only reads `.config`.
+            validation_template = SimpleNamespace(config=effective_config)
+
         partial_input_warning, _normalized_values = validate_eval_inputs(
-            self.eval_template,
+            validation_template,
             values_for_validation,
             mapped_keys=mapped_keys_for_validation,
         )
@@ -2003,11 +2683,7 @@ class EvaluationRunner:
 
         # Validate param modalities for function evals (deterministic evals
         # validate inside their own _validate_param_modalities).
-        param_modalities = (
-            self.eval_template.config.get("param_modalities", {})
-            if getattr(self.eval_template, "config", None)
-            else {}
-        )
+        param_modalities = effective_config.get("param_modalities", {})
         if param_modalities and not self.futureagi_eval:
             for key in required_keys:
                 if key not in param_modalities or key not in required_field:
@@ -2037,7 +2713,7 @@ class EvaluationRunner:
                         if isinstance(column_type, str)
                         else str(column_type).title()
                     )
-                    raise ValueError(
+                    raise EvalConfigError(
                         f"Input type mismatch for parameter '{key}': "
                         f"Expected {allowed}, but received {received}. "
                         f"Please check your evaluation mapping configuration and ensure "
@@ -2048,65 +2724,28 @@ class EvaluationRunner:
             required_field=required_field, mapping=mapping, config=config
         )
 
-        # Inject ground truth config if enabled on the template
         if getattr(self.eval_template, "config", None):
-            gt_config_in_template = self.eval_template.config.get("ground_truth")
-            if gt_config_in_template and gt_config_in_template.get("enabled"):
-                from model_hub.utils.ground_truth_retrieval import (
-                    format_few_shot_examples,
-                    get_ground_truth_few_shot_examples,
-                    load_ground_truth_config,
-                )
+            from model_hub.services.ground_truth_service import GroundTruthService
 
-                gt_config = load_ground_truth_config(self.eval_template)
-                if gt_config:
-                    try:
-                        from model_hub.models.evals_metric import EvalGroundTruth
+            GroundTruthService.inject_context(
+                _mapped,
+                self.eval_template,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
+            )
 
-                        gt_obj = EvalGroundTruth.objects.filter(
-                            id=gt_config["ground_truth_id"], deleted=False
-                        ).first()
-                        if gt_obj:
-                            gt_config["embedding_status"] = gt_obj.embedding_status
-                    except Exception:
-                        gt_obj = None
+        from model_hub.utils.function_eval_params import merge_code_eval_kwargs
 
-                    template_eval_type_id = self.eval_template.config.get(
-                        "eval_type_id", ""
-                    )
-                    if (
-                        template_eval_type_id == "CustomPromptEvaluator"
-                        and gt_obj
-                        and gt_obj.embedding_status == "completed"
-                    ):
-                        gt_examples = get_ground_truth_few_shot_examples(
-                            gt_config, _mapped
-                        )
-                        if gt_examples:
-                            injection_format = gt_config.get(
-                                "injection_format", "structured"
-                            )
-                            formatted = format_few_shot_examples(
-                                gt_examples,
-                                gt_obj.role_mapping,
-                                injection_format,
-                            )
-                            _mapped["ground_truth_few_shot"] = formatted
-                    else:
-                        _mapped["ground_truth_config"] = gt_config
+        binding_config = (
+            self.user_eval_metric.config
+            if self.user_eval_metric
+            else config
+            if isinstance(config, dict)
+            else None
+        )
+        _mapped = merge_code_eval_kwargs(_mapped, self.eval_template, binding_config)
 
-        # For code evals, inject static user-defined params stored in the
-        # UserEvalMetric config so they reach evaluate() as **kwargs.
         if getattr(self.eval_template, "eval_type", "") == "code":
-            user_metric_params = {}
-            if self.user_eval_metric:
-                user_metric_params = self.user_eval_metric.config.get("params", {})
-            elif isinstance(config, dict):
-                user_metric_params = config.get("params", {})
-            if isinstance(user_metric_params, dict):
-                _mapped.update(user_metric_params)
-
-            # Preprocess inputs for code evals that need external data (e.g. CLIP embeddings)
             from evaluations.engine.preprocessing import preprocess_inputs
 
             _mapped = preprocess_inputs(self.eval_template.name, _mapped)
@@ -2117,20 +2756,19 @@ class EvaluationRunner:
         _di_raw = {}
         if self.user_eval_metric and self.user_eval_metric.config:
             _uem_cfg = self.user_eval_metric.config
-            _di_raw = (
-                _uem_cfg.get("run_config", {}).get("data_injection", {})
-                or _uem_cfg.get("data_injection", {})
-            )
+            _di_raw = _uem_cfg.get("run_config", {}).get(
+                "data_injection", {}
+            ) or _uem_cfg.get("data_injection", {})
         if not _di_raw and self.eval_template:
-            _di_raw = self.eval_template.config.get("data_injection", {})
+            _di_raw = effective_config.get("data_injection", {})
         _di = _di_normalize(_di_raw)
 
         if _di["full_row"] and "row_context" not in _mapped:
             try:
                 row_dict = {}
-                cells = Cell.objects.filter(
-                    row=row, deleted=False
-                ).select_related("column")
+                cells = Cell.objects.filter(row=row, deleted=False).select_related(
+                    "column"
+                )
                 for cell in cells:
                     col_name = cell.column.name if cell.column else None
                     if not col_name:
@@ -2147,8 +2785,12 @@ class EvaluationRunner:
             except Exception as e:
                 logger.warning("eval_runner_row_context_build_failed", error=str(e))
 
+        eval_result = eval_instance.run(**_mapped)
+        if _evaluator_returned_no_result(eval_result):
+            raise EvalConfigError(EVAL_NO_RESULT_REASON)
+
         return (
-            eval_instance.run(**_mapped),
+            eval_result,
             required_field_error,
             mapping_error,
             config_error,
@@ -2165,7 +2807,7 @@ class EvaluationRunner:
             row,
             self.replace_column_id,
             self.column.id,
-            self.eval_template.config.get("run_prompt_column", False),
+            self._get_effective_eval_config().get("run_prompt_column", False),
             runner=self,
             eval_template_name=self.eval_template.name,
         )
@@ -2263,7 +2905,10 @@ class EvaluationRunner:
         # Batch fetch all cells in a single query with select_related
         if column_ids:
             cells = Cell.objects.filter(
-                column__id__in=column_ids, row=row
+                column__id__in=column_ids,
+                row=row,
+                dataset_id=row.dataset_id,
+                column__dataset_id=row.dataset_id,
             ).select_related("column")
             cells_by_column = {str(cell.column_id): cell for cell in cells}
 
@@ -2293,91 +2938,12 @@ class EvaluationRunner:
         except Exception:
             logger.error(f"unable to retrieve rule prompt for column id : {column_id}")
 
-        input_token_count = (count_tiktoken_tokens(
-            input_words_string, cell_values_image_urls
-        ) if count_tiktoken_tokens else 0)
-        return input_token_count
-
-    def _resolve_version(self):
-        """Resolve the eval template version to use. Sets self._resolved_version."""
-        if self._resolved_version is not None or not self.eval_template:
-            return
-
-        try:
-            from model_hub.models.evals_metric import EvalTemplateVersion
-
-            organization = None
-            if self.organization_id:
-                organization = Organization.objects.filter(
-                    id=self.organization_id
-                ).first()
-            elif self.user_eval_metric and self.user_eval_metric.organization:
-                organization = self.user_eval_metric.organization
-            elif self.eval_template and self.eval_template.organization:
-                organization = self.eval_template.organization
-
-            if self.version_number is not None:
-                # Look up specific version
-                self._resolved_version = (
-                    EvalTemplateVersion.all_objects.filter(
-                        eval_template=self.eval_template,
-                        version_number=self.version_number,
-                        deleted=False,
-                    )
-                    .filter(
-                        models.Q(organization__isnull=True)
-                        | models.Q(organization=organization)
-                    )
-                    .first()
-                )
-            else:
-                # Use default version
-                self._resolved_version = EvalTemplateVersion.objects.get_default(
-                    self.eval_template, organization
-                )
-
-            # Increment usage count
-            if self._resolved_version:
-                EvalTemplateVersion.all_objects.filter(
-                    id=self._resolved_version.id
-                ).update(usage_count=models.F("usage_count") + 1)
-        except Exception:
-            # Backward compatibility — don't break if versions don't exist yet
-            logger.debug("Version resolution skipped — no versions found")
-            self._resolved_version = None
-
-    def _apply_version_overrides(self, config):
-        """Apply prompt overrides from the resolved version to the config."""
-        if not self._resolved_version:
-            return config
-
-        from model_hub.utils.prompt_migration import prompt_messages_to_flat_config
-
-        flat = prompt_messages_to_flat_config(
-            self._resolved_version.prompt_messages or []
+        input_token_count = (
+            count_tiktoken_tokens(input_words_string, cell_values_image_urls)
+            if count_tiktoken_tokens
+            else 0
         )
-
-        # Override prompt fields if version has them
-        if flat.get("system_prompt") is not None:
-            config["system_prompt"] = flat["system_prompt"]
-        if flat.get("rule_prompt") is not None:
-            config["rule_prompt"] = flat["rule_prompt"]
-        if flat.get("criteria") is not None and self.criteria is None:
-            criteria_text = flat["criteria"]
-            # Convert named variables ({{input}}, {{output}}) back to
-            # {{variable_N}} format expected by the deterministic evaluator.
-            required_keys = config.get("required_keys", [])
-            for i, key in enumerate(required_keys):
-                criteria_text = criteria_text.replace(
-                    f"{{{{{key}}}}}", f"{{{{variable_{i + 1}}}}}"
-                )
-            self.criteria = criteria_text
-
-        # Override model if version specifies one
-        if self._resolved_version.model:
-            config["model"] = self._resolved_version.model
-
-        return config
+        return input_token_count
 
     def _create_eval_instance(
         self,
@@ -2386,6 +2952,8 @@ class EvaluationRunner:
         model=ModelChoices.TURING_LARGE.value,
         kb_id=None,
         runtime_config=None,
+        organization_id=None,
+        workspace_id=None,
     ):
         """Create evaluation instance based on configuration.
 
@@ -2395,28 +2963,55 @@ class EvaluationRunner:
         """
         from evaluations.engine.instance import create_eval_instance
         from evaluations.engine.registry import get_eval_class
+        from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.eval_template_as_of import is_template_version_copy
+
+        if self.eval_template is not None:
+            self.eval_template = self._prepare_template(self.eval_template)
 
         if eval_class:
             self.eval_class = eval_class
         elif not self.eval_class:
-            eval_type_id = self.eval_template.config.get("eval_type_id", "")
+            eval_type_id = self._get_effective_eval_config().get("eval_type_id", "")
             self.eval_class = get_eval_class(eval_type_id)
 
         if runtime_config is None and self.user_eval_metric:
             runtime_config = self.user_eval_metric.config
 
-        instance, criteria = create_eval_instance(
-            eval_class=self.eval_class,
-            eval_template=self.eval_template,
-            config=config,
-            model=model,
-            kb_id=kb_id,
-            runtime_config=runtime_config,
-            organization_id=str(self.organization_id) if self.organization_id else None,
-            workspace_id=str(self.workspace_id) if self.workspace_id else None,
-            version_number=self.version_number,
-            is_futureagi=self.futureagi_eval,
+        resolved_organization_id = organization_id or self.organization_id
+        resolved_workspace_id = (
+            workspace_id if organization_id or workspace_id else self.workspace_id
         )
+        dataset = self.optimize.dataset if self.optimize is not None else self.dataset
+        if not organization_id and dataset is not None:
+            resolved_organization_id = dataset.organization_id
+            resolved_workspace_id = dataset.workspace_id
+
+        create_kwargs = {
+            "eval_class": self.eval_class,
+            "eval_template": self.eval_template,
+            "config": config,
+            "model": model,
+            "kb_id": kb_id,
+            "runtime_config": runtime_config,
+            "organization_id": (
+                str(resolved_organization_id) if resolved_organization_id else None
+            ),
+            "workspace_id": (
+                str(resolved_workspace_id) if resolved_workspace_id else None
+            ),
+            "version_number": self.version_number,
+            "is_futureagi": self.futureagi_eval,
+            "use_working_copy": getattr(self, "use_working_copy", False),
+        }
+        if (
+            build_from_version_enabled()
+            and not getattr(self, "use_working_copy", False)
+            and is_template_version_copy(self.eval_template)
+        ):
+            create_kwargs["resolved_version"] = self._resolved_version
+
+        instance, criteria = create_eval_instance(**create_kwargs)
 
         # Preserve side effects that dataset path reads via self
         if criteria:
@@ -2426,7 +3021,8 @@ class EvaluationRunner:
 
     def _prepare_eval_config(self, config, model=ModelChoices.TURING_LARGE.value):
         """Prepare evaluation configuration"""
-        eval_type_id = self.eval_template.config.get("eval_type_id")
+        effective_config = self._get_effective_eval_config()
+        eval_type_id = effective_config.get("eval_type_id")
 
         if eval_type_id == "CustomCodeEval":
             # Code evals only need the code string — strip everything else.
@@ -2434,15 +3030,15 @@ class EvaluationRunner:
             # update via the API, criteria holds the LLM-prompt text, not
             # Python code, which would produce a silent "skip" result.
             config = {
-                "code": self.eval_template.config.get("code") or config.get("code", ""),
+                "code": effective_config.get("code") or config.get("code", ""),
             }
             return config
 
         if eval_type_id == "AgentEvaluator":
             # Agent eval — uses Falcon AI AgentLoop for multi-turn reasoning
-            config["rule_prompt"] = self.eval_template.config.get("rule_prompt")
-            config["model"] = model or self.eval_template.config.get("model")
-            raw_output = self.eval_template.config.get("output")
+            config["rule_prompt"] = effective_config.get("rule_prompt")
+            config["model"] = model or effective_config.get("model")
+            raw_output = effective_config.get("output")
             if self.eval_template.choice_scores and raw_output != "Pass/Fail":
                 config["output_type"] = "choices"
             else:
@@ -2462,66 +3058,59 @@ class EvaluationRunner:
                 else 0.5
             )
             config["reverse_output"] = bool(
-                self.eval_template.config.get("reverse_output", False)
+                effective_config.get("reverse_output", False)
             )
-            config["check_internet"] = self.eval_template.config.get(
-                "check_internet", False
-            )
-            config["knowledge_base_id"] = self.eval_template.config.get(
-                "knowledge_base_id"
-            )
-            config["agent_mode"] = self.eval_template.config.get("agent_mode", "agent")
-            config["tools"] = self.eval_template.config.get("tools", {})
-            config["knowledge_bases"] = self.eval_template.config.get(
-                "knowledge_bases", []
-            )
+            config["check_internet"] = effective_config.get("check_internet", False)
+            config["knowledge_base_id"] = effective_config.get("knowledge_base_id")
+            config["agent_mode"] = effective_config.get("agent_mode", "agent")
+            config["tools"] = effective_config.get("tools", {})
+            config["knowledge_bases"] = effective_config.get("knowledge_bases", [])
             # data_injection: prefer user's eval metric config (run_config),
             # fall back to the base template config. Normalize to canonical
             # snake_case flags so downstream code never has to re-handle aliases.
             _uem_di = {}
             if self.user_eval_metric and self.user_eval_metric.config:
-                _uem_di = (
-                    self.user_eval_metric.config.get("run_config", {}).get("data_injection", {})
-                    or self.user_eval_metric.config.get("data_injection", {})
-                )
+                _uem_di = self.user_eval_metric.config.get("run_config", {}).get(
+                    "data_injection", {}
+                ) or self.user_eval_metric.config.get("data_injection", {})
             config["data_injection"] = _di_normalize(
-                _uem_di or self.eval_template.config.get("data_injection", {})
+                _uem_di or effective_config.get("data_injection", {})
             )
-            config["summary"] = self.eval_template.config.get(
-                "summary", {"type": "concise"}
-            )
+            config["summary"] = effective_config.get("summary", {"type": "concise"})
             # Pass org/workspace context for tool resolution
             config["organization_id"] = (
                 str(self.eval_template.organization.id)
                 if self.eval_template.organization
-                else str(self.organization_id) if self.organization_id else None
+                else str(self.organization_id)
+                if self.organization_id
+                else None
             )
             config["workspace_id"] = (
                 str(self.eval_template.workspace.id)
                 if getattr(self.eval_template, "workspace", None)
-                else str(self.workspace_id) if self.workspace_id else None
+                else str(self.workspace_id)
+                if self.workspace_id
+                else None
             )
 
         elif eval_type_id == "CustomPromptEvaluator":
-            config["provider"] = self.eval_template.config.get("provider")
-            config["rule_prompt"] = self.eval_template.config.get("rule_prompt")
-            config["system_prompt"] = self.eval_template.config.get("system_prompt")
+            config["provider"] = effective_config.get("provider")
+            config["rule_prompt"] = effective_config.get("rule_prompt")
+            config["system_prompt"] = effective_config.get("system_prompt")
             # If choice_scores are defined, force choices mode
-            raw_output = self.eval_template.config.get("output")
+            raw_output = effective_config.get("output")
             if self.eval_template.choice_scores and raw_output != "Pass/Fail":
                 config["output_type"] = "choices"
             else:
                 config["output_type"] = raw_output
             # Multi-message and few-shot support
-            if self.eval_template.config.get("messages"):
-                config["messages"] = self.eval_template.config.get("messages")
-            if self.eval_template.config.get("few_shot_examples"):
-                config["few_shot_examples"] = self.eval_template.config.get(
-                    "few_shot_examples"
-                )
+            if effective_config.get("messages"):
+                config["messages"] = effective_config.get("messages")
+            if effective_config.get("few_shot_examples"):
+                config["few_shot_examples"] = effective_config.get("few_shot_examples")
 
             # Resolve model — prefer runtime model over stored config
-            raw_model = model or self.eval_template.config.get("model")
+            raw_model = model or effective_config.get("model")
             futureagi_models = {
                 ModelChoices.TURING_LARGE.value,
                 ModelChoices.TURING_SMALL.value,
@@ -2532,18 +3121,21 @@ class EvaluationRunner:
                 config["api_key"] = None
                 config["provider"] = "turing"
             else:
-                # External models: use litellm with org API key
+                # External models: use litellm with org API key, sent to the
+                # provider the saved credentials belong to.
                 config["api_key"] = self._get_api_key(
                     config["model"],
                     organization_id=self.eval_template.organization.id,
                     workspace_id=getattr(self.eval_template, "workspace_id", None),
                 )
+                credential_provider = getattr(self, "_credential_provider", None)
+                if credential_provider:
+                    _log_provider_override(config.get("provider"), credential_provider)
+                    config["provider"] = credential_provider
 
             # Pass agent config flags to evaluator
-            config["check_internet"] = self.eval_template.config.get(
-                "check_internet", False
-            )
-            config["multi_choice"] = self.eval_template.config.get("multi_choice")
+            config["check_internet"] = effective_config.get("check_internet", False)
+            config["multi_choice"] = effective_config.get("multi_choice")
             # Derive choices from choice_scores if not set on template
             config["choices"] = self.eval_template.choices or (
                 list(self.eval_template.choice_scores.keys())
@@ -2559,6 +3151,10 @@ class EvaluationRunner:
                 organization_id=config.get("organization_id"),
                 workspace_id=config.get("workspace_id"),
             )
+            credential_provider = getattr(self, "_credential_provider", None)
+            if credential_provider:
+                _log_provider_override(config.get("provider"), credential_provider)
+                config["provider"] = credential_provider
 
         if self.futureagi_eval:
             config = self._prepare_futureagi_config(config=config, model=model)
@@ -2573,14 +3169,20 @@ class EvaluationRunner:
         )
 
         if not api_key:
-            raise ValueError(
+            raise EvalConfigError(
                 f"No API key found for organization {self.user_eval_metric.organization.id}"
             )
 
+        if not model_manager.credential_provider:
+            # Saved credentials with no provider can't be sent to a known provider.
+            raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
+        # The provider these credentials were saved for, used for the call.
+        self._credential_provider = model_manager.credential_provider
         return api_key
 
     def _prepare_futureagi_config(self, config, model=ModelChoices.TURING_LARGE.value):
         """Prepare configuration for FutureAGI evaluation"""
+        effective_config = self._get_effective_eval_config()
         config["api_key"] = None
         if self.user_eval_metric:
             config["knowledge_base_id"] = (
@@ -2597,26 +3199,21 @@ class EvaluationRunner:
 
         if (
             self.eval_template
-            and self.eval_template.config.get("eval_type_id")
-            == "DeterministicEvaluator"
+            and effective_config.get("eval_type_id") == "DeterministicEvaluator"
         ):
             if "rule_prompt" not in config:
                 config["choices"] = self.eval_template.choices
                 config["rule_prompt"] = self.eval_template.criteria
                 config["multi_choice"] = self.eval_template.multi_choice
-                config["custom_eval"] = self.eval_template.config.get(
-                    "custom_eval", False
-                )
+                config["custom_eval"] = effective_config.get("custom_eval", False)
 
             config["model_type"] = model
 
             # Pass param_modalities and required_keys for validation
-            if "param_modalities" in self.eval_template.config:
-                config["param_modalities"] = self.eval_template.config[
-                    "param_modalities"
-                ]
-            if "required_keys" in self.eval_template.config:
-                config["required_keys"] = self.eval_template.config["required_keys"]
+            if "param_modalities" in effective_config:
+                config["param_modalities"] = effective_config["param_modalities"]
+            if "required_keys" in effective_config:
+                config["required_keys"] = effective_config["required_keys"]
 
         if config.get("criteria"):
             self.criteria = config.pop("criteria")
@@ -2655,7 +3252,7 @@ class EvaluationRunner:
         if value == CellStatus.ERROR.value and api_call_log_row:
             try:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
-                api_call_log_row.save(update_fields=["status"])
+                api_call_log_row.save(update_fields=["status", "updated_at"])
 
                 refund_config = {"evaluation_id": str(self.user_eval_metric_id)}
                 if refund_cost_for_api_call is not None:
@@ -2665,7 +3262,7 @@ class EvaluationRunner:
         elif value == CellStatus.PASS.value and api_call_log_row:
             try:
                 api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-                api_call_log_row.save(update_fields=["status"])
+                api_call_log_row.save(update_fields=["status", "updated_at"])
             except Exception as e:
                 logger.error(f"Error updating success api call status: {str(e)}")
 
@@ -2783,6 +3380,12 @@ class EvaluationRunner:
 
         Args:
             row_ids: Optional list of row IDs to process. If None, processes all rows.
+
+        Returns:
+            True when the usage limiter declined every row of the run, else
+            False: every row processed here was declined and every eval cell
+            of the metric holds the usage limit error. For a batch (row_ids)
+            this is decided once all cells of the eval column are complete.
         """
         # Use self.dataset which can be set by caller (e.g., for base evaluations
         # where experiment.dataset differs from user_eval_metric.dataset)
@@ -2819,6 +3422,9 @@ class EvaluationRunner:
             rows.values_list("id", flat=True), column.id, dataset.id, cell_data
         )
         mappings = self.user_eval_metric.config.get("mapping")
+
+        # Rows the usage limiter declined; the row threads add to it.
+        self._usage_declined_row_ids: set[str] = set()
 
         # Increase max_workers for more parallelism
         success = 0
@@ -2858,8 +3464,12 @@ class EvaluationRunner:
                 try:
                     future.result()
                     success += 1
-                except Exception as e:
-                    logger.exception(f"Error processing row: {str(e)}")
+                except Exception as e:  # noqa: BLE001 - a failed row marks its cell errored; class only
+                    logger.error(
+                        "eval_row_future_failed",
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
                     fail += 1
                     if _cancel_requested:
                         # User stopped this eval — leave the "Evaluation
@@ -2871,7 +3481,7 @@ class EvaluationRunner:
                     # experiment completion.
                     row = future_to_row[future]
                     try:
-                        error_msg = str(e)[:500]
+                        error_msg = _failed_row_reason(e)
                         error_value = {
                             "error": error_msg,
                             "debug_info": (
@@ -2899,14 +3509,18 @@ class EvaluationRunner:
                                 dataset, reason_column_name
                             )
                             if reason_column is not None:
+                                refusal = input_too_large_refusal(e)
+                                reason_text = (
+                                    str(refusal)
+                                    if refusal is not None
+                                    else "No reasoning available. Please rerun the evaluation."
+                                )
                                 self._create_reason_cell(
                                     dataset,
                                     reason_column,
                                     row,
-                                    {
-                                        "reason": "No reasoning available. Please rerun the evaluation."
-                                    },
-                                    "No reasoning available. Please rerun the evaluation.",
+                                    {"reason": reason_text},
+                                    reason_text,
                                     CellStatus.ERROR.value,
                                 )
                     except Exception as cell_error:
@@ -2914,6 +3528,7 @@ class EvaluationRunner:
 
         # Only track and update column status if processing all rows
         # For batch processing, status will be checked after each batch
+        all_rows_declined = False
         if not row_ids:
             source = (
                 MixpanelSources.OPTIMIZE.value
@@ -2940,9 +3555,55 @@ class EvaluationRunner:
 
             column.status = StatusType.COMPLETED.value
             column.save(update_fields=["status"])
+            # True when the usage limiter declined every row of the run.
+            declined = len(self._usage_declined_row_ids)
+            all_rows_declined = (
+                bool(future_to_row)
+                and declined == len(future_to_row)
+                and self._all_eval_cells_declined(dataset)
+            )
         else:
             # For batch processing, check if all cells are complete after processing this batch
-            self._check_and_update_eval_status(column.id)
+            # True when the usage limiter declined every row of this batch.
+            declined = len(self._usage_declined_row_ids)
+            batch_declined = bool(future_to_row) and declined == len(future_to_row)
+            all_rows_declined = self._check_and_update_eval_status(
+                column.id, batch_declined=batch_declined
+            )
+        return all_rows_declined
+
+    def _all_eval_cells_declined(self, dataset):
+        """True when every eval result cell of this metric in ``dataset``
+        holds the usage limit error.
+
+        An experiment has one eval column per output column and a batch run
+        has one runner per batch, so the cells are the record of the rest of
+        the run. Reason columns share the source_id suffix and are left out.
+        """
+        metric_id = str(self.user_eval_metric_id)
+        cells = Cell.objects.filter(
+            models.Q(
+                column__source=SourceChoices.EVALUATION.value,
+                column__source_id=metric_id,
+            )
+            | models.Q(
+                column__source__in=[
+                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                    SourceChoices.OPTIMISATION_EVALUATION.value,
+                ],
+                column__source_id__endswith=f"-sourceid-{metric_id}",
+            ),
+            dataset=dataset,
+            column__deleted=False,
+            deleted=False,
+        )
+        # A result or a running row settles it without reading every cell.
+        if cells.exclude(status=CellStatus.ERROR.value).exists():
+            return False
+        return all(
+            _holds_usage_limit_error(value_infos)
+            for value_infos in cells.values_list("value_infos", flat=True)
+        )
 
     def _process_and_create_cell(self, row, mappings, dataset, column):
         """Process a single row and create its cell"""
@@ -2951,13 +3612,21 @@ class EvaluationRunner:
             response, status, value = self._process_eval_result(row, mappings)
             self._create_cell(dataset, column, row, response, value, status)
         except Exception as e:
-            logger.error(f"Error processing row {row.id}: {str(e)}")
+            logger.error(
+                "eval_row_processing_failed",
+                row_id=str(row.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             raise e
         finally:
             close_old_connections()
 
     def run_evaluation_for_row(self, row_id):
-        """Run evaluation for a specific row."""
+        """Run evaluation for a specific row.
+
+        Returns True when the usage limiter declined the row, else False.
+        """
         try:
             close_old_connections()
             # Load the user eval metric and related data
@@ -2980,9 +3649,13 @@ class EvaluationRunner:
             # Get the mappings from the user eval metric config
             mappings = self.user_eval_metric.config.get("mapping")
 
+            # Rows the usage limiter declined; _process_eval_result adds to it.
+            self._usage_declined_row_ids = set()
+
             # Process the evaluation result for the specific row
             response, status, value = self._process_eval_result(row, mappings)
             self._create_cell(dataset, column, row, response, value, status)
+            return str(row.id) in self._usage_declined_row_ids
 
         except ObjectDoesNotExist:
             raise ValueError("Row or UserEvalMetric not found.")  # noqa: B904
@@ -2991,10 +3664,21 @@ class EvaluationRunner:
         finally:
             close_old_connections()
 
-    def _check_and_update_eval_status(self, column_id):
-        """Check if all cells are complete (pass/error) and update column/user_eval_metric status"""
+    def _check_and_update_eval_status(self, column_id, batch_declined=False):
+        """Check if all cells are complete (pass/error) and update column/user_eval_metric status
+
+        Args:
+            batch_declined: True when the usage limiter declined every row of
+                the batch just processed.
+
+        Returns:
+            True when the run ends with every row declined: ``batch_declined``
+            and every eval cell of the metric holds the usage limit error. The
+            metric is then FAILED instead of COMPLETED.
+        """
         from django.db.models import Count, Q
 
+        all_rows_declined = False
         try:
             # Use self.dataset which can be set by caller (e.g., for base evaluations)
             dataset_to_use = (
@@ -3014,13 +3698,18 @@ class EvaluationRunner:
 
             total_cells = counts["total"]
             if total_cells == 0:
-                return
+                return False
 
             # Count cells that are complete (pass or error)
             completed_cells = counts["passed"] + counts["error"]
 
             # If all cells are complete, update column and user_eval_metric status
             if completed_cells == total_cells:
+                all_rows_declined = (
+                    batch_declined
+                    and counts["error"] == total_cells
+                    and self._all_eval_cells_declined(dataset)
+                )
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
@@ -3042,8 +3731,17 @@ class EvaluationRunner:
                         )
 
                 if not self.cancel_event:
-                    self.user_eval_metric.status = StatusType.COMPLETED.value
-                    self.user_eval_metric.save(update_fields=["status"])
+                    # A run whose every row the usage limiter declined ends
+                    # FAILED; each cell holds the reason.
+                    final_status = (
+                        StatusType.FAILED.value
+                        if all_rows_declined
+                        else StatusType.COMPLETED.value
+                    )
+                    self.user_eval_metric.status = final_status
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                        status=final_status
+                    )
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                     )
@@ -3080,6 +3778,7 @@ class EvaluationRunner:
                     )
         except Exception as e:
             logger.exception(f"Error checking eval status: {str(e)}")
+        return all_rows_declined
 
     def run_prompt(self, row_ids=None):
         """Run the evaluation based on mapped parameters and save the output
@@ -3092,6 +3791,7 @@ class EvaluationRunner:
             self.load_user_eval_metric()
 
             from sdk.utils.helpers import _get_api_call_type
+
             try:
                 from ee.usage.services.metering import check_usage
             except ImportError:
@@ -3106,40 +3806,71 @@ class EvaluationRunner:
                     else ""
                 )
             )
-            api_call_type = _get_api_call_type(
+            column_model = (
                 getattr(self.user_eval_metric, "model", None)
                 or ModelChoices.TURING_LARGE.value
+            )
+            # Can only remove the Jev label from what the column gives.
+            api_call_type = _without_unconfigured_jev_label(
+                _get_api_call_type(column_model),
+                column_model,
+                getattr(self.user_eval_metric, "template", None),
+                getattr(self.user_eval_metric, "config", None),
             )
             if check_usage is not None:
                 usage_check = check_usage(org_id, api_call_type)
                 if not usage_check.allowed:
                     self.user_eval_metric.status = StatusType.FAILED.value
-                    self.user_eval_metric.save(update_fields=["status"])
-                    raise ValueError(usage_check.reason or "Usage limit exceeded")
+                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                        status=StatusType.FAILED.value
+                    )
+                    from model_hub.tasks.user_evaluation import (
+                        _mark_cells_usage_limit_error,
+                    )
 
-            self.update_cell(row_ids=row_ids)
+                    _mark_cells_usage_limit_error(self.user_eval_metric, usage_check)
+                    raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
+
+            all_rows_declined = self.update_cell(row_ids=row_ids) is True
             logger.info(
                 f"run_prompt [update_cell done] self.cancel_event: {self.cancel_event} ----------"
             )
             if not self.cancel_event:
-                self.user_eval_metric.status = StatusType.COMPLETED.value
-                self.user_eval_metric.save(update_fields=["status"])
+                # A run whose every row the usage limiter declined ends FAILED;
+                # each cell holds the plan message and usage code.
+                final_status = (
+                    StatusType.FAILED.value
+                    if all_rows_declined
+                    else StatusType.COMPLETED.value
+                )
+                if all_rows_declined:
+                    logger.warning(
+                        "evaluation_run_usage_declined",
+                        eval_id=str(self.user_eval_metric_id),
+                    )
+                self.user_eval_metric.status = final_status
+                UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                    status=final_status
+                )
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )
         except Exception as e:
-            # traceback.print_exc()
-            logger.exception("Exception in run_prompt")
+            logger.error(
+                "Exception in run_prompt",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             self.user_eval_metric.status = StatusType.ERROR.value
-            self.user_eval_metric.save(update_fields=["status"])
+            UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
+                status=StatusType.ERROR.value
+            )
             # Flip any still-running cells (+ their paired reason cells) to
             # ERROR so the UI doesn't leave a loading skeleton behind when
             # the runner crashes before per-row error handlers get a chance.
             from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
 
-            mark_eval_cells_stopped(
-                self.user_eval_metric, reason=str(e)[:500] or "Evaluation failed"
-            )
+            mark_eval_cells_stopped(self.user_eval_metric, reason=_failed_row_reason(e))
             logger.info(
                 f"USER EVAL METRIC ERROR UPDATED self.user_eval_metric {self.user_eval_metric.id} ----------"
             )
@@ -3180,79 +3911,92 @@ class CustomEvalTemplateCreateView(CreateAPIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @validated_request(
+        request_serializer=CustomEvalTemplateCreateSerializer,
+        responses={
+            200: CustomEvalTemplateCreateResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
     def post(self, request):
         try:
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            serializer = CustomEvalTemplateCreateSerializer(data=request.data)
-            if serializer.is_valid():
-                validated_data = serializer.validated_data
-                if (
-                    EvalTemplate.objects.filter(
-                        name=validated_data.get("name"),
-                        organization=getattr(request, "organization", None)
-                        or request.user.organization,
-                        deleted=False,
-                    ).exists()
-                    or EvalTemplate.no_workspace_objects.filter(
-                        name=request.data.get("name"),
-                        owner=OwnerChoices.SYSTEM.value,
-                        deleted=False,
-                    ).exists()
-                ):
-                    return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
-
-                validated_data = prepare_user_eval_config(validated_data, bypass=False)
-                logger.debug(f"Prepared eval config: {validated_data}")
-                eval_template = EvalTemplate.objects.create(
+            validated_data = request.validated_data
+            if (
+                EvalTemplate.objects.filter(
                     name=validated_data.get("name"),
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    deleted=False,
+                ).exists()
+                or EvalTemplate.no_workspace_objects.filter(
+                    name=validated_data.get("name"),
+                    owner=OwnerChoices.SYSTEM.value,
+                    deleted=False,
+                ).exists()
+            ):
+                return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
+
+            try:
+                validated_data = prepare_user_eval_config(
+                    validated_data,
+                    False,
                     organization=organization,
-                    owner=OwnerChoices.USER.value,
-                    eval_tags=validated_data.get("eval_tags"),
-                    config=(
-                        validated_data.get("configuration")
-                        if validated_data.get("configuration", None)
-                        else validated_data.get("config")
-                    ),
-                    choices=validated_data.get("choices"),
-                    description=validated_data.get("description"),
-                    criteria=validated_data.get("criteria"),
-                    multi_choice=validated_data.get("multi_choice"),
-                    proxy_agi=validated_data.get("config", {}).get("proxy_agi", True),
-                    visible_ui=validated_data.get("config", {}).get("visible_ui", True),
-                    model=validated_data.get("config", {}).get("model", "turing_large"),
+                    workspace=getattr(request, "workspace", None),
+                )
+            except EvalTemplate.DoesNotExist:
+                return self._gm.not_found(get_error_message("MISSING_EVAL_TEMPLATE"))
+            logger.debug(f"Prepared eval config: {validated_data}")
+            eval_template = EvalTemplate.objects.create(
+                name=validated_data.get("name"),
+                organization=organization,
+                owner=OwnerChoices.USER.value,
+                eval_tags=validated_data.get("eval_tags"),
+                config=(
+                    validated_data.get("configuration")
+                    if validated_data.get("configuration", None)
+                    else validated_data.get("config")
+                ),
+                choices=validated_data.get("choices"),
+                description=validated_data.get("description"),
+                criteria=validated_data.get("criteria"),
+                multi_choice=validated_data.get("multi_choice"),
+                proxy_agi=validated_data.get("config", {}).get("proxy_agi", True),
+                visible_ui=validated_data.get("config", {}).get("visible_ui", True),
+                model=validated_data.get("config", {}).get("model", "turing_large"),
+            )
+
+            # Create v0 version for the new template
+            try:
+                from model_hub.models.evals_metric import EvalTemplateVersion
+                from model_hub.utils.prompt_migration import (
+                    config_to_prompt_messages,
                 )
 
-                # Create v0 version for the new template
-                try:
-                    from model_hub.models.evals_metric import EvalTemplateVersion
-                    from model_hub.utils.prompt_migration import (
-                        config_to_prompt_messages,
+                template_config = eval_template.config or {}
+                prompt_messages = validated_data.get("prompt_messages")
+                if not prompt_messages:
+                    prompt_messages = config_to_prompt_messages(
+                        template_config,
+                        eval_template.criteria,
+                        template_config.get("eval_type_id"),
                     )
-
-                    template_config = eval_template.config or {}
-                    prompt_messages = validated_data.get("prompt_messages")
-                    if not prompt_messages:
-                        prompt_messages = config_to_prompt_messages(
-                            template_config,
-                            eval_template.criteria,
-                            template_config.get("eval_type_id"),
-                        )
-                    EvalTemplateVersion.objects.create_version(
-                        eval_template=eval_template,
-                        prompt_messages=prompt_messages,
-                        config_snapshot=template_config,
-                        criteria=eval_template.criteria,
-                        model=eval_template.model,
-                        user=request.user,
-                        organization=organization,
-                        workspace=getattr(eval_template, "workspace", None),
-                    )
-                except Exception as e:
-                    logger.warning(f"Failed to create v0 for custom eval: {e}")
-            else:
-                return self._gm.bad_request(parse_serialized_errors(serializer))
+                EvalTemplateVersion.objects.create_version(
+                    eval_template=eval_template,
+                    prompt_messages=prompt_messages,
+                    config_snapshot=template_config,
+                    criteria=eval_template.criteria,
+                    model=eval_template.model,
+                    user=request.user,
+                    organization=organization,
+                    workspace=getattr(eval_template, "workspace", None),
+                    make_default=True,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to create v0 for custom eval: {e}")
 
             return self._gm.success_response({"eval_template_id": eval_template.id})
         except Exception as e:
@@ -3266,25 +4010,46 @@ class EvalTemplateCreateView(CreateAPIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @validated_request(
+        request_serializer=EvalTemplateSerializer,
+        responses={
+            200: ModelHubStringResultResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
     def post(self, request):
         try:
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
-            serializer = EvalTemplateSerializer(data=request.data)
-            if serializer.is_valid():
-                validated_data = serializer.validated_data
-
-                EvalTemplate.objects.create(
-                    name=validated_data.get("name"),
-                    organization=organization,
-                    owner=validated_data.get("owner"),
-                    eval_tags=validated_data.get("eval_tags"),
-                    config=validated_data.get("config"),
+            workspace = getattr(request, "workspace", None)
+            validated_data = request.validated_data
+            owner = validated_data.get("owner", OwnerChoices.USER.value)
+            if owner != OwnerChoices.USER.value:
+                return self._gm.bad_request(
+                    "Only user-owned eval templates can be created through this endpoint."
                 )
 
-                return self._gm.success_response("success")
-            return self._gm.bad_request(parse_serialized_errors(serializer))
+            eval_template = EvalTemplate.objects.create(
+                name=validated_data.get("name"),
+                organization=organization,
+                workspace=workspace,
+                owner=owner,
+                eval_tags=validated_data.get("eval_tags"),
+                config=validated_data.get("config"),
+            )
+            EvalTemplateVersion.objects.create_version(
+                eval_template=eval_template,
+                config_snapshot=eval_template.config,
+                user=request.user,
+                organization=organization,
+                workspace=workspace,
+                eval_tags=eval_template.eval_tags,
+                make_default=True,
+            )
+
+            return self._gm.success_response("success")
         except Exception as e:
             logger.exception(f"Error in creation of eval template: {str(e)}")
             return self._gm.bad_request(
@@ -3296,27 +4061,73 @@ class EvalUserTemplateCreateView(CreateAPIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @validated_request(
+        request_serializer=EvalUserTemplateSerializer,
+        responses={
+            200: ModelHubStringResultResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
     def post(self, request):
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
+            organization = _request_organization(request)
+            workspace = getattr(request, "workspace", None) or get_current_workspace()
+            validated_data = request.validated_data
+
+            dataset = (
+                _request_dataset_queryset(request)
+                .filter(id=validated_data.get("dataset_id"))
+                .first()
             )
-            serializer = EvalUserTemplateSerializer(data=request.data)
-            if serializer.is_valid():
-                validated_data = serializer.validated_data
+            if not dataset:
+                return self._gm.not_found("Dataset not found")
 
-                UserEvalMetric.objects.create(
-                    name=validated_data.get("name"),
-                    organization=organization,
-                    dataset_id=validated_data.get("dataset_id"),
-                    template_id=validated_data.get("template_id"),
-                    config=validated_data.get("config"),
-                    user=request.user,
-                    model=validated_data.get("model", ModelChoices.TURING_LARGE.value),
+            template = (
+                _request_eval_template_queryset(request)
+                .filter(id=validated_data.get("template_id"))
+                .first()
+            )
+            if not template:
+                return self._gm.not_found("Eval template not found")
+
+            if UserEvalMetric.objects.filter(
+                _request_workspace_filter(request),
+                organization=organization,
+                dataset=dataset,
+                name=validated_data.get("name"),
+                deleted=False,
+            ).exists():
+                return self._gm.bad_request(get_error_message("EVAL_NAME_EXISTS"))
+
+            mapped_column_ids = _mapped_column_ids(validated_data.get("config") or {})
+            if mapped_column_ids:
+                existing_column_ids = set(
+                    Column.objects.filter(
+                        id__in=mapped_column_ids,
+                        dataset=dataset,
+                        deleted=False,
+                    ).values_list("id", flat=True)
                 )
+                if {str(column_id) for column_id in existing_column_ids} != set(
+                    mapped_column_ids
+                ):
+                    return self._gm.bad_request(
+                        "Eval mapping contains columns outside the selected dataset."
+                    )
 
-                return self._gm.success_response("success")
-            return self._gm.bad_request(parse_serialized_errors(serializer))
+            UserEvalMetric.objects.create(
+                name=validated_data.get("name"),
+                organization=organization,
+                workspace=workspace,
+                dataset=dataset,
+                template=template,
+                config=validated_data.get("config"),
+                user=request.user,
+                model=validated_data.get("model", ModelChoices.TURING_LARGE.value),
+            )
+
+            return self._gm.success_response("success")
         except Exception as e:
             logger.exception(f"Error in creation of user eval template: {str(e)}")
             return self._gm.bad_request(
@@ -3353,7 +4164,7 @@ class DatasetEvalStatsView(APIView):
         columns = Column.objects.filter(
             id__in=column_ids, dataset__organization_id=organization_id
         ).select_related("dataset")
-        dataset_ids = set(col.dataset_id for col in columns)
+        dataset_ids = {col.dataset_id for col in columns}
 
         # If we found datasets, filter metrics by those datasets
         if dataset_ids:
@@ -3369,7 +4180,7 @@ class DatasetEvalStatsView(APIView):
             )
 
         # Create a set of column_ids for faster lookup
-        column_id_set = set(str(cid) for cid in column_ids)
+        column_id_set = {str(cid) for cid in column_ids}
 
         # Filter metrics in Python - check if any column_id is used
         return [
@@ -3385,6 +4196,9 @@ class DatasetEvalStatsView(APIView):
             )
         ]
 
+    @swagger_auto_schema(
+        responses={200: DatasetEvalStatsResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
+    )
     def get(self, request, dataset_id):
         try:
             # Get all evaluation columns for this dataset
@@ -3443,7 +4257,10 @@ class DatasetEvalStatsView(APIView):
 
             return self._gm.success_response(final_data)
 
+        except (ValidationError, ValueError) as e:
+            return self._gm.bad_request(str(e))
         except Exception as e:
             logger.exception(f"Error in fetching evaluation stats: {str(e)}")
-            traceback.print_exc()
-            return self._gm.bad_request(get_error_message("FAILED_TO_GET_OF_DATASET"))
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_GET_OF_DATASET")
+            )

@@ -2,10 +2,57 @@ package bedrock
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func mockImageDownloadClient(t *testing.T, mediaType, body string) {
+	t.Helper()
+	original := sharedDownloadClient
+	sharedDownloadClient = &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{mediaType}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+				Request:    req,
+			}, nil
+		}),
+	}
+	t.Cleanup(func() {
+		sharedDownloadClient = original
+	})
+}
+
+// An image URL in a request must not reach an internal address, including
+// the metadata services outside link-local.
+func TestDownloadImageAsBase64_RefusesInternalAddresses(t *testing.T) {
+	for _, url := range []string{
+		"http://127.0.0.1/cat.png",
+		"http://100.64.0.1/cat.png",
+		"http://100.100.100.200/latest/meta-data", // Alibaba Cloud metadata
+		"http://168.63.129.16/machine",            // Azure WireServer
+	} {
+		_, _, err := downloadImageAsBase64(url)
+		var blocked *netguard.BlockedError
+		if !errors.As(err, &blocked) {
+			t.Errorf("downloadImageAsBase64(%q) = %v, want the connection refused", url, err)
+		}
+	}
+}
 
 // ===========================================================================
 // translateRequest tests
@@ -116,6 +163,54 @@ func TestTranslateRequest_ResponseFormatJSONSchema(t *testing.T) {
 	}
 	if _, ok := parsed["strict"]; ok {
 		t.Fatal("schema should not include OpenAI wrapper fields like strict")
+	}
+}
+
+// InvokeModel sends Anthropic's tool shape, so a function tool's strict flag
+// goes upstream as given; unset stays off the wire.
+func TestTranslateRequest_ToolStrictForwarded(t *testing.T) {
+	strictTrue, strictFalse := true, false
+	for _, tc := range []struct {
+		name   string
+		strict *bool
+		want   string // raw JSON of the strict field, "" when omitted
+	}{
+		{name: "true", strict: &strictTrue, want: "true"},
+		{name: "false", strict: &strictFalse, want: "false"},
+		{name: "omitted", strict: nil, want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := &models.ChatCompletionRequest{
+				Model:    "anthropic.claude-3-sonnet-20240229-v1:0",
+				Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+				Tools: []models.Tool{{
+					Type: "function",
+					Function: models.ToolFunction{
+						Name:       "get_weather",
+						Parameters: json.RawMessage(`{"type":"object"}`),
+						Strict:     tc.strict,
+					},
+				}},
+			}
+			br, _ := translateRequest(req)
+			if len(br.Tools) != 1 {
+				t.Fatalf("tools length = %d, want 1", len(br.Tools))
+			}
+			encoded, err := json.Marshal(br.Tools[0])
+			if err != nil {
+				t.Fatalf("encoding tool: %v", err)
+			}
+			var wire map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &wire); err != nil {
+				t.Fatalf("decoding tool %s: %v", encoded, err)
+			}
+			if got := string(wire["strict"]); got != tc.want {
+				t.Errorf("strict = %q, want %q in %s", got, tc.want, encoded)
+			}
+			if string(wire["input_schema"]) != `{"type":"object"}` {
+				t.Errorf("input_schema = %s, want it unchanged", wire["input_schema"])
+			}
+		})
 	}
 }
 
@@ -783,6 +878,8 @@ func TestTranslateVisionContent_Bedrock_InvalidJSON(t *testing.T) {
 }
 
 func TestTranslateVisionContent_Bedrock_MultipleImages(t *testing.T) {
+	mockImageDownloadClient(t, "image/jpeg", "jpeg-bytes")
+
 	content := json.RawMessage(`[
 		{"type":"text","text":"Compare these"},
 		{"type":"image_url","image_url":{"url":"data:image/png;base64,abc="}},
@@ -802,8 +899,14 @@ func TestTranslateVisionContent_Bedrock_MultipleImages(t *testing.T) {
 	if blocks[1].Type != "image" || blocks[1].Source.Type != "base64" {
 		t.Errorf("blocks[1] should be base64 image")
 	}
-	if blocks[2].Type != "image" || blocks[2].Source.Type != "url" {
-		t.Errorf("blocks[2] should be URL image")
+	if blocks[2].Type != "image" || blocks[2].Source.Type != "base64" {
+		t.Errorf("blocks[2] should be downloaded base64 image")
+	}
+	if blocks[2].Source.MediaType != "image/jpeg" {
+		t.Errorf("blocks[2].Source.MediaType = %q, want %q", blocks[2].Source.MediaType, "image/jpeg")
+	}
+	if blocks[2].Source.Data != "anBlZy1ieXRlcw==" {
+		t.Errorf("blocks[2].Source.Data = %q, want downloaded image base64", blocks[2].Source.Data)
 	}
 }
 
@@ -847,6 +950,8 @@ func TestConvertImageToBedrock_DataURI_JPEG(t *testing.T) {
 }
 
 func TestConvertImageToBedrock_HTTPURL(t *testing.T) {
+	mockImageDownloadClient(t, "image/jpeg", "photo-bytes")
+
 	block := convertImageToBedrock("https://example.com/photo.jpg")
 	if block == nil {
 		t.Fatal("expected non-nil block")
@@ -857,11 +962,14 @@ func TestConvertImageToBedrock_HTTPURL(t *testing.T) {
 	if block.Source == nil {
 		t.Fatal("Source should not be nil")
 	}
-	if block.Source.Type != "url" {
-		t.Errorf("Source.Type = %q, want %q", block.Source.Type, "url")
+	if block.Source.Type != "base64" {
+		t.Errorf("Source.Type = %q, want %q", block.Source.Type, "base64")
 	}
-	if block.Source.URL != "https://example.com/photo.jpg" {
-		t.Errorf("Source.URL = %q, want %q", block.Source.URL, "https://example.com/photo.jpg")
+	if block.Source.MediaType != "image/jpeg" {
+		t.Errorf("Source.MediaType = %q, want %q", block.Source.MediaType, "image/jpeg")
+	}
+	if block.Source.Data != "cGhvdG8tYnl0ZXM=" {
+		t.Errorf("Source.Data = %q, want downloaded image base64", block.Source.Data)
 	}
 }
 
@@ -1003,6 +1111,8 @@ func TestTranslateMessage_Bedrock_VisionContent_WithText(t *testing.T) {
 }
 
 func TestTranslateMessage_Bedrock_VisionContent_HTTPUrl_ImageOnly(t *testing.T) {
+	mockImageDownloadClient(t, "image/jpeg", "image-bytes")
+
 	// Image-only content with HTTP URL (no text parts).
 	msg := models.Message{
 		Role: "user",
@@ -1020,11 +1130,17 @@ func TestTranslateMessage_Bedrock_VisionContent_HTTPUrl_ImageOnly(t *testing.T) 
 	if len(blocks) != 1 {
 		t.Fatalf("blocks length = %d, want 1", len(blocks))
 	}
-	if blocks[0].Source.Type != "url" {
-		t.Errorf("Source.Type = %q, want %q", blocks[0].Source.Type, "url")
+	if blocks[0].Source == nil {
+		t.Fatal("blocks[0].Source should not be nil")
 	}
-	if blocks[0].Source.URL != "https://example.com/img.jpg" {
-		t.Errorf("Source.URL = %q, want %q", blocks[0].Source.URL, "https://example.com/img.jpg")
+	if blocks[0].Source.Type != "base64" {
+		t.Errorf("Source.Type = %q, want %q", blocks[0].Source.Type, "base64")
+	}
+	if blocks[0].Source.MediaType != "image/jpeg" {
+		t.Errorf("Source.MediaType = %q, want %q", blocks[0].Source.MediaType, "image/jpeg")
+	}
+	if blocks[0].Source.Data != "aW1hZ2UtYnl0ZXM=" {
+		t.Errorf("Source.Data = %q, want downloaded image base64", blocks[0].Source.Data)
 	}
 }
 
@@ -1374,8 +1490,63 @@ func TestParseStreamPayload_MessageStart(t *testing.T) {
 	if state.messageID != "msg_123" {
 		t.Errorf("state messageID = %q, want %q", state.messageID, "msg_123")
 	}
-	if state.inputTokens != 10 {
-		t.Errorf("state inputTokens = %d, want 10", state.inputTokens)
+	if state.usage.InputTokens != 10 {
+		t.Errorf("state inputTokens = %d, want 10", state.usage.InputTokens)
+	}
+}
+
+func TestInvokePromptCacheUsage(t *testing.T) {
+	const usage = `{"input_tokens":10,"cache_read_input_tokens":2000,"output_tokens":5}`
+	var resp bedrockResponse
+	if err := json.Unmarshal([]byte(`{"usage":`+usage+`}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if u := translateResponse(&resp).Usage; u == nil || u.PromptTokens != 2010 || u.CachedTokens() != 2000 || u.TotalTokens != 2015 {
+		t.Fatalf("nonstream Invoke usage=%+v", u)
+	}
+	events := []string{
+		`{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":2000,"cache_creation_input_tokens":100,"output_tokens":1}}}`,
+		`{"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}`,
+		`{"type":"message_delta","usage":{"cache_read_input_tokens":900}}`,
+		`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}`,
+	}
+	for _, n := range []int{2, 3, 4} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+			for _, data := range events[:n] {
+				payload, _ := json.Marshal(map[string][]byte{"bytes": []byte(data)})
+				w.Write(encodeEventStreamMessage(map[string]string{":message-type": "event", ":event-type": "chunk"}, payload))
+			}
+		}))
+		p := newTestProvider(t, server.URL)
+		ch, errs := p.StreamChatCompletion(t.Context(), &models.ChatCompletionRequest{
+			Model: "anthropic.claude-3-sonnet-20240229-v1:0", Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		})
+		var got []models.StreamChunk
+		for c := range ch {
+			got = append(got, c)
+		}
+		p.Close()
+		server.Close()
+		for err := range errs {
+			t.Fatal(err)
+		}
+		if len(got) != n || len(got[1].Choices) != 1 || got[1].Choices[0].Delta.Content == nil || *got[1].Choices[0].Delta.Content != "hello" {
+			t.Fatalf("expected text and %d decoded events, got %d", n, len(got))
+		}
+		if u := got[0].ProvisionalUsage; got[0].Usage != nil || u == nil || u.PromptTokens != 2110 || u.CachedTokens() != 2000 || u.CacheCreationInputTokens != 100 {
+			t.Fatalf("start usage=%+v", u)
+		}
+		if n >= 3 {
+			if u := got[2].ProvisionalUsage; got[2].Usage != nil || u == nil || u.PromptTokens != 1010 || u.CachedTokens() != 900 || u.CacheCreationInputTokens != 100 {
+				t.Fatalf("input-only revision=%+v", u)
+			}
+		}
+		if n == 4 {
+			if u := got[3].Usage; u == nil || u.TotalTokens != 1015 || u.CachedTokens() != 900 || u.CacheCreationInputTokens != 100 || u.CompletionTokens != 5 {
+				t.Fatalf("final usage=%+v", u)
+			}
+		}
 	}
 }
 
@@ -1413,7 +1584,7 @@ func TestParseStreamPayload_ContentBlockDeltaNonTextDelta(t *testing.T) {
 
 	msg := &eventStreamMessage{
 		Headers: map[string]string{":message-type": "event"},
-		Payload: []byte(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}`),
+		Payload: []byte(`{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","text":"ignored"}}`),
 	}
 
 	chunk, done, err := state.parseStreamPayload(msg)
@@ -1424,9 +1595,9 @@ func TestParseStreamPayload_ContentBlockDeltaNonTextDelta(t *testing.T) {
 	if done {
 		t.Error("should not be done")
 	}
-	// Non text_delta types should return nil chunk
+	// Unsupported delta types should return nil chunks.
 	if chunk != nil {
-		t.Error("chunk should be nil for non-text_delta")
+		t.Error("chunk should be nil for unsupported delta type")
 	}
 }
 
@@ -1508,7 +1679,7 @@ func TestParseStreamPayload_ContentBlockDeltaInputJSONDelta(t *testing.T) {
 func TestParseStreamPayload_MessageDelta(t *testing.T) {
 	state := newBedrockStreamState("claude-3-sonnet")
 	state.messageID = "msg_123"
-	state.inputTokens = 10
+	state.usage.InputTokens = 10
 
 	msg := &eventStreamMessage{
 		Headers: map[string]string{":message-type": "event"},

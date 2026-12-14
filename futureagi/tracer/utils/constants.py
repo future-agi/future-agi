@@ -1,9 +1,18 @@
+from tracer.utils.filter_operators import (
+    LIST_FILTER_OPS,
+    NO_VALUE_FILTER_OPS,
+    RANGE_FILTER_OPS,
+    SPAN_ATTR_ALLOWED_OPS as CONTRACT_SPAN_ATTR_ALLOWED_OPS,
+)
+
+# The minimums read FI_TRACES_URL, which a self-hosted snippet sets: older SDKs
+# send spans to FI_BASE_URL, the API, where they are dropped.
 INSTALLATION_GUIDE = {
     "Python": """
-pip install fi-instrumentation-otel
+pip install -U "fi-instrumentation-otel>=1.5.0"
 """,
     "TypeScript": """
-npm install @traceai/openai
+npm install "@traceai/fi-core@^1.4.0" @traceai/openai
 """,
 }
 
@@ -23,9 +32,9 @@ trace_provider = register(
 import { register, ProjectType } from "@traceai/fi-core";
 
 const tracerProvider = register({
-    project_type: ProjectType.EXPERIMENT,
-    project_name: "FUTURE_AGI",
-    project_version_name: "openai-exp",
+    projectType: ProjectType.EXPERIMENT,
+    projectName: "FUTURE_AGI",
+    projectVersionName: "openai-exp",
 });
 """,
 }
@@ -39,15 +48,14 @@ from fi_instrumentation.fi_types import ProjectType
 trace_provider = register(
     project_type=ProjectType.OBSERVE,
     project_name="FUTURE_AGI",            # Your project name
-    session_name="chat-bot"               # Session name
 )
 """,
     "TypeScript": """
 import { register, ProjectType } from "@traceai/fi-core";
 
 const tracerProvider = register({
-    project_type: ProjectType.OBSERVE,
-    project_name: "openai_project",
+    projectType: ProjectType.OBSERVE,
+    projectName: "openai_project",
 });
 """,
 }
@@ -63,6 +71,25 @@ os.environ["FI_SECRET_KEY"] = "{}"
 process.env.FI_API_KEY = "{}";
 process.env.FI_SECRET_KEY = "{}";
 """,
+}
+
+# Appended to ORG_KEYS off Future AGI Cloud (tracer.views.project): both SDKs
+# default to Cloud, so a self-hosted snippet points them at the install's own
+# API (FI_BASE_URL) and trace collector (FI_TRACES_URL). An SDK too old to read
+# FI_TRACES_URL sends spans to FI_BASE_URL, hence the comment.
+ORG_SELF_HOSTED_URLS = {
+    "Python": (
+        'os.environ["FI_BASE_URL"] = "{api_url}"\n'
+        'os.environ["FI_TRACES_URL"] = "{traces_url}"\n'
+        "# FI_TRACES_URL needs fi-instrumentation-otel 1.5.0+; with an older SDK,\n"
+        "# set FI_BASE_URL to the collector URL instead.\n"
+    ),
+    "TypeScript": (
+        'process.env.FI_BASE_URL = "{api_url}";\n'
+        'process.env.FI_TRACES_URL = "{traces_url}";\n'
+        "// FI_TRACES_URL needs @traceai/fi-core 1.4.0+; with an older SDK,\n"
+        "// set FI_BASE_URL to the collector URL instead.\n"
+    ),
 }
 
 INSTRUMENTORS = {
@@ -147,7 +174,7 @@ MCPInstrumentor().instrument(tracer_provider=trace_provider)
             "github": "https://github.com/future-agi/traceAI/tree/main/python/frameworks/bedrock",
             "code": """from traceai_bedrock import BedrockInstrumentor
 
-BedrockInstrumentor().instrument(tracer_provider=trace_provider))
+BedrockInstrumentor().instrument(tracer_provider=trace_provider)
 """,
         },
     },
@@ -367,7 +394,7 @@ OpenAIInstrumentor().instrument(tracer_provider=trace_provider)
             "github": "https://github.com/future-agi/traceAI/tree/main/python/frameworks/portkey",
             "code": """from traceai_portkey import PortkeyInstrumentor
 
-PortkeyInstrumentor().instrument(tracer_provider=tracer_provider)
+PortkeyInstrumentor().instrument(tracer_provider=trace_provider)
 """,
         },
     },
@@ -385,23 +412,7 @@ class FilterType(Enum):
 
 # SPAN_ATTRIBUTE filter vocabulary shared by the CH builder and the Django ORM
 # validator. Single source of truth for allowed filter ops per type.
-SPAN_ATTR_ALLOWED_OPS: dict[str, set[str]] = {
-    FilterType.TEXT.value: {
-        "equals", "not_equals", "in", "not_in",
-        "contains", "not_contains", "starts_with", "ends_with",
-        "is_null", "is_not_null",
-    },
-    FilterType.NUMBER.value: {
-        "equals", "not_equals",
-        "greater_than", "greater_than_or_equal",
-        "less_than", "less_than_or_equal",
-        "between", "not_between",
-        "is_null", "is_not_null",
-    },
-    FilterType.BOOLEAN.value: {
-        "equals", "not_equals", "is_null", "is_not_null",
-    },
-}
-LIST_OPS: set[str] = {"in", "not_in"}
-RANGE_OPS: set[str] = {"between", "not_between"}
-NO_VALUE_OPS: set[str] = {"is_null", "is_not_null"}
+SPAN_ATTR_ALLOWED_OPS: dict[str, set[str]] = CONTRACT_SPAN_ATTR_ALLOWED_OPS
+LIST_OPS: set[str] = LIST_FILTER_OPS
+RANGE_OPS: set[str] = RANGE_FILTER_OPS
+NO_VALUE_OPS: set[str] = NO_VALUE_FILTER_OPS

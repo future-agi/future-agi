@@ -280,13 +280,15 @@ export const chatOptionSettings = [
 export const getPersonaDefaultValues = (editPersona) => {
   logger.debug("editPersona", editPersona);
   if (editPersona) {
+    const fss = parseInt(editPersona?.finishedSpeakingSensitivity?.[0], 10);
+    const intr = parseInt(editPersona?.interruptSensitivity?.[0], 10);
     return {
       name: editPersona?.name,
       description: editPersona?.description,
       gender: editPersona?.gender || [],
       ageGroup: editPersona?.ageGroup || [],
       location: editPersona?.location || [],
-      profession: editPersona?.occupation || [],
+      profession: editPersona?.profession || editPersona?.occupation || [],
       personality:
         editPersona?.personality !== null
           ? editPersona?.personality?.map((item) => ({ value: item }))
@@ -306,14 +308,8 @@ export const getPersonaDefaultValues = (editPersona) => {
             ? "true"
             : "false"
           : null,
-      finishedSpeakingSensitivity:
-        editPersona?.finishedSpeakingSensitivity !== null
-          ? parseInt(editPersona?.finishedSpeakingSensitivity?.[0])
-          : null,
-      interruptSensitivity:
-        editPersona?.interruptSensitivity !== null
-          ? parseInt(editPersona?.interruptSensitivity?.[0])
-          : null,
+      finishedSpeakingSensitivity: Number.isNaN(fss) ? 1 : fss,
+      interruptSensitivity: Number.isNaN(intr) ? 1 : intr,
       customProperties: Object.entries(editPersona?.metadata || {}).map(
         ([key, value]) => ({
           key,
@@ -347,8 +343,8 @@ export const getPersonaDefaultValues = (editPersona) => {
     language: [],
     conversationSpeed: [],
     backgroundSound: null,
-    finishedSpeakingSensitivity: null,
-    interruptSensitivity: null,
+    finishedSpeakingSensitivity: 1,
+    interruptSensitivity: 1,
     customProperties: [],
     additionalInstruction: null,
     multilingual: false,
@@ -365,18 +361,19 @@ export const getPersonaDefaultValues = (editPersona) => {
 
 const PersonCreateBaseValidationSchema = z.object({
   simulationType: z.enum(["voice", "text"]),
-  name: z.string().min(1, "Name is required"),
-  description: z.string().min(1, "Description is required"),
+  name: z.string().trim().min(1, "Name is required"),
+  description: z.string().trim().min(1, "Description is required"),
   gender: z.array(z.string()).transform((val) => (val.length ? val : null)),
   ageGroup: z.array(z.string()).transform((val) => (val.length ? val : null)),
-  location: z.array(z.string()).transform((val) => (val.length ? val : null)),
+  location: z.array(z.string()).min(1, "Location is required"),
   profession: z.array(z.string()).transform((val) => (val.length ? val : null)),
   personality: z
     .array(z.object({ value: z.string() }))
-    .transform((val) => (val.length ? val?.map((item) => item.value) : null)),
+    .min(1, "Personality is required")
+    .transform((val) => val.map((item) => item.value)),
   communicationStyle: z
     .array(z.string())
-    .transform((val) => (val.length ? val : null)),
+    .min(1, "Communication style is required"),
   accent: z.array(z.string()).transform((val) => (val.length ? val : null)),
   conversationSpeed: z
     .array(z.object({ value: z.string() }))
@@ -435,6 +432,16 @@ export const PersonCreateValidationSchema = z
       ...PersonCreateBaseValidationSchema.shape,
     }),
   ])
+  // Only voice personas show the Accent field, so only they need one.
+  .superRefine((data, ctx) => {
+    if (data.simulationType === "voice" && !data.accent) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["accent"],
+        message: "Accent is required",
+      });
+    }
+  })
   .transform((data) => {
     return {
       ...data,

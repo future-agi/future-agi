@@ -3,9 +3,12 @@ Conftest for tracer app tests.
 Provides fixtures specific to tracer models and test data.
 """
 
+import importlib.util
 import json
+import sys
 import uuid
-from datetime import datetime, timedelta
+from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from django.utils import timezone
@@ -24,6 +27,195 @@ from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.tests._ch_seed import (
+    _ensure_ch_eval_logger_table,
+    _get_ch_client,
+    seed_ch_span,
+    seed_ch_spans,
+    seed_ch_trace_sessions,
+    truncate_ch_spans,
+)
+
+
+def _load_suite_paths():
+    if "suite_paths" in sys.modules:
+        return sys.modules["suite_paths"]
+    path = Path(__file__).resolve().parents[2] / ".ci" / "suite_paths.py"
+    spec = importlib.util.spec_from_file_location("suite_paths", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["suite_paths"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_SUITE_PATHS = _load_suite_paths()
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# Single source of truth lives in futureagi/.ci/suite_paths.py so collection
+# pruning and marker assignment cannot drift apart.
+METRICS_SUITE_MODULES = _SUITE_PATHS.METRICS_SUITE_MODULES
+NOT_METRICS_SUITE_MODULES = _SUITE_PATHS.NOT_METRICS_SUITE_MODULES
+
+
+def is_metrics_suite_module(path: Path) -> bool:
+    return _SUITE_PATHS.is_metrics_module(path, _BACKEND_ROOT)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    """Mark the Metrics suite before -m deselects and pytest-split shards."""
+
+    modules = {}
+    for item in items:
+        path = Path(item.path)
+        if path not in modules:
+            modules[path] = is_metrics_suite_module(path.resolve())
+        if modules[path]:
+            item.add_marker(pytest.mark.metrics)
+
+
+@pytest.fixture(autouse=True)
+def _metric_schema_installed(monkeypatch):
+    """Scenario fixtures create only the ClickHouse tables they read, so the
+    deployment readiness probe would refuse them. test_metric_schema_install
+    resets this to exercise the probe itself."""
+    from tracer.services.derived_metrics import schema_install
+
+    monkeypatch.setattr(schema_install._cache, "installed", True)
+
+
+@pytest.fixture
+def _debug_failures_readable(monkeypatch):
+    """Lets a one- or two-call run past Debug failures' minimum-calls-and-a-failure
+    rule, for modules that test the job mechanics on such runs. A module opts in
+    with ``pytest.mark.usefixtures``; test_simulation_investigation_rule.py and
+    simulate/tests/test_debug_analysis_refusals.py read the rule for real."""
+    from tracer.services import simulation_investigation
+
+    monkeypatch.setattr(
+        simulation_investigation,
+        "connected_call_count",
+        lambda _: simulation_investigation.MIN_CONNECTED_CALLS,
+    )
+    monkeypatch.setattr(simulation_investigation, "failing_call_count", lambda _: 1)
+
+
+@pytest.fixture(autouse=True)
+def _stub_eval_task_workflow(monkeypatch):
+    """Keep eval-task create/edit views and tools from connecting to Temporal."""
+
+    def _fake_start(task, **kwargs):
+        return f"eval-task-{task.id}"
+
+    monkeypatch.setattr(
+        "tfc.temporal.eval_tasks.client.start_eval_task_workflow_sync",
+        _fake_start,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "tracer.views.eval_task.start_eval_task_workflow_sync",
+        _fake_start,
+        raising=False,
+    )
+
+    # pause_eval_task fires a best-effort Temporal signal; stub it too so the
+    # view doesn't try to reach the Temporal server in tests.
+    def _fake_signal(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(
+        "tfc.temporal.eval_tasks.client.signal_pause_eval_task_workflow",
+        _fake_signal,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "tracer.views.eval_task.signal_pause_eval_task_workflow",
+        _fake_signal,
+        raising=False,
+    )
+
+
+@pytest.fixture
+def trace_write_client(user, workspace):
+    from rest_framework.test import APIClient
+
+    from accounts.authentication import generate_encrypted_message
+    from accounts.models.auth_token import AuthToken, AuthTokenType
+
+    token = AuthToken.objects.create(
+        user=user, auth_type=AuthTokenType.ACCESS.value, last_used_at=timezone.now()
+    )
+    bearer = generate_encrypted_message({"user_id": str(user.pk), "id": str(token.pk)})
+    client = APIClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {bearer}",
+        HTTP_X_ORGANIZATION_ID=str(workspace.organization_id),
+        HTTP_X_WORKSPACE_ID=str(workspace.pk),
+    )
+    return client
+
+
+@pytest.fixture
+def enabled_metrics(settings):
+    """Opt enabled-feature scenarios in without changing the test-wide default."""
+    settings.METRICS_ENABLED = 1
+
+
+@pytest.fixture
+def retained_metrics_source_policy(workspace, monkeypatch):
+    """Give read/run contract fixtures a real, authoritative retained policy."""
+    from ee.usage.models.usage import PlanEntitlement
+    from tfc.capabilities import retention as policy_adapter
+    from tfc.licensing.types import DeploymentFlavor
+
+    monkeypatch.setattr(
+        policy_adapter, "get_deployment_flavor", lambda: DeploymentFlavor.CLOUD
+    )
+    policy, _ = PlanEntitlement.objects.update_or_create(
+        organization=workspace.organization,
+        plan="free",
+        feature="retention_traces_days",
+        defaults={"value_int": 900},
+    )
+    return policy
+
+
+@pytest.fixture(scope="module")
+def ch_eval_logger_table():
+    """Create the legacy CDC ``tracer_eval_logger`` table if it is absent.
+
+    The v2 schema apply does not create it, but ``CH25_EVAL_LOGGER_TABLE``
+    defaults to it. Request this fixture instead of relying on an earlier test
+    to have created it. Module scope re-checks after a test drops the table.
+    """
+    client = _get_ch_client()
+    try:
+        _ensure_ch_eval_logger_table(client)
+    finally:
+        client.close()
+
+
+@pytest.fixture
+def ch_seed():
+    """Seed ObservationSpan rows directly into the CH ``spans`` table.
+
+    Tests that exercise CH-backed endpoints can request ``ch_seed`` and call
+    ``ch_seed(span)`` or ``ch_seed([span1, span2])``. The fixture wipes the
+    CH ``spans`` table after the test to keep cross-test state from leaking.
+
+    Use this when the test creates spans via ``ObservationSpan.objects.create``
+    and then hits an endpoint that reads from CH — without seeding CH, the
+    endpoint sees an empty table even though PG is populated.
+    """
+
+    def _seed(spans_or_span):
+        if hasattr(spans_or_span, "__iter__") and not hasattr(spans_or_span, "id"):
+            return seed_ch_spans(spans_or_span)
+        seed_ch_span(spans_or_span)
+        return 1
+
+    yield _seed
+    truncate_ch_spans()
 
 
 @pytest.fixture(autouse=True)
@@ -127,9 +319,10 @@ def session_trace(db, observe_project, trace_session):
 
 @pytest.fixture
 def observation_span(db, project, trace):
-    """Create a test observation span."""
+    """Create a test observation span. Auto-seeds CH so endpoints that read
+    from the CH ``spans`` table see the row alongside PG."""
     span_id = f"span_{uuid.uuid4().hex[:16]}"
-    return ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         id=span_id,
         project=project,
         trace=trace,
@@ -148,13 +341,16 @@ def observation_span(db, project, trace):
         status="OK",
         metadata={"key": "value"},
     )
+    seed_ch_span(span)
+    return span
 
 
 @pytest.fixture
 def child_span(db, project, trace, observation_span):
-    """Create a child observation span."""
+    """Create a child observation span. Auto-seeds CH so the parent/child
+    chain is visible to endpoints that walk via parent_span_id in CH."""
     span_id = f"child_span_{uuid.uuid4().hex[:16]}"
-    return ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         id=span_id,
         project=project,
         trace=trace,
@@ -168,6 +364,8 @@ def child_span(db, project, trace, observation_span):
         latency_ms=200,
         status="OK",
     )
+    seed_ch_span(span)
+    return span
 
 
 @pytest.fixture
@@ -241,7 +439,7 @@ def user_alert_monitor(db, organization, workspace, observe_project):
         critical_threshold_value=0.1,
         alert_frequency=60,
         is_mute=False,
-        slack_webhook_url="https://hooks.slack.com/test",
+        slack_webhook_url="https://hooks.slack.com/services/T000/B000/fixture",
     )
 
 
@@ -314,7 +512,8 @@ def stub_run_eval(monkeypatch):
 
     Returns a callable ``set_result(value=..., reason=..., failure=...)`` so
     tests can flip pass/fail or simulate engine-side failures without
-    re-patching. Default outcome is a passing eval.
+    re-patching. Default outcome is a passing eval. The callable also carries
+    ``.requests``: every ``EvalRequest`` the engine was handed, in order.
 
     Patched at the package re-export (``evaluations.engine.run_eval``) AND at
     the underlying definition (``evaluations.engine.runner.run_eval``) because
@@ -323,6 +522,7 @@ def stub_run_eval(monkeypatch):
     from evaluations.engine.runner import EvalResult
 
     state = {"value": True, "reason": "stubbed pass", "failure": None}
+    requests = []
 
     def _make_result():
         return EvalResult(
@@ -343,6 +543,7 @@ def stub_run_eval(monkeypatch):
         )
 
     def _stub(_request):
+        requests.append(_request)
         return _make_result()
 
     monkeypatch.setattr("evaluations.engine.run_eval", _stub, raising=False)
@@ -353,6 +554,7 @@ def stub_run_eval(monkeypatch):
         state["reason"] = reason
         state["failure"] = failure
 
+    set_result.requests = requests
     return set_result
 
 
@@ -365,6 +567,7 @@ def stub_cost_log(monkeypatch):
     """
     try:
         from tfc.constants.api_calls import APICallStatusChoices
+
         processing_status = APICallStatusChoices.PROCESSING.value
     except ImportError:
         processing_status = "processing"
@@ -378,7 +581,9 @@ def stub_cost_log(monkeypatch):
         def save(self):
             pass
 
-    def _stub(*, organization, api_call_type, source, source_id, config, workspace, **kwargs):
+    def _stub(
+        *, organization, api_call_type, source, source_id, config, workspace, **kwargs
+    ):
         return _StubCostLog(config)
 
     monkeypatch.setattr(
@@ -494,16 +699,37 @@ def populated_observe_project(db, observe_project):
                     observation_type="llm" if sp_idx % 2 == 0 else "tool",
                     start_time=timezone.now() - timedelta(seconds=10 - sp_idx),
                     end_time=timezone.now() - timedelta(seconds=9 - sp_idx),
-                    input={"messages": [{"role": "user", "content": f"hi s{s_idx}t{t_idx}_{sp_idx}"}]},
-                    output={"choices": [{"message": {"content": f"reply s{s_idx}t{t_idx}_{sp_idx}"}}]},
+                    input={
+                        "messages": [
+                            {"role": "user", "content": f"hi s{s_idx}t{t_idx}_{sp_idx}"}
+                        ]
+                    },
+                    output={
+                        "choices": [
+                            {"message": {"content": f"reply s{s_idx}t{t_idx}_{sp_idx}"}}
+                        ]
+                    },
                     span_attributes={
-                        "input": {"value": f"hi s{s_idx}t{t_idx}_{sp_idx}"},
-                        "output": {"value": f"reply s{s_idx}t{t_idx}_{sp_idx}"},
+                        "input": f"hi s{s_idx}t{t_idx}_{sp_idx}",
+                        "output": f"reply s{s_idx}t{t_idx}_{sp_idx}",
+                        "model_name": "gpt-4",
+                        "provider_name": "openai",
+                        "operation": "chat",
+                        "prompt_tokens": "10",
+                        "completion_tokens": "5",
                     },
                     model="gpt-4",
                     status="OK",
                 )
             spans.extend(list(trace.observation_spans.order_by("start_time")))
+
+    # Seed CH so endpoints that read from ClickHouse see the rows. Spans carry
+    # the analytics; the curated `trace_sessions` rows back the post-P3c session
+    # reads (resolve_session_fields) — ingestion dual-writes them in prod, so the
+    # PG-direct fixture must seed them too or session reads resolve to "does not
+    # exist".
+    seed_ch_spans(spans)
+    seed_ch_trace_sessions(sessions)
 
     return {
         "project": observe_project,

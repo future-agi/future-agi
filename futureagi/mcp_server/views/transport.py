@@ -1,17 +1,25 @@
 """Internal API endpoints for MCP tool calls (used by stdio proxy and direct API)."""
 
+import json
 import time
 
 import structlog
-from django.conf import settings
+from django.db import transaction
+from drf_yasg.utils import swagger_auto_schema
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ai_tools.base import ToolContext
-from ai_tools.registry import registry
-from mcp_server.constants import CATEGORY_TO_GROUP
+from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.exceptions import RateLimitExceededError
+from mcp_server.generated_registry import registry
 from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
+from mcp_server.serializers.contracts import (
+    MCPErrorResponseSerializer,
+    MCPToolCallRequestSerializer,
+    MCPToolCallResponseSerializer,
+    MCPToolListResponseSerializer,
+)
 from mcp_server.usage_helpers import (
     get_enabled_tools,
     get_or_create_connection,
@@ -19,33 +27,63 @@ from mcp_server.usage_helpers import (
     record_usage,
     update_session_counters,
 )
+from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 
 logger = structlog.get_logger(__name__)
+
+_OPEN_TEMPLATE_TOOL = "get_prompt_template"
+
+
+def _opens_a_prompt_template(request) -> bool:
+    """Whether this tool call opens a prompt template.
+
+    Authentication then skips its blanket write check, so a Viewer can open a
+    saved template; tenant checks still run, and the view refuses the first
+    draft to a role that cannot write. Any other tool, or a body that cannot
+    be read, keeps the write check.
+    """
+    try:
+        data = request.data
+    except Exception:  # noqa: BLE001 - an unreadable body keeps the write check
+        return False
+    return isinstance(data, dict) and data.get("tool_name") == _OPEN_TEMPLATE_TOOL
 
 
 class MCPToolCallView(APIView):
     """Execute a tool call via internal API (used by stdio proxy)."""
 
-    def post(self, request):
-        tool_name = request.data.get("tool_name")
-        params = request.data.get("params", {})
-        session_id = request.data.get("session_id")
+    permission_classes = [IsAuthenticated]
 
-        if not tool_name:
-            return Response(
-                {"status": False, "error": "tool_name is required"},
-                status=400,
-            )
+    @validated_request(
+        request_serializer=MCPToolCallRequestSerializer,
+        responses={
+            200: MCPToolCallResponseSerializer,
+            400: MCPErrorResponseSerializer,
+            403: MCPErrorResponseSerializer,
+            404: MCPErrorResponseSerializer,
+            429: MCPErrorResponseSerializer,
+            500: MCPErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request):
+        tool_name = request.validated_data["tool_name"]
+        params = request.validated_data.get("params", {})
+        session_id = request.validated_data.get("session_id")
 
         user = request.user
-        organization = getattr(request, "organization", None) or getattr(
-            user, "organization", None
-        )
+        organization = getattr(request, "organization", None)
         workspace = getattr(request, "workspace", None)
 
         if not organization:
             return Response(
-                {"status": False, "error": "No organization context"},
+                build_error_envelope("No organization context", status_code=403),
+                status=403,
+            )
+        if workspace is None or workspace.organization_id != organization.id:
+            return Response(
+                build_error_envelope("No workspace context", status_code=403),
                 status=403,
             )
 
@@ -53,13 +91,19 @@ class MCPToolCallView(APIView):
         tool = registry.get(tool_name)
         if not tool:
             return Response(
-                {"status": False, "error": f"Tool not found: {tool_name}"},
+                build_error_envelope(f"Tool not found: {tool_name}", status_code=404),
                 status=404,
             )
 
-        # Get or create connection + session
         connection = get_or_create_connection(user, organization, workspace)
-        session = get_or_create_session(connection, session_id)
+        if tool_name not in get_enabled_tools(connection):
+            return Response(
+                build_error_envelope(
+                    f"Tool is disabled: {tool_name}",
+                    status_code=403,
+                ),
+                status=403,
+            )
 
         # Rate limit check
         tier = get_rate_limit_tier(organization)
@@ -67,84 +111,105 @@ class MCPToolCallView(APIView):
             check_rate_limit(str(organization.id), tier)
         except RateLimitExceededError as e:
             return Response(
-                {"status": False, "error": str(e), "retry_after": e.retry_after},
+                build_error_envelope(
+                    str(e),
+                    status_code=429,
+                    extra={"retry_after": e.retry_after},
+                ),
                 status=429,
                 headers={"Retry-After": str(e.retry_after)},
             )
 
-        # Check tool is enabled
-        enabled_tools = get_enabled_tools(connection)
-        if tool_name not in enabled_tools:
+        if tool.requires_api_key and getattr(request, "org_api_key", None) is None:
             return Response(
-                {"status": False, "error": f"Tool is disabled: {tool_name}"},
+                build_error_envelope(
+                    f"Tool requires API key authentication: {tool_name}",
+                    status_code=403,
+                ),
                 status=403,
             )
 
-        # Build context and execute
-        context = ToolContext(
+        session = get_or_create_session(connection, session_id)
+
+        # Build context and execute through the existing Django API boundary.
+        context = MCPRequestContext(
             user=user,
             organization=organization,
             workspace=workspace,
+            api_key=getattr(request, "org_api_key", None),
         )
 
-        start_time = time.time()
+        start_time = time.monotonic()
         try:
-            result = tool.run(params, context)
-            latency_ms = int((time.time() - start_time) * 1000)
-
-            # Update session counters
-            update_session_counters(session, result.is_error)
-
-            # Record usage
-            tool_group = CATEGORY_TO_GROUP.get(tool.category, "")
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool_group,
-                params=params,
-                status="error" if result.is_error else "success",
-                error_msg=result.content if result.is_error else "",
-                latency_ms=latency_ms,
+            data = executor.execute_sync(tool, params, context)
+        except APIExecutionError as exc:
+            error_msg = exc.public_message
+            response = Response(
+                build_error_envelope(
+                    error_msg,
+                    status_code=exc.status_code,
+                    extra={"details": exc.data} if exc.status_code < 500 else None,
+                ),
+                status=exc.status_code,
             )
-
-            return Response(
+        except Exception:
+            logger.exception("mcp_tool_call_error", tool=tool_name)
+            error_msg = "Tool execution failed"
+            response = Response(
+                build_error_envelope(error_msg, status_code=500), status=500
+            )
+        else:
+            error_msg = ""
+            response = Response(
                 {
-                    "status": not result.is_error,
+                    "status": True,
                     "result": {
-                        "content": result.content,
-                        "data": result.data,
-                        "is_error": result.is_error,
-                        "error_code": result.error_code,
+                        "content": json.dumps(data, default=str),
+                        "data": data,
+                        "is_error": False,
+                        "error_code": None,
                     },
                     "session_id": str(session.id),
                 }
             )
-        except Exception as e:
-            latency_ms = int((time.time() - start_time) * 1000)
-            logger.error("mcp_tool_call_error", tool=tool_name, error=str(e))
 
-            update_session_counters(session, is_error=True)
+        latency_ms = int((time.monotonic() - start_time) * 1000)
+        is_error = response.status_code >= 400
+        try:
+            with transaction.atomic():
+                update_session_counters(session, is_error=is_error)
+        except Exception:
+            logger.exception("mcp_session_counter_update_failed", tool=tool_name)
+        try:
+            with transaction.atomic():
+                record_usage(
+                    session=session,
+                    tool_name=tool_name,
+                    tool_group=tool.group,
+                    params=params,
+                    status="error" if is_error else "success",
+                    error_msg=error_msg,
+                    latency_ms=latency_ms,
+                )
+        except Exception:
+            logger.exception("usage_recording_failed", tool=tool_name)
+        return response
 
-            tool_group = CATEGORY_TO_GROUP.get(tool.category, "")
-            record_usage(
-                session=session,
-                tool_name=tool_name,
-                tool_group=tool_group,
-                params=params,
-                status="error",
-                error_msg=str(e),
-                latency_ms=latency_ms,
-            )
-
-            return Response(
-                {"status": False, "error": str(e)},
-                status=500,
-            )
+    # Only opening a prompt template skips the write check; see the helper.
+    post._workspace_write_exempt_when = _opens_a_prompt_template
 
 
 class MCPToolListView(APIView):
     """List available tools for the authenticated user."""
 
+    permission_classes = [IsAuthenticated]
+
+    @swagger_auto_schema(
+        responses={
+            200: MCPToolListResponseSerializer,
+            403: MCPErrorResponseSerializer,
+        },
+    )
     def get(self, request):
         user = request.user
         organization = getattr(request, "organization", None) or getattr(
@@ -154,7 +219,7 @@ class MCPToolListView(APIView):
 
         if not organization:
             return Response(
-                {"status": False, "error": "No organization context"},
+                build_error_envelope("No organization context", status_code=403),
                 status=403,
             )
 
@@ -164,7 +229,7 @@ class MCPToolListView(APIView):
         tools = []
         for tool in registry.list_all():
             if tool.name in enabled_tools:
-                tools.append(tool.to_dict())
+                tools.append(tool.to_discovery_dict())
 
         return Response(
             {

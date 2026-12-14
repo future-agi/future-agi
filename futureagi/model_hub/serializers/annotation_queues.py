@@ -1,5 +1,12 @@
+import json
+import uuid
+from types import SimpleNamespace
+
 from django.db import transaction
+from django.db.models import Q
+from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
+from rest_framework.fields import empty
 
 from accounts.models.user import User
 from model_hub.models.annotation_queues import (
@@ -13,18 +20,51 @@ from model_hub.models.annotation_queues import (
     QueueItemReviewComment,
     QueueItemReviewThread,
     annotation_queue_effective_roles,
+    annotation_queue_scope_users,
     normalize_annotator_roles,
     primary_annotator_role,
 )
-from model_hub.models.choices import AnnotatorRole
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotatorRole,
+    QueueItemSourceType,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.serializers.scores import ScoreSerializer
 from model_hub.utils.annotation_queue_helpers import (
+    FIELD_MAPPING,
+    SOURCE_RECORDING_LIST_WALL_MS,
+    CollectorSourceCache,
+    SourceRecordingGate,
+    _coerce_range_value,
+    duration_from_seconds,
     get_fk_field_name,
     resolve_source_content,
     resolve_source_object,
     resolve_source_preview,
 )
+from tfc.utils.serializer_fields import JsonValueField
+from tracer.serializers.filters import StrictInputSerializer, skill_filter_list_field
+
+_TRACER_RECORDING_GATED_SOURCE_TYPES = frozenset(
+    {
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE.value,
+    }
+)
+_RECORDING_GATED_SOURCE_TYPES = _TRACER_RECORDING_GATED_SOURCE_TYPES | frozenset(
+    {QueueItemSourceType.CALL_EXECUTION.value}
+)
+_ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
+_COUNT_SCHEMA = serializers.IntegerField()
+
+
+class QueueItemAssignedUserSerializer(serializers.Serializer):
+    """One entry of ``QueueItemSerializer.assigned_users``."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True)
+    email = serializers.EmailField(allow_null=True)
 
 
 class QueueLabelNestedSerializer(serializers.ModelSerializer):
@@ -51,6 +91,7 @@ class QueueAnnotatorNestedSerializer(serializers.ModelSerializer):
         fields = ["id", "user_id", "name", "email", "role", "roles"]
         read_only_fields = ["id"]
 
+    @swagger_serializer_method(serializer_or_field=_ROLE_LIST_SCHEMA)
     def get_roles(self, obj):
         return obj.normalized_roles
 
@@ -59,8 +100,12 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     label_ids = serializers.ListField(
         child=serializers.UUIDField(),
         write_only=True,
-        required=False,
-        default=list,
+        required=True,
+        min_length=1,
+        error_messages={
+            "required": "At least one label is required.",
+            "min_length": "At least one label is required.",
+        },
     )
     annotator_ids = serializers.ListField(
         child=serializers.UUIDField(),
@@ -85,10 +130,11 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     item_count = serializers.IntegerField(read_only=True, required=False)
     completed_count = serializers.IntegerField(read_only=True, required=False)
     created_by_name = serializers.CharField(
-        source="created_by.name", read_only=True, default=None
+        source="created_by.name", read_only=True, default=None, allow_null=True
     )
     viewer_roles = serializers.SerializerMethodField()
     viewer_role = serializers.SerializerMethodField()
+    deleted = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = AnnotationQueue
@@ -121,6 +167,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "created_by_name",
             "viewer_role",
             "viewer_roles",
+            "deleted",
             "created_at",
         ]
         read_only_fields = [
@@ -180,6 +227,118 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             normalized[str(user_id)] = role_list
         return normalized
 
+    def _request_org_workspace(self):
+        request = self.context.get("request")
+        if not request:
+            return None, None
+        organization = getattr(request, "organization", None) or getattr(
+            getattr(request, "user", None),
+            "organization",
+            None,
+        )
+        return organization, getattr(request, "workspace", None)
+
+    def _workspace_visibility_q(self, organization, workspace):
+        if not workspace:
+            return Q()
+        if getattr(workspace, "is_default", False):
+            return (
+                Q(workspace=workspace)
+                | Q(workspace__is_default=True, workspace__organization=organization)
+                | Q(workspace__isnull=True, organization=organization)
+            )
+        return Q(workspace=workspace) | Q(
+            workspace__isnull=True,
+            organization=organization,
+        )
+
+    def _visible_label_queryset(self, label_ids):
+        organization, workspace = self._request_org_workspace()
+        if not organization:
+            return AnnotationsLabels.all_objects.none()
+        queryset = AnnotationsLabels.all_objects.filter(
+            id__in=label_ids,
+            deleted=False,
+            organization=organization,
+        )
+        if workspace:
+            queryset = queryset.filter(
+                self._workspace_visibility_q(organization, workspace)
+            )
+        return queryset
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        organization, workspace = self._request_org_workspace()
+
+        label_ids = attrs.get("label_ids") or []
+        if label_ids:
+            requested = {str(label_id) for label_id in label_ids}
+            visible = {
+                str(label_id)
+                for label_id in self._visible_label_queryset(label_ids).values_list(
+                    "id",
+                    flat=True,
+                )
+            }
+            if self.instance and organization:
+                attached_archived = self.instance.queue_labels.filter(
+                    deleted=False,
+                    label__deleted=True,
+                    label_id__in=label_ids,
+                    label__organization=organization,
+                )
+                visible.update(
+                    str(label_id)
+                    for label_id in attached_archived.values_list("label_id", flat=True)
+                )
+            if requested - visible:
+                raise serializers.ValidationError(
+                    {
+                        "label_ids": "One or more labels are missing or not accessible from this workspace."
+                    }
+                )
+
+        annotator_ids = attrs.get("annotator_ids") or []
+        if annotator_ids:
+            requested = {str(annotator_id) for annotator_id in annotator_ids}
+            if not organization:
+                visible = set()
+            elif getattr(self.instance, "organization_id", None):
+                # On update the queue's own workspace decides, not the
+                # workspace the request happens to be made from.
+                visible = {
+                    str(user_id)
+                    for user_id in annotation_queue_scope_users(self.instance)
+                    .filter(id__in=annotator_ids)
+                    .values_list("id", flat=True)
+                }
+            else:
+                # Same scope rule as the other queue paths: an active
+                # organization member with a workspace row or global
+                # workspace access.
+                scope = SimpleNamespace(
+                    organization_id=(
+                        workspace.organization_id if workspace else organization.id
+                    ),
+                    workspace_id=workspace.id if workspace else None,
+                )
+                visible = {
+                    str(user_id)
+                    for user_id in annotation_queue_scope_users(scope)
+                    .filter(id__in=annotator_ids)
+                    .values_list("id", flat=True)
+                }
+
+            if requested - visible:
+                raise serializers.ValidationError(
+                    {
+                        "annotator_ids": "One or more annotators are not active members of this workspace."
+                    }
+                )
+
+        return attrs
+
     def _viewer_membership(self, obj, user):
         if not user:
             return None
@@ -199,6 +358,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             .first()
         )
 
+    @swagger_serializer_method(serializer_or_field=_ROLE_LIST_SCHEMA)
     def get_viewer_roles(self, obj):
         request = self.context.get("request")
         user = getattr(request, "user", None)
@@ -210,6 +370,9 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             membership=self._viewer_membership(obj, user),
         )
 
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
     def get_viewer_role(self, obj):
         roles = self.get_viewer_roles(obj)
         return primary_annotator_role(roles) if roles else None
@@ -222,11 +385,14 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
 
         to_remove = existing - incoming
         if to_remove:
-            queue.queue_labels.filter(label_id__in=to_remove).update(deleted=True)
+            # Archived labels are hidden in settings, not detached from the queue.
+            queue.queue_labels.filter(
+                label_id__in=to_remove, label__deleted=False
+            ).update(deleted=True)
 
         to_add = incoming - existing
         if to_add:
-            labels = AnnotationsLabels.objects.filter(id__in=to_add, deleted=False)
+            labels = self._visible_label_queryset(to_add)
             # Count remaining (non-removed) labels for correct ordering
             remaining_count = queue.queue_labels.filter(deleted=False).count()
             AnnotationQueueLabel.objects.bulk_create(
@@ -333,21 +499,57 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         return instance
 
 
+class QueueItemListSerializer(serializers.ListSerializer):
+    """Builds one :class:`CollectorSourceCache` for the page so ``source_preview``
+    resolves collector spans/sessions from a single CH read instead of one point-read
+    per item. Stashed in context for the child's ``get_source_preview`` to pick up."""
+
+    def to_representation(self, data):
+        items = list(data)
+        # Only items WITHOUT a captured preview need the CH read. Once a page is
+        # fully captured this collapses to zero reads, which is the whole point of
+        # QueueItem.source_preview (TH-7211) — building the cache unconditionally
+        # would keep paying the ``spans FINAL`` merge the capture exists to avoid.
+        # The span and trace items of the page are read whether captured or not:
+        # a preview quotes their content, so it is served as the content is, by
+        # one gate primed for the page (the evidence of each trace read once,
+        # and the runs of the page's calls asked once).
+        gated_items = [
+            item for item in items if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+        ]
+        needed = [
+            item
+            for item in items
+            if not item.source_preview
+            or item.source_type in _TRACER_RECORDING_GATED_SOURCE_TYPES
+        ]
+        ch_cache = CollectorSourceCache.for_items(needed)
+        self.context["ch_source_cache"] = ch_cache
+        gate = SourceRecordingGate(
+            unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+        )
+        gate.prime(gated_items, ch_cache)
+        self.context["preview_recording_gate"] = gate
+        return super().to_representation(items)
+
+
 class QueueItemSerializer(serializers.ModelSerializer):
     source_id = serializers.CharField(write_only=True, required=False)
     source_preview = serializers.SerializerMethodField()
     workflow_status = serializers.SerializerMethodField()
     workflow_status_label = serializers.SerializerMethodField()
     assigned_to_name = serializers.CharField(
-        source="assigned_to.name", read_only=True, default=None
+        source="assigned_to.name", read_only=True, default=None, allow_null=True
     )
     assigned_users = serializers.SerializerMethodField()
     reserved_by_name = serializers.CharField(
-        source="reserved_by.name", read_only=True, default=None
+        source="reserved_by.name", read_only=True, default=None, allow_null=True
     )
     reviewed_by_name = serializers.CharField(
-        source="reviewed_by.name", read_only=True, default=None
+        source="reviewed_by.name", read_only=True, default=None, allow_null=True
     )
+    comment_count = serializers.SerializerMethodField()
+    open_feedback_count = serializers.SerializerMethodField()
 
     class Meta:
         model = QueueItem
@@ -374,33 +576,67 @@ class QueueItemSerializer(serializers.ModelSerializer):
             "reviewed_at",
             "review_notes",
             "source_preview",
+            "comment_count",
+            "open_feedback_count",
             "created_at",
         ]
         read_only_fields = ["queue"]
+        list_serializer_class = QueueItemListSerializer
 
+    @swagger_serializer_method(
+        serializer_or_field=QueueItemAssignedUserSerializer(many=True)
+    )
     def get_assigned_users(self, obj):
-        assignments = obj.assignments.filter(deleted=False).select_related("user")
+        assignments = getattr(obj, "active_assignments", None)
+        if assignments is None:
+            assignments = obj.assignments.filter(deleted=False).select_related("user")
         return [
-            {"id": str(a.user_id), "name": a.user.name if a.user else None}
+            {
+                "id": str(a.user_id),
+                "name": a.user.name if a.user else None,
+                "email": a.user.email if a.user else None,
+            }
             for a in assignments
         ]
 
+    # Open-shaped by design: the keys differ per source_type (a dataset_row
+    # preview carries dataset_id/row_order, a span preview carries span_name
+    # etc.), so there is no one object shape to declare.
+    @swagger_serializer_method(serializer_or_field=JsonValueField())
     def get_source_preview(self, obj):
-        return resolve_source_preview(obj)
+        # Captured at add time for CH-backed sources, so rendering a page costs no
+        # ``spans FINAL`` merge (TH-7211). NULL means "not captured" — a row added
+        # before this existed, or a Postgres-backed source that was always cheap —
+        # and falls back to the live read, same shape either way.
+        ch_cache = self.context.get("ch_source_cache")
+        preview = obj.source_preview or resolve_source_preview(obj, ch_cache=ch_cache)
+        if obj.source_type not in _RECORDING_GATED_SOURCE_TYPES:
+            return preview
+        # A span or trace preview quotes the start of the content, and a call
+        # preview is the call's, so each is served as the content is: with no
+        # URL at all where its run keeps no recordings. The page's gate is
+        # shared; a single item gets its own.
+        gate = self.context.get("preview_recording_gate")
+        if gate is None:
+            gate = SourceRecordingGate(
+                unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
+            )
+            self.context["preview_recording_gate"] = gate
+        return gate.listed_preview(obj, preview, ch_cache=ch_cache)
 
     def get_workflow_status(self, obj):
-        if (
-            obj.review_status == "pending_review"
-            and QueueItemReviewThread.objects.filter(
-                queue_item=obj,
-                blocking=True,
-                status=QueueItemReviewThread.STATUS_ADDRESSED,
-                deleted=False,
-            ).exists()
-        ):
-            return "resubmitted"
         if obj.review_status == "pending_review":
-            return "in_review"
+            # Annotated by QueueItemViewSet.get_queryset; the query is the fallback
+            # for callers that serialize an item they fetched themselves.
+            has_addressed = getattr(obj, "_has_addressed_review", None)
+            if has_addressed is None:
+                has_addressed = QueueItemReviewThread.objects.filter(
+                    queue_item=obj,
+                    blocking=True,
+                    status=QueueItemReviewThread.STATUS_ADDRESSED,
+                    deleted=False,
+                ).exists()
+            return "resubmitted" if has_addressed else "in_review"
         if obj.review_status == "rejected":
             return "needs_changes"
         return obj.status
@@ -408,7 +644,7 @@ class QueueItemSerializer(serializers.ModelSerializer):
     def get_workflow_status_label(self, obj):
         status = self.get_workflow_status(obj)
         return {
-            "pending": "Pending",
+            "pending": "Pending Annotation",
             "in_progress": "In Progress",
             "in_review": "In Review",
             "needs_changes": "Needs Changes",
@@ -416,6 +652,34 @@ class QueueItemSerializer(serializers.ModelSerializer):
             "completed": "Completed",
             "skipped": "Skipped",
         }.get(status, status)
+
+    @swagger_serializer_method(serializer_or_field=_COUNT_SCHEMA)
+    def get_comment_count(self, obj):
+        # Annotated by QueueItemViewSet.get_queryset; the query is the fallback
+        # for callers that serialize an item they fetched themselves.
+        annotated = getattr(obj, "annotated_comment_count", None)
+        if annotated is not None:
+            return annotated
+        return QueueItemReviewComment.objects.filter(
+            queue_item=obj,
+            action=QueueItemReviewComment.ACTION_COMMENT,
+            deleted=False,
+        ).count()
+
+    @swagger_serializer_method(serializer_or_field=_COUNT_SCHEMA)
+    def get_open_feedback_count(self, obj):
+        annotated = getattr(obj, "annotated_open_feedback_count", None)
+        if annotated is not None:
+            return annotated
+        return QueueItemReviewThread.objects.filter(
+            queue_item=obj,
+            blocking=True,
+            status__in=[
+                QueueItemReviewThread.STATUS_OPEN,
+                QueueItemReviewThread.STATUS_REOPENED,
+            ],
+            deleted=False,
+        ).count()
 
     def create(self, validated_data):
         source_id = validated_data.pop("source_id", None)
@@ -425,15 +689,45 @@ class QueueItemSerializer(serializers.ModelSerializer):
             fk_field = get_fk_field_name(source_type)
             if fk_field:
                 request = self.context.get("request")
+                organization = (
+                    getattr(request, "organization", None) if request else None
+                )
                 workspace = getattr(request, "workspace", None) if request else None
                 source_obj = resolve_source_object(
-                    source_type, source_id, workspace=workspace
+                    source_type,
+                    source_id,
+                    organization=organization,
+                    workspace=workspace,
                 )
                 if source_obj:
-                    validated_data[fk_field] = source_obj
+                    # Store the soft id, not the FK object: a CH-resolved source
+                    # isn't a Django instance. QueueItem FKs are db_constraint=False
+                    # so a bare ``_id`` persists (and Django FKs accept it too).
+                    source_pk = getattr(source_obj, "pk", None) or getattr(
+                        source_obj, "id", None
+                    )
+                    validated_data[f"{fk_field}_id"] = source_pk
                 else:
                     raise serializers.ValidationError(
                         f"Source object not found: {source_type}={source_id}"
+                    )
+
+                queue = validated_data.get("queue")
+                if (
+                    queue
+                    and QueueItem.objects.filter(
+                        queue=queue,
+                        deleted=False,
+                        **{f"{fk_field}_id": source_pk},
+                    ).exists()
+                ):
+                    raise serializers.ValidationError(
+                        {
+                            "source_id": (
+                                "An active queue item already exists for this "
+                                f"{source_type} source."
+                            )
+                        }
                     )
 
         return super().create(validated_data)
@@ -453,7 +747,7 @@ SUPPORTED_SELECTION_SOURCE_TYPES = {
 }  # Phases 2 + 4 + 6 + 8
 
 
-class SelectionSerializer(serializers.Serializer):
+class SelectionSerializer(StrictInputSerializer):
     """Filter-mode bulk-add payload.
 
     When present on an ``add-items`` request, the view runs the server-side
@@ -466,14 +760,21 @@ class SelectionSerializer(serializers.Serializer):
         choices=sorted(SUPPORTED_SELECTION_SOURCE_TYPES)
     )
     project_id = serializers.UUIDField()
-    filter = serializers.ListField(
-        child=serializers.DictField(), required=False, default=list
-    )
+    filter = skill_filter_list_field(required=False, default=list)
     # exclude_ids are compared against the resolver's string-cast IDs, so
     # accept any string (UUIDs for trace/session/call_execution, hex for
     # observation_span).
     exclude_ids = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
+    )
+    cursor = serializers.CharField(
+        required=False,
+        allow_blank=False,
+        max_length=4096,
+        help_text=(
+            "Opaque continuation returned by a previous filter-mode add. Reuse "
+            "the same selection fields and queue when continuing."
+        ),
     )
     # Voice/simulator projects only. Mirrors the grid toolbar's
     # ``remove_simulation_calls`` toggle so the backend resolver hides
@@ -489,28 +790,50 @@ class SelectionSerializer(serializers.Serializer):
     is_voice_call = serializers.BooleanField(required=False, default=False)
 
 
-class AddItemsSerializer(serializers.Serializer):
+class AddQueueItemSerializer(StrictInputSerializer):
+    MAX_METADATA_BYTES = 64 * 1024
+
+    source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
+    # Source ids are UUIDs for most source types, but observation spans use a
+    # string primary key, so this stays a string and the resolver validates it.
+    source_id = serializers.CharField(allow_blank=False)
+    metadata = serializers.DictField(required=False, allow_null=True, default=dict)
+
+    def validate_metadata(self, value):
+        if value is None:
+            return {}
+        import json as _json
+
+        try:
+            encoded = _json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise serializers.ValidationError(
+                "metadata must be JSON-serializable."
+            ) from exc
+        if len(encoded.encode("utf-8")) > self.MAX_METADATA_BYTES:
+            raise serializers.ValidationError(
+                f"metadata exceeds maximum size of {self.MAX_METADATA_BYTES} bytes."
+            )
+        return value
+
+
+class AddItemsSerializer(StrictInputSerializer):
     """Accepts either the enumerated ``items`` payload or a filter-mode
     ``selection`` payload. Exactly one of the two is required."""
 
-    items = serializers.ListField(
-        child=serializers.DictField(),
+    items = AddQueueItemSerializer(
+        many=True,
         required=False,
-        allow_empty=False,
     )
     selection = SelectionSerializer(required=False)
+    # The project the enumerated items belong to (the add dialog is project-scoped, like
+    # filter mode). Lets the server scope the source-resolution reads to one tenant on
+    # the ClickHouse PK prefix; optional so existing clients keep working.
+    project_id = serializers.UUIDField(required=False)
 
     def validate_items(self, value):
-        valid_types = set(SOURCE_TYPE_FK_MAP)
-        for item in value:
-            if "source_type" not in item or "source_id" not in item:
-                raise serializers.ValidationError(
-                    "Each item must have 'source_type' and 'source_id'."
-                )
-            if item["source_type"] not in valid_types:
-                raise serializers.ValidationError(
-                    f"Invalid source_type: {item['source_type']}"
-                )
+        if not value:
+            raise serializers.ValidationError("items must not be empty.")
         return value
 
     def validate(self, attrs):
@@ -525,6 +848,893 @@ class AddItemsSerializer(serializers.Serializer):
                 "Provide exactly one of 'items' or 'selection'."
             )
         return attrs
+
+
+class BulkRemoveItemsSerializer(StrictInputSerializer):
+    item_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+    )
+
+
+class EmptyRequestSerializer(StrictInputSerializer):
+    pass
+
+
+class AnnotationQueueListQuerySerializer(StrictInputSerializer):
+    status = serializers.CharField(required=False, allow_blank=True)
+    search = serializers.CharField(required=False, allow_blank=True)
+    include_counts = serializers.BooleanField(required=False)
+    archived = serializers.BooleanField(required=False, default=False)
+    page_size = serializers.IntegerField(required=False, min_value=1)
+
+
+class QueueHardDeleteRequestSerializer(StrictInputSerializer):
+    force = serializers.BooleanField()
+    confirm_name = serializers.CharField()
+
+
+class QueueStatusRequestSerializer(StrictInputSerializer):
+    status = serializers.ChoiceField(
+        choices=[choice.value for choice in AnnotationQueueStatusChoices]
+    )
+
+
+class QueueDefaultRequestSerializer(StrictInputSerializer):
+    project_id = serializers.UUIDField(required=False)
+    dataset_id = serializers.UUIDField(required=False)
+    agent_definition_id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs):
+        selected = [
+            key
+            for key in ("project_id", "dataset_id", "agent_definition_id")
+            if attrs.get(key)
+        ]
+        if len(selected) != 1:
+            raise serializers.ValidationError(
+                "Provide exactly one of project_id, dataset_id, or agent_definition_id."
+            )
+        return attrs
+
+
+class QueueLabelRequestSerializer(StrictInputSerializer):
+    label_id = serializers.UUIDField()
+    # Default off: adding a label makes it available to annotate with, not
+    # required. Required labels are a gated feature the caller opts into.
+    required = serializers.BooleanField(required=False, default=False)
+
+
+class QueueRemoveMemberRequestSerializer(StrictInputSerializer):
+    # The membership row id (``annotators[].id`` on the queue payload), not
+    # the user id.
+    member_id = serializers.UUIDField()
+
+
+class QueueExportColumnMappingSerializer(StrictInputSerializer):
+    field = serializers.CharField(required=False, allow_blank=True)
+    id = serializers.CharField(required=False, allow_blank=True)
+    column = serializers.CharField(required=False, allow_blank=True)
+    enabled = serializers.BooleanField(required=False, default=True)
+
+
+class QueueExportToDatasetRequestSerializer(StrictInputSerializer):
+    dataset_id = serializers.UUIDField(required=False)
+    dataset_name = serializers.CharField(required=False, allow_blank=True)
+    status_filter = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="completed",
+    )
+    column_mapping = QueueExportColumnMappingSerializer(
+        many=True,
+        required=False,
+        default=list,
+    )
+
+    def validate(self, attrs):
+        if (
+            not attrs.get("dataset_id")
+            and not str(attrs.get("dataset_name") or "").strip()
+        ):
+            raise serializers.ValidationError(
+                "Either dataset_id or dataset_name is required."
+            )
+        return attrs
+
+
+class QueueExportQuerySerializer(StrictInputSerializer):
+    export_format = serializers.ChoiceField(
+        choices=["json", "csv"],
+        required=False,
+    )
+    status = serializers.CharField(required=False, allow_blank=True)
+
+
+class QueueSourceLookupSerializer(StrictInputSerializer):
+    source_type = serializers.ChoiceField(choices=sorted(SOURCE_TYPE_FK_MAP))
+    source_id = serializers.CharField(allow_blank=False)
+    span_notes_source_id = serializers.CharField(required=False, allow_blank=False)
+
+
+class QueueSourceListQueryParamField(serializers.CharField):
+    class Meta:
+        swagger_schema_fields = {
+            "type": "string",
+            "description": (
+                "JSON-encoded source lookup list. Each item must contain "
+                "source_type and source_id, plus optional span_notes_source_id."
+            ),
+        }
+
+    def to_internal_value(self, data):
+        if data in (None, ""):
+            return []
+        try:
+            sources = json.loads(data) if isinstance(data, str) else data
+        except json.JSONDecodeError as exc:
+            raise serializers.ValidationError("sources must be valid JSON.") from exc
+        if not isinstance(sources, list) or not sources:
+            raise serializers.ValidationError("sources must be a non-empty list.")
+
+        serializer = QueueSourceLookupSerializer(data=sources, many=True)
+        serializer.is_valid(raise_exception=True)
+        return serializer.validated_data
+
+
+class QueueForSourceQuerySerializer(StrictInputSerializer):
+    source_type = serializers.ChoiceField(
+        choices=sorted(SOURCE_TYPE_FK_MAP),
+        required=False,
+    )
+    source_id = serializers.CharField(required=False, allow_blank=True)
+    sources = QueueSourceListQueryParamField(required=False, allow_blank=True)
+    project_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        default=None,
+        help_text=(
+            "Tracer project the trace / span was opened from. The same id can "
+            "exist in several projects; when supplied, only that project's "
+            "queue items are listed."
+        ),
+    )
+
+    def validate(self, attrs):
+        sources = attrs.get("sources") or []
+        has_single_source_type = bool(attrs.get("source_type"))
+        has_single_source_id = bool(attrs.get("source_id"))
+
+        if sources and (has_single_source_type or has_single_source_id):
+            raise serializers.ValidationError(
+                "Use either sources or source_type/source_id, not both."
+            )
+        if sources:
+            return attrs
+        if not has_single_source_type or not has_single_source_id:
+            raise serializers.ValidationError(
+                "source_type and source_id (or sources) are required."
+            )
+        attrs["sources"] = [
+            {"source_type": attrs["source_type"], "source_id": attrs["source_id"]}
+        ]
+        return attrs
+
+
+class RepeatedStringQueryParamField(serializers.ListField):
+    child = serializers.CharField(allow_blank=False)
+
+    class Meta:
+        swagger_schema_fields = {
+            "type": "array",
+            "items": {"type": "string"},
+        }
+
+    def get_value(self, dictionary):
+        if hasattr(dictionary, "getlist"):
+            values = dictionary.getlist(self.field_name)
+            return values if values else empty
+        return dictionary.get(self.field_name, empty)
+
+    def to_internal_value(self, data):
+        if data in (None, ""):
+            return []
+
+        raw_values = data if isinstance(data, (list, tuple)) else [data]
+        values = []
+        for raw_value in raw_values:
+            if raw_value is None:
+                continue
+            for part in str(raw_value).split(","):
+                value = part.strip()
+                if not value or value.lower() == "all":
+                    continue
+                if value not in values:
+                    values.append(value)
+
+        return super().to_internal_value(values)
+
+
+class QueueItemListQuerySerializer(StrictInputSerializer):
+    status = RepeatedStringQueryParamField(required=False)
+    source_type = RepeatedStringQueryParamField(required=False)
+    assigned_to = serializers.CharField(required=False, allow_blank=True)
+    review_status = serializers.CharField(required=False, allow_blank=True)
+    ordering = serializers.ChoiceField(
+        choices=["created_at", "-created_at"],
+        required=False,
+    )
+
+
+class QueueItemNextQuerySerializer(StrictInputSerializer):
+    exclude = serializers.CharField(required=False, allow_blank=True)
+    before = serializers.UUIDField(required=False)
+    review_status = serializers.CharField(required=False, allow_blank=True)
+    exclude_review_status = serializers.CharField(required=False, allow_blank=True)
+    include_completed = serializers.BooleanField(required=False)
+    view_mode = serializers.CharField(required=False, allow_blank=True)
+    include_all_annotations = serializers.BooleanField(required=False)
+
+
+class QueueItemAnnotateDetailQuerySerializer(StrictInputSerializer):
+    annotator_id = serializers.UUIDField(required=False)
+    include_completed = serializers.BooleanField(required=False)
+    view_mode = serializers.CharField(required=False, allow_blank=True)
+    review_status = serializers.CharField(required=False, allow_blank=True)
+    exclude_review_status = serializers.CharField(required=False, allow_blank=True)
+    include_all_annotations = serializers.BooleanField(required=False)
+    reserve = serializers.BooleanField(required=False)
+
+
+class QueueItemNavigationRequestSerializer(StrictInputSerializer):
+    exclude = RepeatedStringQueryParamField(required=False, default=list)
+    exclude_review_status = serializers.CharField(required=False, allow_blank=True)
+    include_completed = serializers.BooleanField(required=False, default=False)
+
+
+class QueueHardDeleteResultSerializer(serializers.Serializer):
+    deleted = serializers.BooleanField()
+    hard_deleted = serializers.BooleanField(required=False)
+    archived = serializers.BooleanField(required=False)
+    queue_id = serializers.UUIDField()
+
+
+class QueueHardDeleteResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueHardDeleteResultSerializer()
+
+
+class QueueProgressUserProgressSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    completed = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    in_progress = serializers.IntegerField()
+    in_review = serializers.IntegerField()
+    skipped = serializers.IntegerField()
+    progress_pct = serializers.FloatField()
+
+
+class QueueProgressAnnotatorStatSerializer(serializers.Serializer):
+    user_id = serializers.UUIDField()
+    name = serializers.CharField(allow_null=True, required=False)
+    completed = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    in_progress = serializers.IntegerField()
+    in_review = serializers.IntegerField()
+    annotations_count = serializers.IntegerField()
+
+
+class QueueProgressResultSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    in_progress = serializers.IntegerField()
+    in_review = serializers.IntegerField()
+    completed = serializers.IntegerField()
+    skipped = serializers.IntegerField()
+    progress_pct = serializers.FloatField()
+    annotator_stats = QueueProgressAnnotatorStatSerializer(many=True)
+    user_progress = QueueProgressUserProgressSerializer()
+
+
+class QueueProgressResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueProgressResultSerializer()
+
+
+class QueueStatusResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = AnnotationQueueSerializer()
+
+
+class QueueExportAnnotationsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = serializers.ListField(child=serializers.JSONField())
+
+
+class QueueJsonResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = serializers.JSONField()
+
+
+class QueueAnalyticsThroughputDailySerializer(serializers.Serializer):
+    date = serializers.CharField()
+    count = serializers.IntegerField()
+
+
+class QueueAnalyticsThroughputSerializer(serializers.Serializer):
+    daily = QueueAnalyticsThroughputDailySerializer(many=True)
+    total_completed = serializers.IntegerField()
+    avg_per_day = serializers.FloatField()
+
+
+class QueueAnalyticsAnnotatorPerformanceSerializer(serializers.Serializer):
+    user_id = serializers.CharField(allow_null=True, required=False)
+    name = serializers.CharField(allow_blank=True, allow_null=True, required=False)
+    completed = serializers.IntegerField()
+    last_active = serializers.DateTimeField(allow_null=True, required=False)
+
+
+class QueueAnalyticsResultSerializer(serializers.Serializer):
+    throughput = QueueAnalyticsThroughputSerializer()
+    annotator_performance = QueueAnalyticsAnnotatorPerformanceSerializer(many=True)
+    label_distribution = serializers.DictField(child=serializers.JSONField())
+    status_breakdown = serializers.DictField(child=serializers.IntegerField())
+    total = serializers.IntegerField()
+
+
+class QueueAnalyticsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAnalyticsResultSerializer()
+
+
+class QueueExportFieldSerializer(serializers.Serializer):
+    id = serializers.CharField()
+    label = serializers.CharField()
+    column = serializers.CharField()
+    data_type = serializers.CharField()
+    group = serializers.CharField()
+    default = serializers.BooleanField()
+    path = serializers.CharField(required=False, allow_blank=True)
+    source_type = serializers.CharField(required=False, allow_blank=True)
+    kind = serializers.CharField(required=False, allow_blank=True)
+    label_id = serializers.UUIDField(required=False)
+    slot = serializers.IntegerField(required=False)
+    eval_key = serializers.CharField(required=False, allow_blank=True)
+    expand_fields = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+    )
+
+
+class QueueExportDefaultMappingSerializer(serializers.Serializer):
+    field = serializers.CharField()
+    column = serializers.CharField()
+    enabled = serializers.BooleanField()
+
+
+class QueueExportFieldsResultSerializer(serializers.Serializer):
+    fields = QueueExportFieldSerializer(many=True)
+    default_mapping = QueueExportDefaultMappingSerializer(many=True)
+
+
+class QueueExportFieldsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueExportFieldsResultSerializer()
+
+
+class QueueAgreementLabelSerializer(serializers.Serializer):
+    label_name = serializers.CharField(allow_blank=True, allow_null=True)
+    label_type = serializers.CharField(allow_blank=True, allow_null=True)
+    agreement_pct = serializers.FloatField(allow_null=True)
+    cohens_kappa = serializers.FloatField(allow_null=True)
+    disagreement_count = serializers.IntegerField()
+    disagreement_items = serializers.ListField(child=serializers.CharField())
+
+
+class QueueAgreementAnnotatorPairSerializer(serializers.Serializer):
+    annotator_1_id = serializers.CharField()
+    annotator_2_id = serializers.CharField()
+    agreement_pct = serializers.FloatField()
+    total_comparisons = serializers.IntegerField()
+
+
+class QueueAgreementResultSerializer(serializers.Serializer):
+    overall_agreement = serializers.FloatField(allow_null=True)
+    labels = serializers.DictField(child=QueueAgreementLabelSerializer())
+    annotator_pairs = QueueAgreementAnnotatorPairSerializer(many=True)
+
+
+class QueueAgreementResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAgreementResultSerializer()
+
+
+class QueueForSourceQueueSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    instructions = serializers.CharField(allow_blank=True)
+    is_default = serializers.BooleanField()
+
+
+class QueueForSourceItemSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    status = serializers.CharField()
+    source_type = serializers.CharField()
+    source_id = serializers.CharField(allow_null=True)
+
+
+class QueueLabelResultSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    type = serializers.CharField()
+    settings = serializers.JSONField()
+    description = serializers.CharField(allow_blank=True, required=False)
+    allow_notes = serializers.BooleanField()
+    required = serializers.BooleanField()
+    order = serializers.IntegerField()
+
+
+class QueueForSourceEntrySerializer(serializers.Serializer):
+    queue = QueueForSourceQueueSerializer()
+    item = QueueForSourceItemSerializer(allow_null=True)
+    labels = QueueLabelResultSerializer(many=True)
+    existing_scores = serializers.DictField(child=serializers.JSONField())
+    existing_notes = serializers.CharField(allow_blank=True)
+    existing_label_notes = serializers.DictField(child=serializers.CharField())
+    span_notes = serializers.ListField(child=serializers.JSONField())
+    span_notes_source_id = serializers.CharField(allow_null=True, required=False)
+
+
+class QueueForSourceResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueForSourceEntrySerializer(many=True)
+
+
+class AutomationRuleEvaluateResultSerializer(serializers.Serializer):
+    matched = serializers.IntegerField()
+    added = serializers.IntegerField()
+    duplicates = serializers.IntegerField()
+    truncated = serializers.BooleanField(required=False)
+    error = serializers.CharField(required=False, allow_blank=True)
+
+
+class AutomationRuleEvaluateResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = AutomationRuleEvaluateResultSerializer()
+
+
+class QueueExportToDatasetResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    dataset_name = serializers.CharField()
+    rows_created = serializers.IntegerField()
+    columns = serializers.ListField(child=serializers.CharField())
+
+
+class QueueExportToDatasetResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueExportToDatasetResultSerializer()
+
+
+class QueueDefaultQueueSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, required=False)
+    instructions = serializers.CharField(allow_blank=True, required=False)
+    status = serializers.CharField()
+    is_default = serializers.BooleanField()
+
+
+class QueueDefaultResultSerializer(serializers.Serializer):
+    queue = QueueDefaultQueueSerializer()
+    labels = QueueLabelResultSerializer(many=True)
+    created = serializers.BooleanField()
+    action = serializers.ChoiceField(choices=["created", "restored", "fetched"])
+
+
+class QueueDefaultResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueDefaultResultSerializer()
+
+
+class QueueAddLabelResultSerializer(serializers.Serializer):
+    label = QueueLabelResultSerializer()
+    created = serializers.BooleanField()
+    reopened_items = serializers.IntegerField()
+    queue_status = serializers.CharField()
+
+
+class QueueAddLabelResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAddLabelResultSerializer()
+
+
+class QueueRemoveLabelResultSerializer(serializers.Serializer):
+    removed = serializers.BooleanField()
+
+
+class QueueRemoveLabelResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueRemoveLabelResultSerializer()
+
+
+class QueueRemoveMemberResultSerializer(serializers.Serializer):
+    removed = serializers.BooleanField()
+    member_id = serializers.UUIDField()
+
+
+class QueueArchiveResultSerializer(serializers.Serializer):
+    deleted = serializers.BooleanField()
+    archived = serializers.BooleanField()
+    queue_id = serializers.UUIDField()
+
+
+class QueueArchiveResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueArchiveResultSerializer()
+
+
+class QueueRemoveMemberResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueRemoveMemberResultSerializer()
+
+
+class QueueAddItemsResultSerializer(serializers.Serializer):
+    added = serializers.IntegerField()
+    duplicates = serializers.IntegerField()
+    errors = serializers.ListField(child=serializers.CharField())
+    queue_status = serializers.CharField()
+    total_matching = serializers.IntegerField(required=False)
+    total_matching_is_lower_bound = serializers.BooleanField(required=False)
+    has_more = serializers.BooleanField(required=False)
+    next_cursor = serializers.CharField(required=False, allow_null=True)
+    next_cursor_fingerprint = serializers.RegexField(
+        r"^[0-9a-f]{64}$", required=False, allow_null=True
+    )
+
+
+class QueueAddItemsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAddItemsResultSerializer()
+
+
+class QueueBulkRemoveItemsResultSerializer(serializers.Serializer):
+    removed = serializers.IntegerField()
+
+
+class QueueBulkRemoveItemsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueBulkRemoveItemsResultSerializer()
+
+
+class QueueBulkReviewItemsErrorSerializer(serializers.Serializer):
+    item_id = serializers.CharField()
+    error = serializers.CharField()
+
+
+class QueueBulkReviewItemsResultSerializer(serializers.Serializer):
+    reviewed = serializers.IntegerField()
+    reviewed_item_ids = serializers.ListField(child=serializers.UUIDField())
+    errors = QueueBulkReviewItemsErrorSerializer(many=True)
+    action = serializers.ChoiceField(choices=["approve", "request_changes", "reject"])
+
+
+class QueueBulkReviewItemsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueBulkReviewItemsResultSerializer()
+
+
+class QueueSubmitAnnotationsResultSerializer(serializers.Serializer):
+    submitted = serializers.IntegerField()
+
+
+class QueueSubmitAnnotationsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueSubmitAnnotationsResultSerializer()
+
+
+class QueueNavigationResultSerializer(serializers.Serializer):
+    completed_item_id = serializers.UUIDField(required=False)
+    skipped_item_id = serializers.UUIDField(required=False)
+    next_item = serializers.JSONField(allow_null=True)
+
+
+class QueueNavigationResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueNavigationResultSerializer()
+
+
+class QueueNextItemResultSerializer(serializers.Serializer):
+    item = serializers.JSONField(allow_null=True)
+
+
+class QueueNextItemResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueNextItemResultSerializer()
+
+
+class QueueAnnotateDetailResultSerializer(serializers.Serializer):
+    item = serializers.JSONField()
+    queue = serializers.JSONField()
+    labels = serializers.ListField(child=serializers.JSONField())
+    annotations = serializers.ListField(child=serializers.JSONField())
+    review_comments = serializers.ListField(child=serializers.JSONField())
+    review_threads = serializers.ListField(child=serializers.JSONField())
+    existing_notes = serializers.CharField(allow_blank=True)
+    span_notes = serializers.ListField(child=serializers.JSONField())
+    span_notes_source_id = serializers.CharField(allow_null=True, required=False)
+    progress = serializers.JSONField()
+    next_item_id = serializers.CharField(allow_null=True, required=False)
+    prev_item_id = serializers.CharField(allow_null=True, required=False)
+
+
+class QueueAnnotateDetailResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAnnotateDetailResultSerializer()
+
+
+class QueueAssignItemsResultSerializer(serializers.Serializer):
+    assigned = serializers.IntegerField()
+
+
+class QueueAssignItemsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueAssignItemsResultSerializer()
+
+
+class QueueReleaseReservationResultSerializer(serializers.Serializer):
+    released = serializers.BooleanField()
+
+
+class QueueReleaseReservationResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueReleaseReservationResultSerializer()
+
+
+class QueueItemAnnotationsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = ScoreSerializer(many=True)
+
+
+class QueueDiscussionResultSerializer(serializers.Serializer):
+    review_comments = serializers.ListField(child=serializers.JSONField())
+    review_threads = serializers.ListField(child=serializers.JSONField())
+    comment = serializers.JSONField(required=False)
+    thread = serializers.JSONField(required=False)
+
+
+class QueueDiscussionResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueDiscussionResultSerializer()
+
+
+class QueueReviewItemResultSerializer(serializers.Serializer):
+    reviewed_item_id = serializers.UUIDField()
+    action = serializers.CharField()
+    next_item = serializers.JSONField(allow_null=True)
+    review_comments = serializers.ListField(child=serializers.JSONField())
+    review_threads = serializers.ListField(child=serializers.JSONField())
+
+
+class QueueReviewItemResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueReviewItemResultSerializer()
+
+
+class QueueImportAnnotationsResultSerializer(serializers.Serializer):
+    imported = serializers.IntegerField()
+
+
+class QueueImportAnnotationsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = QueueImportAnnotationsResultSerializer()
+
+
+class AutomationRuleEvaluateAcceptedResponseSerializer(serializers.Serializer):
+    status = serializers.CharField()
+    workflow_id = serializers.CharField()
+    message = serializers.CharField()
+
+
+AUTOMATION_RULE_VALUE_SCHEMA = {
+    "description": (
+        "Rule comparison value. Can be a scalar, list, object, boolean, "
+        "or null depending on the operator."
+    ),
+}
+
+AUTOMATION_RULE_CONDITION_RULE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "field": {"type": "string", "minLength": 1},
+        "op": {"type": "string", "default": "eq", "minLength": 1},
+        "value": AUTOMATION_RULE_VALUE_SCHEMA,
+    },
+    "required": ["field"],
+    "additionalProperties": False,
+}
+
+AUTOMATION_RULE_RULES_SCHEMA = {
+    "type": "array",
+    "items": AUTOMATION_RULE_CONDITION_RULE_SCHEMA,
+}
+
+
+# Rule field IDs whose value is a number of seconds (see FIELD_MAPPING).
+_DURATION_RULE_FIELDS = frozenset({"duration", "duration_seconds"})
+
+
+def _refuse_unusable_duration(value, op, index):
+    """Refuse a duration value the rule evaluator cannot use: text that is not
+    a number, inf/nan, or a duration too long for a timedelta."""
+    if op in ("between", "not_between"):
+        values = _coerce_range_value(value)
+    else:
+        values = (value,)
+    try:
+        for seconds in values:
+            duration_from_seconds(seconds)
+    except (ValueError, TypeError, OverflowError):
+        raise serializers.ValidationError(
+            f"rules[{index}].value must be a finite number of seconds."
+        ) from None
+
+
+class AutomationRuleRulesField(serializers.JSONField):
+    class Meta:
+        swagger_schema_fields = AUTOMATION_RULE_RULES_SCHEMA
+
+    def to_internal_value(self, data):
+        value = super().to_internal_value(data)
+        if not isinstance(value, list):
+            raise serializers.ValidationError("rules must be a list.")
+
+        cleaned = []
+        allowed_keys = {"field", "op", "value"}
+        for index, rule in enumerate(value):
+            if not isinstance(rule, dict):
+                raise serializers.ValidationError(f"rules[{index}] must be an object.")
+            unknown = sorted(set(rule) - allowed_keys)
+            if unknown:
+                raise serializers.ValidationError(
+                    f"rules[{index}] has unknown field(s): {', '.join(unknown)}"
+                )
+            field = str(rule.get("field") or "").strip()
+            if not field:
+                raise serializers.ValidationError(f"rules[{index}].field is required.")
+            op = str(rule.get("op") or "eq").strip()
+            if not op:
+                raise serializers.ValidationError(f"rules[{index}].op is required.")
+
+            cleaned_rule = {"field": field, "op": op}
+            if "value" in rule:
+                if field in _DURATION_RULE_FIELDS and op not in (
+                    "is_null",
+                    "is_not_null",
+                ):
+                    _refuse_unusable_duration(rule["value"], op, index)
+                cleaned_rule["value"] = rule["value"]
+            cleaned.append(cleaned_rule)
+        return cleaned
+
+
+class AutomationRuleScopeSerializer(StrictInputSerializer):
+    dataset_id = serializers.UUIDField(required=False)
+    project_id = serializers.UUIDField(required=False)
+    is_voice_call = serializers.BooleanField(required=False)
+    remove_simulation_calls = serializers.BooleanField(required=False)
+
+
+class AutomationRuleConditionsSerializer(StrictInputSerializer):
+    operator = serializers.ChoiceField(choices=["and"], required=False, default="and")
+    filter = skill_filter_list_field(required=False)
+    scope = AutomationRuleScopeSerializer(required=False)
+    # `rules` is the deprecated ORM-field rule shape. Keep it typed for
+    # existing saved rules while new UI/API writes use `filter`.
+    rules = AutomationRuleRulesField(required=False)
+
+    def validate(self, attrs):
+        if attrs.get("filter") and attrs.get("rules"):
+            raise serializers.ValidationError(
+                "Use either filter or rules in automation rule conditions, not both."
+            )
+        return attrs
+
+
+class AssignItemsSerializer(StrictInputSerializer):
+    item_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+    )
+    user_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
+    action = serializers.ChoiceField(
+        choices=["add", "set", "remove"],
+        required=False,
+        default="add",
+    )
+
+
+class DiscussionCommentRequestSerializer(StrictInputSerializer):
+    comment = serializers.CharField(required=False, allow_blank=True)
+    label_id = serializers.UUIDField(required=False)
+    target_annotator_id = serializers.UUIDField(required=False)
+    thread_id = serializers.UUIDField(required=False)
+    mentioned_user_ids = serializers.ListField(
+        child=serializers.CharField(),
+        required=False,
+        default=list,
+    )
+
+    def validate(self, attrs):
+        if not str(attrs.get("comment") or "").strip():
+            raise serializers.ValidationError("Comment text is required.")
+        return attrs
+
+
+class DiscussionThreadStatusRequestSerializer(StrictInputSerializer):
+    comment = serializers.CharField(required=False, allow_blank=True)
+
+
+class DiscussionReactionRequestSerializer(StrictInputSerializer):
+    emoji = serializers.CharField(required=False, allow_blank=True, max_length=16)
+
+    def validate(self, attrs):
+        if not str(attrs.get("emoji") or "").strip():
+            raise serializers.ValidationError("emoji is required.")
+        return attrs
+
+
+class ReviewLabelCommentRequestSerializer(StrictInputSerializer):
+    label_id = serializers.UUIDField(required=False)
+    target_annotator_id = serializers.UUIDField(required=False)
+    comment = serializers.CharField(required=False, allow_blank=True)
+
+
+class ReviewItemRequestSerializer(StrictInputSerializer):
+    action = serializers.ChoiceField(
+        choices=["approve", "request_changes", "reject", "comment"]
+    )
+    notes = serializers.CharField(required=False, allow_blank=True)
+    label_comments = ReviewLabelCommentRequestSerializer(
+        many=True,
+        required=False,
+        default=list,
+    )
+
+
+class BulkReviewItemsRequestSerializer(StrictInputSerializer):
+    item_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        min_length=1,
+    )
+    action = serializers.ChoiceField(choices=["approve", "request_changes", "reject"])
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+    def validate(self, attrs):
+        action = attrs.get("action")
+        notes = str(attrs.get("notes") or "").strip()
+        if action in {"request_changes", "reject"} and not notes:
+            raise serializers.ValidationError(
+                "Feedback is required when requesting changes."
+            )
+        return attrs
+
+
+class ImportAnnotationEntrySerializer(StrictInputSerializer):
+    label_id = serializers.UUIDField()
+    value = serializers.JSONField()
+    notes = serializers.CharField(required=False, allow_blank=True)
+    # Kept for existing callers. Only "imported" (or blank) is accepted; the
+    # import view rejects any other value and always stores "imported".
+    score_source = serializers.CharField(required=False, allow_blank=True)
+
+
+class ImportAnnotationsSerializer(StrictInputSerializer):
+    annotations = ImportAnnotationEntrySerializer(many=True, allow_empty=False)
+    annotator_id = serializers.UUIDField(required=False)
 
 
 # ---------------------------------------------------------------------------
@@ -572,6 +1782,8 @@ class QueueItemReviewCommentSerializer(serializers.ModelSerializer):
     target_annotator_email = serializers.SerializerMethodField()
     mentioned_users = serializers.SerializerMethodField()
     reactions = serializers.SerializerMethodField()
+    can_edit = serializers.SerializerMethodField()
+    can_delete = serializers.SerializerMethodField()
 
     class Meta:
         model = QueueItemReviewComment
@@ -593,7 +1805,10 @@ class QueueItemReviewCommentSerializer(serializers.ModelSerializer):
             "reviewer_id",
             "reviewer_name",
             "reviewer_email",
+            "can_edit",
+            "can_delete",
             "created_at",
+            "updated_at",
         ]
 
     def get_thread_id(self, obj):
@@ -666,6 +1881,19 @@ class QueueItemReviewCommentSerializer(serializers.ModelSerializer):
             if isinstance(user_ids, list)
         ]
 
+    def get_can_edit(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return bool(
+            user
+            and getattr(user, "is_authenticated", False)
+            and obj.action == QueueItemReviewComment.ACTION_COMMENT
+            and str(obj.reviewer_id or "") == str(user.id)
+        )
+
+    def get_can_delete(self, obj):
+        return self.get_can_edit(obj)
+
 
 class QueueItemReviewThreadSerializer(serializers.ModelSerializer):
     created_by_id = serializers.SerializerMethodField()
@@ -726,23 +1954,18 @@ class QueueItemReviewThreadSerializer(serializers.ModelSerializer):
         return obj.target_annotator.email if obj.target_annotator else None
 
 
-class SubmitAnnotationsSerializer(serializers.Serializer):
-    annotations = serializers.ListField(
-        child=serializers.DictField(),
-        min_length=1,
-    )
+class SubmitAnnotationEntrySerializer(StrictInputSerializer):
+    label_id = serializers.UUIDField()
+    value = serializers.JSONField()
+    notes = serializers.CharField(required=False, allow_blank=True)
+
+
+class SubmitAnnotationsSerializer(StrictInputSerializer):
+    annotations = SubmitAnnotationEntrySerializer(many=True, allow_empty=False)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
     item_notes = serializers.CharField(
         required=False, allow_blank=True, allow_null=True, default=None
     )
-
-    def validate_annotations(self, value):
-        for ann in value:
-            if "label_id" not in ann or "value" not in ann:
-                raise serializers.ValidationError(
-                    "Each annotation must have 'label_id' and 'value'."
-                )
-        return value
 
 
 class QueueLabelDetailSerializer(serializers.ModelSerializer):
@@ -781,6 +2004,21 @@ class AnnotateDetailSerializer(serializers.Serializer):
         labels = instance["labels"]
         annotations = instance["annotations"]
         progress = instance["progress"]
+        # Same page cache the view built, under the key ``get_source_preview``
+        # already uses. content and preview resolve the SAME tracer source, so
+        # without it they each did their own CH point-read (TH-7104).
+        ch_cache = self.context.get("ch_source_cache")
+        if ch_cache is None:
+            ch_cache = CollectorSourceCache.for_items([item])
+        # Content and preview are served by one gate, so a preview of an item
+        # served without recordings holds no URL either.
+        recording_gate = self.context.get("recording_gate") or SourceRecordingGate()
+        source_content = resolve_source_content(
+            item, ch_cache=ch_cache, recording_gate=recording_gate
+        )
+        source_preview = recording_gate.preview(
+            item, resolve_source_preview(item, ch_cache=ch_cache)
+        )
 
         return {
             "item": {
@@ -818,8 +2056,8 @@ class AnnotateDetailSerializer(serializers.Serializer):
                         "user"
                     )
                 ],
-                "source_content": resolve_source_content(item),
-                "source_preview": resolve_source_preview(item),
+                "source_content": source_content,
+                "source_preview": source_preview,
                 "review_notes": item.review_notes,
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None
@@ -857,6 +2095,7 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
     created_by_name = serializers.CharField(
         source="created_by.name", read_only=True, default=None
     )
+    conditions = AutomationRuleConditionsSerializer(required=False)
 
     class Meta:
         model = AutomationRule
@@ -882,3 +2121,52 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             "trigger_count",
             "last_triggered_at",
         ]
+
+    def validate_conditions(self, value):
+        if value in (None, ""):
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("conditions must be an object.")
+        if "filters" in value:
+            raise serializers.ValidationError(
+                "Use conditions.filter with the canonical filter list."
+            )
+
+        conditions = dict(value)
+        scope = conditions.get("scope")
+        if scope is not None:
+            conditions["scope"] = {
+                key: str(item) if isinstance(item, uuid.UUID) else item
+                for key, item in dict(scope).items()
+            }
+        return conditions
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        source_type = attrs.get(
+            "source_type", getattr(self.instance, "source_type", None)
+        )
+        conditions = attrs.get("conditions")
+        if not conditions and self.instance is not None:
+            conditions = self.instance.conditions or {}
+
+        rules = (conditions or {}).get("rules") or []
+        if rules and source_type in FIELD_MAPPING:
+            valid_fields = set(FIELD_MAPPING[source_type])
+            invalid_fields = sorted(
+                {
+                    rule.get("field")
+                    for rule in rules
+                    if rule.get("field") not in valid_fields
+                }
+            )
+            if invalid_fields:
+                raise serializers.ValidationError(
+                    {
+                        "conditions": (
+                            "Unknown rule field(s): "
+                            f"{', '.join(str(field) for field in invalid_fields)}"
+                        )
+                    }
+                )
+        return attrs

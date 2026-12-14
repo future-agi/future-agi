@@ -1,3 +1,4 @@
+import ErrorState from "src/components/error-state";
 import {
   Box,
   Divider,
@@ -8,11 +9,25 @@ import {
   Skeleton,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useMemo, useState, useCallback, useRef } from "react";
+import React, {
+  useMemo,
+  useState,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { useGetNodeExecutionDetail } from "src/api/agent-playground/agent-playground";
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
+import { formatDuration } from "src/utils/format-time";
+import SvgColor from "src/components/svg-color";
+import {
+  isNotRefusedQuery,
+  isRefusedRead,
+} from "../../utils/workflowExecution";
 
 const tryParseJson = (str) => {
   if (typeof str !== "string") return null;
@@ -209,28 +224,134 @@ const NODE_OUTPUT_THEME_PARAMS = {
   headerColumnBorder: { width: 0 },
 };
 
-export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
+// Only these statuses count as "still in progress", for the run and the step.
+// Anything else (terminal, unknown or missing) is treated as settled.
+const IN_PROGRESS_STATUSES = ["pending", "running"];
+const STEP_POLL_INTERVAL_MS = 2000;
+
+const isInProgress = (status) =>
+  IN_PROGRESS_STATUSES.includes(
+    typeof status === "string" ? status.toLowerCase() : status,
+  );
+
+// Query data is the raw axios response (before `select`). A refused read
+// (access denied, step gone) keeps the last data but stops the polling.
+const pollWhileStepInProgress = (query) =>
+  !isRefusedRead(query?.state?.error) &&
+  isInProgress(query?.state?.data?.data?.result?.status)
+    ? STEP_POLL_INTERVAL_MS
+    : false;
+
+// A transient failure gets one automatic retry. A refused read is final: it
+// is not retried, and the error view below offers no Retry for it either.
+const MAX_AUTO_RETRIES = 1;
+const retryUnlessRefused = (failureCount, readError) =>
+  !isRefusedRead(readError) && failureCount < MAX_AUTO_RETRIES;
+
+export default function NodeOutputDetail({
+  executionId,
+  nodeExecutionId,
+  runStatus,
+}) {
   const agTheme = useAgThemeWith(NODE_OUTPUT_THEME_PARAMS);
   const gridApiRef = useRef(null);
   const [showInputs, setShowInputs] = useState(false);
+
+  // Poll the selected step only while the run itself is live; a finished run
+  // never polls, even if its step row was left pending/running.
+  const isRunLive = isInProgress(runStatus);
 
   const {
     data: nodeDetail,
     isLoading,
     isError,
-  } = useGetNodeExecutionDetail(executionId, nodeExecutionId);
+    isFetching,
+    error,
+    refetch,
+  } = useGetNodeExecutionDetail(executionId, nodeExecutionId, {
+    retry: retryUnlessRefused,
+    refetchInterval: isRunLive ? pollWhileStepInProgress : false,
+  });
+  const nodeStatus = nodeDetail?.status?.toLowerCase();
+
+  // When the run finishes, mark every cached step detail stale (sub-agent
+  // steps included) and refetch the shown one, so no step keeps a mid-run
+  // snapshot after the run is over. A finished run's step can still show
+  // one: cached before this view mounted, or answered by a request sent
+  // before the run ended. Such a step is read once more when no request for
+  // it is in flight; once per step, so a row the run left in progress is
+  // not polled. A step whose read was refused is never read again here.
+  const queryClient = useQueryClient();
+  const wasRunLiveRef = useRef(isRunLive);
+  const rereadStepsRef = useRef(new Set());
+  useEffect(() => {
+    const runJustFinished = wasRunLiveRef.current && !isRunLive;
+    wasRunLiveRef.current = isRunLive;
+    if (runJustFinished) {
+      queryClient.invalidateQueries({
+        queryKey: ["agent-playground", "node-execution-detail"],
+        predicate: isNotRefusedQuery,
+      });
+      return;
+    }
+    if (isRunLive || isFetching || isError || !isInProgress(nodeStatus)) {
+      return;
+    }
+    const stepKey = `${executionId}/${nodeExecutionId}`;
+    if (rereadStepsRef.current.has(stepKey)) return;
+    rereadStepsRef.current.add(stepKey);
+    queryClient.invalidateQueries({
+      queryKey: [
+        "agent-playground",
+        "node-execution-detail",
+        executionId,
+        nodeExecutionId,
+      ],
+      exact: true,
+    });
+  }, [
+    isRunLive,
+    isFetching,
+    isError,
+    nodeStatus,
+    executionId,
+    nodeExecutionId,
+    queryClient,
+  ]);
 
   const handleToggleInputs = useCallback((event) => {
     setShowInputs(event.target.checked);
   }, []);
 
-  const nodeStatus = nodeDetail?.status?.toLowerCase();
-  const isNodeRunning = nodeStatus === "running" || nodeStatus === "pending";
+  const isNodeRunning = isRunLive && isInProgress(nodeStatus);
+  const nodeExecutionIdentifier =
+    nodeDetail?.nodeExecutionId ||
+    nodeDetail?.node_execution_id ||
+    nodeExecutionId;
+  const errorMessage = nodeDetail?.errorMessage ?? nodeDetail?.error_message;
 
-  const inputs = nodeDetail?.inputs || [];
-  const outputs = nodeDetail?.outputs || [];
-  const hasErrorMessage = !!nodeDetail?.errorMessage && outputs.length === 0;
+  const inputs = useMemo(() => nodeDetail?.inputs || [], [nodeDetail?.inputs]);
+  const outputs = useMemo(
+    () => nodeDetail?.outputs || [],
+    [nodeDetail?.outputs],
+  );
+  const hasErrorMessage = !!errorMessage && outputs.length === 0;
   const isPairedMode = inputs.length > 0 && inputs.length === outputs.length;
+
+  const seconds = nodeDetail?.duration_seconds;
+  let formattedDuration = null;
+  if (
+    (nodeStatus === "success" || nodeStatus === "failed") &&
+    Number.isFinite(seconds) &&
+    seconds >= 0
+  ) {
+    formattedDuration =
+      seconds > 0 && seconds < 0.1
+        ? "<0.1s"
+        : formatDuration(
+            seconds < 1 ? Math.round(seconds * 10) / 10 : Math.round(seconds),
+          );
+  }
 
   // Map API response to AG Grid row data
   const rowData = useMemo(() => {
@@ -239,30 +360,30 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     if (isNodeRunning) {
       if (inputs.length > 0) {
         return inputs.map((inp, i) => ({
-          id: `${nodeDetail.nodeExecutionId}-${i}`,
+          id: `${nodeExecutionIdentifier}-${i}`,
           input: inp?.payload ?? "",
           _running: true,
         }));
       }
-      return [{ id: nodeDetail.nodeExecutionId, _running: true }];
+      return [{ id: nodeExecutionIdentifier, _running: true }];
     }
 
     if (hasErrorMessage) {
       if (inputs.length > 0) {
         // Has inputs but output errored — one row per input
         return inputs.map((inp, i) => ({
-          id: `${nodeDetail.nodeExecutionId}-${i}`,
+          id: `${nodeExecutionIdentifier}-${i}`,
           input: inp?.payload ?? "",
-          output: nodeDetail.errorMessage,
+          output: errorMessage,
         }));
       }
       // No inputs and no outputs
       return [
         {
-          id: nodeDetail.nodeExecutionId,
+          id: nodeExecutionIdentifier,
           inputs: [],
           outputs: [],
-          output: nodeDetail.errorMessage,
+          output: errorMessage,
         },
       ];
     }
@@ -270,7 +391,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     if (isPairedMode) {
       // Equal counts — one row per input/output pair
       return inputs.map((inp, i) => ({
-        id: `${nodeDetail.nodeExecutionId}-${i}`,
+        id: `${nodeExecutionIdentifier}-${i}`,
         input: inp?.payload ?? "",
         output: outputs[i]?.payload ?? "",
       }));
@@ -279,13 +400,15 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
     // Unequal counts — single row, each cell gets full port array
     return [
       {
-        id: nodeDetail.nodeExecutionId,
+        id: nodeExecutionIdentifier,
         inputs,
         outputs,
       },
     ];
   }, [
     nodeDetail,
+    nodeExecutionIdentifier,
+    errorMessage,
     hasErrorMessage,
     isPairedMode,
     isNodeRunning,
@@ -447,19 +570,13 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
   }
 
   if (isError) {
+    // A refused read (access denied, step gone) is not offered again.
     return (
-      <Box
-        sx={{
-          flex: 1,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        <Typography typography="s2" color="error.main">
-          Failed to load node details
-        </Typography>
-      </Box>
+      <ErrorState
+        title="Failed to load node details"
+        onRetry={isRefusedRead(error) ? undefined : () => refetch()}
+        sx={{ flex: 1 }}
+      />
     );
   }
 
@@ -501,7 +618,7 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
           mb: 2,
         }}
       >
-        <Box>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <Typography
             typography="m3"
             fontWeight="fontWeightMedium"
@@ -509,6 +626,28 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
           >
             Agent flow results
           </Typography>
+          {formattedDuration && (
+            <Box
+              data-testid="node-execution-duration"
+              sx={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 0.5,
+              }}
+            >
+              <SvgColor
+                src="/assets/icons/navbar/ic_new_clock.svg"
+                sx={{ width: 14, height: 14, bgcolor: "text.disabled" }}
+              />
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                fontWeight="fontWeightRegular"
+              >
+                {formattedDuration}
+              </Typography>
+            </Box>
+          )}
         </Box>
 
         <FormControlLabel
@@ -547,4 +686,5 @@ export default function NodeOutputDetail({ executionId, nodeExecutionId }) {
 NodeOutputDetail.propTypes = {
   executionId: PropTypes.string,
   nodeExecutionId: PropTypes.string,
+  runStatus: PropTypes.string,
 };

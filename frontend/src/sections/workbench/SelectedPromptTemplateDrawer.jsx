@@ -23,6 +23,9 @@ import { LoadingButton } from "@mui/lab";
 import { usePromptWorkbenchContext } from "./createPrompt/WorkbenchContext";
 import { getRandomId } from "src/utils/utils";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import { normalizeModelOption } from "src/components/custom-model-dropdown/common";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { LazyLoadingTemplate } from "./lazy-loading-template";
 
 export const SelectedPromptTemplateDrawer = ({
   open,
@@ -74,8 +77,16 @@ export const SelectedPromptTemplateDrawer = ({
         ...rest,
         id: getRandomId(),
       })) || [];
-    const newModelConfig =
+    const snapshotConfiguration =
       data?.promptConfig?.prompt_config_snapshot?.configuration || {};
+    const newModelConfig = snapshotConfiguration.model_detail
+      ? {
+          ...snapshotConfiguration,
+          model_detail: normalizeModelOption(
+            snapshotConfiguration.model_detail,
+          ),
+        }
+      : snapshotConfiguration;
 
     // Create a copy of the existing prompts
     const updatedPrompts = [...prompts];
@@ -185,6 +196,13 @@ export const SelectedPromptTemplateDrawer = ({
     };
   }, []);
 
+  // "Use this template" navigates to a loading screen; fetch it while the
+  // drawer is open so it shows without a blank gap.
+  useEffect(() => {
+    if (open) LazyLoadingTemplate.preload();
+  }, [open]);
+
+  const covered = useDrawerCovered(open);
   return (
     <>
       <Drawer
@@ -206,6 +224,7 @@ export const SelectedPromptTemplateDrawer = ({
           },
         }}
         open={open}
+        sx={coveredDrawerSx(covered)}
       >
         <Stack
           sx={{
@@ -221,7 +240,7 @@ export const SelectedPromptTemplateDrawer = ({
             size="small"
             startIcon={
               <Iconify
-                icon="formkit:left"
+                icon="solar:arrow-left-linear"
                 width={24}
                 height={24}
                 color={"text.primary"}
@@ -231,10 +250,7 @@ export const SelectedPromptTemplateDrawer = ({
             disabled={isCreatingDraft}
             sx={{
               color: "text.disabled",
-              padding: "4px 12px",
-              height: "30px",
               typography: "s1",
-              fontWeight: "fontWeightMedium",
               "& .MuiButton-startIcon": {
                 marginRight: "10px",
               },
@@ -246,7 +262,7 @@ export const SelectedPromptTemplateDrawer = ({
           <IconButton disabled={isCreatingDraft} onClick={onClose}>
             <Iconify
               color={isCreatingDraft ? "text.disabled" : "text.primary"}
-              icon="mingcute:close-line"
+              icon="solar:close-linear"
             />
           </IconButton>
         </Stack>
@@ -283,11 +299,6 @@ export const SelectedPromptTemplateDrawer = ({
               disabled={isCreatingDraft}
               variant="contained"
               color="primary"
-              sx={{
-                px: "24px",
-                borderRadius: "6px",
-                height: "38px",
-              }}
               onClick={handleWritePrompt}
             >
               <Typography typography="s1" fontWeight={"fontWeightMedium"}>

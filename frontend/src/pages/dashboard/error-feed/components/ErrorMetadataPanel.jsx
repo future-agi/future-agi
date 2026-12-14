@@ -1,12 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Box,
   Button,
   CircularProgress,
+  Collapse,
   Dialog,
   DialogContent,
   DialogTitle,
   Divider,
+  IconButton,
+  Link,
   Menu,
   MenuItem,
   Skeleton,
@@ -19,21 +22,28 @@ import {
 import { formatDistanceToNowStrict } from "date-fns";
 import { useNavigate } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import { copyToClipboard } from "src/utils/utils";
 import { paths } from "src/routes/paths";
 import { useSnackbar } from "src/components/snackbar";
 import {
-  DEEP_ANALYSIS_STATUS,
   useCreateLinearIssue,
-  useErrorFeedDeepAnalysis,
   useErrorFeedSidebar,
   useLinearTeams,
-  useRunDeepAnalysis,
   useUpdateErrorFeedIssue,
 } from "src/api/errorFeed/error-feed";
+import { useErrorFeedAlerts } from "src/api/errorFeed/alerts";
+import { useIntegrationConnections } from "src/api/integrations";
 import { useOrgMembers } from "src/api/annotation-queues/annotation-queues";
-import { useAuthContext } from "src/auth/hooks";
+import { useOrganization } from "src/contexts/OrganizationContext";
+import { useSharedIssueSidebar } from "src/api/shared-links";
+import openExternal, { safeExternalUrl } from "../openExternal";
 import { useErrorFeedStore } from "../store";
+import { useSharedIssue } from "../sharedIssueContext";
+import ErrorStatusChip from "./ErrorStatusChip";
+import ErrorSeverityBadge from "./ErrorSeverityBadge";
+import { severityExplanation } from "./ErrorSeverityBadge";
 import PropTypes from "prop-types";
+import { statusColors } from "src/utils/runStatus";
 
 const humanizeTime = (iso) => {
   if (!iso) return "—";
@@ -54,7 +64,7 @@ function FieldRow({ label, children }) {
       gap={1}
     >
       <Typography
-        sx={{ fontSize: "11px", color: "text.secondary", flexShrink: 0 }}
+        sx={{ fontSize: "12px", color: "text.secondary", flexShrink: 0 }}
       >
         {label}
       </Typography>
@@ -65,7 +75,7 @@ function FieldRow({ label, children }) {
 FieldRow.propTypes = { label: PropTypes.string, children: PropTypes.node };
 
 // ── Meta row ────────────────────────────────────────────────────────────────
-function MetaRow({ label, value, icon, monospace, linkHref }) {
+function MetaRow({ label, value, icon, linkHref }) {
   if (value == null || value === "") return null;
   return (
     <Stack
@@ -83,13 +93,13 @@ function MetaRow({ label, value, icon, monospace, linkHref }) {
         {icon && (
           <Iconify
             icon={icon}
-            width={11}
+            width={12}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
         )}
         <Typography
           sx={{
-            fontSize: "11px",
+            fontSize: "12px",
             color: "text.secondary",
             whiteSpace: "nowrap",
           }}
@@ -104,7 +114,7 @@ function MetaRow({ label, value, icon, monospace, linkHref }) {
           target="_blank"
           rel="noopener noreferrer"
           sx={{
-            fontSize: "11px",
+            fontSize: "12px",
             fontWeight: 500,
             color: "primary.main",
             fontFamily: "inherit",
@@ -122,7 +132,7 @@ function MetaRow({ label, value, icon, monospace, linkHref }) {
         <Tooltip title={String(value)} placement="top-start">
           <Typography
             sx={{
-              fontSize: "11px",
+              fontSize: "12px",
               fontWeight: 500,
               color: "text.primary",
               fontFamily: "inherit",
@@ -150,20 +160,19 @@ MetaRow.propTypes = {
 // ── Section ──────────────────────────────────────────────────────────────────
 function Section({ title, children }) {
   return (
-    <Stack gap={1}>
+    <Stack gap={0.85}>
       <Typography
         sx={{
-          fontSize: "10px",
+          fontSize: "11px",
           fontWeight: 600,
-          color: "text.secondary",
-          textTransform: "uppercase",
-          letterSpacing: "0.07em",
+          color: "text.tertiary",
+          textTransform: "none",
+          letterSpacing: "0.01em",
         }}
       >
         {title}
       </Typography>
       {children}
-      <Divider sx={{ borderColor: "divider", mt: 0.25 }} />
     </Stack>
   );
 }
@@ -174,40 +183,54 @@ const STATUS_OPTIONS = [
   {
     value: "escalating",
     label: "Escalating",
-    icon: "mdi:trending-up",
-    color: "#DB2F2D",
+    icon: "solar:graph-up-linear",
+    role: "danger",
+  },
+  {
+    value: "reopened",
+    label: "Reopened",
+    icon: "solar:restart-linear",
+    role: "danger",
   },
   {
     value: "acknowledged",
     label: "Acknowledged",
-    icon: "mdi:check-circle-outline",
-    color: "#938FA3",
+    icon: "solar:check-circle-linear",
+    role: "neutral",
   },
   {
     value: "for_review",
     label: "For review",
-    icon: "mdi:eye-outline",
-    color: "#F5A623",
+    icon: "solar:eye-linear",
+    role: "warning",
   },
   {
     value: "resolved",
     label: "Resolved",
-    icon: "mdi:check-circle",
-    color: "#5ACE6D",
+    icon: "solar:check-circle-bold",
+    role: "success",
   },
 ];
 
-function StatusDropdown({ clusterId, current }) {
+export function StatusDropdown({ clusterId, current }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const updateIssue = useUpdateErrorFeedIssue();
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const cur =
-    STATUS_OPTIONS.find((s) => s.value === current) || STATUS_OPTIONS[0];
+    STATUS_OPTIONS.find((s) => s.value === current) ||
+    STATUS_OPTIONS.find((s) => s.value === "for_review");
+  const menuOptions =
+    current === "resolved" || current === "reopened"
+      ? STATUS_OPTIONS
+      : STATUS_OPTIONS.filter((s) => s.value !== "reopened");
+  const curColors = statusColors(theme, cur.role);
 
   return (
     <>
       <Box
+        component="button"
+        type="button"
+        aria-label="Change status"
         onClick={(e) => {
           e.stopPropagation();
           setAnchorEl(e.currentTarget);
@@ -218,23 +241,32 @@ function StatusDropdown({ clusterId, current }) {
           gap: 0.5,
           px: 0.9,
           py: 0.35,
-          borderRadius: "5px",
+          borderRadius: "4px",
           cursor: "pointer",
+          // A real button for keyboard use, so drop the browser's own border
+          // and font; it then matches the Severity control below it.
           border: "1px solid",
-          borderColor: isDark ? alpha(cur.color, 0.3) : alpha(cur.color, 0.25),
-          bgcolor: isDark ? alpha(cur.color, 0.1) : alpha(cur.color, 0.07),
-          "&:hover": { borderColor: alpha(cur.color, 0.5) },
+          borderColor: curColors.border,
+          bgcolor: curColors.bg,
+          color: curColors.fg,
+          font: "inherit",
+          "&:hover": { borderColor: curColors.solid },
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+            outlineOffset: 1,
+          },
           transition: "all 0.15s",
         }}
       >
-        <Iconify icon={cur.icon} width={11} sx={{ color: cur.color }} />
-        <Typography fontSize="11px" fontWeight={600} sx={{ color: cur.color }}>
+        <Iconify icon={cur.icon} width={12} sx={{ color: "inherit" }} />
+        <Typography fontSize="12px" fontWeight={600} sx={{ color: "inherit" }}>
           {cur.label}
         </Typography>
         <Iconify
-          icon="mdi:chevron-down"
-          width={11}
-          sx={{ color: cur.color, opacity: 0.7 }}
+          icon="solar:alt-arrow-down-linear"
+          width={12}
+          sx={{ color: "inherit", opacity: 0.7 }}
         />
       </Box>
       <Menu
@@ -242,9 +274,8 @@ function StatusDropdown({ clusterId, current }) {
         open={Boolean(anchorEl)}
         onClose={() => setAnchorEl(null)}
         PaperProps={{
-          elevation: 3,
           sx: {
-            borderRadius: 1,
+            borderRadius: "8px",
             border: "1px solid",
             borderColor: "divider",
             minWidth: 150,
@@ -255,32 +286,38 @@ function StatusDropdown({ clusterId, current }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "10px",
+              fontSize: "12px",
               fontWeight: 600,
               color: "text.disabled",
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
+              textTransform: "none",
+              letterSpacing: 0,
             }}
           >
             Change status
           </Typography>
         </Box>
         <Divider sx={{ borderColor: "divider" }} />
-        {STATUS_OPTIONS.filter((s) => s.value !== current).map((s) => (
-          <MenuItem
-            key={s.value}
-            onClick={() => {
-              updateIssue.mutate({ clusterId, status: s.value });
-              setAnchorEl(null);
-            }}
-            sx={{ gap: 1, fontSize: "13px", py: 0.75 }}
-          >
-            <Iconify icon={s.icon} width={15} sx={{ color: s.color }} />
-            <Typography fontSize="12px" sx={{ color: s.color }}>
-              {s.label}
-            </Typography>
-          </MenuItem>
-        ))}
+        {menuOptions.map((option) => {
+          const statusColor = statusColors(theme, option.role).fg;
+          return (
+            <MenuItem
+              key={option.value}
+              selected={option.value === current}
+              onClick={() => {
+                updateIssue.mutate({ clusterId, status: option.value });
+                setAnchorEl(null);
+              }}
+              sx={{ gap: 1, py: 0.75 }}
+            >
+              <Iconify
+                icon={option.icon}
+                width={16}
+                sx={{ color: statusColor }}
+              />
+              <Typography fontSize="12px">{option.label}</Typography>
+            </MenuItem>
+          );
+        })}
       </Menu>
     </>
   );
@@ -295,40 +332,33 @@ const SEVERITY_OPTIONS = [
   {
     value: "critical",
     label: "Critical",
-    color: "#DB2F2D",
-    darkColor: "#E87876",
-    icon: "mdi:alert-octagon-outline",
+    role: "danger",
+    icon: "solar:danger-circle-linear",
   },
   {
     value: "high",
     label: "High",
-    color: "#E9690C",
-    darkColor: "#F49A54",
-    icon: "mdi:alert-circle-outline",
+    role: "warning",
+    icon: "solar:danger-circle-linear",
   },
   {
     value: "medium",
     label: "Medium",
-    color: "#8C7A00",
-    darkColor: "#F5E65F",
-    icon: "mdi:alert-outline",
+    role: "info",
+    icon: "solar:danger-triangle-linear",
   },
   {
     value: "low",
     label: "Low",
-    color: "#605C70",
-    darkColor: "#71717a",
-    icon: "mdi:information-outline",
+    role: "neutral",
+    icon: "solar:info-circle-linear",
   },
 ];
 
-function SeverityDropdown({ current, onChange }) {
+function SeverityDropdown({ current, onChange, fallbackLabel }) {
   const [anchorEl, setAnchorEl] = useState(null);
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const base =
+  const cur =
     SEVERITY_OPTIONS.find((s) => s.value === current) || SEVERITY_OPTIONS[1];
-  const cur = { ...base, color: isDark ? base.darkColor : base.color };
 
   return (
     <>
@@ -343,12 +373,12 @@ function SeverityDropdown({ current, onChange }) {
           gap: 0.5,
           px: 0.9,
           py: 0.35,
-          borderRadius: "5px",
+          borderRadius: "4px",
           cursor: "pointer",
           border: "1px solid",
-          borderColor: isDark ? alpha(cur.color, 0.3) : alpha(cur.color, 0.25),
-          bgcolor: isDark ? alpha(cur.color, 0.1) : alpha(cur.color, 0.07),
-          "&:hover": { borderColor: alpha(cur.color, 0.5) },
+          borderColor: `status.${cur.role}.border`,
+          bgcolor: `status.${cur.role}.bg`,
+          "&:hover": { borderColor: `status.${cur.role}.solid` },
           transition: "all 0.15s",
         }}
       >
@@ -357,17 +387,21 @@ function SeverityDropdown({ current, onChange }) {
             width: 6,
             height: 6,
             borderRadius: "50%",
-            bgcolor: cur.color,
+            bgcolor: `status.${cur.role}.solid`,
             flexShrink: 0,
           }}
         />
-        <Typography fontSize="11px" fontWeight={600} sx={{ color: cur.color }}>
-          {cur.label}
+        <Typography
+          fontSize="12px"
+          fontWeight={600}
+          sx={{ color: `status.${cur.role}.fg` }}
+        >
+          {fallbackLabel || cur.label}
         </Typography>
         <Iconify
-          icon="mdi:chevron-down"
-          width={11}
-          sx={{ color: cur.color, opacity: 0.7 }}
+          icon="solar:alt-arrow-down-linear"
+          width={12}
+          sx={{ color: `status.${cur.role}.fg`, opacity: 0.7 }}
         />
       </Box>
       <Menu
@@ -375,12 +409,11 @@ function SeverityDropdown({ current, onChange }) {
         open={Boolean(anchorEl)}
         onClose={() => setAnchorEl(null)}
         PaperProps={{
-          elevation: 3,
           sx: {
-            borderRadius: 1,
+            borderRadius: "8px",
             border: "1px solid",
             borderColor: "divider",
-            minWidth: 150,
+            minWidth: 200,
             mt: 0.5,
           },
         }}
@@ -388,11 +421,11 @@ function SeverityDropdown({ current, onChange }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "10px",
+              fontSize: "12px",
               fontWeight: 600,
               color: "text.disabled",
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
+              textTransform: "none",
+              letterSpacing: 0,
             }}
           >
             Change severity
@@ -400,7 +433,6 @@ function SeverityDropdown({ current, onChange }) {
         </Box>
         <Divider sx={{ borderColor: "divider" }} />
         {SEVERITY_OPTIONS.filter((s) => s.value !== current).map((s) => {
-          const c = isDark ? s.darkColor : s.color;
           return (
             <MenuItem
               key={s.value}
@@ -408,18 +440,18 @@ function SeverityDropdown({ current, onChange }) {
                 onChange?.(s.value);
                 setAnchorEl(null);
               }}
-              sx={{ gap: 1, fontSize: "13px", py: 0.75 }}
+              sx={{ gap: 1, py: 0.75 }}
             >
               <Box
                 sx={{
                   width: 8,
                   height: 8,
                   borderRadius: "50%",
-                  bgcolor: c,
+                  bgcolor: `status.${s.role}.solid`,
                   flexShrink: 0,
                 }}
               />
-              <Typography fontSize="12px" sx={{ color: c }}>
+              <Typography fontSize="12px" sx={{ color: `status.${s.role}.fg` }}>
                 {s.label}
               </Typography>
             </MenuItem>
@@ -432,6 +464,7 @@ function SeverityDropdown({ current, onChange }) {
 SeverityDropdown.propTypes = {
   current: PropTypes.string,
   onChange: PropTypes.func,
+  fallbackLabel: PropTypes.string,
 };
 
 // ── Assignee dropdown ─────────────────────────────────────────────────────────
@@ -447,31 +480,39 @@ function getInitials(name, email) {
 
 function AssigneeDropdown({ current, onChange, members = [] }) {
   const [anchorEl, setAnchorEl] = useState(null);
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const member = members.find((m) => m.email === current);
 
   return (
     <>
+      {/* A real button like Status and Severity: neutral, not greyed out,
+          so it reads as something you can click. */}
       <Box
+        component="button"
+        type="button"
+        aria-label="Change assignee"
         onClick={(e) => {
           e.stopPropagation();
           setAnchorEl(e.currentTarget);
         }}
+        aria-haspopup="menu"
         sx={{
           display: "inline-flex",
           alignItems: "center",
-          gap: 0.6,
-          px: 0.75,
-          py: 0.3,
-          borderRadius: "5px",
+          gap: 0.5,
+          px: 0.9,
+          py: 0.35,
+          borderRadius: "4px",
           cursor: "pointer",
           border: "1px solid",
           borderColor: "divider",
-          bgcolor: isDark ? alpha("#fff", 0.04) : alpha("#000", 0.03),
-          "&:hover": {
-            borderColor: alpha("#7857FC", 0.4),
-            bgcolor: isDark ? alpha("#7857FC", 0.07) : alpha("#7857FC", 0.04),
+          bgcolor: "background.paper",
+          color: "text.secondary",
+          font: "inherit",
+          "&:hover": { borderColor: "text.disabled", bgcolor: "action.hover" },
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "border.focus",
+            outlineOffset: 1,
           },
           transition: "all 0.15s",
         }}
@@ -483,7 +524,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
                 width: 16,
                 height: 16,
                 borderRadius: "50%",
-                bgcolor: alpha("#7857FC", 0.2),
+                bgcolor: "status.discovery.bg",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
@@ -491,15 +532,15 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
               }}
             >
               <Typography
-                fontSize="8px"
-                fontWeight={700}
-                sx={{ color: "#7857FC" }}
+                fontSize="12px"
+                fontWeight={600}
+                sx={{ color: "status.discovery.fg" }}
               >
                 {getInitials(member.name, member.email)}
               </Typography>
             </Box>
             <Typography
-              fontSize="11px"
+              fontSize="12px"
               color="text.primary"
               noWrap
               sx={{ maxWidth: 90 }}
@@ -510,19 +551,23 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
         ) : (
           <>
             <Iconify
-              icon="mdi:account-plus-outline"
+              icon="solar:user-plus-linear"
               width={12}
-              sx={{ color: "text.disabled" }}
+              sx={{ color: "inherit" }}
             />
-            <Typography fontSize="11px" color="text.disabled">
+            <Typography
+              fontSize="12px"
+              fontWeight={600}
+              sx={{ color: "inherit" }}
+            >
               Assign
             </Typography>
           </>
         )}
         <Iconify
-          icon="mdi:chevron-down"
-          width={11}
-          sx={{ color: "text.disabled", opacity: 0.7 }}
+          icon="solar:alt-arrow-down-linear"
+          width={12}
+          sx={{ color: "inherit", opacity: 0.7 }}
         />
       </Box>
       <Menu
@@ -530,12 +575,11 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
         open={Boolean(anchorEl)}
         onClose={() => setAnchorEl(null)}
         PaperProps={{
-          elevation: 3,
           sx: {
-            borderRadius: 1,
+            borderRadius: "8px",
             border: "1px solid",
             borderColor: "divider",
-            minWidth: 180,
+            minWidth: 200,
             mt: 0.5,
           },
         }}
@@ -543,11 +587,11 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
         <Box sx={{ px: 1.5, py: 0.75 }}>
           <Typography
             sx={{
-              fontSize: "10px",
+              fontSize: "12px",
               fontWeight: 600,
               color: "text.disabled",
-              textTransform: "uppercase",
-              letterSpacing: "0.06em",
+              textTransform: "none",
+              letterSpacing: 0,
             }}
           >
             Assign to
@@ -563,8 +607,8 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
             sx={{ gap: 1, py: 0.75 }}
           >
             <Iconify
-              icon="mdi:account-remove-outline"
-              width={15}
+              icon="solar:user-minus-linear"
+              width={16}
               sx={{ color: "text.disabled" }}
             />
             <Typography fontSize="12px" color="text.secondary">
@@ -588,7 +632,7 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
                   width: 20,
                   height: 20,
                   borderRadius: "50%",
-                  bgcolor: alpha("#7857FC", 0.18),
+                  bgcolor: "status.discovery.bg",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -596,9 +640,9 @@ function AssigneeDropdown({ current, onChange, members = [] }) {
                 }}
               >
                 <Typography
-                  fontSize="9px"
-                  fontWeight={700}
-                  sx={{ color: "#7857FC" }}
+                  fontSize="12px"
+                  fontWeight={600}
+                  sx={{ color: "status.discovery.fg" }}
                 >
                   {getInitials(m.name, m.email)}
                 </Typography>
@@ -618,227 +662,59 @@ AssigneeDropdown.propTypes = {
   members: PropTypes.array,
 };
 
-// ── Eval row ──────────────────────────────────────────────────────────────────
-function EvalRow({ label, type, result, score, value }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
-  const passed = result === "passed";
-  const resultColor = passed ? "#5ACE6D" : "#DB2F2D";
-  const resultIcon = passed
-    ? "mdi:check-circle-outline"
-    : "mdi:close-circle-outline";
-
-  // Deterministic: use the returned value as the display label (coloured by pass/fail)
-  // Pass/Fail: "Passed" / "Failed"
-  const verdictLabel =
-    type === "deterministic" ? value ?? "—" : passed ? "Passed" : "Failed";
-
-  return (
-    <Stack
-      gap={0.55}
-      sx={{
-        px: 1,
-        py: 0.75,
-        borderRadius: "6px",
-        border: "1px solid",
-        borderColor: "divider",
-        bgcolor: isDark ? alpha("#fff", 0.018) : alpha("#000", 0.015),
-      }}
-    >
-      {/* Header: name only */}
-      <Typography
-        fontSize="11px"
-        fontWeight={500}
-        color="text.primary"
-        noWrap
-        sx={{ flex: 1, minWidth: 0 }}
-      >
-        {label}
-      </Typography>
-
-      {/* LLM Judge — score bar + percentage only (no pass/fail chip) */}
-      {type === "llm" && score != null && (
-        <Stack direction="row" alignItems="center" gap={0.75}>
-          <Box
-            sx={{
-              flex: 1,
-              height: 3,
-              borderRadius: 2,
-              overflow: "hidden",
-              bgcolor: isDark ? alpha("#fff", 0.08) : alpha("#000", 0.07),
-            }}
-          >
-            <Box
-              sx={{
-                width: `${score * 100}%`,
-                height: "100%",
-                bgcolor: resultColor,
-                borderRadius: 2,
-              }}
-            />
-          </Box>
-          <Typography
-            fontSize="10px"
-            fontWeight={600}
-            sx={{
-              color: "text.secondary",
-              fontFeatureSettings: "'tnum'",
-              flexShrink: 0,
-            }}
-          >
-            {Math.round(score * 100)}%
-          </Typography>
-        </Stack>
-      )}
-
-      {/* Pass/Fail + Deterministic — verdict label with result colour */}
-      {(type === "pass" || type === "deterministic") && (
-        <Stack direction="row" alignItems="center" gap={0.35}>
-          <Iconify icon={resultIcon} width={11} sx={{ color: resultColor }} />
-          <Typography
-            fontSize="10px"
-            fontWeight={600}
-            sx={{ color: resultColor }}
-          >
-            {verdictLabel}
-          </Typography>
-        </Stack>
-      )}
-    </Stack>
-  );
-}
-EvalRow.propTypes = {
-  label: PropTypes.string,
-  type: PropTypes.string,
-  result: PropTypes.string,
-  score: PropTypes.number,
-  value: PropTypes.string,
-};
-
-// ── Activity timeline item ────────────────────────────────────────────────────
-function ActivityItem({ text, meta, isLast }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  return (
-    <Stack direction="row" gap={1} alignItems="flex-start">
-      {/* Timeline spine */}
-      <Stack alignItems="center" sx={{ flexShrink: 0, width: 10 }}>
-        <Box
-          sx={{
-            width: 8,
-            height: 8,
-            borderRadius: "50%",
-            flexShrink: 0,
-            border: "1.5px solid",
-            borderColor: isDark ? "rgba(255,255,255,0.5)" : "rgba(0,0,0,0.35)",
-            bgcolor: isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.06)",
-            mt: "3px",
-          }}
-        />
-        {!isLast && (
-          <Box
-            sx={{
-              width: 1.5,
-              flex: 1,
-              minHeight: 14,
-              bgcolor: isDark ? "rgba(255,255,255,0.1)" : "rgba(0,0,0,0.1)",
-              mt: "2px",
-            }}
-          />
-        )}
-      </Stack>
-      <Stack gap={0} pb={isLast ? 0 : 1}>
-        <Typography
-          fontSize="11px"
-          color="text.primary"
-          sx={{ lineHeight: 1.5 }}
-        >
-          {text}
-        </Typography>
-        <Typography fontSize="10px" color="text.secondary">
-          {meta}
-        </Typography>
-      </Stack>
-    </Stack>
-  );
-}
-ActivityItem.propTypes = {
-  text: PropTypes.string,
-  meta: PropTypes.string,
-  isLast: PropTypes.bool,
-};
-
 // ── Co-occurring issues ───────────────────────────────────────────────────────
-const SEV_COLOR = {
-  critical: "#DB2F2D",
-  high: "#E9690C",
-  medium: "#F5A623",
-  low: "#71717a",
-};
-
-function CoOccurringList({ issues }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
+function CoOccurringList({ issues, readOnly = false }) {
   const navigate = useNavigate();
   return (
-    <Stack gap={0.5}>
-      {issues.map((issue) => {
-        const c = SEV_COLOR[issue.severity] || "#71717a";
-        return (
-          <Stack
-            key={issue.id}
-            direction="row"
-            alignItems="center"
-            gap={0.75}
-            onClick={() => navigate(paths.dashboard.errorFeed.detail(issue.id))}
-            sx={{
-              px: 1,
-              py: 0.7,
-              border: "1px solid",
-              borderColor: "divider",
-              borderRadius: "6px",
-              bgcolor: isDark ? alpha("#fff", 0.02) : "transparent",
-              cursor: "pointer",
-              "&:hover": {
-                borderColor: alpha("#7857FC", 0.3),
-                bgcolor: isDark
-                  ? alpha("#7857FC", 0.05)
-                  : alpha("#7857FC", 0.02),
-              },
-              transition: "all 0.15s",
-            }}
-          >
-            <Stack gap={0.1} flex={1} minWidth={0}>
-              <Typography fontSize="11px" color="text.primary" noWrap>
-                {issue.title}
-              </Typography>
-              <Typography fontSize="10px" color="text.secondary">
-                {issue.count?.toLocaleString()} shared
-                {issue.coOccurrence != null &&
-                  ` · ${Math.round(issue.coOccurrence * 100)}%`}
-              </Typography>
-            </Stack>
-          </Stack>
-        );
-      })}
+    <Stack gap={0.75}>
+      {issues.map((issue) => (
+        <Stack
+          key={issue.id}
+          gap={0.2}
+          onClick={
+            readOnly
+              ? undefined
+              : () => navigate(paths.dashboard.errorFeed.detail(issue.id))
+          }
+          sx={{
+            py: 0.5,
+            px: 0.75,
+            mx: -0.75,
+            borderRadius: "6px",
+            cursor: readOnly ? "default" : "pointer",
+            "&:hover": readOnly ? undefined : { bgcolor: "action.hover" },
+          }}
+        >
+          <Typography typography="s1" color="text.primary" noWrap>
+            {issue.title}
+          </Typography>
+          <Typography typography="s3" color="text.tertiary">
+            {issue.count?.toLocaleString()} shared{" "}
+            {issue.count === 1 ? "trace" : "traces"}
+          </Typography>
+        </Stack>
+      ))}
     </Stack>
   );
 }
-CoOccurringList.propTypes = { issues: PropTypes.array.isRequired };
+CoOccurringList.propTypes = {
+  issues: PropTypes.array.isRequired,
+  readOnly: PropTypes.bool,
+};
 
 // ── Integrations ──────────────────────────────────────────────────────────────
 
-function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
+export function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
   const { enqueueSnackbar } = useSnackbar();
-  const { user } = useAuthContext();
+  // Use the live active org (matches the X-Organization-Id header) instead of
+  // the cached user.organization.id, which can drift and 404 the request
+  // (TH-6156).
+  const { currentOrganizationId } = useOrganization();
   const {
     data: linearData,
     isLoading: teamsLoading,
     isError: teamsError,
-  } = useLinearTeams(user?.organization?.id, { enabled: open });
+  } = useLinearTeams(currentOrganizationId, { enabled: open });
   const createIssue = useCreateLinearIssue();
   const teams = linearData?.teams ?? [];
 
@@ -847,21 +723,27 @@ function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
       { clusterId, teamId, traceId },
       {
         onSuccess: (res) => {
+          // Wire form is snake_case; tolerate the axios camelCase aliases.
           const result = res?.data?.result;
-          if (result?.alreadyLinked) {
-            window.open(result.issueUrl, "_blank");
+          const issueId = result?.issue_id ?? result?.issueId;
+          const issueUrl = result?.issue_url ?? result?.issueUrl;
+          const alreadyLinked = result?.already_linked ?? result?.alreadyLinked;
+          if (alreadyLinked) {
+            openExternal(issueUrl);
           } else {
-            enqueueSnackbar(`Created ${result?.issueId}`, {
-              variant: "success",
-            });
-            if (result?.issueUrl) window.open(result.issueUrl, "_blank");
+            enqueueSnackbar(
+              issueId ? `Created ${issueId}` : "Linear issue created",
+              {
+                variant: "success",
+              },
+            );
+            openExternal(issueUrl);
           }
           onClose();
         },
         onError: (err) => {
           const message =
-            err?.response?.data?.result ||
-            "Failed to create Linear issue";
+            err?.response?.data?.result || "Failed to create Linear issue";
           enqueueSnackbar(message, { variant: "error" });
         },
       },
@@ -872,12 +754,13 @@ function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
     <Dialog
       open={open}
       onClose={onClose}
-      maxWidth="xs"
+      maxWidth={false}
       fullWidth
       PaperProps={{
         sx: {
+          maxWidth: 560,
           borderRadius: "12px",
-          bgcolor: isDark ? "#111111" : "background.paper",
+          bgcolor: "background.paper",
           backgroundImage: "none",
           border: "1px solid",
           borderColor: "divider",
@@ -891,23 +774,16 @@ function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
           justifyContent="space-between"
         >
           <Stack gap={0.2}>
-            <Typography fontSize="14px" fontWeight={700} color="text.primary">
+            <Typography fontSize="13px" fontWeight={600} color="text.primary">
               Create Linear Issue
             </Typography>
-            <Typography fontSize="11px" color="text.secondary">
+            <Typography fontSize="12px" color="text.secondary">
               Select a team to create the issue in.
             </Typography>
           </Stack>
-          <Box
-            onClick={onClose}
-            sx={{
-              cursor: "pointer",
-              color: "text.disabled",
-              "&:hover": { color: "text.primary" },
-            }}
-          >
-            <Iconify icon="mdi:close" width={18} />
-          </Box>
+          <IconButton size="small" onClick={onClose} aria-label="Close">
+            <Iconify icon="solar:close-linear" width={20} />
+          </IconButton>
         </Stack>
       </DialogTitle>
       <DialogContent sx={{ px: 2.5, pb: 2.5, pt: 0 }}>
@@ -938,10 +814,10 @@ function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
                   borderRadius: "8px",
                   cursor: createIssue.isPending ? "wait" : "pointer",
                   "&:hover": {
+                    // eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear)
                     borderColor: "#5E6AD2",
-                    bgcolor: isDark
-                      ? alpha("#5E6AD2", 0.06)
-                      : alpha("#5E6AD2", 0.03),
+                    // eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear)
+                    bgcolor: alpha("#5E6AD2", 0.04),
                   },
                   transition: "all 0.15s",
                 }}
@@ -951,16 +827,16 @@ function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
                     width: 28,
                     height: 28,
                     borderRadius: "6px",
-                    bgcolor: isDark
-                      ? alpha("#5E6AD2", 0.12)
-                      : alpha("#5E6AD2", 0.08),
+                    // eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear)
+                    bgcolor: alpha("#5E6AD2", 0.1),
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
                     flexShrink: 0,
                   }}
                 >
-                  <Typography fontSize="12px" fontWeight={700} color="#5E6AD2">
+                  {/* eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear) */}
+                  <Typography fontSize="12px" fontWeight={600} color="#5E6AD2">
                     {t.key}
                   </Typography>
                 </Box>
@@ -973,6 +849,7 @@ function LinearTeamPicker({ open, onClose, clusterId, traceId }) {
                   {t.name}
                 </Typography>
                 {createIssue.isPending && (
+                  // eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear)
                   <CircularProgress size={14} sx={{ color: "#5E6AD2" }} />
                 )}
               </Stack>
@@ -992,7 +869,6 @@ LinearTeamPicker.propTypes = {
 
 function ConnectorRow({ icon, color, name, subtitle, action, onAction }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
 
   return (
     <Stack
@@ -1000,67 +876,61 @@ function ConnectorRow({ icon, color, name, subtitle, action, onAction }) {
       alignItems="center"
       gap={1}
       sx={{
-        px: 1,
-        py: 0.7,
+        px: 1.25,
+        py: 1,
         border: "1px solid",
         borderColor: "divider",
-        borderRadius: "6px",
-        bgcolor: isDark ? alpha("#fff", 0.02) : "transparent",
+        borderRadius: "8px",
+        bgcolor: "background.paper",
       }}
     >
       <Box
         sx={{
-          width: 22,
-          height: 22,
-          borderRadius: "5px",
-          bgcolor: isDark ? alpha(color, 0.12) : alpha(color, 0.08),
+          width: 24,
+          height: 24,
+          borderRadius: "6px",
+          bgcolor: alpha(color, 0.12),
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,
         }}
       >
-        <Iconify icon={icon} width={13} sx={{ color }} />
+        <Iconify icon={icon} width={14} sx={{ color }} />
       </Box>
 
       <Stack gap={0} flex={1} minWidth={0}>
-        <Typography fontSize="11px" fontWeight={600} color="text.primary">
+        <Typography typography="s1" fontWeight={600} color="text.primary" noWrap>
           {name}
         </Typography>
         <Typography
-          fontSize="10px"
+          typography="s3"
+          noWrap
           color={subtitle === "Connected" ? undefined : "text.secondary"}
-          sx={subtitle === "Connected" ? { color: "#5ACE6D" } : undefined}
+          sx={
+            subtitle === "Connected"
+              ? { color: statusColors(theme, "success").fg }
+              : undefined
+          }
         >
           {subtitle}
         </Typography>
       </Stack>
 
       {action && (
-        <Box
+        <Button
+          size="small"
+          variant="outlined"
           onClick={onAction}
           sx={{
-            px: 0.75,
-            py: 0.25,
-            borderRadius: "4px",
-            cursor: "pointer",
-            border: "1px solid",
-            borderColor: alpha(color, 0.3),
-            bgcolor: isDark ? alpha(color, 0.1) : alpha(color, 0.07),
-            "&:hover": {
-              bgcolor: isDark ? alpha(color, 0.18) : alpha(color, 0.12),
-            },
-            transition: "all 0.15s",
+            whiteSpace: "nowrap",
+            flexShrink: 0,
+            borderColor: "divider",
+            color: "text.primary",
           }}
         >
-          <Typography
-            fontSize="10px"
-            fontWeight={600}
-            sx={{ color, whiteSpace: "nowrap" }}
-          >
-            {action}
-          </Typography>
-        </Box>
+          {action}
+        </Button>
       )}
     </Stack>
   );
@@ -1074,27 +944,75 @@ ConnectorRow.propTypes = {
   onAction: PropTypes.func,
 };
 
+function SharedLinearLink({ url, issueId }) {
+  const href = safeExternalUrl(url);
+  if (url && !href) {
+    return (
+      <Typography fontSize="12px" color="text.secondary">
+        {issueId || "Linear issue"}
+      </Typography>
+    );
+  }
+  if (!url) {
+    return (
+      <Typography fontSize="12px" color="text.disabled">
+        No linked issue
+      </Typography>
+    );
+  }
+  return (
+    <Stack direction="row" alignItems="center" gap={0.75}>
+      <Iconify icon="simple-icons:linear" width={12} />
+      <Link
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        underline="hover"
+        fontSize="12px"
+      >
+        {issueId || "Linear issue"}
+      </Link>
+    </Stack>
+  );
+}
+SharedLinearLink.propTypes = {
+  url: PropTypes.string,
+  issueId: PropTypes.string,
+};
+
 function Integrations({
   clusterId,
   traceId,
+  projectId,
   externalIssueUrl,
   externalIssueId,
 }) {
+  const theme = useTheme();
   const navigate = useNavigate();
-  const { user } = useAuthContext();
+  // Live active org (matches the X-Organization-Id header) rather than the
+  // cached user.organization.id, which can drift and 404 the request (TH-6156).
+  const { currentOrganizationId } = useOrganization();
   const {
     data: linearData,
     isLoading: linearLoading,
     isError: linearError,
-  } = useLinearTeams(user?.organization?.id);
+  } = useLinearTeams(currentOrganizationId);
+  const { data: alertRules = [] } = useErrorFeedAlerts();
+  const { data: connections = [] } = useIntegrationConnections();
   const linearConnected = linearData?.connected === true;
+  const slackConnected = connections.some((c) => c.platform === "slack");
+  const matchingAlertRules = alertRules.filter(
+    (r) =>
+      r.enabled !== false &&
+      (!r.project_id || String(r.project_id) === String(projectId)),
+  );
   const [teamPickerOpen, setTeamPickerOpen] = useState(false);
 
   const linked = !!externalIssueUrl;
 
   const handleLinearAction = () => {
     if (linked) {
-      window.open(externalIssueUrl, "_blank");
+      openExternal(externalIssueUrl);
       return;
     }
     if (!linearConnected) {
@@ -1103,6 +1021,33 @@ function Integrations({
     }
     setTeamPickerOpen(true);
   };
+
+  const handleSlackAction = () => {
+    const q = new URLSearchParams();
+    if (matchingAlertRules.length === 0) {
+      q.set("create", "1");
+      if (projectId) q.set("project_id", projectId);
+    }
+    const qs = q.toString();
+    navigate(`${paths.dashboard.errorFeed.alerts}${qs ? `?${qs}` : ""}`);
+  };
+
+  const firstAlertRule = matchingAlertRules[0] || null;
+  const alertChannelsSummary = (() => {
+    if (!firstAlertRule) {
+      return slackConnected ? "Off" : "Not set up";
+    }
+    const parts = [];
+    if (firstAlertRule.slack_enabled && firstAlertRule.slack_channel_name) {
+      parts.push(`#${firstAlertRule.slack_channel_name}`);
+    }
+    const emails = firstAlertRule.email_recipients || [];
+    if (firstAlertRule.email_enabled && emails.length > 0) {
+      parts.push(emails.length === 1 ? "Email" : `Email (${emails.length})`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : "Active";
+  })();
+  const alertAction = matchingAlertRules.length > 0 ? "Manage" : "Set up";
 
   const linearSubtitle = linked
     ? externalIssueId
@@ -1125,7 +1070,20 @@ function Integrations({
     <>
       <Stack gap={0.75}>
         <ConnectorRow
+          icon="solar:bell-bing-linear"
+          color={
+            matchingAlertRules.length > 0
+              ? theme.palette.status.success.solid
+              : theme.palette.status.warning.solid
+          }
+          name="Alerts"
+          subtitle={alertChannelsSummary}
+          action={alertAction}
+          onAction={handleSlackAction}
+        />
+        <ConnectorRow
           icon="simple-icons:linear"
+          // eslint-disable-next-line no-restricted-syntax -- ds: brand (Linear)
           color="#5E6AD2"
           name="Linear"
           subtitle={linearSubtitle}
@@ -1148,201 +1106,9 @@ function Integrations({
 Integrations.propTypes = {
   clusterId: PropTypes.string,
   traceId: PropTypes.string,
+  projectId: PropTypes.string,
   externalIssueUrl: PropTypes.string,
   externalIssueId: PropTypes.string,
-};
-
-// ── Deep Analysis Button ──────────────────────────────────────────────────────
-//
-// State machine driven entirely by backend:
-//   - GET /root-cause/ returns status: idle | running | done | failed
-//   - POST /deep-analysis/ dispatches a run (or no-ops if cached and not forced)
-//   - Running state survives navigation because it's derived from
-//     Trace.error_analysis_status on the server, not client memory.
-function DeepAnalysisButton({ clusterId, traceId }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const { enqueueSnackbar } = useSnackbar();
-
-  const { data: deepAnalysis, isLoading } = useErrorFeedDeepAnalysis(
-    clusterId,
-    traceId,
-  );
-  const runMutation = useRunDeepAnalysis();
-
-  const status = deepAnalysis?.status ?? DEEP_ANALYSIS_STATUS.IDLE;
-  const isDispatching = runMutation.isPending;
-  const isRunning = status === DEEP_ANALYSIS_STATUS.RUNNING || isDispatching;
-
-  const dispatch = (force) => {
-    if (!traceId) return;
-    runMutation.mutate(
-      { clusterId, traceId, force },
-      {
-        onSuccess: (res) => {
-          const newStatus = res?.data?.result?.status;
-          if (newStatus === DEEP_ANALYSIS_STATUS.RUNNING) {
-            enqueueSnackbar(
-              "Deep analysis started — takes about a minute. You can keep browsing; it'll show up here when ready.",
-              { variant: "info", autoHideDuration: 6000 },
-            );
-          } else if (newStatus === DEEP_ANALYSIS_STATUS.DONE) {
-            // Cached result; frontend will scroll on its own via the
-            // effect in OverviewTab that watches the done state.
-            enqueueSnackbar("Showing existing analysis results.", {
-              variant: "success",
-              autoHideDuration: 3000,
-            });
-          }
-        },
-        onError: () => {
-          enqueueSnackbar("Failed to start deep analysis. Please try again.", {
-            variant: "error",
-          });
-        },
-      },
-    );
-  };
-
-  // No trace selected yet (e.g. cluster has zero traces) — show disabled button
-  if (!traceId) {
-    return (
-      <Button
-        variant="contained"
-        fullWidth
-        disabled
-        startIcon={<Iconify icon="mdi:magnify-expand" width={14} />}
-        sx={{
-          height: 34,
-          fontSize: "12px",
-          fontWeight: 600,
-          borderRadius: "7px",
-          textTransform: "none",
-        }}
-      >
-        Run Deep Analysis
-      </Button>
-    );
-  }
-
-  // Initial query still loading — neutral placeholder
-  if (isLoading && !deepAnalysis) {
-    return (
-      <Box
-        sx={{
-          height: 34,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "7px",
-        }}
-      >
-        <CircularProgress size={12} thickness={5} />
-      </Box>
-    );
-  }
-
-  if (isRunning) {
-    return (
-      <Box
-        sx={{
-          height: 34,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 1,
-          border: "1px solid",
-          borderColor: "primary.main",
-          borderRadius: "7px",
-          bgcolor: (t) => alpha(t.palette.primary.main, 0.06),
-        }}
-      >
-        <CircularProgress size={12} thickness={5} />
-        <Typography fontSize="12px" fontWeight={600} color="primary.main">
-          Running analysis…
-        </Typography>
-      </Box>
-    );
-  }
-
-  if (status === DEEP_ANALYSIS_STATUS.DONE) {
-    return (
-      <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Stack direction="row" alignItems="center" gap={0.5}>
-          <Iconify
-            icon="mdi:check-circle"
-            width={13}
-            sx={{ color: "#5ACE6D" }}
-          />
-          <Typography fontSize="11px" fontWeight={600} color="text.secondary">
-            Analysis complete
-          </Typography>
-        </Stack>
-        <Button
-          size="small"
-          variant="contained"
-          startIcon={<Iconify icon="mdi:refresh" width={10} />}
-          onClick={() => dispatch(true)}
-          disabled={isDispatching}
-          sx={{
-            height: 22,
-            fontSize: "10px",
-            fontWeight: 600,
-            px: 1,
-            borderRadius: "6px",
-            textTransform: "none",
-            bgcolor: isDark ? "#fff" : "#111",
-            color: isDark ? "#111" : "#fff",
-            boxShadow: "none",
-            "&:hover": {
-              bgcolor: isDark ? "#e8e8e8" : "#333",
-              boxShadow: "none",
-            },
-          }}
-        >
-          Re-run
-        </Button>
-      </Stack>
-    );
-  }
-
-  // idle or failed
-  const label =
-    status === DEEP_ANALYSIS_STATUS.FAILED
-      ? "Retry Deep Analysis"
-      : "Run Deep Analysis";
-  return (
-    <Button
-      variant="contained"
-      fullWidth
-      startIcon={<Iconify icon="mdi:magnify-expand" width={14} />}
-      onClick={() => dispatch(false)}
-      disabled={isDispatching}
-      sx={{
-        height: 34,
-        fontSize: "12px",
-        fontWeight: 600,
-        borderRadius: "7px",
-        textTransform: "none",
-        bgcolor: isDark ? "#fff" : "#111",
-        color: isDark ? "#111" : "#fff",
-        boxShadow: "none",
-        "&:hover": {
-          bgcolor: isDark ? "#e8e8e8" : "#333",
-          boxShadow: "none",
-        },
-      }}
-    >
-      {label}
-    </Button>
-  );
-}
-
-DeepAnalysisButton.propTypes = {
-  clusterId: PropTypes.string,
-  traceId: PropTypes.string,
 };
 
 // Backend returns `"llm_judge" | "deterministic"` — EvalRow expects
@@ -1353,53 +1119,91 @@ const EVAL_TYPE_MAP = {
 };
 
 export default function ErrorMetadataPanel({ error }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const [severity, setSeverityLocal] = useState(error?.severity ?? "high");
-  const [assignee, setAssigneeLocal] = useState(error?.assignees?.[0] ?? null);
-  const { user } = useAuthContext();
-  const { data: orgMembers = [] } = useOrgMembers(user?.organization?.id);
+  const errorSeverity = error?.severity ?? "high";
+  const errorAssignee = error?.assignees?.[0] ?? null;
+  const [severity, setSeverityLocal] = useState(errorSeverity);
+  const [assignee, setAssigneeLocal] = useState(errorAssignee);
+  const [relatedOpen, setRelatedOpen] = useState(false);
+  const [idCopied, setIdCopied] = useState(false);
+
+  useEffect(() => {
+    setSeverityLocal(errorSeverity);
+  }, [error?.cluster_id, errorSeverity]);
+
+  useEffect(() => {
+    setAssigneeLocal(errorAssignee);
+  }, [error?.cluster_id, errorAssignee]);
+
+  useEffect(() => {
+    setRelatedOpen(false);
+    setIdCopied(false);
+  }, [error?.cluster_id]);
+  // Use the live active org (matches the X-Organization-Id header) instead of
+  // the cached user.organization.id, which can drift and 404 the members
+  // request (TH-6156).
+  // A shared issue is read-only and its viewer may be signed out: nothing
+  // here fetches, and triage shows as text.
+  const shared = useSharedIssue();
+  const { currentOrganizationId } = useOrganization();
+  const { data: orgMembers = [] } = useOrgMembers(
+    shared ? null : currentOrganizationId,
+  );
   const updateIssue = useUpdateErrorFeedIssue();
 
   const setSeverity = (val) => {
     setSeverityLocal(val);
-    updateIssue.mutate({ clusterId: error?.clusterId, severity: val });
+    updateIssue.mutate({ clusterId: error?.cluster_id, severity: val });
   };
   const setAssignee = (val) => {
     setAssigneeLocal(val);
-    updateIssue.mutate({ clusterId: error?.clusterId, assignee: val });
+    updateIssue.mutate({ clusterId: error?.cluster_id, assignee: val });
   };
 
-  // Selected trace drives the sidebar's trace-level sections (AI Metadata,
-  // Evaluations, Deep Analysis). When nothing's selected, backend falls
-  // back to the cluster's latest trace.
   const selectedTraceId = useErrorFeedStore(
-    (s) => s.selectedTraceIdByCluster[error?.clusterId] ?? null,
+    (s) => s.selectedTraceIdByCluster[error?.cluster_id] ?? null,
   );
-  const { data: sidebar, isLoading: isSidebarLoading } = useErrorFeedSidebar(
-    error?.clusterId,
+  const fetchedSidebar = useErrorFeedSidebar(
+    shared ? null : error?.cluster_id,
     selectedTraceId,
   );
+  // Like the issue page, AI metadata and evaluations follow the picked trace.
+  const sharedTraceSidebar = useSharedIssueSidebar(
+    shared?.token,
+    shared ? selectedTraceId : null,
+  );
+  // The share's own sidebar is the default trace's; once a trace is picked,
+  // show only that trace's sidebar, never the default's in its place.
+  const sidebar = shared
+    ? selectedTraceId
+      ? sharedTraceSidebar.data
+      : shared.sidebar
+    : fetchedSidebar.data;
+  const isSidebarLoading = shared
+    ? !!selectedTraceId && sharedTraceSidebar.isLoading
+    : fetchedSidebar.isLoading;
   const sidebarPending = isSidebarLoading && !sidebar;
-  // OverviewTab keys its deep-analysis query off `selectedTraceId` (with a
-  // `representativeTraces[0]` fallback inside the tab). The button has to
-  // use the same source or the two end up reading different cache entries:
-  // OverviewTab shows the done content, button keeps polling a different
-  // trace and stays stuck on loading. Prefer the store; fall back to the
-  // sidebar's resolved trace only while the store hasn't been backfilled.
+  // Must match OverviewTab's trace source or the two read different cache entries.
   const effectiveTraceId =
-    selectedTraceId ?? sidebar?.aiMetadata?.traceId ?? null;
+    selectedTraceId ?? sidebar?.ai_metadata?.trace_id ?? null;
 
   if (!error) return null;
 
-  // Prefer backend-computed ageDays; fall back to client calc if sidebar
-  // hasn't loaded yet so the UI still renders something.
-  const fallbackAgeMs = error.firstSeen
-    ? Date.now() - new Date(error.firstSeen).getTime()
-    : null;
   const ageDays =
-    sidebar?.timeline?.ageDays ??
-    (fallbackAgeMs ? Math.floor(fallbackAgeMs / (1000 * 60 * 60 * 24)) : null);
+    sidebar?.timeline?.age_days ??
+    (error.first_seen
+      ? Math.max(
+          0,
+          Math.floor(
+            (Date.now() - new Date(error.first_seen).getTime()) / 86_400_000,
+          ),
+        )
+      : null);
+  const ageLabel =
+    ageDays == null
+      ? null
+      : ageDays === 0
+        ? "< 1 day"
+        : `${ageDays} ${ageDays === 1 ? "day" : "days"}`;
 
   const qualityScores = (sidebar?.evaluations ?? []).map((ev) => ({
     label: ev.label,
@@ -1408,302 +1212,284 @@ export default function ErrorMetadataPanel({ error }) {
     score: ev.score ?? undefined,
     value: ev.value ?? undefined,
   }));
-  const coOccurringIssues = sidebar?.coOccurringIssues ?? [];
+  const coOccurringIssues = sidebar?.co_occurring_issues ?? [];
 
-  // Minimal activity trail built from what we actually know: first detection.
-  // Full audit log (status changes, assignment history) is out of scope —
-  // see feed-api-plan.md.
-  const activityLog = error.firstSeen
-    ? [
-        {
-          color: "#F5A623",
-          text: "First detected",
-          meta: `System · ${error.firstSeenHuman ?? humanizeTime(error.firstSeen)}${
-            ageDays != null ? ` — ${ageDays} days open` : ""
-          }`,
-        },
-      ]
-    : [];
+  const fixLayerLabel = error.fix_layer
+    ? String(error.fix_layer).replace(/^\w/, (c) => c.toUpperCase())
+    : null;
+
+  const handleCopyId = async () => {
+    if (!error.cluster_id) return;
+    await copyToClipboard(error.cluster_id);
+    setIdCopied(true);
+    setTimeout(() => setIdCopied(false), 1500);
+  };
 
   return (
     <Box
       sx={{
-        width: 260,
+        width: 268,
         flexShrink: 0,
         borderLeft: "1px solid",
         borderColor: "divider",
-        bgcolor: isDark ? "background.neutral" : "background.default",
         overflowY: "auto",
         display: "flex",
         flexDirection: "column",
       }}
     >
-      <Stack gap={1.75} sx={{ p: 1.5 }}>
-        {/* ── Status / Severity / Assignee ── */}
+      <Stack gap={2.25} sx={{ p: 2, pb: 9 }}>
+        {/* ── Triage (single source of truth for Status & Severity) ── */}
         <Section title="Triage">
           <Stack gap={0.9}>
             <FieldRow label="Status">
-              <StatusDropdown
-                clusterId={error.clusterId}
-                current={error.status}
-              />
+              {shared ? (
+                <ErrorStatusChip status={error.status} />
+              ) : (
+                <StatusDropdown
+                  clusterId={error.cluster_id}
+                  current={error.status}
+                />
+              )}
             </FieldRow>
             <FieldRow label="Severity">
-              <SeverityDropdown current={severity} onChange={setSeverity} />
+              {shared ? (
+                <ErrorSeverityBadge
+                  severity={error.severity}
+                  assessmentStatus={error.severity_assessment_status}
+                  source={error.severity_source}
+                  reason={error.severity_reason}
+                />
+              ) : (
+                // Why it has this severity: the header no longer shows the
+                // severity badge, so its explanation lives here.
+                <Tooltip
+                  title={
+                    // Only when it says more than the label: a reason, or a
+                    // severity that isn't settled yet.
+                    error.severity_reason ||
+                    error.severity_assessment_status === "pending" ||
+                    (error.severity_source === "default" &&
+                      error.severity_assessment_status !== "completed")
+                      ? severityExplanation({
+                          severity: error.severity,
+                          assessmentStatus: error.severity_assessment_status,
+                          source: error.severity_source,
+                          reason: error.severity_reason,
+                          label: SEVERITY_OPTIONS.find(
+                            (s) => s.value === error.severity,
+                          )?.label,
+                        })
+                      : ""
+                  }
+                  placement="left"
+                >
+                  <span>
+                    <SeverityDropdown
+                      current={severity}
+                      onChange={setSeverity}
+                      fallbackLabel={
+                        error.severity_source === "default" &&
+                        error.severity_assessment_status !== "completed"
+                          ? error.severity_assessment_status === "pending"
+                            ? "Pending"
+                            : "Unassessed"
+                          : null
+                      }
+                    />
+                  </span>
+                </Tooltip>
+              )}
             </FieldRow>
-            <FieldRow label="Assignee">
-              <AssigneeDropdown
-                current={assignee}
-                onChange={setAssignee}
-                members={orgMembers}
-              />
+            <FieldRow label="Owner">
+              {shared ? (
+                <Typography typography="s1" color="text.primary" noWrap>
+                  {assignee || "Unassigned"}
+                </Typography>
+              ) : (
+                <AssigneeDropdown
+                  current={assignee}
+                  onChange={setAssignee}
+                  members={orgMembers}
+                />
+              )}
             </FieldRow>
           </Stack>
         </Section>
 
-        {/* ── Cluster at-a-glance ── */}
-        <Section title="Cluster">
-          <Box
-            sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.6 }}
-          >
-            {[
-              {
-                label: "Traces",
-                value: error.traceCount?.toLocaleString(),
-                icon: "mdi:counter",
-              },
-              {
-                label: "Users affected",
-                value: error.usersAffected?.toLocaleString(),
-                icon: "mdi:account-group-outline",
-              },
-              {
-                label: "Sessions",
-                value: error.sessions?.toLocaleString(),
-                icon: "mdi:monitor-eye",
-              },
-              {
-                label: "Cluster ID",
-                value: error.clusterId,
-                icon: "mdi:identifier",
-              },
-            ].map((item) => (
-              <Box
-                key={item.label}
-                sx={{
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: "5px",
-                  px: 1,
-                  py: 0.6,
-                }}
-              >
-                <Stack direction="row" alignItems="center" gap={0.4} mb={0.2}>
-                  <Iconify
-                    icon={item.icon}
-                    width={10}
-                    sx={{ color: "text.secondary" }}
-                  />
-                  <Typography fontSize="9px" color="text.secondary">
-                    {item.label}
-                  </Typography>
-                </Stack>
-                <Typography
-                  fontSize="11px"
-                  fontWeight={600}
-                  color="text.primary"
-                  noWrap
-                >
-                  {item.value ?? "—"}
-                </Typography>
-              </Box>
-            ))}
-          </Box>
-        </Section>
-
-        {/* ── Deep Analysis ── */}
-        <Section title="Deep Analysis">
-          <DeepAnalysisButton
-            clusterId={error.clusterId}
-            traceId={effectiveTraceId}
-          />
-        </Section>
-
-        {/* ── Timeline ── */}
-        <Section title="Timeline">
-          <Stack gap={0.5}>
+        {/* ── Issue Details (non-duplicated rail facts; users/traces/project live in header) ── */}
+        <Section title="Details">
+          <Stack gap={0.7}>
+            {fixLayerLabel && <MetaRow label="Fix layer" value={fixLayerLabel} />}
+            {sidebar?.ai_metadata?.trace_id && (
+              <MetaRow label="Trace ID" value={sidebar.ai_metadata.trace_id} />
+            )}
             <MetaRow
               label="First seen"
-              value={error.firstSeenHuman ?? humanizeTime(error.firstSeen)}
-              icon="mdi:clock-start"
+              value={error.firstSeenHuman ?? humanizeTime(error.first_seen)}
             />
             <MetaRow
               label="Last seen"
-              value={error.lastSeenHuman ?? humanizeTime(error.lastSeen)}
-              icon="mdi:clock-outline"
+              value={error.lastSeenHuman ?? humanizeTime(error.last_seen)}
             />
-            {ageDays != null && (
+            {ageLabel && <MetaRow label="Age" value={ageLabel} />}
+            {error.status === "reopened" && error.status_changed_at && (
               <MetaRow
-                label="Age"
-                value={`${ageDays} days`}
-                icon="mdi:calendar-clock"
+                label={
+                  error.status_origin === "manual"
+                    ? "Reopened manually"
+                    : "Reopened"
+                }
+                value={humanizeTime(error.status_changed_at)}
+                icon="solar:restart-linear"
               />
             )}
-          </Stack>
-        </Section>
-
-        {/* ── AI Metadata ── */}
-        <Section title="AI Metadata">
-          <Stack gap={0.5}>
-            <MetaRow
-              label="Model"
-              value={sidebar?.aiMetadata?.model ?? error.model}
-              icon="mdi:brain"
-              monospace
-            />
-            <MetaRow
-              label="Version"
-              value={
-                sidebar?.aiMetadata?.modelVersion ?? error.modelVersion
-              }
-              icon="mdi:tag-outline"
-              monospace
-            />
-            <MetaRow
-              label="Agent"
-              value={error.agent}
-              icon="mdi:robot-outline"
-              monospace
-            />
-            <MetaRow label="Pipeline" value={error.pipeline} icon="mdi:pipe" />
-            {error.connector && (
-              <MetaRow
-                label="Connector"
-                value={error.connector}
-                icon="mdi:connection"
-              />
-            )}
-            <MetaRow
-              label="Project"
-              value={sidebar?.aiMetadata?.project ?? error.project}
-              icon="mdi:folder-outline"
-            />
-            {(sidebar?.aiMetadata?.evalScore ?? error.evalScore) != null && (
-              <MetaRow
-                label="Eval score"
-                value={`${(
-                  sidebar?.aiMetadata?.evalScore ?? error.evalScore
-                ).toFixed(2)} / 1.00`}
-                icon="mdi:chart-line"
-              />
-            )}
-            <MetaRow
-              label="Trace ID"
-              value={sidebar?.aiMetadata?.traceId ?? error.traceId}
-              icon="mdi:sitemap-outline"
-              monospace
-            />
-          </Stack>
-        </Section>
-
-        {/* ── Evaluations ── */}
-        {sidebarPending ? (
-          <Section title="Evaluations">
-            <Stack gap={0.75}>
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Stack
-                  key={i}
-                  direction="row"
-                  alignItems="center"
-                  gap={0.75}
+            <FieldRow label="Issue ID">
+              <Stack direction="row" alignItems="center" gap={0.5}>
+                <Typography
+                  typography="s3"
+                  color="text.secondary"
+                  sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
                 >
-                  <Skeleton width={90} height={12} sx={{ borderRadius: "3px" }} />
-                  <Box sx={{ flex: 1 }} />
-                  <Skeleton width={36} height={12} sx={{ borderRadius: "3px" }} />
-                </Stack>
+                  {String(error.cluster_id || "").slice(0, 8)}
+                </Typography>
+                <Tooltip title={idCopied ? "Copied" : "Copy issue ID"} arrow>
+                  <IconButton
+                    size="small"
+                    aria-label="Copy issue ID"
+                    onClick={handleCopyId}
+                    sx={{ p: 0.25, color: "text.secondary" }}
+                  >
+                    <Iconify
+                      icon={idCopied ? "solar:check-linear" : "solar:copy-linear"}
+                      width={14}
+                    />
+                  </IconButton>
+                </Tooltip>
+              </Stack>
+            </FieldRow>
+          </Stack>
+        </Section>
+
+        {/* ── Verification Checks (calm semantic colours, never red-washed) ── */}
+        {sidebarPending ? (
+          <Section title="Checks">
+            <Stack gap={0.75}>
+              {[0, 1].map((i) => (
+                <Skeleton key={i} height={18} sx={{ borderRadius: "4px" }} />
               ))}
             </Stack>
           </Section>
         ) : (
           qualityScores.length > 0 && (
-            <Section title="Evaluations">
-              <Stack gap={0.5}>
-                {qualityScores.map((qs) => (
-                  <EvalRow
-                    key={qs.label}
-                    label={qs.label}
-                    type={qs.type}
-                    result={qs.result}
-                    score={qs.score}
-                    value={qs.value}
-                  />
-                ))}
+            <Section title="Checks">
+              <Stack gap={0.65}>
+                {qualityScores.map((qs) => {
+                  const isConfirmed = qs.result === "CONFIRMED" || qs.value === "Confirmed";
+                  const isPath = qs.result === "INFO" || qs.type === "info";
+                  return (
+                    <FieldRow key={qs.label} label={qs.label}>
+                      <Typography
+                        typography="s3"
+                        fontWeight={500}
+                        color={
+                          isPath
+                            ? "text.primary"
+                            : isConfirmed
+                              ? "status.warning.fg"
+                              : qs.result === "FAIL"
+                                ? "status.danger.fg"
+                                : "status.success.fg"
+                        }
+                        sx={
+                          isPath
+                            ? { fontFamily: "ui-monospace, SFMono-Regular, monospace" }
+                            : undefined
+                        }
+                        noWrap
+                      >
+                        {qs.value || qs.result}
+                      </Typography>
+                    </FieldRow>
+                  );
+                })}
               </Stack>
             </Section>
           )
         )}
 
-        {/* ── Co-occurring Issues ── */}
-        {sidebarPending ? (
-          <Section title="Co-occurring Issues">
-            <Stack gap={0.75}>
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Stack
-                  key={i}
-                  direction="row"
-                  alignItems="center"
-                  gap={0.75}
-                >
-                  <Skeleton width="65%" height={12} sx={{ borderRadius: "3px" }} />
-                  <Box sx={{ flex: 1 }} />
-                  <Skeleton width={28} height={12} sx={{ borderRadius: "3px" }} />
+        {coOccurringIssues.length > 0 && (
+          <Stack gap={0.75}>
+            <Tooltip
+              title="Other issues detected on the same user traces/sessions"
+              arrow
+              placement="left"
+            >
+              <Box
+                component="button"
+                type="button"
+                aria-expanded={relatedOpen}
+                onClick={() => setRelatedOpen((v) => !v)}
+                sx={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  border: 0,
+                  p: 0,
+                  bgcolor: "transparent",
+                  fontFamily: "inherit",
+                  textAlign: "left",
+                  cursor: "pointer",
+                }}
+              >
+                <Stack gap={0}>
+                  <Typography typography="s3" fontWeight={600} color="text.secondary">
+                    Co-occurring issues ({coOccurringIssues.length})
+                  </Typography>
+                  <Typography typography="s3" color="text.tertiary">
+                    Seen on same traces
+                  </Typography>
                 </Stack>
-              ))}
-            </Stack>
-          </Section>
-        ) : (
-          coOccurringIssues.length > 0 && (
-            <Section title="Co-occurring Issues">
-              <CoOccurringList issues={coOccurringIssues} />
-            </Section>
-          )
-        )}
-
-        {/* ── Activity ── */}
-        {activityLog.length > 0 && (
-          <Section title="Activity">
-            <Stack gap={0}>
-              {activityLog.map((item, i) => (
-                <ActivityItem
-                  key={i}
-                  text={item.text}
-                  meta={item.meta}
-                  isLast={i === activityLog.length - 1}
+                <Iconify
+                  icon={
+                    relatedOpen
+                      ? "solar:alt-arrow-up-linear"
+                      : "solar:alt-arrow-down-linear"
+                  }
+                  width={14}
+                  sx={{ color: "text.tertiary" }}
                 />
-              ))}
-            </Stack>
-          </Section>
+              </Box>
+            </Tooltip>
+            <Collapse in={relatedOpen}>
+              <CoOccurringList issues={coOccurringIssues} readOnly={!!shared} />
+            </Collapse>
+          </Stack>
         )}
 
-        {/* ── Integrations ── */}
         <Stack gap={1}>
           <Typography
-            sx={{
-              fontSize: "10px",
-              fontWeight: 600,
-              color: "text.disabled",
-              textTransform: "uppercase",
-              letterSpacing: "0.07em",
-            }}
+            typography="s3"
+            fontWeight={600}
+            color="text.tertiary"
+            sx={{ letterSpacing: "0.01em" }}
           >
-            Integrations
+            Alerts & integrations
           </Typography>
-          <Integrations
-            clusterId={error?.clusterId}
-            traceId={effectiveTraceId}
-            externalIssueUrl={error?.externalIssueUrl}
-            externalIssueId={error?.externalIssueId}
-          />
+          {shared ? (
+            <SharedLinearLink
+              url={error?.external_issue_url}
+              issueId={error?.external_issue_id}
+            />
+          ) : (
+            <Integrations
+              clusterId={error?.cluster_id}
+              traceId={effectiveTraceId}
+              projectId={error?.project_id}
+              externalIssueUrl={error?.external_issue_url}
+              externalIssueId={error?.external_issue_id}
+            />
+          )}
         </Stack>
       </Stack>
     </Box>
