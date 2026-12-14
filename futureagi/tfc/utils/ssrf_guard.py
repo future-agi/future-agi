@@ -22,6 +22,7 @@ import certifi
 import urllib3
 
 from tfc.utils.path_redaction import redact_url_for_label, redact_urls_in_text
+from tfc.utils.redaction import http_client_span_url_scope
 
 _MAX_REDIRECTS = 5
 # Redirects are only followed for these, without a body. Other methods must
@@ -99,6 +100,16 @@ _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 # fec0::/10 is IPv6 site-local (deprecated by RFC 3879, still routed inside some
 # networks). Not covered by ipaddress.is_private/is_reserved either.
 _IPV6_SITE_LOCAL_NETWORK = ipaddress.ip_network("fec0::/10")
+# IPv6 special ranges kept non-public across Python versions (RFC 9637
+# 3fff::/20 is absent from Python 3.11's ipaddress tables).
+_IPV6_SPECIAL_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "fe00::/9",
+        "2001:db8::/32",
+        "3fff::/20",
+    )
+)
 # Metadata endpoints by name, for callers that refuse them before any lookup.
 METADATA_HOSTNAMES = frozenset(
     {
@@ -198,6 +209,7 @@ def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPCl
         or ip.is_reserved
         or ip in _CGNAT_NETWORK
         or ip in _IPV6_SITE_LOCAL_NETWORK
+        or any(ip in net for net in _IPV6_SPECIAL_PRIVATE_NETWORKS)
     ):
         return IPClass.PRIVATE
     return IPClass.PUBLIC
@@ -244,16 +256,23 @@ def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
     lookup as safe_fetch's does; past it, TimeoutError is raised. None keeps
     the unbounded lookup.
     """
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        _ = parsed.port
+    except ValueError:
+        raise SsrfBlocked("Invalid URL.") from None
     if parsed.scheme not in ("http", "https"):
         raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
-    if not parsed.hostname:
+    if not host:
         raise SsrfBlocked("Invalid URL: missing host.")
+    if host.rstrip(".").lower() in METADATA_HOSTNAMES:
+        raise SsrfBlocked("URL host resolves to a private/internal address.")
     # Both resolve and reject every A/AAAA record.
     if deadline is None:
-        _resolve_pinned_ip(parsed.hostname)
+        _resolve_pinned_ip(host)
     else:
-        _resolve_before_deadline(parsed.hostname, deadline)
+        _resolve_before_deadline(host, deadline)
 
 
 # getaddrinfo has no timeout API. Bound the caller's wait and the number of
@@ -438,6 +457,23 @@ def _current_otel_span() -> Any:
     return trace.get_current_span()
 
 
+def _span_url_already_sanitized(attrs: Any, url: str) -> bool:
+    """Return True when the span's URL attribute no longer carries the raw path."""
+    if not isinstance(attrs, Mapping):
+        return False
+    try:
+        raw_path = urlsplit(url).path
+    except ValueError:
+        return False
+    if not raw_path or raw_path == "/":
+        return False
+    for key in ("http.url", "url.full"):
+        current = attrs.get(key)
+        if isinstance(current, str) and current:
+            return raw_path not in current
+    return False
+
+
 def _redact_client_span(span: Any, method: str, url: str) -> None:
     """Redact URL attributes and span name on an active urllib3 client span.
 
@@ -447,6 +483,10 @@ def _redact_client_span(span: Any, method: str, url: str) -> None:
     tokens, and signature query parameters on every hop (including redirects).
     """
     if span is None or not span.is_recording():
+        return
+    if _span_url_already_sanitized(getattr(span, "attributes", None), url):
+        # Scope-aware instrumentation (http_client_span_url_scope) already
+        # rewrote the span to a stricter path shape; never loosen it.
         return
     redacted_url = redact_url_for_label(url)
     try:
@@ -636,7 +676,10 @@ def safe_fetch(
         )
     current_url = url
     caller_headers = headers or {}
-    origin_host = urlparse(url).hostname
+    try:
+        origin_host = urlparse(url).hostname
+    except ValueError:
+        raise SsrfBlocked("Invalid URL.") from None
     for _ in range(_MAX_REDIRECTS):
         if deadline is not None:
             _remaining(deadline)
@@ -647,17 +690,23 @@ def safe_fetch(
             raise SsrfBlocked("Invalid URL characters.")
         if allowed_urls is not None and current_url not in allowed_urls:
             raise SsrfBlocked("URL is outside the allowed resource set.")
-        parsed = urlparse(current_url)
+        try:
+            parsed = urlparse(current_url)
+            host = parsed.hostname
+            raw_port = parsed.port
+        except ValueError:
+            raise SsrfBlocked("Invalid URL.") from None
         if parsed.username is not None or parsed.password is not None:
             raise SsrfBlocked("URL credentials are not allowed.")
         if allowed_schemes is not None and parsed.scheme not in allowed_schemes:
             raise SsrfBlocked("URL scheme is not allowed.")
         if parsed.scheme not in ("http", "https"):
             raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
-        host = parsed.hostname
         if not host:
             raise SsrfBlocked("Invalid URL: missing host.")
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if host.rstrip(".").lower() in METADATA_HOSTNAMES:
+            raise SsrfBlocked("URL host resolves to a private/internal address.")
+        port = raw_port or (443 if parsed.scheme == "https" else 80)
         if allowed_hosts is not None and host not in allowed_hosts:
             raise SsrfBlocked("URL host is not allowed.")
         if allowed_ports is not None and port not in allowed_ports:
@@ -693,18 +742,19 @@ def safe_fetch(
         # _open_pinned_pool that predate it keep working.
         options = {"ca_cert_data": ca_cert_data} if ca_cert_data else {}
         pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
-        answer = _exchange(
-            partial(_open_pinned_pool, *pool_args, **options),
-            parsed.scheme,
-            current_url,
-            method,
-            path,
-            {"Host": host_header, **hop_headers},
-            body,
-            max_bytes,
-            allowed_content_encodings,
-            deadline,
-        )
+        with http_client_span_url_scope(redact_path=True, host_override=host_header):
+            answer = _exchange(
+                partial(_open_pinned_pool, *pool_args, **options),
+                parsed.scheme,
+                current_url,
+                method,
+                path,
+                {"Host": host_header, **hop_headers},
+                body,
+                max_bytes,
+                allowed_content_encodings,
+                deadline,
+            )
         if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
             location = answer.headers.get("Location")
             if not location:

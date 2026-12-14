@@ -293,6 +293,10 @@ class _Files:
         del path, timeout
         return self.download
 
+    def download_file_stream(self, path, timeout=None):
+        del path, timeout
+        yield self.download
+
 
 class _Process:
     def __init__(self, handed: _Handed, stop_at: str | None) -> None:
@@ -1062,7 +1066,14 @@ def test_an_agent_reading_gets_no_telephony_even_for_a_phone_agent(monkeypatch):
 def test_the_reviewed_scenario_writer_gets_no_telephony(monkeypatch):
     files = {"manifest.json": b"{}", "scenarios.json": b"[]"}
     handed = _Handed()
-    client = _Client(handed, _Sandbox(handed, download=archives.pack_archive(files)))
+
+    def read_whole(path, timeout=None):
+        raise AssertionError(f"{path} read whole")
+
+    sandbox = _Sandbox(handed, download=archives.pack_archive(files))
+    # The guest decides the additions' size, so the writer only streams them.
+    sandbox.fs.download_file = read_whole
+    client = _Client(handed, sandbox)
     monkeypatch.setattr(
         hosted_harness_gateway,
         "HostedHarnessGateway",

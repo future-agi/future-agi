@@ -94,6 +94,7 @@ const isRecaptchaRejection = (error) =>
 const OTHER_ACCOUNT_DENIALS = new Set([
   OAUTH_DENIAL.accountExists,
   OAUTH_DENIAL.accountInactive,
+  OAUTH_DENIAL.accountAmbiguous,
 ]);
 
 // The next step for a refused Marketplace sign-up. An unverified address must

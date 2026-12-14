@@ -44,7 +44,7 @@ def build_physical_span_detail_query(*, span_id, reference):
     return (
         f"""
         SELECT
-            toString(project_id) AS project_id, trace_id, id,
+            toString(project_id) AS project_id_str, trace_id, id,
             observation_type, service_name, start_time,
             toStartOfHour(start_time) AS start_hour, toString(_version) AS _version,
             is_deleted, parent_span_id, name, end_time, input, output, model,
@@ -102,6 +102,8 @@ def read_physical_span_detail(*, analytics, span_id, reference, authorized_proje
     if len(rows) != 1 or not isinstance(rows[0], dict):
         raise PhysicalSpanDetailError("span_reference_unavailable")
     row = dict(rows[0])
+    if "project_id_str" in row and "project_id" not in row:
+        row["project_id"] = row.pop("project_id_str")
     try:
         actual = (
             str(row["project_id"]),
