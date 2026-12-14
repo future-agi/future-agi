@@ -45,13 +45,19 @@ describe("CodeEnvValues", () => {
     ]);
 
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-ANTHROPIC_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toHaveTextContent("*");
     expect(
-      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId("required-mark"),
+      within(screen.getByTestId("env-row-LOG_LEVEL")).queryByTestId(
+        "required-mark",
+      ),
     ).toBeNull();
 
     expect(
@@ -114,7 +120,9 @@ describe("CodeEnvValues", () => {
 
     const input = screen.getByTestId("env-value-OPENAI_API_KEY");
     expect(
-      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId("required-mark"),
+      within(screen.getByTestId("env-row-OPENAI_API_KEY")).getByTestId(
+        "required-mark",
+      ),
     ).toBeInTheDocument();
     fireEvent.change(input, { target: { value: "sk-test" } });
     expect(onValues).toHaveBeenCalledWith({ OPENAI_API_KEY: "sk-test" });
@@ -324,6 +332,13 @@ describe("CodeEnvValues", () => {
   it("shows no LiveKit note for an agent that reads no LIVEKIT value", () => {
     renderEnv();
 
+    expect(screen.queryByTestId("env-livekit-note")).toBeNull();
+  });
+
+  it("shows no LiveKit note for a LIVEKIT value that was added, not scanned", () => {
+    renderEnv({ extra: ["LIVEKIT_URL"], values: { LIVEKIT_URL: "wss://x" } });
+
+    expect(screen.getByTestId("env-row-LIVEKIT_URL")).toBeInTheDocument();
     expect(screen.queryByTestId("env-livekit-note")).toBeNull();
   });
 });

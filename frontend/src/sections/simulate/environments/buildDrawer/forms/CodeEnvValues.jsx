@@ -291,7 +291,7 @@ export default function CodeEnvValues({
         })}
       </Alert>
 
-      {rows.some((name) => LIVEKIT_NAME.test(name)) && (
+      {baseNames.some((name) => LIVEKIT_NAME.test(name)) && (
         <Alert
           severity="info"
           role="note"

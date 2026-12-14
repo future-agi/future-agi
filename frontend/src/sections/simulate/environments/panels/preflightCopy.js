@@ -115,7 +115,7 @@ export const envValuesNote = ({ found, withCredentialFile }) =>
 export const LIVEKIT_NAME = /^LIVEKIT_/;
 
 export const livekitValuesNote =
-  "Your agent's code connects to a LiveKit server, so it reads the LIVEKIT values below. They point at the LiveKit server your agent joins, not where the agent is hosted. For LiveKit Cloud, find them in your project's Settings. For a local dev server, use ws://localhost:7880, devkey and secret.";
+  "Your agent's code connects to a LiveKit server, not where the agent is hosted. Find these values in your LiveKit Cloud project's Settings.";
 
 export const NAME_FIRST_REASON =
   "Name the agent, then preflight checks it and its values.";
