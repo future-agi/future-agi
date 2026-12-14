@@ -111,9 +111,15 @@ func firstNonEmpty(values ...string) string {
 
 // CheckInput is the input to a guardrail check.
 type CheckInput struct {
-	Request  *models.ChatCompletionRequest
-	Response *models.ChatCompletionResponse // nil for pre-stage
-	Metadata map[string]string
+	Request *models.ChatCompletionRequest
+	// InspectionRequest, when set, holds a complete read-only inspection
+	// projection of a native pass-through request (such as Gemini structured
+	// parts, generationConfig, safetySettings, and non-standard roles) scanned
+	// alongside Request by secret detection without replacing pass-through
+	// remediation or tool views.
+	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
+	Response          *models.ChatCompletionResponse // nil for pre-stage
+	Metadata          map[string]string
 
 	// CallerMetadataKeys names the Metadata entries the caller sent as its own
 	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry

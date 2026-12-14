@@ -277,7 +277,6 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		passThrough := toolview.Gemini(body, model, action == "streamGenerateContent")
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
-			rc.GuardrailRequest = grReq
 			rc.SelectedGuardrailRequest = grReq
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
