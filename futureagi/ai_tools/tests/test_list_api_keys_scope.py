@@ -277,7 +277,21 @@ def test_workspace_viewer_and_org_viewer_are_denied_with_no_inventory(key_env):
 @pytest.mark.django_db
 def test_writable_member_matches_rest_inventory_and_field_scope(key_env):
     env = key_env
-    result = run_tool("list_api_keys", {}, _ctx(env.member_a, env.org, env.ws_a))
+    # Only Owner or Admin roles list API keys: a writable workspace member is
+    # refused with the neutral denial and sees no inventory.
+    _assert_neutral_denial(
+        run_tool("list_api_keys", {}, _ctx(env.member_a, env.org, env.ws_a)),
+        [
+            env.key_a.name,
+            env.key_a.api_key[:8],
+            env.key_b.name,
+            env.coding_agent_key.name,
+            env.system_key.name,
+        ],
+    )
+
+    # An Admin with the same workspace context gets the workspace's inventory.
+    result = run_tool("list_api_keys", {}, _ctx(env.admin, env.org, env.ws_a))
 
     assert not result.is_error, result.content
     rows_by_id = {row["id"]: row for row in result.data["api_keys"]}
@@ -303,8 +317,9 @@ def test_writable_member_matches_rest_inventory_and_field_scope(key_env):
     assert env.member_a.email not in rendered
     assert env.member_b.email not in rendered
     assert env.owner.email not in rendered
+    assert env.admin.email not in rendered
 
-    rest_resp = _jwt_client(env.member_a, env.org, env.ws_a).get(SECRET_KEYS_URL)
+    rest_resp = _jwt_client(env.admin, env.org, env.ws_a).get(SECRET_KEYS_URL)
     assert rest_resp.status_code == status.HTTP_200_OK, rest_resp.content
     rest_payload = rest_resp.json()["result"]
     rest_by_id = {row["id"]: row for row in rest_payload["table"]}
@@ -327,9 +342,15 @@ def test_default_workspace_member_matches_rest_and_excludes_sibling_personal_key
         user=env.default_member,
     )
 
-    result = run_tool(
-        "list_api_keys", {}, _ctx(env.default_member, env.org, env.default_ws)
+    _assert_neutral_denial(
+        run_tool(
+            "list_api_keys", {}, _ctx(env.default_member, env.org, env.default_ws)
+        ),
+        [key_default.name, env.system_key.name, env.coding_agent_key.name],
     )
+
+    # An Admin with the same default-workspace context gets its inventory.
+    result = run_tool("list_api_keys", {}, _ctx(env.admin, env.org, env.default_ws))
     assert not result.is_error, result.content
     rows_by_id = {row["id"]: row for row in result.data["api_keys"]}
     tool_ids = set(rows_by_id)
@@ -350,8 +371,9 @@ def test_default_workspace_member_matches_rest_and_excludes_sibling_personal_key
     assert env.ws_b.name not in rendered
     assert env.default_member.email not in rendered
     assert env.member_b.email not in rendered
+    assert env.admin.email not in rendered
 
-    rest_client = _jwt_client(env.default_member, env.org, env.default_ws)
+    rest_client = _jwt_client(env.admin, env.org, env.default_ws)
     rest_resp = rest_client.get(SECRET_KEYS_URL)
     assert rest_resp.status_code == status.HTTP_200_OK, rest_resp.content
     rest_payload = rest_resp.json()["result"]
@@ -530,8 +552,18 @@ def test_org_admin_and_owner_respect_workspace_and_see_all_when_unselected(key_e
 def test_key_type_filter_preserves_workspace_scope_and_platform_exclusions(key_env):
     env = key_env
 
+    # A plain member is refused whatever key type it asks for.
+    _assert_neutral_denial(
+        run_tool(
+            "list_api_keys",
+            {"key_type": "user"},
+            _ctx(env.member_a, env.org, env.ws_a),
+        ),
+        [env.key_a.name, env.key_a.api_key[:8]],
+    )
+
     user_keys = run_tool(
-        "list_api_keys", {"key_type": "user"}, _ctx(env.member_a, env.org, env.ws_a)
+        "list_api_keys", {"key_type": "user"}, _ctx(env.admin, env.org, env.ws_a)
     )
     assert not user_keys.is_error, user_keys.content
     assert [row["id"] for row in user_keys.data["api_keys"]] == [str(env.key_a.id)]
@@ -540,7 +572,7 @@ def test_key_type_filter_preserves_workspace_scope_and_platform_exclusions(key_e
     coding_keys = run_tool(
         "list_api_keys",
         {"key_type": "coding_agent"},
-        _ctx(env.member_a, env.org, env.ws_a),
+        _ctx(env.admin, env.org, env.ws_a),
     )
     assert not coding_keys.is_error, coding_keys.content
     coding_ids = [row["id"] for row in coding_keys.data["api_keys"]]
@@ -549,7 +581,7 @@ def test_key_type_filter_preserves_workspace_scope_and_platform_exclusions(key_e
     emit_keys = run_tool(
         "list_api_keys",
         {"key_type": "platform_emit"},
-        _ctx(env.member_a, env.org, env.ws_a),
+        _ctx(env.admin, env.org, env.ws_a),
     )
     assert not emit_keys.is_error, emit_keys.content
     assert emit_keys.data["api_keys"] == []
@@ -564,7 +596,8 @@ def test_key_type_filter_preserves_workspace_scope_and_platform_exclusions(key_e
 )
 def test_support_session_and_unset_are_refused(key_env, support_session):
     env = key_env
-    ctx = _ctx(env.member_a, env.org, env.ws_a, support_session=support_session)
+    # An Admin, who may list keys otherwise, is still refused in a support session.
+    ctx = _ctx(env.admin, env.org, env.ws_a, support_session=support_session)
 
     result = run_tool("list_api_keys", {}, ctx)
 
@@ -583,10 +616,17 @@ def test_support_session_and_unset_are_refused(key_env, support_session):
     ):
         assert marker not in result.content
 
-    allowed = run_tool(
+    member = run_tool(
         "list_api_keys",
         {},
         _ctx(env.member_a, env.org, env.ws_a, support_session=False),
+    )
+    _assert_neutral_denial(member, [env.key_a.name, env.coding_agent_key.name])
+
+    allowed = run_tool(
+        "list_api_keys",
+        {},
+        _ctx(env.admin, env.org, env.ws_a, support_session=False),
     )
     assert not allowed.is_error, allowed.content
     allowed_ids = {row["id"] for row in allowed.data["api_keys"]}

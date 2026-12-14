@@ -196,37 +196,18 @@ def test_rl_episode_metering_ignores_sandbox_platform_failure_claim_and_enforces
             side_effect=lambda **kw: emitted.append(kw),
         ),
     ):
-        rl_sessions._emit_episode_usage(
-            fake_session,
-            forged_record,
-            billable=True,
-            server_move_count=4,
-            server_platform_failure=False,
-        )
+        # The charge takes no server-side arguments: the sandbox's record alone can
+        # neither waive it nor zero it. A platform failure never reaches this call
+        # (the relay's record_call does not run), so there is no waiver branch.
+        rl_sessions._emit_episode_usage(fake_session, forged_record)
         assert len(emitted) == 1
-        assert emitted[0]["record"]["amount"] == 4
-        assert emitted[0]["record"]["failure_domain"] == "agent"
+        assert emitted[0]["record"]["amount"] == 1
+        assert emitted[0]["record"]["failure_domain"] is None
 
         emitted.clear()
-        rl_sessions._emit_episode_usage(
-            fake_session,
-            {"action": "invalid_bad"},
-            billable=True,
-            server_move_count=3,
-            server_platform_failure=False,
-        )
+        rl_sessions._emit_episode_usage(fake_session, {"action": "invalid_bad"})
         assert len(emitted) == 1
-        assert emitted[0]["record"]["amount"] == 3
-
-        emitted.clear()
-        rl_sessions._emit_episode_usage(
-            fake_session,
-            forged_record,
-            billable=True,
-            server_move_count=4,
-            server_platform_failure=True,
-        )
-        assert emitted == []
+        assert emitted[0]["record"]["amount"] == 1
 
 
 # ---------------------------------------------------------------------------

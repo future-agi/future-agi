@@ -1,6 +1,5 @@
 import json
 import math
-import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -19,11 +18,6 @@ BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
 # Internal retention/control metadata keys that callers must never be able to
 # inject via x-agentcc-metadata or request body metadata.
 RESERVED_LOG_METADATA_KEYS = frozenset({"gateway_log_storage_mode"})
-
-# Gateway key ids made from a per-process counter: config-file keys (key_N
-# today, cfg_N once config keys get their own namespace) and keys minted by
-# gateways before random ids.
-COUNTER_KEY_ID = re.compile(r"(?:key|cfg)_[0-9]{1,12}")
 
 
 def _sanitize_entry_metadata(metadata):
@@ -397,13 +391,11 @@ def ingest_request_logs(logs):
 
     # One gateway batch holds the requests of every org the gateway served,
     # so each entry is stored, metered and alerted on under its own org.
-    batches, unresolved, quarantined, key_only = _group_by_org(logs)
+    batches, unresolved, quarantined = _group_by_org(logs)
     if unresolved:
         logger.warning("log_ingestion_skipped_no_org", log_count=unresolved)
     if quarantined:
         logger.warning("log_ingestion_quarantined", log_count=quarantined)
-    if key_only:
-        logger.warning("log_ingestion_key_only_batch", log_count=key_only)
     return sum(_ingest_org_logs(org, entries) for org, entries in batches)
 
 
@@ -876,12 +868,12 @@ def _ensure_sessions_exist(org, logs):
 def _group_by_org(logs):
     """
     Split a batch into (org, entries) groups in first-seen order. An entry's
-    org is its API key's org, else the org the gateway stamped in its
-    metadata; an entry whose key's org differs from that stamp, whose key id
-    is live in more than one org, or whose counter-style key id has no stamp,
-    is quarantined. Returns the groups and
-    the numbers of entries with no org, quarantined, and stored on their
-    key's org alone (no org stamp to confirm it).
+    org is its API key's org, confirmed by the org the gateway stamped in its
+    metadata (else the stamped org when the key is not live). An entry whose
+    live key id belongs to more than one org, whose live key lacks an org
+    stamp, whose stamped org differs from its key's org, or whose org stamps
+    disagree with each other is quarantined. Returns the groups along with the
+    counts of unresolved and quarantined entries.
     """
     from accounts.models import Organization
 
@@ -925,46 +917,39 @@ def _group_by_org(logs):
 
     groups = {}
     unresolved = len(logs) - len(dict_entries)
-    quarantined = key_only = 0
+    quarantined = 0
     for entry in entries:
         key_id = _entry_key_id(entry)
         owners, claims = key_orgs.get(key_id), _org_claims(entry)
         reason = None
         if owners and len(owners) > 1:
             reason = "ambiguous_key"
+        elif owners and not claims:
+            # Every gateway entry for a live key must stamp the key's org.
+            reason = "missing_org_claim"
         elif owners and claims - set(owners):
             reason = "key_org_mismatch"
-        elif owners and not claims and COUNTER_KEY_ID.fullmatch(str(key_id)):
-            # Config-file and older gateway ids are counters another gateway
-            # key can share: only a stamp could prove the owner.
-            reason = "key_only_counter_id"
+        elif not owners and len(claims) > 1:
+            reason = "conflicting_org_claims"
         if reason:
             # The key's org is not provably the entry's own: store nothing.
             quarantined += 1
             logger.warning(
                 "log_ingestion_owner_conflict",
                 request_id=str(entry.get("request_id") or ""),
-                gateway_key_id=str(key_id),
+                gateway_key_id=str(key_id or ""),
                 reason=reason,
             )
             continue
         if owners:
             org: Organization | None = next(iter(owners.values()))
-            if not claims:
-                # Nothing on the entry confirms the key's org: stored, counted.
-                key_only += 1
-                logger.warning(
-                    "log_ingestion_attributed_key_only",
-                    request_id=str(entry.get("request_id") or ""),
-                    gateway_key_id=str(key_id),
-                )
         else:
             org = metadata_orgs.get(_metadata_org_id(entry))
         if org is None:
             unresolved += 1
             continue
         groups.setdefault(org.id, (org, []))[1].append(entry)
-    return list(groups.values()), unresolved, quarantined, key_only
+    return list(groups.values()), unresolved, quarantined
 
 
 def _org_claims(entry):
@@ -972,7 +957,9 @@ def _org_claims(entry):
     metadata = entry.get("metadata")
     if not isinstance(metadata, dict):
         return set()
-    return {str(metadata.get(name) or "") for name in ("org_id", "key_org_id")} - {""}
+    return {
+        str(metadata.get(name) or "").strip() for name in ("org_id", "key_org_id")
+    } - {""}
 
 
 def _entry_key_id(entry):
@@ -995,4 +982,4 @@ def _metadata_org_id(entry):
     metadata = entry.get("metadata")
     if not isinstance(metadata, dict):
         return ""
-    return str(metadata.get("org_id") or "")
+    return str(metadata.get("org_id") or "").strip()

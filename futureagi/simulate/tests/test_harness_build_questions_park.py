@@ -68,6 +68,10 @@ class _FakeParkSandbox:
         assert path == "/tmp/parked-build.tar.gz"
         return self.tarball
 
+    def download_file_stream(self, path: str, _timeout: int = 300):
+        assert path == "/tmp/parked-build.tar.gz"
+        return iter([self.tarball])
+
 
 class _FakeParkClient:
     name = "e2b"

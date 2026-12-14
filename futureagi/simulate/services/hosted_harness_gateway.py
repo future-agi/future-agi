@@ -1671,7 +1671,12 @@ def _extract_adaptation(
 
 
 def _read_packed_archive(
-    attempt: HostedHarnessAttempt, sandbox: Any, path: str, limit: int
+    attempt: HostedHarnessAttempt,
+    sandbox: Any,
+    path: str,
+    limit: int,
+    *,
+    timeout: int = 300,
 ) -> bytes | None:
     """The archive packed at `path`, or None when it streams past `limit` bytes.
 
@@ -1679,7 +1684,7 @@ def _read_packed_archive(
     when it was packed. Reading it again stops at the same limit, so each caller ends as
     it does for an archive too large to use."""
     try:
-        return read_archive_bytes(sandbox, path, limit, timeout=300)
+        return read_archive_bytes(sandbox, path, limit, timeout=timeout)
     except SandboxFileTooLargeError:
         logger.warning(
             "hosted archive over its read limit attempt=%s path=%s limit=%s",
@@ -10571,6 +10576,7 @@ class HostedHarnessGateway:
                     sandbox,
                     "/tmp/reviewed-build.tar.gz",
                     AUTHORING_ARCHIVE_MAX_BYTES,
+                    timeout=90,
                 ),
             )
             attempt.terminal_stage = (
@@ -11742,7 +11748,16 @@ class HostedHarnessGateway:
                 status_code=503,
                 retryable=True,
             )
-        body = sandbox.fs.download_file("/tmp/parked-build.tar.gz", 300)
+        body = _read_packed_archive(
+            attempt, sandbox, "/tmp/parked-build.tar.gz", AUTHORING_ARCHIVE_MAX_BYTES
+        )
+        if body is None:
+            raise HostedHarnessError(
+                "parked_build_archive_unavailable",
+                "The paused build workspace is too large to stage.",
+                status_code=503,
+                retryable=False,
+            )
         store_authoring_archive(job, body, advance_lifecycle=False)
         _mark_authoring_uncertified(job)
         job = harness_build_questions.park_build_for_input(job, attempt, sandbox)
