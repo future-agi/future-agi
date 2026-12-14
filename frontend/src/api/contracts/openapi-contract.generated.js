@@ -121126,13 +121126,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     TokenRefreshRequest: {
-      required: ["refresh"],
       type: "object",
       properties: {
         refresh: {
           title: "Refresh",
           type: "string",
-          minLength: 1,
         },
         recaptcha_response: {
           title: "Recaptcha response",

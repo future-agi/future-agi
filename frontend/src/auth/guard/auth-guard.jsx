@@ -20,6 +20,7 @@ import { usePostLoginPath } from "src/hooks/useDeploymentMode";
 import { useSnackbar } from "src/components/snackbar";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
+import { clearRefreshCredential } from "../context/jwt/refresh-credential";
 
 // ----------------------------------------------------------------------
 
@@ -70,6 +71,9 @@ function Container({ children }) {
     if (!authenticated) {
       if (sso_token) {
         localStorage.setItem("accessToken", sso_token);
+        // An SSO session has no refresh token: a cookie left by an earlier
+        // sign-in must not renew it.
+        clearRefreshCredential();
 
         if (isNewOAuthUser) {
           localStorage.setItem("isNewOAuthSignup", "1");

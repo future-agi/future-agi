@@ -2662,3 +2662,15 @@ _validate_skills_limits()
 # created identities default to protected production. Admin opt-in is audited.
 # System keys retain published reads/unprotected pushes, but never inherit the
 # authenticator's synthetic user's private drafts/jobs or protected privileges.
+
+# The browser's refresh-token cookie: see tfc/settings/refresh_cookie.py.
+from . import refresh_cookie as _refresh_cookie  # noqa: E402
+
+MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
+# One header more than the fixed-length tuple above, hence the ignore.
+CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+(
+    FI_REFRESH_COOKIE_SAMESITE,
+    FI_REFRESH_COOKIE_DOMAIN,
+    FI_REFRESH_COOKIE_PATH,
+) = _refresh_cookie.refresh_cookie_options()

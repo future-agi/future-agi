@@ -941,6 +941,36 @@ URL, without `/mcp`. For MCP OAuth sign-in from another machine, that address
 must use HTTPS. HTTP is supported for sign-in only on `localhost` or
 `127.0.0.1`. The consent page stays on `FRONTEND_URL`.
 
+#### The sign-in cookie
+
+The UI keeps no refresh token in browser storage. The API sets it in an
+HttpOnly cookie, `fi_refresh`, at sign-in, and clears it at logout. The API
+sets and reads the cookie only for requests from a trusted UI origin:
+
+- the API's own host name, on any port (the UI on 3000 and the API on 8000);
+- `APP_URL` or `FRONTEND_URL`;
+- `CORS_ALLOWED_ORIGINS`, `CORS_ALLOWED_ORIGIN_REGEXES` or
+  `EXTRA_CSRF_ORIGINS`.
+
+Allowing any origin for CORS does not make an origin trusted. A UI on an
+origin that is not trusted cannot sign in: the browser reports a CORS error
+for the sign-in request, and the API answers 403. SDK, CLI and API clients are
+not affected: they keep the refresh token in the JSON body.
+
+These variables on the backend change the cookie:
+
+| Variable | Default | When to set it |
+| --- | --- | --- |
+| `FI_REFRESH_COOKIE_SAMESITE` | `Lax` | `None` when the UI and the API are on different sites (`app.example.com` and `api.example.net`). `None` makes the cookie Secure, so the API needs HTTPS. |
+| `FI_REFRESH_COOKIE_DOMAIN` | the API host only | A parent domain, to share the cookie between API hosts. |
+| `FI_REFRESH_COOKIE_PATH` | `/accounts/` as the browser requested it | A proxy in front of the API adds or removes a path prefix, such as `/api/accounts/`. |
+
+The cookie is Secure when the UI or the API is served over HTTPS. A plain-HTTP
+install gets a cookie without Secure. Serve both over HTTPS, and send
+`Strict-Transport-Security` (HSTS) from the TLS proxy in front; the images do
+not send it. The UI also sends a `Content-Security-Policy-Report-Only` header;
+violations show in the browser console.
+
 ---
 
 ## Telemetry and outbound connections
