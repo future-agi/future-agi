@@ -46,6 +46,7 @@ from simulate.services.hosted_harness_gateway import (
     _hostname_from_url,
     _validate_resolved_egress_domains,
 )
+from simulate.services.hosted_harness_ingress import public_base_url
 from simulate.services.hosted_sandbox import (
     E2BSandboxRuntimeProvider,
     SandboxCommandRequest,
@@ -900,6 +901,4 @@ def _launch_spec(
 
 
 def _public_base_url() -> str:
-    from simulate.services.hosted_harness_ingress import _public_base_url as resolve_url
-
-    return resolve_url(None, status_code=503)
+    return public_base_url(error_status=503)

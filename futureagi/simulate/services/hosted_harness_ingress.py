@@ -201,16 +201,29 @@ def _trusted_self_hosted_https_fallback() -> str:
     return ""
 
 
-def _public_base_url(request, *, status_code: int = 400) -> str:
-    configured = (
-        str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").strip().rstrip("/")
+def _public_base_url(
+    request: object = None,
+    *,
+    status_code: int | None = None,
+    error_status: int | None = None,
+    raw: str | None = None,
+) -> str:
+    resolved_status = (
+        error_status
+        if error_status is not None
+        else (status_code if status_code is not None else 400)
     )
-    value = configured or _trusted_self_hosted_https_fallback()
+    configured = (
+        getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") if raw is None else raw
+    )
+    value = str(configured or "").strip().rstrip("/") or (
+        _trusted_self_hosted_https_fallback() if raw is None else ""
+    )
     if not value:
         raise HostedHarnessError(
             "public_base_url_missing",
             _PUBLIC_BASE_URL_MISSING_MESSAGE,
-            status_code=status_code,
+            status_code=resolved_status,
             details={
                 "action": "Configure a public HTTPS callback URL for Simulate in your deployment settings.",
                 "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
@@ -220,7 +233,7 @@ def _public_base_url(request, *, status_code: int = 400) -> str:
         raise HostedHarnessError(
             "public_base_url_invalid",
             _PUBLIC_BASE_URL_INVALID_MESSAGE,
-            status_code=status_code,
+            status_code=resolved_status,
             details={
                 "action": "Update the Simulate callback URL to a valid https:// address.",
                 "docs_path": _PUBLIC_BASE_URL_DOCS_PATH,
@@ -238,7 +251,19 @@ def _hostname(url: str) -> str:
         return ""
 
 
-public_base_url = _public_base_url
+def public_base_url(
+    request: object = None,
+    *,
+    error_status: int = 500,
+    status_code: int | None = None,
+    raw: str | None = None,
+) -> str:
+    return _public_base_url(
+        request,
+        status_code=status_code,
+        error_status=error_status if status_code is None else None,
+        raw=raw,
+    )
 
 
 def create_ingress_proxy_url(
