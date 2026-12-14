@@ -18,6 +18,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	loggingplugin "github.com/futureagi/agentcc-gateway/internal/plugins/logging"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 func TestEnforceCallerMetadataLimits(t *testing.T) {
@@ -86,6 +87,27 @@ func TestSupportsMultiChoice(t *testing.T) {
 	}
 	if supportsMultiChoice("openrouter") || supportsMultiChoice("anthropic") {
 		t.Fatal("openrouter and anthropic must reject n > 1")
+	}
+
+	orgCfg := &tenant.OrgConfig{
+		Providers: map[string]*tenant.ProviderConfig{
+			"custom-vllm":     {APIFormat: "openai", Enabled: true},
+			"custom-anth":     {APIFormat: "anthropic", Enabled: true},
+			"openrouter":      {APIFormat: "openai", Enabled: true},
+			"custom-vertexai": {APIFormat: "gemini", Enabled: true},
+		},
+	}
+	if !providerSupportsMultiChoice("custom-vllm", orgCfg) {
+		t.Fatal("custom org provider with api_format=openai must support n > 1")
+	}
+	if !providerSupportsMultiChoice("custom-vertexai", orgCfg) {
+		t.Fatal("custom org provider with api_format=gemini must support n > 1")
+	}
+	if providerSupportsMultiChoice("custom-anth", orgCfg) {
+		t.Fatal("custom org provider with api_format=anthropic must reject n > 1")
+	}
+	if providerSupportsMultiChoice("openrouter", orgCfg) {
+		t.Fatal("openrouter must still reject n > 1 even when api_format=openai")
 	}
 }
 

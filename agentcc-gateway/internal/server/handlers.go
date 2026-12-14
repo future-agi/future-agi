@@ -1403,7 +1403,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.N != nil && *req.N > 1 && !supportsMultiChoice(rc.Provider) {
+	if req.N != nil && *req.N > 1 && !providerSupportsMultiChoice(rc.Provider, orgCfg) {
 		models.WriteError(w, models.ErrBadRequest(
 			"unsupported_parameter",
 			fmt.Sprintf("Parameter 'n' > 1 is not supported by provider %q", rc.Provider),

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
 const (
@@ -71,7 +72,7 @@ func validateCallerMetadataLimits(r *http.Request, body json.RawMessage) *models
 	return nil
 }
 
-// supportsMultiChoice reports whether provider supports n > 1 chat completions.
+// supportsMultiChoice reports whether a provider name or API format supports n > 1 chat completions.
 func supportsMultiChoice(providerName string) bool {
 	switch strings.ToLower(strings.TrimSpace(providerName)) {
 	case "openai", "azure", "azure_openai", "gemini", "vertex", "vertex_ai", "google":
@@ -79,4 +80,27 @@ func supportsMultiChoice(providerName string) bool {
 	default:
 		return false
 	}
+}
+
+// providerSupportsMultiChoice reports whether the resolved provider supports n > 1
+// chat completions, allowing custom org providers whose api_format supports it
+// while still rejecting known single-choice providers like openrouter/anthropic.
+func providerSupportsMultiChoice(providerName string, orgCfg *tenant.OrgConfig) bool {
+	normalized := strings.ToLower(strings.TrimSpace(providerName))
+	if supportsMultiChoice(normalized) {
+		return true
+	}
+	switch normalized {
+	case "openrouter", "anthropic", "bedrock", "aws_bedrock":
+		return false
+	}
+	if orgCfg != nil {
+		if provCfg, ok := orgCfg.Providers[providerName]; ok && provCfg != nil {
+			return supportsMultiChoice(provCfg.APIFormat)
+		}
+		if provCfg, ok := orgCfg.Providers[normalized]; ok && provCfg != nil {
+			return supportsMultiChoice(provCfg.APIFormat)
+		}
+	}
+	return false
 }
