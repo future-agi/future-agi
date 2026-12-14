@@ -337,7 +337,7 @@ func (e *Engine) handleError(rule resolvedRule, err error) *CheckResult {
 	)
 	return &CheckResult{
 		Pass: false, Score: 1.0, Action: rule.action,
-		Err: err, FailureAdmitted: e.failOpen,
+		Err: err, FailureAdmitted: e.failOpen && !errors.Is(err, ErrMisconfigured),
 		Message: failureMessage(rule.guardrail.Name(), err),
 	}
 }

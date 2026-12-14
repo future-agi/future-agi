@@ -11,6 +11,8 @@ from agentcc.guardrail_config_validation import (
     builtin_config_error,
     colliding_check_names,
     duplicate_check_identity,
+    guardrails_remediation_error,
+    remediation_error,
 )
 from agentcc.guardrail_settings import ambiguous_check_names, same_destination
 from agentcc.models import AgentccAPIKey
@@ -109,6 +111,15 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # Read-only: a stored remediation the gateway does not support, described
+        # the same way a save refuses it, so a policy saved before stays loadable.
+        data["guardrail_remediation_error"] = guardrails_remediation_error(
+            {"checks": data.get("checks")}, path="checks"
+        )
+        return data
 
     def validate_name(self, value):
         if value.startswith("__"):
@@ -271,7 +282,13 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reason)}
             )
-        if self._is_org_config_row() or scope != AgentccGuardrailPolicy.SCOPE_KEY:
+        if self._is_org_config_row():
+            return
+        if scope == AgentccGuardrailPolicy.SCOPE_GLOBAL:
+            # The global sync pushes these checks as stored, and the checks
+            # below run for key policies only.
+            self._validate_stored_remediation(instance.checks)
+        if scope != AgentccGuardrailPolicy.SCOPE_KEY:
             return
         try:
             self.validate_checks(instance.checks, stored=True)
@@ -286,6 +303,25 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"checks": self._stored_checks_message(reasons)}
             ) from e
+
+    def _validate_stored_remediation(self, checks):
+        # A remediation the gateway does not read leaves detected content as
+        # is. A check turned off does not run, so it is not checked.
+        if not isinstance(checks, list):
+            return
+        for i, check in enumerate(checks):
+            if not isinstance(check, dict) or not check.get("enabled", True):
+                continue
+            config = check.get("config")
+            if isinstance(config, list):
+                try:
+                    config = dict(config)  # The push reads key/value pairs as a map.
+                except (TypeError, ValueError):
+                    continue
+            name = check.get("name")
+            if isinstance(name, str) and (reason := remediation_error(name, config)):
+                message = self._stored_checks_message(f"Check at index {i}: {reason}")
+                raise serializers.ValidationError({"checks": message})
 
     def _validate_one_entry_per_global_check(self, attrs):
         # The global sync merges checks by their raw name, so a later entry of
@@ -430,6 +466,7 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         if not isinstance(value, list):
             raise serializers.ValidationError("checks must be a JSON array")
         data = getattr(self, "initial_data", {})
+        inactive = False
         if not stored:
             # An inactive policy's checks do not run. A save that makes the
             # policy active again checks its stored checks then. Secret keys
@@ -481,6 +518,14 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid enabled"
                 )
+            # Skipped for a save that leaves the policy inactive. A later save that
+            # makes it run checks the stored value, so turning off is never blocked.
+            if (
+                not inactive
+                and check.get("enabled", True)
+                and (reason := remediation_error(check["name"], check.get("config")))
+            ):
+                raise serializers.ValidationError(f"Check at index {i}: {reason}")
             # Defer selected builtin config to effective-state validation so
             # malformed config cannot block deactivation/disable recovery. Keep
             # nonselected public envelope rules (and the existing keyword rule).
