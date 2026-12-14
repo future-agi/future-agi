@@ -21,6 +21,7 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import useRerunDependentColumns from "../../DataTab/useRerunDependentColumns";
 
 const getDefaultValue = () => {
   return {
@@ -50,6 +51,7 @@ export const ExtractEntitiesChild = ({
 
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const promptToRerunDependents = useRerunDependentColumns(dataset);
   useEffect(() => {
     if (initialData) {
       reset(initialData);
@@ -96,9 +98,10 @@ export const ExtractEntitiesChild = ({
         data,
       ),
     onSuccess: () => {
-      enqueueSnackbar("API Call column updated successfully", {
+      enqueueSnackbar("Extract Entities column updated successfully", {
         variant: "success",
       });
+      promptToRerunDependents(editId);
       refreshGrid();
       onClose();
     },
