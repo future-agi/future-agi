@@ -336,7 +336,16 @@ describe("PricingPage", () => {
     );
   });
 
-  it("renders RL Environments & Simulate pricing without markup multipliers and keeps 0.0% markup scoped to AI Gateway", async () => {
+  // The only rate factor a customer may see is the AI Gateway's "1.0×";
+  // any other "<n>×" / "<n.n>x" factor would disclose a private catalog rate.
+  const expectOnlyGatewayRateFactor = (text) => {
+    const factors = (text.match(/\d+(?:\.\d+)?\s*×|\b\d+\.\d+x\b/gi) || []).map(
+      (m) => m.replace(/\s+/g, "").toLowerCase(),
+    );
+    expect(factors.filter((f) => f !== "1.0×")).toEqual([]);
+  };
+
+  it("renders RL Environments & Simulate pricing without any rate factor and keeps 0.0% markup scoped to AI Gateway", async () => {
     const { default: PricingPage } = await import("../PricingPage");
     renderWithQuery(<PricingPage />);
 
@@ -347,14 +356,14 @@ describe("PricingPage", () => {
     );
     expect(rateTable).toHaveTextContent("AI Gateway (Direct Model Usage)");
     expect(rateTable).toHaveTextContent("0.0% markup (1.0×)");
-    expect(rateTable.textContent).not.toMatch(/1\.2[×x]/i);
-    expect(document.body.textContent).not.toMatch(/1\.2[×x]/i);
+    expectOnlyGatewayRateFactor(rateTable.textContent);
+    expectOnlyGatewayRateFactor(document.body.textContent);
 
     fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
     await waitFor(() => {
       expect(screen.getByLabelText("Close usage rates")).toBeInTheDocument();
     });
-    expect(document.body.textContent).not.toMatch(/1\.2[×x]/i);
+    expectOnlyGatewayRateFactor(document.body.textContent);
   });
 
   it("discloses exact prorated amount charged today and next renewal date before confirming upgrade (OME-1622)", async () => {

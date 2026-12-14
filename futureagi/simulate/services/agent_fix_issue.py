@@ -678,7 +678,7 @@ def _run(
         require_harness_authoring(organization_id)
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
-            requested_budget_usd=Decimal(launch.budget_credits) / Decimal(100),
+            requested_budget_usd=Decimal(launch.budget_credits),
             consume_rate=False,
         ):
             raise blocked
@@ -857,7 +857,7 @@ def advance_issue_job(job_id: str) -> bool:
                 ],
                 surfaces=launch.surfaces,
                 locked_paths=launch.locked_paths,
-                budget_usd=launch.budget_credits / 100,
+                budget_usd=float(launch.budget_credits),
                 max_minutes=launch.max_minutes,
                 user=job.created_by,
                 allowed_models=launch.allowed_models,

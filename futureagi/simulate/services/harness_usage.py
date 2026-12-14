@@ -123,8 +123,8 @@ _V2_DIMENSION_ALIASES = {
 def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal | None:
     """Resolve the Pricing V2 unit rate for a Simulate dimension when the Cloud
     Pricing V2 catalog is installed (e.g. $0.25/min voice on Developer/Team,
-    $0.20/min on Business, preserving any configured RL/Simulate markup) so
-    per-run caps, provisional holds, and native runs match the V2 invoice."""
+    $0.20/min on Business) so per-run caps, provisional holds, and native runs
+    match the V2 invoice."""
     try:
         from ee.cloud.billing import pricing_v2 as pv2
     except ImportError:
@@ -233,7 +233,7 @@ def dimension_unit_usd(
     Shared by admission checks, in-flight provisional holds, native simulation
     budget checks, and final invoice pricing. Prefers the org's active Pricing
     V2 plan rate when available, falling back to BillingConfig's first paid
-    tier (preserving any RL/Simulate markup on the config when present).
+    tier.
     """
     if is_oss():
         return Decimal(0)

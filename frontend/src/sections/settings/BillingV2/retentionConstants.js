@@ -168,5 +168,15 @@ export function resolveGatewayLogStorageOptions(serverModes) {
 }
 
 export function getHttpStatus(error) {
-  return error?.response?.status ?? error?.status ?? error?.statusCode ?? null;
+  // The shared axios interceptor rejects with ``{...body, statusCode}``; a raw
+  // Axios error carries ``response.status``. API bodies often include a
+  // boolean ``status`` envelope flag, so only numeric values count.
+  for (const value of [
+    error?.statusCode,
+    error?.response?.status,
+    error?.status,
+  ]) {
+    if (typeof value === "number") return value;
+  }
+  return null;
 }

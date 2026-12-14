@@ -22,8 +22,8 @@ from ee.usage.models.usage import (
 
 
 class TestPlanChoices:
-    def test_has_six_values(self):
-        assert len(PlanChoices) == 6
+    def test_has_seven_values(self):
+        assert len(PlanChoices) == 7
 
     def test_values_are_strings(self):
         for choice in PlanChoices:
@@ -41,6 +41,9 @@ class TestPlanChoices:
     def test_scale_value(self):
         assert PlanChoices.SCALE.value == "scale"
 
+    def test_startup_value(self):
+        assert PlanChoices.STARTUP.value == "startup"
+
     def test_enterprise_value(self):
         assert PlanChoices.ENTERPRISE.value == "enterprise"
 
@@ -52,6 +55,7 @@ class TestPlanChoices:
         assert PlanChoices.PAYG.label == "Pay-as-you-go"
         assert PlanChoices.BOOST.label == "Boost"
         assert PlanChoices.SCALE.label == "Scale"
+        assert PlanChoices.STARTUP.label == "Startup"
         assert PlanChoices.ENTERPRISE.label == "Enterprise"
         assert PlanChoices.CUSTOM.label == "Custom"
 
@@ -67,10 +71,11 @@ class TestPlanChoices:
 
     def test_choices_returns_tuples(self):
         choices = PlanChoices.choices
-        assert len(choices) == 6
+        assert len(choices) == 7
         assert ("free", "Free") in choices
         assert ("payg", "Pay-as-you-go") in choices
         assert ("custom", "Custom") in choices
+        assert ("startup", "Startup") in choices
 
 
 # ---------------------------------------------------------------------------

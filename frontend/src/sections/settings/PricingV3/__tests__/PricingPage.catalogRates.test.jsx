@@ -9,22 +9,27 @@ import {
   formatInvoiceLineDescription,
 } from "../../BillingV2/BillingPage";
 
+// Placeholder for a private catalog rate; the real value lives only in the
+// private billing catalog and must never appear in this repository.
+const INTERNAL_RATE = 9.87;
+const INTERNAL_RATE_TEXT = String(INTERNAL_RATE);
+
 describe("Billing & Pricing customer-facing safety", () => {
-  it("never discloses any RL model multiplier or markup on BillingPage or PricingPage surfaces", () => {
+  it("never discloses the internal RL model rate on BillingPage or PricingPage surfaces", () => {
     const label = formatInvoiceLineDescription({
       dimension: "rl_environment_model_usd",
     });
     expect(label).toBe("RL environment model credits");
-    for (const forbidden of ["1.2", "×", "20%", "markup"]) {
+    for (const forbidden of [INTERNAL_RATE_TEXT, "×", "internal rate"]) {
       expect(label.toLowerCase()).not.toContain(forbidden);
     }
 
     // PricingPage rate-card builder excludes rl_environment_model_usd even if present in catalog
     const rows = buildCatalogUsageRateRows({
       rl_environment_model_usd: {
-        display_name: "RL Environment Model Usage",
+        display_name: `RL Environments (internal rate ${INTERNAL_RATE_TEXT}× model usage)`,
         display_unit: "usd",
-        tiers: [{ up_to: null, price_per_unit: 1.2 }],
+        tiers: [{ up_to: null, price_per_unit: INTERNAL_RATE }],
       },
       sandbox_vcpu_hours: {
         display_name: "Sandbox Compute (vCPU-hours)",
@@ -38,7 +43,7 @@ describe("Billing & Pricing customer-facing safety", () => {
     const serialized = JSON.stringify(
       rows.filter((r) => r.key.includes("rl") || r.surface.toLowerCase().includes("rl")),
     ).toLowerCase();
-    for (const forbidden of ["1.2", "×", "20%", "markup"]) {
+    for (const forbidden of [INTERNAL_RATE_TEXT, "×", "internal rate"]) {
       expect(serialized).not.toContain(forbidden);
     }
 
