@@ -17,7 +17,7 @@ Route · cache · govern · guard · observe. Single Go binary. Drop-in OpenAI A
 
 <p>
   <a href="https://github.com/future-agi/future-agi/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue?style=flat-square" alt="Apache 2.0"></a>
-  <a href="../LICENSE"><img src="https://img.shields.io/badge/built%20with-Go%201.25-00ADD8?style=flat-square&logo=go" alt="Go 1.25"></a>
+  <a href="../LICENSE"><img src="https://img.shields.io/badge/built%20with-Go%201.26-00ADD8?style=flat-square&logo=go" alt="Go 1.26"></a>
   <a href="https://docs.futureagi.com/docs/prism"><img src="https://img.shields.io/badge/docs-docs.futureagi.com-fafafa?style=flat-square" alt="Docs"></a>
   <a href="https://discord.com/invite/n2tCUKBkAw"><img src="https://img.shields.io/badge/community-Discord-5865F2?style=flat-square" alt="Discord"></a>
 </p>
@@ -99,7 +99,7 @@ curl http://localhost:8080/v1/chat/completions \
   }'
 ```
 
-<details><summary><b>Run from source (Go 1.25+)</b></summary>
+<details><summary><b>Run from source (Go 1.26+)</b></summary>
 
 ```bash
 git clone https://github.com/future-agi/future-agi.git
@@ -329,7 +329,10 @@ implementation produce an unavailable result: Enforce Block returns
 `503 guardrail_unavailable` when fail-closed; fail-open logs the failure, and
 Monitor stays nonblocking. Arbitrary names can legitimately resolve to deployed
 static/custom implementations, so a successful policy save is not proof that an
-implementation exists on every gateway.
+implementation exists on every gateway. A Future AGI evaluation check with no
+evaluation ID fails the same way, with the same status, but its code is
+`503 guardrail_misconfigured`, so a configuration error is not mistaken for an
+outage.
 
 **Monitor stream observation is incomplete.** With request/trace body capture
 disabled, post-stage checks receive no reconstructed output text and may record
@@ -379,6 +382,24 @@ Malformed or missing expressions and validation patterns that cannot compile are
 also unsupported for blocking speech checks: admission returns HTTP 403
 `realtime_guardrail_unsupported`, with no vendor dial. Legacy HTTP checker behavior
 is unchanged by these realtime readiness checks.
+
+A session is bound to one revision of the organization's guardrail config. While
+that config is between revisions (a change has reached the gateway but its new
+checks are not yet built and serving, or their build is failing), a new session
+is refused before the vendor dial with HTTP 503, error type `guardrail_error`, code
+`guardrail_config_updating` and `Retry-After: 1`. Nothing has reached the vendor,
+so the refusal is retryable: reconnect after the `Retry-After` delay. The delay is
+fixed; while a build keeps failing, the refusal repeats until a build of the
+current config succeeds, so clients should back off between attempts. Once a newer
+revision is serving and changes what an open session binds (its organization
+checks, its key's Enforce Block checks, or the `fail_open` and `timeout_ms`
+settings those use), the session's next frame in either direction closes with
+WebSocket 1008 and reason `guardrail_unavailable`; reconnect to bind the new
+revision. Changes to anything else, such as another key's policies, leave open
+sessions running. One case ends a session without a config change: a session
+bound while one of its checks could not be built runs without that check (for a
+blocking check this happens only with `fail_open`), and it closes the same way
+once that check builds and is serving, so that a reconnect binds it.
 
 | Protocol | Inspectable direction and boundary |
 |---|---|
@@ -437,6 +458,25 @@ utterances; cross-segment concatenation checks are retained too. Incomplete unit
 never flushed unchecked. These boundaries add latency: incremental transcripts and
 unapproved synthesis text are not streamed through. Checks are per completed unit,
 not across separate utterances/contexts, and do not claim to classify raw audio.
+
+
+### Redis state-store durability
+
+When shared Redis state (`redis.enabled: true`) is enabled, the budget, credit, rate-limit, run-charge, and batch stores (plus video jobs when enabled) share one Redis client. Configure that Redis instance for durable state:
+
+- `maxmemory-policy noeviction`
+- `appendonly yes`
+- `appendfsync everysec`
+
+At startup the gateway probes Redis once via `INFO memory` and `INFO persistence` (falling back from `CONFIG GET` when managed Redis restricts `CONFIG`), logs the classification once naming each dependent store, exports the Prometheus gauge `agentcc_state_store_durable{store,reason}`, and reports the `state_store` object on `GET /readyz`. Classifications are:
+
+- `durable`: `noeviction` and `aof_enabled=1` (`agentcc_state_store_durable = 1`).
+- `snapshot_only`: `noeviction` with RDB snapshots only and AOF off (warns; writes since the last save can be lost on crash or restart).
+- `unsafe_eviction`: any evicting `maxmemory-policy` (warns).
+- `no_persistence`: `noeviction` with both AOF and RDB persistence off or failing (warns).
+- `unknown`: eviction policy or persistence state could not be read (warns).
+
+Startup defaults to warn-only (`redis.require_durable: false`). Set `redis.require_durable: true`, `AGENTCC_REDIS_REQUIRE_DURABLE=true`, or pass `--require-durable-state-store` to fail closed at startup whenever the state store is not classified as `durable`.
 
 ### 🎬 Video generation
 
@@ -594,7 +634,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Batches</b></td>
 <td><code>POST /-/batches</code> · <code>GET</code> · cancel</td>
-<td>Async large-batch jobs — OpenAI-compatible Batch API</td>
+<td>Async large-batch jobs — OpenAI-compatible Batch API. An optional <code>Idempotency-Key</code> header on submit makes a resubmit with the same key return the first batch instead of running it again</td>
 </tr>
 <tr>
 <td><b>Files</b></td>
@@ -614,7 +654,7 @@ Migration and release commit footer: [migration notes](docs/video-generation/mig
 <tr>
 <td><b>Streaming speech (WebSocket)</b></td>
 <td><code>GET /deepgram/v1/listen</code> · <code>/deepgram/v1/speak</code> · <code>/cartesia/tts/websocket</code> · <code>/cartesia/stt/websocket</code> · <code>/cartesia/stt/turns/websocket</code></td>
-<td>Deepgram and Cartesia's own streaming APIs, relayed on the platform's vendor key · vendor SDKs need only a base URL and the gateway key · metered in audio seconds / characters</td>
+<td>Deepgram and Cartesia's own streaming APIs, relayed on the org's BYOK vendor key for customer keys (or the platform key for internal and platform-marked keys) · vendor SDKs need only a base URL and the gateway key · metered in audio seconds / characters</td>
 </tr>
 <tr>
 <td><b>Assistants API</b></td>
@@ -791,7 +831,7 @@ One gateway HTTP endpoint, each provider's native protocol preserved — we don'
 | **Cohere** | Cohere · AWS Bedrock (Cohere) | — | command-R family, embed-v3, rerank-3 |
 | **System One** (`systemone`, alias `typesafe`) | TypeSafe (Jev) · Perplexity Decider | any System One endpoint: Microsoft Foundry, Strands, vLLM | `noul` / `choice` / `score` questions and any new type passed through untouched, vendor-reported usage |
 | **Google (gauth)** | Vertex, Gemini, PaLM | — | service-account + workload-identity auth flows |
-| **Deepgram** (`api_format: deepgram`) | Deepgram | — | streaming speech-to-text and Aura text-to-speech over Deepgram's own WebSocket API |
+| **Deepgram** (`api_format: deepgram`) | Deepgram | — | streaming speech-to-text and Aura text-to-speech over Deepgram's own WebSocket API · pre-recorded transcription on `/v1/audio/transcriptions` and Aura synthesis on `/v1/audio/speech` (`model: deepgram/aura-2`, `voice: thalia-en`) |
 | **Cartesia** (`api_format: cartesia`) | Cartesia | — | streaming Sonic text-to-speech and Ink speech-to-text over Cartesia's own WebSocket API |
 
 Add a new provider with ~30 lines of YAML — no code changes. See [`config.example.yaml`](./config.example.yaml).
@@ -921,6 +961,36 @@ Every request goes through a pluggable router stack. Mix and match — per virtu
 | **Circuit breaker** | `circuitbreaker` | Trip after N errors / M% error rate; auto-recover with half-open probes |
 | **Retry** | `retry` | Configurable backoff (linear, exponential, jittered); idempotency-aware |
 | **Health monitor** | `healthmonitor` | Active + passive provider health; drives every other strategy above |
+
+### Provider locks and request metadata
+
+Provider locking is off by default. Enable `routing.provider_lock.enabled`
+in the gateway configuration. Organization routing settings cannot enable
+provider locking when it is disabled globally. For chat completions
+and decisions routed through the registry or an organization's providers,
+select a provider ID with the `x-agentcc-provider-lock` header or the
+`provider_lock` metadata field. The dedicated header takes precedence.
+When locking is disabled, a lock request returns HTTP 400 with code
+`provider_lock_disabled` before contacting a provider. Without a requested
+lock, normal routing applies.
+
+A nonempty organization `allowed_providers` list narrows the global
+provider-lock allow list for that organization (targets must satisfy both the
+global allow list, when configured, and any nonempty organization allow list).
+Organization `allowed_providers` and `deny_providers` apply only when the
+organization's `provider_lock.enabled` is true.
+Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
+An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
+
+Send custom request dimensions in the `x-agentcc-metadata` JSON header or
+the chat request's `metadata` object. The header wins for duplicate keys.
+The gateway reserves names beginning with `license_`, `inspection_` and
+`edge_cache`, case-insensitively. It ignores caller dimensions with those
+prefixes, including `license_tier` and `edge_cache_opt_in`.
+
+With `require_opt_in` enabled, public edge caching and conditional edge
+cache responses (HTTP 304) are disabled. The gateway currently supplies
+no server-side opt-in.
 
 ### 🔄 Format translation — cross-provider round-trip
 

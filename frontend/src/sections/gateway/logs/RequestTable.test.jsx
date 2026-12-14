@@ -112,7 +112,10 @@ describe("RequestTable", () => {
 
     const table = within(screen.getByRole("table"));
     expect(table.getByText("gpt-4o-mini")).toBeInTheDocument();
-    expect(table.getByText("openai")).toBeInTheDocument();
+    // Provider IDs are named as on the provider pages.
+    expect(table.getByText("OpenAI")).toBeInTheDocument();
+    expect(table.getByText("Anthropic")).toBeInTheDocument();
+    expect(table.queryByText("openai")).toBeNull();
     expect(table.getByText("456ms")).toBeInTheDocument();
     expect(table.getByText("10 / 12")).toBeInTheDocument();
     expect(table.getByText("session-1")).toBeInTheDocument();

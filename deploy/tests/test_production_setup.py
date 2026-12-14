@@ -14,8 +14,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 APPLICATION_SECRETS = (
-    "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "PG_PASSWORD",
-    "MINIO_ROOT_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+    "SECRET_KEY", "AGENTCC_INTERNAL_API_KEY", "AGENTCC_ADMIN_TOKEN", "AGENTCC_WEBHOOK_SECRET",
+    "PG_PASSWORD", "MINIO_ROOT_PASSWORD", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "GOOGLE_API_KEY", "INTEGRATION_ENCRYPTION_KEY", "EE_LICENSE_KEY",
     "RECAPTCHA_SECRET_KEY", "MAILGUN_API_KEY", "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY", "FUTURE_AGI_CLOUD_API_KEY",
@@ -44,7 +44,12 @@ with open(os.environ["SETUP_TEST_RECORD"], "a") as log:
     log.write(json.dumps([tool, *args]) + "\\n")
 if tool == "openssl":
     assert args[:2] == ["rand", "-hex"]
-    print("a" * (2 * int(args[2])))
+    # A distinct value per call (call number in hex, padded), so a secret
+    # wired to the wrong variable is caught.
+    counter = Path(os.environ["SETUP_TEST_RECORD"] + ".openssl")
+    n = int(counter.read_text()) + 1 if counter.exists() else 1
+    counter.write_text(str(n))
+    print(format(n, "x").rjust(2 * int(args[2]), "a"))
 elif tool == "docker":
     assert args[0] == "compose"
     if args[1:] == ["version"]:
@@ -78,7 +83,8 @@ else:
             "PATH": str(executables) + os.pathsep + os.defpath,
             "SETUP_TEST_RECORD": str(self.record),
             "FRONTEND_URL": "https://app.example.invalid",
-            "VITE_HOST_API": "https://api.example.invalid",
+            "BASE_URL": "https://app.example.invalid/api",
+            "VITE_HOST_API": "/api",
             "FI_COLLECTOR_VERSION": "test-release",
             "FUTURE_AGI_VERSION": "test-backend-release",
             "FRONTEND_VERSION": "test-frontend-release",
@@ -116,6 +122,7 @@ else:
             self.assertTrue(any(line.startswith(key + "=") for line in content.splitlines()))
         self.assert_compose_credentials({key: self.env[key] for key in (
             "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")})
+        self.assertIn("BASE_URL=https://app.example.invalid/api\n", content)
         self.assertIn("FI_COLLECTOR_VERSION=test-release\n", content)
         self.assertIn("FUTURE_AGI_VERSION=test-backend-release\n", content)
         self.assertIn("FRONTEND_VERSION=test-frontend-release\n", content)
@@ -123,7 +130,7 @@ else:
         self.assert_no_lifecycle()
 
     def test_noninteractive_missing_required_inputs_fail_without_hanging(self):
-        for key in ("FRONTEND_URL", "VITE_HOST_API", "FI_COLLECTOR_VERSION",
+        for key in ("FRONTEND_URL", "BASE_URL", "VITE_HOST_API", "FI_COLLECTOR_VERSION",
                     "FUTURE_AGI_VERSION", "FRONTEND_VERSION", "AGENTCC_GATEWAY_VERSION",
                     "SERVING_VERSION", "CODE_EXECUTOR_VERSION", "SIMULATION_RUNNER_VERSION",
                     "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD"):
@@ -140,6 +147,45 @@ else:
         self.assert_compose_credentials({key: self.env[key] for key in (
             "PROPERTY_CATALOG_API_PASSWORD", "PROPERTY_CATALOG_CONSUMER_PASSWORD")})
         self.assert_no_lifecycle()
+
+    def test_fresh_configuration_shares_one_generated_webhook_secret(self):
+        result = self.run_setup("--non-interactive", "--skip-up")
+        self.assertEqual(result.returncode, 0)
+        lines = [line for line in self.config.read_text().splitlines()
+                 if line.startswith("AGENTCC_WEBHOOK_SECRET=")]
+        self.assertEqual(len(lines), 1)
+        # The fake openssl prints a distinct value per call.
+        self.assertTrue(lines[0].startswith('AGENTCC_WEBHOOK_SECRET="') and lines[0].endswith('"'))
+        generated = lines[0].split("=", 1)[1].strip('"')
+        self.assertEqual(len(generated), 64)
+        # No other generated value in the file equals it.
+        others = [line.split("=", 1)[1].strip('"') for line in self.config.read_text().splitlines()
+                  if "=" in line and not line.startswith(("#", "AGENTCC_WEBHOOK_SECRET="))]
+        self.assertNotIn(generated, others)
+        # The real production stack, rendered with the generated file: the
+        # gateway sends with, and the backend checks, that same value.
+        services = self.render_production_stack()
+        for name in ("backend", "agentcc-gateway"):
+            with self.subTest(service=name):
+                value = services[name]["environment"].get("AGENTCC_WEBHOOK_SECRET")
+                self.assertTrue(value == generated, name)
+        self.assert_no_lifecycle()
+
+    def render_production_stack(self):
+        # Resolve outside the fake PATH. Only parse config: never a daemon call.
+        try:
+            from .compose_test_tools import compose_command
+        except ImportError:
+            from compose_test_tools import compose_command
+        rendered = subprocess.run(
+            [*compose_command(), "--env-file", str(self.config),
+             "-f", "docker-compose.distributed.yml", "-f", "deploy/docker-compose.production.yml",
+             "config", "--format", "json"],
+            cwd=ROOT, env={k: v for k, v in os.environ.items() if k in ("PATH", "HOME")},
+            text=True, capture_output=True, timeout=60,
+        )
+        self.assertEqual(rendered.returncode, 0)  # Never print the rendered secrets.
+        return json.loads(rendered.stdout)["services"]
 
     def assert_compose_credentials(self, expected):
         fixture = self.root / "literal.yml"

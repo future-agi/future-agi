@@ -94,6 +94,7 @@ class DeterministicEvaluator(LLM):
                 self.config_obj = requested_config
 
         super().__init__(
+            is_judge=True,
             model_name=self.config_obj.model_name,
             provider=self.config_obj.provider,
             api_key=api_key,
@@ -108,6 +109,8 @@ class DeterministicEvaluator(LLM):
         self.kwargs = kwargs
         self.scorer = False
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
+        self.organization_id = kwargs.get("organization_id", None)
+        self.workspace_id = kwargs.get("workspace_id", None)
         self.custom_eval = kwargs.get("custom_eval", False)
         self.check_internet = kwargs.get("check_internet", False)
         self.fewshots = kwargs.get("few_shots", None)
@@ -345,6 +348,7 @@ class DeterministicEvaluator(LLM):
 
         metric = self._resolve_protect_metric(eval_name, call_type)
         self.llm = LLM(
+            is_judge=True,
             model_name=metric,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
@@ -516,6 +520,8 @@ class DeterministicEvaluator(LLM):
                 check_internet=self.check_internet,
                 fewshots=self.fewshots,
                 knowledge_base_id=self.knowledge_base_id,
+                organization_id=self.organization_id,
+                workspace_id=self.workspace_id,
             )
             score_results = agent.evaluate(chat_history)
             # For Turing path, tokens accumulate on agent.turing_client but

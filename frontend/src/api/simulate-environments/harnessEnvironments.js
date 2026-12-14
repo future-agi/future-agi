@@ -35,6 +35,17 @@ const environmentEvaluationPath = (id, evalConfigId) =>
     { id, eval_config_id: evalConfigId },
   );
 
+/**
+ * Every filter is optional; one left out is not sent.
+ * @param {{
+ *   page?: number | null,
+ *   limit?: number | null,
+ *   search?: string | null,
+ *   status?: string | null,
+ *   agentType?: string | null,
+ *   agentDefinitionId?: string | null,
+ * }} [filters]
+ */
 export const listHarnessEnvironments = async ({
   page,
   limit,
@@ -78,6 +89,7 @@ export const runHarnessEnvironment = async (
   excludeIds = null,
   maxCredits = null,
   rerun = null,
+  personaId = null,
 ) =>
   (
     await axios.post(
@@ -99,6 +111,8 @@ export const runHarnessEnvironment = async (
           : {}),
         // Omitted so the server applies the workspace policy ceiling if configured.
         ...(maxCredits != null ? { max_credits: maxCredits } : {}),
+        // Omitted so each scenario uses its own default persona.
+        ...(personaId ? { persona_id: personaId } : {}),
       },
       { headers: { "Idempotency-Key": idempotencyKey } },
     )
@@ -201,3 +215,6 @@ export const runEvaluationsAgain = async (
       }),
     })
   ).data;
+
+export const updateHarnessEnvironmentSurfaceSites = async (id, body) =>
+  (await axios.patch(`${environmentPath(id)}surface-sites/`, body)).data;

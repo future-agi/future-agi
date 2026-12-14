@@ -12,7 +12,9 @@ from ee.agenthub.deterministic_agent.prompts import (
     PLANNING_PROMPT,
     VALIDATION_PROMPT,
 )
+from ee.licensing.activation_client import ManagedServiceError
 from ee.turing.client import TuringClient
+from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.functions import detect_input_type
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
@@ -20,9 +22,38 @@ from agentic_eval.core.utils.llm_payloads import standardize_to_data_uri
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_utils.json import JsonHelper
 from lxml import etree
+from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage import get_file_from_s3
 
 logger = structlog.get_logger(__name__)
+
+# Managed-service codes that mean the licence does not allow the call.
+_LICENCE_REFUSAL_CODES = frozenset({"NO_ENTERPRISE_LICENSE", "FEATURE_DENIED"})
+
+
+class ExpectedRefusal(ValueError):
+    """The evaluation was refused by billing, plan or licence state.
+
+    The message is the refusal reason for the caller.
+    """
+
+
+def _expected_refusal_reason(error: BaseException) -> str | None:
+    """The refusal reason when ``error`` is an expected refusal, else None."""
+    if isinstance(error, ExpectedRefusal):
+        return str(error)
+    if isinstance(error, EvaluationDenied):
+        return str(error)
+    if isinstance(error, ManagedServiceError):
+        if error.code in _LICENCE_REFUSAL_CODES:
+            return error.detail
+        return None
+    if isinstance(error, ValueError):
+        args = error.args
+        if args and isinstance(args[0], str):
+            if args[0].startswith("API call not allowed"):
+                return " ".join(str(arg).strip() for arg in args)
+    return None
 
 
 class DeterministicAgent:
@@ -69,6 +100,18 @@ class DeterministicAgent:
             **context,
         )
         raise ValueError(self.EMPTY_EVAL_RESPONSE_ERROR_MESSAGE)
+
+    def _raise_refusal(self, error: BaseException, reason: str, *, stage: str) -> None:
+        """Log an expected refusal at warning and hand the reason to the caller."""
+        logger.warning(
+            "deterministic_agent_evaluation_refused",
+            stage=stage,
+            model_name=str(self.model_name),
+            reason=reason,
+        )
+        if isinstance(error, (ValueError, EvaluationDenied)):
+            raise error
+        raise ExpectedRefusal(reason) from error
 
     @staticmethod
     def _provider_for_logs(model_config: Optional[Any]) -> str:
@@ -122,6 +165,8 @@ class DeterministicAgent:
         fewshots: Optional[List] = None,
         knowledge_base_id: Optional[str] = None,
         turing_api_url: Optional[str] = None,
+        organization_id: str | None = None,
+        workspace_id: str | None = None,
         **kwargs,
     ) -> None:
         """
@@ -187,24 +232,27 @@ class DeterministicAgent:
         self.check_internet = check_internet
         self.fewshots = fewshots or []
         self.knowledge_base_id = knowledge_base_id
+        self.organization_id = organization_id
+        self.workspace_id = workspace_id
         self.criteria = criteria or ""
 
         self.turing_client: Optional[TuringClient] = None
         self.llm: Optional[LLM] = None
 
         if self.is_turing_model:
-            self.turing_client = TuringClient()
+            self.turing_client = TuringClient(is_judge=True)
         else:
             # Route non-turing requests through the direct litellm wrapper.
             if self.model_config is not None:
                 self.llm = LLM(
+                    is_judge=True,
                     model_name=self.model_config.model_name,
                     temperature=self.model_config.temperature,
                     max_tokens=self.model_config.max_tokens,
                     provider=self.model_config.provider,
                 )
             else:
-                self.llm = LLM(model_name=model_name)
+                self.llm = LLM(model_name=model_name, is_judge=True)
 
     def _is_turing_model(self, model_name: Optional[str]) -> bool:
         # Keep legacy turing_* model aliases working via prefix fallback.
@@ -219,6 +267,7 @@ class DeterministicAgent:
         response_format: Optional[Dict[str, Any]] = None,
         model: Optional[str] = None,
         stage: str = "runtime",
+        retry_empty: bool = False,
     ) -> str:
         # Log request/response metadata for each internal stage.
         logger.debug(
@@ -255,16 +304,25 @@ class DeterministicAgent:
                     knowledge_base_id=self.knowledge_base_id,
                     check_internet=False,
                 )
-            except ValueError:
-                # Modality validation errors are safe to surface to the user.
-                raise
             except Exception as e:
+                reason = _expected_refusal_reason(e)
+                if reason is not None:
+                    self._raise_refusal(e, reason, stage=stage)
+                if isinstance(e, ValueError):
+                    # Modality validation errors are safe to surface to the user.
+                    raise
                 self._raise_user_facing_error(
                     "deterministic_agent_turing_call_failed",
                     stage=stage,
                     model=self.routing_model,
                     error=str(e),
                 )
+            if is_blank(result):
+                # A blank reply carries no verdict, as on the litellm path:
+                # only validation retries it, and nothing parses or repairs it.
+                if not retry_empty:
+                    raise EmptyCompletionError()
+                return ""
             logger.debug(
                 "deterministic_agent_stage_response",
                 stage=stage,
@@ -287,7 +345,16 @@ class DeterministicAgent:
                 response_format=response_format,
                 model=model,
             )
+        except EmptyCompletionError as empty:
+            # Only validation retries an empty reply, and only one from the
+            # selected judge: an empty fallback reply must not rerun it.
+            if not retry_empty or empty.from_fallback:
+                raise
+            return ""
         except Exception as e:
+            reason = _expected_refusal_reason(e)
+            if reason is not None:
+                self._raise_refusal(e, reason, stage=stage)
             self._raise_user_facing_error(
                 "deterministic_agent_llm_call_failed",
                 stage=stage,
@@ -328,6 +395,7 @@ class DeterministicAgent:
                 messages=validation_messages,
                 model=model,
                 stage=f"{stage}_retry_{attempt + 1}",
+                retry_empty=True,
             )
             retry_response = (
                 raw_response
@@ -400,7 +468,11 @@ class DeterministicAgent:
         seen_file_ids: Optional[set[str]] = None,
     ) -> List[Dict[str, Any]]:
         # Resolve knowledge-base document ids into provider file blocks.
-        urls = get_file_from_s3(str(kb_identifier))
+        urls = get_file_from_s3(
+            str(kb_identifier),
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+        )
         if not urls:
             return []
 
@@ -837,6 +909,7 @@ Return ONLY the fixed JSON, nothing else.""",
             messages=validation_messages,
             model=(primary_llm.model_name if primary_llm else None),
             stage="validation",
+            retry_empty=True,
         )
 
         if not response or not response.strip():
@@ -847,7 +920,7 @@ Return ONLY the fixed JSON, nothing else.""",
             )
 
         if not response or not response.strip():
-            self._raise_user_facing_error(
+            logger.error(
                 "deterministic_agent_empty_validation_response_after_retry",
                 stage="validation",
                 model=str(primary_llm.model_name if primary_llm else self.model_name),
@@ -855,6 +928,7 @@ Return ONLY the fixed JSON, nothing else.""",
                 response_preview=self._preview_text(response),
                 **eval_context,
             )
+            raise EmptyCompletionError()
 
         try:
             # Parse and validate the model output contract.
@@ -928,7 +1002,13 @@ Return ONLY the fixed JSON, nothing else.""",
             )
             return parsed_response
 
+        except EmptyCompletionError:
+            # An empty fallback reply in a parse retry is not a parse failure.
+            raise
         except Exception as e:
+            if _expected_refusal_reason(e) is not None:
+                # A refusal is not a parse failure; no repair pass can fix it.
+                raise
             # Attempt one JSON-repair pass if parsing fails.
             logger.exception(
                 "deterministic_agent_response_parse_failed",
@@ -943,6 +1023,9 @@ Return ONLY the fixed JSON, nothing else.""",
                     response, choices, multi_choice
                 )
             except Exception as repair_error:
+                if _expected_refusal_reason(repair_error) is not None:
+                    # Already logged as a refusal by the repair call.
+                    raise
                 self._raise_user_facing_error(
                     "deterministic_agent_response_repair_failed",
                     error=str(repair_error),

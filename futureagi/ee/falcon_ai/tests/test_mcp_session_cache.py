@@ -2,29 +2,43 @@
 connectors point at the same server URL."""
 
 import json
+import re
+import threading
 import uuid
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from asgiref.sync import async_to_sync
+from django.db import connections
 
+from accounts.models import Workspace
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import WorkspaceMembership
 from ai_tools.base import ToolContext
 from conftest import WorkspaceAwareAPIClient
-from ee.falcon_ai import outbound
+from ee.falcon_ai import mcp_proxy, outbound
+from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
-from ee.falcon_ai.mcp_tools import load_mcp_tools
+from ee.falcon_ai.mcp_tools import MCPToolWrapper, load_mcp_tools
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.oauth_client import _encode_token
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
     clear_workspace_context,
+    restored_workspace_context,
     set_workspace_context,
 )
 
 LIST_URL = "/falcon-ai/mcp-connectors/"
 SERVER_URL = "https://mcp.example.com/mcp"
+SSE_SERVER_URL = "https://mcp.example.com/sse"
 MARKER = "marker-kept-in-first-session"
 NOTHING_STORED = "nothing stored in this session"
+# Function names OpenAI and Anthropic accept in tool declarations.
+PROVIDER_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 TOOLS = [
     {
@@ -57,6 +71,7 @@ class StatefulMCPServer:
         self.sessions = {}
         self.issued = []
         self.calls = []
+        self.request_urls = []
         self.reject_sessions = False
 
     def handle(self, request):
@@ -65,6 +80,7 @@ class StatefulMCPServer:
         session_id = request.headers.get("mcp-session-id")
         tool = (body.get("params") or {}).get("name")
         self.calls.append((session_id, method, tool))
+        self.request_urls.append(str(request.url))
 
         if method == "initialize":
             session_id = f"session-{len(self.issued) + 1}"
@@ -124,16 +140,452 @@ def mcp_server(monkeypatch):
 
 def _chat(user, workspace, tool_name, **args):
     """Run a connector tool the way a Falcon chat does for this workspace."""
+    return _run_tool(user, workspace, f"mcp_notes_{tool_name}", **args)
+
+
+def _run_tool(user, workspace, declared_name, **args):
+    """Run the connector tool the model called by its declared name."""
     organization = user.organization
     set_workspace_context(workspace=workspace, organization=organization, user=user)
     try:
         tools = load_mcp_tools(organization, workspace)
-        tool = next(t for t in tools if t.name == f"mcp_notes_{tool_name}")
+        tool = next(t for t in tools if t.name == declared_name)
         params = tool.input_model.model_validate(args)
         context = ToolContext(user=user, organization=organization, workspace=workspace)
         return async_to_sync(tool.async_execute)(params, context)
     finally:
         clear_workspace_context()
+
+
+def _declared_names(user, workspace, tools=None):
+    """Tool names in the function declarations Falcon sends to the model."""
+    organization = user.organization
+    set_workspace_context(workspace=workspace, organization=organization, user=user)
+    try:
+        if tools is None:
+            tools = load_mcp_tools(organization, workspace)
+        context = ToolContext(user=user, organization=organization, workspace=workspace)
+        # Declarations do not read the conversation.
+        agent = AgentLoop(context, None)
+        agent.tools = list(tools)
+        return [t["function"]["name"] for t in agent._tools_as_openai_format()]
+    finally:
+        clear_workspace_context()
+
+
+def _wrapper(connector_name, tool_name):
+    connector = SimpleNamespace(id=uuid.uuid4(), name=connector_name)
+    return MCPToolWrapper(connector, {"name": tool_name})
+
+
+class TestModelToolNames:
+    def test_accepted_names_keep_their_form(self):
+        assert _wrapper("Notes", "remember").name == "mcp_notes_remember"
+        assert _wrapper("my-Notes", "get item").name == "mcp_my_notes_get_item"
+
+    def test_alias_is_stable_and_keeps_the_remote_name(self):
+        first = _wrapper("Linear (prod)", "create_issue")
+        again = _wrapper("Linear (prod)", "create_issue")
+
+        assert PROVIDER_TOOL_NAME.fullmatch(first.name)
+        assert first.name == again.name
+        assert first.name.startswith("mcp_linear__prod__create_issue_")
+        assert first._remote_tool_name == "create_issue"
+
+    def test_names_alike_after_cleanup_get_distinct_aliases(self):
+        long_tool = "getAccessibleAtlassianResources"
+        pairs = [
+            ("Linear (prod)", "create_issue"),
+            ("Linear [prod]", "create_issue"),
+            ("Linear _prod_", "create_issue"),
+            ("atlassian-confluence-production", long_tool),
+            ("atlassian-confluence-production", f"{long_tool}ById"),
+        ]
+
+        names = {_wrapper(connector, tool).name for connector, tool in pairs}
+
+        assert len(names) == len(pairs)
+        assert all(PROVIDER_TOOL_NAME.fullmatch(name) for name in names)
+
+
+@pytest.mark.django_db(transaction=True)
+class TestDeclaredConnectorToolNames:
+    def test_declarations_use_names_providers_accept(self, user, workspace):
+        tools = [
+            _wrapper("Linear (prod)", "create_issue"),
+            _wrapper("[acme.io](http://acme.io)", "search"),
+            _wrapper(
+                "atlassian-confluence-production", "getAccessibleAtlassianResources"
+            ),
+        ]
+
+        names = _declared_names(user, workspace, tools)
+
+        assert len(names) == len(tools)
+        assert all(PROVIDER_TOOL_NAME.fullmatch(name) for name in names), names
+
+    def test_renamed_tool_calls_the_remote_tool_name(
+        self, auth_client, user, workspace, mcp_server
+    ):
+        connector = MCPConnector.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Notes (prod)",
+            server_url=SERVER_URL,
+            created_by=user,
+        )
+        url = f"{LIST_URL}{connector.id}/discover/"
+        assert auth_client.post(url, {}, format="json").status_code == 200
+
+        names = _declared_names(user, workspace)
+        assert len(names) == len(TOOLS)
+        assert all(PROVIDER_TOOL_NAME.fullmatch(name) for name in names), names
+        remember = next(name for name in names if "remember" in name)
+
+        result = _run_tool(user, workspace, remember, value=MARKER)
+
+        assert not result.is_error
+        calls = [c[2] for c in mcp_server.calls if c[1] == "tools/call"]
+        assert calls == ["remember"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"enabled_tool_names": ["recall"]},
+        {"discovered_tools": [TOOLS[1]]},
+        {"is_active": False},
+        {"is_verified": False},
+    ],
+    ids=["deselected", "not-discovered", "inactive", "unverified"],
+)
+def test_loaded_tool_checks_current_settings(
+    user, workspace, mcp_server, use_async, change
+):
+    org = user.organization
+    with restored_workspace_context(workspace=workspace, organization=org, user=user):
+        connector = MCPConnector.objects.create(
+            organization=org,
+            workspace=workspace,
+            name="Notes",
+            server_url=SERVER_URL,
+            created_by=user,
+            is_verified=True,
+            discovered_tools=TOOLS,
+            enabled_tool_names=[],
+        )
+        tools = load_mcp_tools(org, workspace)
+        tool = next(t for t in tools if t.name == "mcp_notes_remember")
+        execute = async_to_sync(tool.async_execute) if use_async else tool.execute
+        params = tool.input_model(value=MARKER)
+        context = ToolContext(user=user, organization=org, workspace=workspace)
+
+        assert execute(params, context).content == "stored"
+        mcp_server.calls.clear()
+        MCPConnector.objects.filter(pk=connector.pk).update(**change)
+
+        result = execute(params, context)
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert mcp_server.calls == []
+
+
+class ScriptedMCPServer(StatefulMCPServer):
+    """Answers the next tool calls of a session with the queued statuses and
+    runs ``on_call`` (on its own thread) before each of those answers."""
+
+    def __init__(self):
+        super().__init__()
+        self.statuses = []
+        self.on_call = None
+        self.on_method = {}
+
+    def handle(self, request):
+        body = json.loads(request.content or b"{}")
+        session_id = request.headers.get("mcp-session-id")
+        if body.get("method") in self.on_method:
+            _in_thread(self.on_method[body["method"]])
+        if (
+            body.get("method") == "tools/call"
+            and session_id in self.sessions
+            and self.statuses
+        ):
+            self.calls.append((session_id, "tools/call", body["params"]["name"]))
+            if self.on_call:
+                _in_thread(self.on_call)
+            return httpx.Response(self.statuses.pop(0))
+        return super().handle(request)
+
+
+def _in_thread(action):
+    def run():
+        try:
+            action()
+        finally:
+            connections.close_all()
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    worker.join()
+
+
+@pytest.fixture
+def scripted_server(monkeypatch):
+    server = ScriptedMCPServer()
+    transport = httpx.MockTransport(server.handle)
+    monkeypatch.setattr(MCPConnectorProxy, "_session_cache", {})
+    monkeypatch.setattr(
+        outbound, "client", lambda timeout: httpx.Client(transport=transport)
+    )
+    monkeypatch.setattr(
+        outbound,
+        "async_client",
+        lambda timeout: httpx.AsyncClient(transport=transport),
+    )
+
+    async def no_wait(seconds):
+        return None
+
+    monkeypatch.setattr(mcp_proxy.asyncio, "sleep", no_wait)
+    monkeypatch.setattr(mcp_proxy.time, "sleep", lambda seconds: None)
+    return server
+
+
+def _notes_tool(user, workspace):
+    org = user.organization
+    connector = MCPConnector.objects.create(
+        organization=org,
+        workspace=workspace,
+        name="Notes",
+        server_url=SERVER_URL,
+        created_by=user,
+        is_verified=True,
+        discovered_tools=TOOLS,
+        enabled_tool_names=[],
+    )
+    tools = load_mcp_tools(org, workspace)
+    tool = next(t for t in tools if t.name == "mcp_notes_remember")
+    context = ToolContext(user=user, organization=org, workspace=workspace)
+    return connector, tool, tool.input_model(value=MARKER), context
+
+
+def _other_workspace(user):
+    """A second synthetic workspace in the user's organization."""
+    return Workspace.no_workspace_objects.create(
+        name=f"Synthetic turn {uuid.uuid4().hex[:8]}",
+        organization=user.organization,
+        created_by=user,
+        is_active=True,
+        is_default=False,
+    )
+
+
+def _member_of(organization, workspaces):
+    """Synthetic organization member whose role does not reach every
+    workspace; they can use ``workspaces`` only."""
+    member = User.objects.create_user(
+        email=f"mcp-member-{uuid.uuid4().hex}@example.invalid",
+        password="Synthetic-mcp-member-password",
+        name="Synthetic MCP Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=member,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER,
+            "level": Level.MEMBER,
+            "is_active": True,
+        },
+    )
+    for workspace in workspaces:
+        WorkspaceMembership.no_workspace_objects.update_or_create(
+            user=member,
+            workspace=workspace,
+            defaults={
+                "role": OrganizationRoles.WORKSPACE_MEMBER,
+                "level": Level.WORKSPACE_MEMBER,
+                "is_active": True,
+                "organization_membership": org_membership,
+            },
+        )
+    return User.objects.get(pk=member.pk)
+
+
+def _deactivate_connector(user, workspace, connector):
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(is_active=False)
+
+
+def _disable_tool(user, workspace, connector):
+    MCPConnector.no_workspace_objects.filter(pk=connector.pk).update(
+        enabled_tool_names=["recall"]
+    )
+
+
+def _leave_organization(user, workspace, connector):
+    OrganizationMembership.no_workspace_objects.filter(
+        user_id=user.id, organization_id=user.organization.id
+    ).update(is_active=False)
+
+
+def _close_workspace(user, workspace, connector):
+    Workspace.no_workspace_objects.filter(id=workspace.id).update(is_active=False)
+
+
+def _deactivate_user(user, workspace, connector):
+    User.objects.filter(pk=user.pk).update(is_active=False)
+
+
+CHANGES = [
+    _deactivate_connector,
+    _disable_tool,
+    _leave_organization,
+    _close_workspace,
+    _deactivate_user,
+]
+CHANGE_IDS = [
+    "inactive",
+    "tool-disabled",
+    "left-organization",
+    "workspace-closed",
+    "user-inactive",
+]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+class TestEveryOutboundAttemptIsChecked:
+    def _execute(self, tool, use_async):
+        return async_to_sync(tool.async_execute) if use_async else tool.execute
+
+    def test_first_attempt_and_allowed_retry_are_sent(
+        self, user, workspace, scripted_server, use_async
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            _, tool, params, context = _notes_tool(user, workspace)
+            execute = self._execute(tool, use_async)
+
+            first = execute(params, context)
+            assert first.content == "stored"
+            scripted_server.calls.clear()
+            scripted_server.statuses = [503]
+            retried = execute(params, context)
+
+        assert retried.content == "stored"
+        sent = [c[1] for c in scripted_server.calls]
+        assert sent == ["tools/call", "tools/call"]
+
+    @pytest.mark.parametrize("change", CHANGES, ids=CHANGE_IDS)
+    def test_retry_after_a_change_is_not_sent(
+        self, user, workspace, scripted_server, use_async, change
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, params, context = _notes_tool(user, workspace)
+            execute = self._execute(tool, use_async)
+            assert execute(params, context).content == "stored"
+            scripted_server.calls.clear()
+            scripted_server.statuses = [503]
+            scripted_server.on_call = lambda: change(user, workspace, connector)
+
+            result = execute(params, context)
+
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert [c[1] for c in scripted_server.calls] == ["tools/call"]
+
+    @pytest.mark.parametrize(
+        "step,sent",
+        [
+            ("initialize", ["tools/call", "initialize"]),
+            (
+                "notifications/initialized",
+                ["tools/call", "initialize", "notifications/initialized"],
+            ),
+        ],
+        ids=["during-initialize", "during-notification"],
+    )
+    @pytest.mark.parametrize(
+        "change", [_disable_tool, _leave_organization], ids=["tool-disabled", "left"]
+    )
+    def test_new_session_requests_are_each_checked(
+        self, user, workspace, scripted_server, use_async, change, step, sent
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, params, context = _notes_tool(user, workspace)
+            execute = self._execute(tool, use_async)
+            scripted_server.on_method[step] = lambda: change(user, workspace, connector)
+
+            result = execute(params, context)
+
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert [c[1] for c in scripted_server.calls] == sent
+
+    def test_retry_after_losing_the_turn_workspace_is_not_sent(
+        self, user, workspace, scripted_server, use_async
+    ):
+        # The connector belongs to ``workspace``; the turn runs in another
+        # workspace of the same organization, and the member can use both.
+        org = user.organization
+        turn_workspace = _other_workspace(user)
+        member = _member_of(org, [workspace, turn_workspace])
+        # The connector is read through the workspace-scoped manager, so the
+        # ambient workspace stays the connector's; the turn's workspace comes
+        # only from the ToolContext.
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=member
+        ):
+            connector, tool, params, _ = _notes_tool(member, workspace)
+            context = ToolContext(
+                user=member, organization=org, workspace=turn_workspace
+            )
+            execute = self._execute(tool, use_async)
+            assert execute(params, context).content == "stored"
+            scripted_server.calls.clear()
+            scripted_server.statuses = [503]
+            scripted_server.on_call = lambda: _close_workspace(
+                member, turn_workspace, connector
+            )
+
+            result = execute(params, context)
+
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert [c[1] for c in scripted_server.calls] == ["tools/call"]
+
+    @pytest.mark.parametrize("change", CHANGES[2:4], ids=CHANGE_IDS[2:4])
+    def test_fallback_after_access_loss_is_not_sent(
+        self, user, workspace, scripted_server, use_async, change
+    ):
+        org = user.organization
+        with restored_workspace_context(
+            workspace=workspace, organization=org, user=user
+        ):
+            connector, tool, params, context = _notes_tool(user, workspace)
+            execute = self._execute(tool, use_async)
+            assert execute(params, context).content == "stored"
+            scripted_server.calls.clear()
+            scripted_server.statuses = [404]
+            scripted_server.on_call = lambda: change(user, workspace, connector)
+
+            result = execute(params, context)
+
+        assert result.is_error
+        assert "no longer available" in result.content
+        assert [c[1] for c in scripted_server.calls] == ["tools/call"]
+        assert scripted_server.issued == ["session-1"]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -198,6 +650,57 @@ class TestConnectorsSharingOneURL:
         again = _chat(user, workspace, "recall")
         assert not again.is_error
         assert again.content == MARKER
+
+    def test_transport_only_edit_opens_new_session_on_new_transport(
+        self, auth_client, user, workspace, mcp_server
+    ):
+        proxy = MCPConnectorProxy()
+        connector = MCPConnector.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            name="Notes",
+            server_url=SSE_SERVER_URL,
+            transport="streamable_http",
+            auth_type="none",
+            created_by=user,
+        )
+
+        discover_url = f"{LIST_URL}{connector.id}/discover/"
+        detail_url = f"{LIST_URL}{connector.id}/"
+
+        resp = auth_client.post(discover_url, {}, format="json")
+        assert resp.status_code == 200
+        stored = _chat(user, workspace, "remember", value=MARKER)
+        assert not stored.is_error
+        first_read = _chat(user, workspace, "recall")
+        assert not first_read.is_error
+        assert first_read.content == MARKER
+        assert mcp_server.issued == ["session-1"]
+        assert proxy._get_cached_session(connector) == ("session-1", SSE_SERVER_URL)
+
+        edit_resp = auth_client.patch(detail_url, {"transport": "sse"}, format="json")
+        assert edit_resp.status_code == 200
+        edited = edit_resp.json()["result"]
+        assert edited["transport"] == "sse"
+        assert edited["is_verified"] is False
+
+        after_edit = len(mcp_server.calls)
+        resp = auth_client.post(discover_url, {}, format="json")
+        assert resp.status_code == 200
+        second_read = _chat(user, workspace, "recall")
+        assert second_read.is_error
+        assert NOTHING_STORED in second_read.content
+        assert MARKER not in second_read.content
+
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert all(url == SERVER_URL for url in mcp_server.request_urls[after_edit:])
+        connector.refresh_from_db()
+        assert proxy._get_cached_session(connector) == ("session-2", SERVER_URL)
+        assert len(MCPConnectorProxy._session_cache) == 1
 
 
 class TestSessionCacheKey:
@@ -335,3 +838,106 @@ class TestSessionCacheKey:
         initializes = [c for c in mcp_server.calls if c[1] == "initialize"]
         assert len(initializes) == 2
         assert proxy._get_cached_session(connector) == (None, None)
+
+    @pytest.mark.parametrize(
+        "initial_transport,new_transport",
+        [
+            ("streamable_http", "sse"),
+            ("sse", "streamable_http"),
+        ],
+    )
+    def test_changed_transport_opens_a_new_session_sync(
+        self, mcp_server, initial_transport, new_transport
+    ):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(transport=initial_transport)
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy.execute_tool_sync(connector, "recall", {})["content"] == MARKER
+
+        after_edit = len(mcp_server.calls)
+        connector.transport = new_transport
+        result = proxy.execute_tool_sync(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert MARKER not in result["content"]
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+        assert len(MCPConnectorProxy._session_cache) == 1
+
+    @pytest.mark.parametrize(
+        "initial_transport,new_transport",
+        [
+            ("streamable_http", "sse"),
+            ("sse", "streamable_http"),
+        ],
+    )
+    def test_changed_transport_opens_a_new_session_async(
+        self, mcp_server, initial_transport, new_transport
+    ):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(transport=initial_transport)
+        async_to_sync(proxy.execute_tool)(connector, "remember", {"value": MARKER})
+        first_read = async_to_sync(proxy.execute_tool)(connector, "recall", {})
+        assert first_read["content"] == MARKER
+
+        after_edit = len(mcp_server.calls)
+        connector.transport = new_transport
+        result = async_to_sync(proxy.execute_tool)(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert MARKER not in result["content"]
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert proxy._get_cached_session(connector)[0] == "session-2"
+        assert len(MCPConnectorProxy._session_cache) == 1
+
+    def test_changed_transport_uses_new_transport_endpoint(self, mcp_server):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(
+            server_url=SSE_SERVER_URL, transport="streamable_http"
+        )
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy._get_cached_session(connector) == ("session-1", SSE_SERVER_URL)
+
+        after_edit = len(mcp_server.calls)
+        connector.transport = "sse"
+        result = proxy.execute_tool_sync(connector, "recall", {})
+
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert mcp_server.issued == ["session-1", "session-2"]
+        assert all(
+            session_id != "session-1"
+            for session_id, _, _ in mcp_server.calls[after_edit:]
+        )
+        assert all(url == SERVER_URL for url in mcp_server.request_urls[after_edit:])
+        assert proxy._get_cached_session(connector) == ("session-2", SERVER_URL)
+        assert len(MCPConnectorProxy._session_cache) == 1
+
+    def test_changed_transport_evicts_old_session_before_new_session_is_cached(
+        self, mcp_server
+    ):
+        proxy = MCPConnectorProxy()
+        connector = self._connector(transport="streamable_http")
+        proxy.execute_tool_sync(connector, "remember", {"value": MARKER})
+        assert proxy._get_cached_session(connector)[0] == "session-1"
+
+        connector.transport = "sse"
+        assert proxy._get_cached_session(connector) == (None, None)
+        assert MCPConnectorProxy._session_cache == {}
+
+        connector.transport = "streamable_http"
+        assert proxy._get_cached_session(connector) == (None, None)
+        result = proxy.execute_tool_sync(connector, "recall", {})
+        assert result["is_error"]
+        assert result["content"] == NOTHING_STORED
+        assert mcp_server.issued == ["session-1", "session-2"]

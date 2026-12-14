@@ -26,6 +26,7 @@ from simulate.models import (
 )
 from simulate.serializers.harness_job import CONNECTOR_ALIASES
 from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+from simulate.services.connected_agent_config import runtime_connection
 from simulate.services.harness_agent_versions import (
     POLICY_FOLLOW,
     POLICY_KEY,
@@ -422,7 +423,15 @@ def version_at_head(
     runtime = _runtime(parent)
     source = _github_source(runtime)
     assert runtime is not None
-    if head_sha.lower() == str(source.get("commit_sha") or "").lower():
+    parent_stands = trigger == Trigger.PUSH or runtime.preflight_status not in (
+        Status.FAILED,
+        Status.DISCARDED,
+    )
+    if (
+        head_sha.lower() == str(source.get("commit_sha") or "").lower()
+        and parent_stands
+    ):
+        _restart_stalled_check(parent)
         return parent, False
     at_head = {
         key: value for key, value in {**source, "commit_sha": head_sha}.items() if value
@@ -1235,6 +1244,7 @@ def move_version(
                         def_update_fields.append("observability_provider")
                 elif target_id != current_target:
                     obs_row.poll_state = {}
+                    obs_row.mark_poll_start()
                     obs_row.last_fetched_at = None
                     obs_row.save(
                         update_fields=["poll_state", "last_fetched_at", "updated_at"]
@@ -1532,6 +1542,23 @@ def set_environment_policy(
         return locked
 
 
+def unchecked_version_message(definition: AgentDefinition | None, label: str) -> str:
+    """Why the agent's version ``label``, which has no checked settings, can't be
+    built, and what makes one that can for this agent. The build preflight and the
+    creation's ``version_not_buildable`` refusal both say this. With no agent, only
+    why."""
+    unchecked = (
+        f"{label} can't be built from here: it has no checked settings to build from"
+    )
+    if definition is None:
+        return unchecked
+    if _configured_connector(definition) in _CONFIGURED_KINDS:
+        return f"{unchecked}. Add a version of the agent to make a version that can be built"
+    if _syncs_from_provider(definition):
+        return f"{unchecked}. Sync the agent to make a version that can be built"
+    return f"{unchecked}, and this agent's source can't be synced"
+
+
 def build_preflight(
     definition: AgentDefinition, version: AgentVersion | None
 ) -> dict[str, Any]:
@@ -1555,10 +1582,11 @@ def build_preflight(
     version = version or production_version(definition) or latest_version(definition)
     checks: list[dict[str, Any]] = []
 
-    def check(name: str, ok: bool, message: str) -> None:
-        checks.append(
-            {"name": name, "status": "ok" if ok else "blocked", "message": message}
+    def check(name: str, status: bool | str, message: str) -> None:
+        resolved = (
+            ("ok" if status else "blocked") if isinstance(status, bool) else status
         )
+        checks.append({"name": name, "status": resolved, "message": message})
 
     if version is None:
         check("version", False, "This agent has no version to build from yet")
@@ -1567,17 +1595,7 @@ def build_preflight(
     label = f"v{version.version_number}"
     refusal = version_build_refusal(definition.id, runtime)
     if runtime is None:
-        unchecked = (
-            f"{label} can't be built from here: it was made before agent versions"
-            " were checked"
-        )
-        if _configured_connector(definition) in _CONFIGURED_KINDS:
-            message = f"{unchecked}. Add a version of the agent to make a version that can be built"
-        elif _syncs_from_provider(definition):
-            message = f"{unchecked}. Sync the agent to make a version that can be built"
-        else:
-            message = f"{unchecked}, and this agent's source can't be synced"
-        check("version", False, message)
+        check("version", False, unchecked_version_message(definition, label))
     elif refusal == VERSION_UNOWNED:
         check(
             "version",
@@ -1588,22 +1606,31 @@ def build_preflight(
     else:
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
         if ready:
+            version_status = "ok"
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:
+            version_status = "in_progress"
             version_message = f"{label} is still checking. Wait for the check to pass before building."
         elif runtime.preflight_status == Status.FAILED:
             from simulate.services.agent_version_steps import check_failure
 
             failure = check_failure(runtime)
             detail = str((failure or {}).get("message") or "").strip()
+            version_status = "blocked"
             version_message = (
                 f"{label} check failed: {detail}"
                 if detail
                 else f"{label} check failed. Fix the issue and retry the check."
             )
         else:
+            version_status = "blocked"
             version_message = f"{label} was {runtime.preflight_status}"
-        check("version", ready, version_message)
+        check("version", version_status, version_message)
+    if runtime is not None:
+        try:
+            runtime_connection(runtime, runtime.agent_payload or {})
+        except HostedHarnessError as exc:
+            check(exc.code, False, exc.message)
     if runtime is not None and runtime.source_kind == SourceKind.GITHUB:
         source = runtime.source or {}
         stored = (
@@ -1684,12 +1711,12 @@ def build_preflight(
     if found_check_required(definition):
         check(
             "found_check",
-            False,
+            "pending",
             "check what we found about this agent first",
         )
     files = credential_file_names(runtime.preflight_report if runtime else None)
     return {
-        "ok": not any(one["status"] == "blocked" for one in checks),
+        "ok": all(one["status"] in ("ok", "warning") for one in checks),
         "version_id": str(version.id),
         "checks": checks,
         "invalid": rejected,

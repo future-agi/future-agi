@@ -2,6 +2,7 @@ package guardrails
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -160,10 +161,12 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 		// Failure policy precedes scoring; admission remains an auditable outcome.
 		if checkResult.FailureAdmitted {
 			effectiveAction = ActionLog
+		} else if remediatorFailureBlocks(rule.guardrail, checkResult) {
+			effectiveAction = ActionBlock
 		}
 
 		// Apply threshold.
-		triggered := shouldTrigger(checkResult, effectiveThreshold)
+		triggered := remediatorFailureBlocks(rule.guardrail, checkResult) || shouldTrigger(checkResult, effectiveThreshold)
 		if !triggered {
 			continue
 		}
@@ -181,6 +184,7 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 		case ActionBlock:
 			result.Blocked = true
 			result.Unavailable = checkResult.Err != nil
+			result.Misconfigured = errors.Is(checkResult.Err, ErrMisconfigured)
 			return result // Short-circuit on block.
 		case ActionWarn:
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: %s", rule.guardrail.Name(), checkResult.Message))
@@ -198,14 +202,16 @@ func (e *Engine) run(ctx context.Context, rules []resolvedRule, input *CheckInpu
 }
 
 func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInput) *CheckResult {
-	if input.InspectionOnly {
-		// Static remediators must not modify the shared projection either: org
-		// and key policies run after them against the same actual wire input.
+	runInput := input
+	mutates := mutatesInput(rule.guardrail)
+	if input.InspectionOnly || mutates {
+		// Run content-rewriting and inspection-only static checks on a private
+		// snapshot so failed or timed-out checks never leave partial edits.
 		owned, err := cloneCheckInput(input)
 		if err != nil {
 			return e.handleError(rule, err)
 		}
-		input = owned
+		runInput = owned
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, rule.timeout)
 	defer cancel()
@@ -227,7 +233,7 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 				ch <- result{err: fmt.Errorf("guardrail panicked: %v", r)}
 			}
 		}()
-		cr := rule.guardrail.Check(checkCtx, input)
+		cr := rule.guardrail.Check(checkCtx, runInput)
 		ch <- result{cr: cr}
 	}()
 
@@ -245,21 +251,38 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, input *CheckInp
 	if res.err != nil {
 		return e.handleError(rule, res.err)
 	}
-	if input.InspectionOnly && mutatesInput(rule.guardrail) && res.cr != nil && !res.cr.Pass {
+	if mutates && !input.InspectionOnly {
+		if input.Request != nil && runInput.Request != nil {
+			input.Request.Messages = runInput.Request.Messages
+		}
+		if input.Response != nil && runInput.Response != nil {
+			input.Response.Choices = runInput.Response.Choices
+		}
+	}
+	if input.InspectionOnly && mutates && res.cr != nil && !res.cr.Pass {
 		res.cr.Message += passThroughNote
 	}
 	return res.cr
 }
 
 func (e *Engine) runAsync(rule resolvedRule, input *CheckInput) {
-	if input.InspectionOnly {
-		owned, err := cloneCheckInput(input)
+	// The check outlives the request, so it runs on its own snapshot.
+	owned, err := asyncCheckInput(input)
+	if err != nil {
+		e.handleError(rule, err)
+		return
+	}
+	if mutatesInput(rule.guardrail) && !input.InspectionOnly {
+		cloned, err := cloneCheckInput(owned)
 		if err != nil {
 			e.handleError(rule, err)
 			return
 		}
-		input = owned
+		cloned.Metadata = owned.Metadata
+		cloned.CallerMetadataKeys = owned.CallerMetadataKeys
+		owned = cloned
 	}
+	input = owned
 	// Acquire semaphore slot to bound concurrency. Drop if full.
 	select {
 	case e.asyncSem <- struct{}{}:
@@ -314,8 +337,8 @@ func (e *Engine) handleError(rule resolvedRule, err error) *CheckResult {
 	)
 	return &CheckResult{
 		Pass: false, Score: 1.0, Action: rule.action,
-		Err: err, FailureAdmitted: e.failOpen,
-		Message: fmt.Sprintf("guardrail_unavailable: %q", rule.guardrail.Name()),
+		Err: err, FailureAdmitted: e.failOpen && !errors.Is(err, ErrMisconfigured),
+		Message: failureMessage(rule.guardrail.Name(), err),
 	}
 }
 

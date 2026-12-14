@@ -82,7 +82,7 @@ func (p *ceilingProvider) Close() error { return nil }
 // timeout of modelTimeout over a 60s server default.
 func newCeilingServer(t *testing.T, p *ceilingProvider, modelTimeout time.Duration) *Server {
 	t.Helper()
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Server.DefaultRequestTimeout = 60 * time.Second
 	cfg.Routing.ModelTimeouts = map[string]time.Duration{"ceiling-model": modelTimeout}
 
@@ -208,7 +208,7 @@ func TestChatCompletion_ProviderCeilingIsReadFromBuiltProviders(t *testing.T) {
 
 	// A config.yaml provider, resolved through the registry.
 	t.Run("a provider from the registry", func(t *testing.T) {
-		cfg := config.DefaultConfig()
+		cfg := routingFixtureConfig()
 		cfg.Providers["openai"] = config.ProviderConfig{
 			BaseURL:        mock.URL,
 			APIKey:         "platform-openai-key",
@@ -232,7 +232,7 @@ func TestChatCompletion_ProviderCeilingIsReadFromBuiltProviders(t *testing.T) {
 
 	// An org's own provider, built and cached per org.
 	t.Run("a provider from the org cache", func(t *testing.T) {
-		cfg := config.DefaultConfig()
+		cfg := routingFixtureConfig()
 		cfg.Auth.Enabled = true
 		cfg.Auth.Keys = orgTimeoutKeys()
 		cfg.Providers["openai"] = config.ProviderConfig{
@@ -287,7 +287,7 @@ func TestChatCompletion_InternalKeyReportsTheBaseProviderCeiling(t *testing.T) {
 
 	const internalKey = "sk-agentcc-internal-ceiling"
 
-	cfg := config.DefaultConfig()
+	cfg := routingFixtureConfig()
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{{
 		Name:     "internal-backend",
@@ -352,7 +352,7 @@ func TestChatCompletion_InternalKeyReportsTheFallbackProviderCeiling(t *testing.
 		for _, providerFailover := range []bool{false, true} {
 			t.Run(fmt.Sprintf("stream=%t/provider_failover=%t", stream, providerFailover), func(t *testing.T) {
 				const key = "sk-agentcc-internal-fallback-timeout"
-				cfg := config.DefaultConfig()
+				cfg := routingFixtureConfig()
 				cfg.Auth.Enabled = true
 				cfg.Auth.Keys = []config.AuthKeyConfig{{
 					Name: "internal", Key: key, KeyType: "internal",

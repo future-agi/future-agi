@@ -119,7 +119,7 @@ def test_locale_preview_uses_refresh_compiler_full_membership_settle_and_budgets
     assert params["preview_settle_minutes"] == 30
     assert "fr" in params.values() and "'fr'" not in query
     assert "inputs_text" in query and "field_condition" in query
-    assert "scope_key" in query and "mixed_scope" in query
+    assert "scope_key" in query and "rejected_scope" in query
     assert response.data["results"][0]["value"] == 0.5
     assert response.data["unit_noun"] == "conversations"
 

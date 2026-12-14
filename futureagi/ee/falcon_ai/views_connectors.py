@@ -3,7 +3,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpResponse
 from django.utils.html import escape
 from drf_yasg import openapi
@@ -15,6 +15,8 @@ from rest_framework.views import APIView
 
 from accounts.models.workspace import WorkspaceMembership
 from agentcc.services.credential_manager import encrypt_token
+from agentcc.services.org_config_secrets import mask_url
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged, MCPConnector
 from ee.falcon_ai.serializers_connectors import (
@@ -44,6 +46,9 @@ _gm = GeneralMethods()
 
 CONNECTOR_MANAGE_DENIED = (
     "Only the person who added this connector or a workspace admin can manage it."
+)
+SERVER_URL_REENTRY_REQUIRED = (
+    "The server URL has hidden parts. Enter the full URL to change it."
 )
 
 
@@ -142,6 +147,27 @@ def _get_connector_for_request(request, connector_id, *, for_update=False):
     return connector, None
 
 
+def _name_conflict(name):
+    return _gm.custom_error_response(
+        status.HTTP_409_CONFLICT,
+        f"Connector with name '{name}' already exists",
+    )
+
+
+def _release_deleted_name(workspace_id, name):
+    """Rename deleted connectors that still hold ``name`` in the workspace.
+
+    A deleted connector keeps its row, and the (workspace, name) unique
+    constraint still counts it. Renaming it lets a new or renamed connector
+    take the name without reviving the old row's credentials or tools.
+    """
+    for old in MCPConnector.all_objects.filter(
+        workspace_id=workspace_id, name=name, deleted=True
+    ):
+        old.name = f"{old.id}:{old.name}"[:100]
+        old.save(update_fields=["name", "updated_at"])
+
+
 class MCPConnectorListView(APIView):
     """List and create MCP connectors."""
 
@@ -196,22 +222,25 @@ class MCPConnectorListView(APIView):
 
         # Check for name uniqueness within workspace
         if MCPConnector.objects.filter(workspace=workspace, name=data["name"]).exists():
-            return _gm.custom_error_response(
-                status.HTTP_409_CONFLICT,
-                f"Connector with name '{data['name']}' already exists",
-            )
+            return _name_conflict(data["name"])
 
-        connector = MCPConnector.objects.create(
-            organization=organization,
-            workspace=workspace,
-            name=data["name"],
-            server_url=data["server_url"],
-            transport=data["transport"],
-            auth_type=data["auth_type"],
-            auth_header_name=data.get("auth_header_name", "Authorization"),
-            auth_header_value=encrypt_token(data.get("auth_header_value", "")),
-            created_by=request.user,
-        )
+        try:
+            with transaction.atomic():
+                _release_deleted_name(workspace.id, data["name"])
+                connector = MCPConnector.objects.create(
+                    organization=organization,
+                    workspace=workspace,
+                    name=data["name"],
+                    server_url=data["server_url"],
+                    transport=data["transport"],
+                    auth_type=data["auth_type"],
+                    auth_header_name=data.get("auth_header_name", "Authorization"),
+                    auth_header_value=encrypt_token(data.get("auth_header_value", "")),
+                    created_by=request.user,
+                )
+        except IntegrityError:
+            # A concurrent request took the name between the check and insert.
+            return _name_conflict(data["name"])
 
         result_serializer = MCPConnectorDetailSerializer(connector)
         return Response(
@@ -259,6 +288,14 @@ class MCPConnectorDetailView(APIView):
             return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
         data = request.validated_data
+        new_name = data.get("name")
+        if new_name is not None and new_name != connector.name:
+            taken = MCPConnector.objects.filter(
+                workspace_id=connector.workspace_id, name=new_name
+            ).exists()
+            if taken:
+                return _name_conflict(new_name)
+
         updatable_fields = [
             "name",
             "server_url",
@@ -280,11 +317,19 @@ class MCPConnectorDetailView(APIView):
                 return _gm.forbidden_response(CONNECTOR_MANAGE_DENIED)
 
             previous_target = (connector.server_url, connector.transport)
+            renaming = new_name is not None and new_name != connector.name
             update_fields = []
             for field in updatable_fields:
                 if field not in data:
                     continue
                 value = data[field]
+                if field == "server_url" and value == mask_url(connector.server_url):
+                    # A settings form can echo the displayed URL on a rename.
+                    continue
+                if field == "server_url" and ENCRYPTED_SENTINEL in value:
+                    # An edited copy of the masked URL would store the
+                    # placeholder in place of the hidden parts.
+                    return _gm.bad_request(SERVER_URL_REENTRY_REQUIRED)
                 unchanged = value == getattr(connector, field)
                 if field in ("server_url", "transport") and unchanged:
                     # Repeating the stored server writes nothing.
@@ -304,7 +349,16 @@ class MCPConnectorDetailView(APIView):
 
             if update_fields:
                 update_fields.append("updated_at")
-                connector.save(update_fields=update_fields)
+                try:
+                    with transaction.atomic():
+                        if renaming:
+                            _release_deleted_name(connector.workspace_id, new_name)
+                        connector.save(update_fields=update_fields)
+                except IntegrityError:
+                    if not renaming:
+                        raise
+                    # A concurrent request took the name between the check and save.
+                    return _name_conflict(new_name)
 
         serializer = MCPConnectorDetailSerializer(connector)
         return Response({"status": True, "result": serializer.data})
@@ -440,12 +494,7 @@ class MCPConnectorAuthenticateView(APIView):
             from ee.falcon_ai import outbound
 
             try:
-                with outbound.redirecting_client(10) as client:
-                    resp = client.get(
-                        connector.server_url,
-                        headers={"Accept": "text/event-stream"},
-                    )
-                if resp.status_code == 401:
+                if outbound.status_of(connector.server_url, timeout=10) == 401:
                     # Server requires auth — check if it supports OAuth
                     connector.auth_type = "oauth"
                     if not connector.save_if_target_unchanged(

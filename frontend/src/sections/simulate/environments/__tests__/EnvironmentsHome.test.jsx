@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -28,6 +28,26 @@ vi.mock("src/sections/persona/PersonaListView", () => ({
 vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
   listHarnessEnvironments: vi.fn(),
   deleteHarnessEnvironment: vi.fn(),
+}));
+
+vi.mock("src/api/harness/releases", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useHarnessReleases: () => ({ data: [], isLoading: false, error: null }),
+  useHarnessCatalogue: () => ({
+    data: { results: [], total: 0, filtered_total: 0, facets: {} },
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    refetch: vi.fn(),
+  }),
+  useRecordCatalogueInterest: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
+  useAddCatalogueOpenEnvironment: () => ({
+    mutateAsync: vi.fn(),
+    isPending: false,
+  }),
 }));
 
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
@@ -97,6 +117,15 @@ const renderHome = (route) => {
 describe("EnvironmentsHome", () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  // This tree's first render is slow on a busy runner; tests check behaviour, not its speed.
+  beforeAll(async () => {
+    resetEnvironmentsStore();
+    listHarnessEnvironments.mockResolvedValue(HARNESS_ENVS);
+    renderHome("/dashboard/simulate/environments");
+    await screen.findByText("Billing Chat Agent", {}, { timeout: 20000 });
+    cleanup();
   });
 
   beforeEach(() => {
@@ -293,5 +322,31 @@ describe("EnvironmentsHome", () => {
     renderHome("/dashboard/simulate/environments");
     const tab = screen.getByRole("tab", { name: /^My environments/ });
     expect(await within(tab).findByText("1")).toBeInTheDocument();
+  });
+
+  it("opens the Catalogue inside the SideDrawer over EnvironmentsHome on ?view=worlds and clears params on close", async () => {
+    const user = userEvent.setup();
+    renderHome(
+      "/dashboard/simulate/environments?tab=personas&view=worlds&source=open_environments",
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    expect(
+      document.querySelector(
+        '.MuiDrawer-paper [data-catalogue-surface="drawer"]',
+      ),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("tab", { name: "Personas", hidden: true }),
+    ).toHaveAttribute("aria-selected", "true");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(lastSearch).toBe("?tab=personas");
+    expect(screen.getByRole("tab", { name: "Personas" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });

@@ -26,7 +26,9 @@ class DeactivateUserTool(BaseTool):
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:
         from django.db import transaction
+        from django.utils import timezone
 
+        from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
         from accounts.models.workspace import WorkspaceMembership
@@ -35,8 +37,16 @@ class DeactivateUserTool(BaseTool):
             membership_level,
         )
         from accounts.views.workspace_management import clear_user_redis_cache
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+        )
         from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -49,7 +59,9 @@ class DeactivateUserTool(BaseTool):
             )
 
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            target_user = User.objects.get(
+                id=params.user_id, id__in=org_member_user_ids(org)
+            )
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
@@ -82,9 +94,10 @@ class DeactivateUserTool(BaseTool):
         clear_user_redis_cache(target_user.id)
         with transaction.atomic():
             target_user.lock_row()
+            OrganizationInvite.cancel_pending_for(target_user, org)
             OrganizationMembership.no_workspace_objects.filter(
                 user=target_user, organization=org
-            ).update(is_active=False)
+            ).update(is_active=False, updated_at=timezone.now())
             WorkspaceMembership.no_workspace_objects.filter(
                 user=target_user, workspace__organization=org
             ).update(is_active=False)

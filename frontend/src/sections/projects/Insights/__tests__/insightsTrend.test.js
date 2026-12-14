@@ -4,6 +4,9 @@ import {
   OTHER_COLOR,
   OTHER_ID,
   buildAreaSeries,
+  colorFor,
+  railSegments,
+  reportColorOrder,
 } from "../insightsDistribution";
 import { nearestIndex, tickLabels, trendGeometry } from "../insightsTrend";
 
@@ -92,6 +95,201 @@ describe("buildAreaSeries", () => {
       ),
     ).toBe(10);
     expect(many.map((entry) => entry.category_id)).toEqual(order);
+  });
+});
+
+describe("the categories the trend names", () => {
+  // A run's categories as `[id, count]`; each is named by its id in capitals.
+  const tops = (...items) =>
+    items.map(([category_id, count]) => ({
+      category_id,
+      name: category_id.toUpperCase(),
+      count,
+      status: "active",
+    }));
+  // As the report page draws it: the report's colour order, then the trend.
+  const trendOf = (config) => {
+    const order = reportColorOrder(config);
+    return {
+      order,
+      ...buildAreaSeries(config.runs, { order, taxonomy: config.taxonomy }),
+    };
+  };
+  const named = (series) =>
+    series.filter((entry) => entry.id !== OTHER_ID).map((entry) => entry.id);
+
+  it("gives every category with a hue its card name and colour, while a newer run is unfinished", () => {
+    const latest = run(
+      "r3",
+      "2026-10-03T09:00:00Z",
+      tops(["y", 50], ["x", 5], ["w", 5]),
+    );
+    // Started after it, with counts of its own.
+    const newer = {
+      ...run("r4", "2026-10-04T09:00:00Z", tops(["p", 90], ["x", 80])),
+      status: "running",
+    };
+    const config = {
+      taxonomy: {},
+      latest_run: newer,
+      runs: [
+        newer,
+        latest,
+        run("r2", "2026-10-02T09:00:00Z", tops(["u", 9], ["v", 8])),
+        run("r1", "2026-10-01T09:00:00Z", tops(["x", 30], ["t", 20])),
+      ],
+    };
+    const { order, series } = trendOf(config);
+    // The card as it was before the newer run started.
+    const card = railSegments({ taxonomy: {}, latest_run: latest });
+    expect(card.map((segment) => segment.id)).toEqual(["y", "w", "x"]);
+    card.forEach((segment) =>
+      expect(series.find((entry) => entry.id === segment.id)).toEqual({
+        id: segment.id,
+        name: segment.name,
+        color: segment.color,
+      }),
+    );
+    const hued = order.filter((id) => colorFor(id, order));
+    expect(hued).toHaveLength(4);
+    hued.forEach((id) =>
+      expect(series.find((entry) => entry.id === id)?.color).toBe(
+        colorFor(id, order),
+      ),
+    );
+  });
+
+  it("fills the named series left over from the oldest runs first", () => {
+    const latest = run(
+      "r3",
+      "2026-10-03T09:00:00Z",
+      tops(
+        ["l1", 60],
+        ["l2", 50],
+        ["l3", 40],
+        ["l4", 30],
+        ["l5", 20],
+        ["l6", 10],
+      ),
+    );
+    const config = {
+      taxonomy: {},
+      latest_run: latest,
+      runs: [
+        latest,
+        run(
+          "r2",
+          "2026-10-02T09:00:00Z",
+          tops(["m1", 30], ["m2", 20], ["m3", 10]),
+        ),
+        run(
+          "r1",
+          "2026-10-01T09:00:00Z",
+          tops(["o1", 30], ["o2", 20], ["o3", 10]),
+        ),
+      ],
+    };
+    const { series, rows } = trendOf(config);
+    // The four with a hue, then the oldest run's, then the next oldest's.
+    expect(named(series)).toEqual([
+      "l1",
+      "l2",
+      "l3",
+      "l4",
+      "o1",
+      "o2",
+      "o3",
+      "m1",
+    ]);
+    expect(series.at(-1).id).toBe(OTHER_ID);
+    // What is left to Other: none of the oldest run, two of each other.
+    expect(rows.map((row) => row.counts[OTHER_ID])).toEqual([undefined, 30, 30]);
+  });
+
+  it("keeps the latest completed run named and coloured after several unrelated runs", () => {
+    const latest = run(
+      "r5",
+      "2026-10-05T09:00:00Z",
+      tops(["new1", 7], ["new2", 3]),
+    );
+    const unrelated = [4, 3, 2, 1].map((n) =>
+      run(
+        `r${n}`,
+        `2026-10-0${n}T09:00:00Z`,
+        tops([`a${n}`, 9], [`b${n}`, 8], [`c${n}`, 7]),
+      ),
+    );
+    // A newer run failed, with counts of its own.
+    const failed = {
+      ...run("r6", "2026-10-06T09:00:00Z", tops(["d6", 40], ["e6", 30])),
+      status: "failed",
+    };
+    const { series, rows } = trendOf({
+      taxonomy: {},
+      latest_run: failed,
+      runs: [failed, latest, ...unrelated],
+    });
+    expect(series.slice(0, 2)).toEqual([
+      { id: "new1", name: "NEW1", color: CATEGORY_PALETTE.light[0] },
+      { id: "new2", name: "NEW2", color: CATEGORY_PALETTE.light[1] },
+    ]);
+    expect(rows.at(-1).runId).toBe("r5");
+    expect(rows.at(-1).counts).toEqual({ new1: 7, new2: 3 });
+    expect(named(series)).toHaveLength(8);
+  });
+
+  it("names as many of two runs' ten topics as the identity limit allows, the older run's among them", () => {
+    const latest = run(
+      "r2",
+      "2026-10-02T09:00:00Z",
+      tops(["l1", 50], ["l2", 40], ["l3", 30], ["l4", 20], ["l5", 10]),
+    );
+    const oldest = run(
+      "r1",
+      "2026-10-01T09:00:00Z",
+      tops(["o1", 50], ["o2", 40], ["o3", 30], ["o4", 20], ["o5", 10]),
+    );
+    const { series, rows } = trendOf({
+      taxonomy: {},
+      latest_run: latest,
+      runs: [latest, oldest],
+    });
+    // Eight names, the most there are: four from each run. Only the smallest
+    // of each run is left to Other.
+    expect(named(series)).toEqual([
+      "l1",
+      "l2",
+      "l3",
+      "l4",
+      "o1",
+      "o2",
+      "o3",
+      "o4",
+    ]);
+    expect(rows.map((row) => row.counts[OTHER_ID])).toEqual([10, 10]);
+    expect(rows[0].counts).not.toHaveProperty("o5");
+    expect(rows[1].counts).not.toHaveProperty("l5");
+  });
+
+  it("names the report's saved categories before older runs' own", () => {
+    const saved = ["t1", "t2", "t3", "t4", "t5", "t6"];
+    const latest = run(
+      "r2",
+      "2026-10-02T09:00:00Z",
+      tops(...saved.map((id, i) => [id, 60 - i * 10])),
+    );
+    // An earlier run that found its own categories.
+    const discovered = run(
+      "r1",
+      "2026-10-01T09:00:00Z",
+      tops(["a1", 9], ["a2", 8], ["a3", 7], ["a4", 6]),
+    );
+    const { series } = trendOf({
+      taxonomy: { tops: saved.map((id) => ({ id, name: id.toUpperCase() })) },
+      latest_run: latest,
+      runs: [latest, discovered],
+    });
+    expect(named(series)).toEqual([...saved, "a1", "a2"]);
   });
 });
 

@@ -481,3 +481,182 @@ func TestWriteError_RedactsADirectlyConstructedError(t *testing.T) {
 		t.Errorf("the upstream's message was lost:\n%s", w.Body.String())
 	}
 }
+
+// Credentials that overlap at their edges are removed whole, leaving no part
+// of either in the output regardless of length or registration order.
+func TestRedactSecrets_OverlappingCredentials(t *testing.T) {
+	jsonQuoted := `json"edge-shared-mid`
+	jsonBody, err := json.Marshal(map[string]string{"error": "bad key " + jsonQuoted + "-omega-tail"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name     string
+		message  string
+		secrets  []string
+		want     string
+		mustDrop []string
+	}{
+		{
+			name:     "equal length, first then second",
+			message:  "upstream echoed alpha-one-shared-mid-omega-two in body",
+			secrets:  []string{"alpha-one-shared-mid", "shared-mid-omega-two"},
+			want:     "upstream echoed " + redacted + " in body",
+			mustDrop: []string{"alpha-one", "shared-mid", "omega-two"},
+		},
+		{
+			name:     "equal length, second then first",
+			message:  "upstream echoed alpha-one-shared-mid-omega-two in body",
+			secrets:  []string{"shared-mid-omega-two", "alpha-one-shared-mid"},
+			want:     "upstream echoed " + redacted + " in body",
+			mustDrop: []string{"alpha-one", "shared-mid", "omega-two"},
+		},
+		{
+			name:     "longer first overlaps shorter second",
+			message:  "upstream echoed longer-overlap-alpha-shared-mid-omega in body",
+			secrets:  []string{"longer-overlap-alpha-shared-mid", "shared-mid-omega"},
+			want:     "upstream echoed " + redacted + " in body",
+			mustDrop: []string{"longer-overlap-alpha", "shared-mid", "-omega"},
+		},
+		{
+			name:     "shorter first overlaps longer second",
+			message:  "upstream echoed alpha-shared-mid-longer-omega-tail in body",
+			secrets:  []string{"alpha-shared-mid", "shared-mid-longer-omega-tail"},
+			want:     "upstream echoed " + redacted + " in body",
+			mustDrop: []string{"alpha-", "shared-mid", "longer-omega-tail"},
+		},
+		{
+			name:     "single-byte edge overlap",
+			message:  "key edge-alpha-X-beta-edge1 rejected",
+			secrets:  []string{"edge-alpha-X", "X-beta-edge1"},
+			want:     "key " + redacted + " rejected",
+			mustDrop: []string{"edge-alpha", "beta-edge1"},
+		},
+		{
+			name:     "chain of three overlapping credentials",
+			message:  "echoed chain-one-joinA-two-joinB-three-end here",
+			secrets:  []string{"joinB-three-end", "chain-one-joinA", "joinA-two-joinB"},
+			want:     "echoed " + redacted + " here",
+			mustDrop: []string{"chain-one", "joinA", "-two-", "joinB", "three-end"},
+		},
+		{
+			name:     "self-overlapping repeated credential",
+			message:  "echoed rep1rep1rep1rep1 back",
+			secrets:  []string{"rep1rep1rep1"},
+			want:     "echoed " + redacted + " back",
+			mustDrop: []string{"rep1"},
+		},
+		{
+			name:     "multiple self-overlapping and separate occurrences",
+			message:  "first rep1rep1rep1rep1 then rep1rep1rep1 and rep1rep1rep1rep1 end",
+			secrets:  []string{"rep1rep1rep1"},
+			want:     "first " + redacted + " then " + redacted + " and " + redacted + " end",
+			mustDrop: []string{"rep1"},
+		},
+		{
+			name:     "partial prefix fallback before later matches",
+			message:  "aaabaaac then aaabaaaabaaac and aaaaabaaac",
+			secrets:  []string{"aaabaaac"},
+			want:     redacted + " then aaaba" + redacted + " and aa" + redacted,
+			mustDrop: []string{"aaabaaac"},
+		},
+		{
+			name:     "JSON-escaped credential overlapping another credential",
+			message:  string(jsonBody),
+			secrets:  []string{jsonQuoted, "shared-mid-omega-tail"},
+			want:     `{"error":"bad key ` + redacted + `"}`,
+			mustDrop: []string{`json\"edge`, "shared-mid", "omega-tail"},
+		},
+		{
+			name:     "overlapping credentials containing replacement marker",
+			message:  "bad lead-" + redacted + "-mid-tail here",
+			secrets:  []string{"lead-" + redacted + "-mid", redacted + "-mid-tail"},
+			want:     "bad " + redacted + " here",
+			mustDrop: []string{"lead-", "-mid", "-tail"},
+		},
+		{
+			name:     "replacement marker does not trigger another secret",
+			message:  "bad synth-secret-1111-keep-me here",
+			secrets:  []string{"synth-secret-1111", redacted + "-keep-me"},
+			want:     "bad " + redacted + "-keep-me here",
+			mustDrop: []string{"synth-secret-1111"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactSecrets(tc.message, tc.secrets...)
+			if got != tc.want {
+				t.Errorf("RedactSecrets = %q, want %q", got, tc.want)
+			}
+			for _, fragment := range tc.mustDrop {
+				if strings.Contains(got, fragment) {
+					t.Errorf("fragment %q survived redaction in %q", fragment, got)
+				}
+			}
+		})
+	}
+}
+
+// Registered provider credentials that overlap at their edges are removed
+// whole from caller-facing error text and written HTTP error bodies.
+func TestRedactForCaller_OverlappingConfiguredCredentials(t *testing.T) {
+	left := "cfg-overlap-left-shared12"
+	right := "shared12-cfg-overlap-right"
+	AddConfigSecrets(left, right)
+
+	upstream := "upstream error (HTTP 502): invalid key cfg-overlap-left-shared12-cfg-overlap-right for org"
+	want := "upstream error (HTTP 502): invalid key " + redacted + " for org"
+
+	if got := RedactForCaller(upstream); got != want {
+		t.Errorf("RedactForCaller = %q, want %q", got, want)
+	}
+	if got := RedactSecrets(upstream); got != want {
+		t.Errorf("RedactSecrets = %q, want %q", got, want)
+	}
+
+	w := httptest.NewRecorder()
+	WriteError(w, &APIError{
+		Status:  http.StatusBadGateway,
+		Type:    ErrTypeUpstream,
+		Code:    "provider_502",
+		Message: upstream,
+	})
+	var resp ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decoding error body: %v", err)
+	}
+	if resp.Error.Message != want {
+		t.Errorf("written error message = %q, want %q", resp.Error.Message, want)
+	}
+	for _, fragment := range []string{"cfg-overlap-left", "shared12", "cfg-overlap-right"} {
+		if strings.Contains(w.Body.String(), fragment) {
+			t.Errorf("fragment %q survived in response body: %s", fragment, w.Body.String())
+		}
+	}
+
+	separate := "tried " + left + " and " + right
+	wantSeparate := "tried " + redacted + " and " + redacted
+	if got := RedactForCaller(separate); got != wantSeparate {
+		t.Errorf("RedactForCaller(%q) = %q, want %q", separate, got, wantSeparate)
+	}
+}
+
+// Repeated self-overlapping characters stay linear in input size.
+func TestRedactSecrets_RepeatedOverlapLinear(t *testing.T) {
+	secret := strings.Repeat("q", 1024)
+	message := "prefix " + strings.Repeat("q", 65536) + " suffix"
+
+	start := time.Now()
+	got := RedactSecrets(message, secret)
+	elapsed := time.Since(start)
+
+	want := "prefix " + redacted + " suffix"
+	if got != want {
+		t.Errorf("RedactSecrets = %q, want %q", got, want)
+	}
+	if elapsed > 2*time.Second {
+		t.Errorf("took %s, want well under 2s", elapsed)
+	}
+}

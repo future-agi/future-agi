@@ -7,14 +7,197 @@
 # (a second Temporal server on the same SQLite file would corrupt it).
 set -euo pipefail
 
-if [ "$#" -gt 0 ]; then
-  exec "$@"
-fi
-
 fail() {
   echo "[start] $*" >&2
   exit 1
 }
+
+# Resolve Standalone API concurrency and whether Temporal runs in-process
+# (default: 1 worker, embedded) or in a dedicated [program:worker] process
+# (GRANIAN_WORKERS > 1 or FI_EMBEDDED_TEMPORAL_WORKER=false).
+resolve_standalone_worker_mode() {
+  export GRANIAN_WORKERS="${GRANIAN_WORKERS:-1}"
+  case "$GRANIAN_WORKERS" in
+    ''|*[!0-9]*|0) fail "GRANIAN_WORKERS must be a positive integer" ;;
+  esac
+  export GRANIAN_THREADS="${GRANIAN_THREADS:-2}"
+  local embedded_norm
+  embedded_norm=$(printf '%s' "${FI_EMBEDDED_TEMPORAL_WORKER:-true}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+  SPLIT_WORKER="false"
+  case "$embedded_norm" in
+    1|true|yes|on)
+      if [ "${GRANIAN_WORKERS}" -gt 1 ]; then
+        export FI_EMBEDDED_TEMPORAL_WORKER="false"
+        SPLIT_WORKER="true"
+      else
+        export FI_EMBEDDED_TEMPORAL_WORKER="true"
+      fi
+      ;;
+    0|false|no|off)
+      export FI_EMBEDDED_TEMPORAL_WORKER="false"
+      SPLIT_WORKER="true"
+      ;;
+    *)
+      fail "FI_EMBEDDED_TEMPORAL_WORKER must be a boolean (true/false/1/0/yes/no/on/off), got '${FI_EMBEDDED_TEMPORAL_WORKER}'"
+      ;;
+  esac
+}
+
+# Build a split-worker supervisord config from the stock template when opted in.
+# Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
+# every other section intact) and [program:worker] is appended with autostart=true
+# so default Standalone installs never carry a STOPPED worker program.
+write_split_worker_supervisor_conf() {
+  local src="$1" dst="$2" workers="$3"
+  case "$workers" in
+    ''|*[!0-9]*|0) fail "GRANIAN_WORKERS must be a positive integer" ;;
+  esac
+  install -d -m 0755 "$(dirname "$dst")"
+  awk -v workers="$workers" '
+    /^\[/ { in_api = ($0 == "[program:api]") }
+    in_api && /^command=/ {
+      if (sub(/--workers 1 /, "--workers " workers " ")) {
+        replaced_workers = 1
+      } else if (sub(/--workers 1$/, "--workers " workers)) {
+        replaced_workers = 1
+      }
+    }
+    in_api && /^environment=FI_EMBEDDED_TEMPORAL_WORKER="true"$/ {
+      $0 = "environment=FI_EMBEDDED_TEMPORAL_WORKER=\"false\""
+      replaced_env = 1
+    }
+    { print }
+    END {
+      if (!replaced_workers || !replaced_env) {
+        print "[start] failed to rewrite [program:api] for split-worker mode" > "/dev/stderr"
+        exit 1
+      }
+    }
+  ' "$src" > "$dst"
+  cat >> "$dst" <<'EOF'
+
+[program:worker]
+command=/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker
+directory=/app/backend
+priority=35
+autostart=true
+autorestart=true
+stopwaitsecs=50
+stopasgroup=true
+killasgroup=true
+stdout_logfile=/dev/stdout
+stdout_logfile_maxbytes=0
+redirect_stderr=true
+EOF
+  chmod 0644 "$dst"
+}
+
+validate_omega_upstream() {
+  local name="$1"
+  local value="$2"
+  if ! printf '%s' "$value" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$'; then
+    fail "${name} must be http(s)://host[:port], with no path"
+  fi
+}
+
+# Prints the proxy_pass lines of one Omega upstream (http(s)://host[:port]).
+# An IP literal or a name in /etc/hosts is proxied as is. Any other host name
+# goes through a variable, so nginx resolves it per request with the
+# container's DNS server: when it does not resolve (the gateway is not
+# running, or COMPOSE_PROFILES=omega without the overlay) /omega/* answers
+# 502 and the rest of the UI keeps working, instead of nginx refusing to
+# start with "host not found in upstream".
+omega_proxy_pass() {
+  local omega_host omega_resolvers
+  omega_host=${2#*://}
+  omega_host=${omega_host%%:*}
+  if printf '%s' "$omega_host" | grep -Eq '^[0-9.]+$' \
+    || awk -v h="$omega_host" '$1 !~ /^#/ { for (i = 2; i <= NF; i++) if ($i == h) found = 1 } END { exit !found }' /etc/hosts 2>/dev/null; then
+    printf '    proxy_pass %s;\n' "$2"
+    return 0
+  fi
+  omega_resolvers=$(awk '$1 == "nameserver" && !seen[$2]++ { ns = $2; if (ns ~ /:/) ns = "[" ns "]"; out = out (out == "" ? "" : " ") ns } END { print out }' /etc/resolv.conf 2>/dev/null || true)
+  if [ -n "$omega_resolvers" ]; then
+    printf '    resolver %s valid=10s;\n' "$omega_resolvers"
+  fi
+  printf '    set $%s %s;\n' "$1" "$2"
+  printf '    proxy_pass $%s;\n' "$1"
+}
+
+write_omega_nginx_conf() {
+  local dst="$1"
+  local api_upstream="${OMEGA_GATEWAY_UPSTREAM:-}"
+  local console_upstream="${OMEGA_CONSOLE_UPSTREAM:-}"
+  if [ -n "$api_upstream" ]; then
+    validate_omega_upstream OMEGA_GATEWAY_UPSTREAM "$api_upstream"
+    api_upstream=${api_upstream%/}
+  fi
+  if [ -n "$console_upstream" ]; then
+    validate_omega_upstream OMEGA_CONSOLE_UPSTREAM "$console_upstream"
+    console_upstream=${console_upstream%/}
+  fi
+  {
+    if [ -n "$api_upstream" ]; then
+      cat <<EOF
+location ^~ /omega/api/ {
+$(omega_proxy_pass omega_api_upstream "$api_upstream")
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection \$http_connection;
+}
+EOF
+    else
+      cat <<'EOF'
+location = /omega/api/healthz {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 200 '{"live":false}';
+}
+location ^~ /omega/api/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_gateway_not_configured"}';
+}
+EOF
+    fi
+    if [ -n "$console_upstream" ]; then
+      cat <<EOF
+location ^~ /omega/console/ {
+$(omega_proxy_pass omega_console_upstream "$console_upstream")
+    # Comes after any set: break also stops set directives below it.
+    rewrite ^/omega/console/(.*)\$ /\$1 break;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+}
+EOF
+    fi
+  } > "$dst"
+  chmod 0644 "$dst"
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then
+  return 0
+fi
+
+# Identify the Standalone container even when the Temporal worker runs in its
+# own [program:worker] process (FI_EMBEDDED_TEMPORAL_WORKER=false) or for
+# one-off `docker compose run --rm app ...` commands.
+export FI_STANDALONE_INSTALL="true"
+
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
 
 # Eval code runs as the unprivileged `sandbox` user; keep stored state private.
 mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
@@ -41,7 +224,7 @@ install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
-export GRANIAN_THREADS="${GRANIAN_THREADS:-2}"
+resolve_standalone_worker_mode
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
@@ -158,6 +341,22 @@ case ",${COMPOSE_PROFILES:-}," in
     ;;
 esac
 
+# Omega gateway routes: when the omega profile is enabled in .env
+# (COMPOSE_PROFILES=omega), point /omega/api/ and /omega/console/ at the
+# bundled omega-gateway container unless overridden.
+case ",${COMPOSE_PROFILES:-}," in
+  *,omega,*)
+    if [ -z "${OMEGA_GATEWAY_UPSTREAM:-}" ]; then
+      export OMEGA_GATEWAY_UPSTREAM=http://omega-gateway:8088
+    fi
+    if [ -z "${OMEGA_CONSOLE_UPSTREAM:-}" ]; then
+      export OMEGA_CONSOLE_UPSTREAM=http://omega-gateway:8089
+    fi
+    echo "[start] omega gateway routing enabled (${OMEGA_GATEWAY_UPSTREAM})"
+    ;;
+esac
+write_omega_nginx_conf /run/futureagi/omega-routes.conf
+
 # Vertex AI: docker-compose.yml mounts the key file here, while
 # GOOGLE_APPLICATION_CREDENTIALS from .env is its path on the host. Without a
 # key (the /dev/null mount) the variable is dropped, so Google's other
@@ -194,4 +393,13 @@ VITE_HOST_API="${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}" \
   CONFIG_PATH=/srv/frontend/config.js FRONTEND_CONFIG_ONLY=true \
   /opt/futureagi/bin/frontend-config true
 
-exec supervisord -c /etc/futureagi/supervisord.conf
+supervisor_conf=/etc/futureagi/supervisord.conf
+if [ "$SPLIT_WORKER" = "true" ]; then
+  supervisor_conf=/run/futureagi/supervisord.conf
+  write_split_worker_supervisor_conf \
+    /etc/futureagi/supervisord.conf \
+    "$supervisor_conf" \
+    "$GRANIAN_WORKERS"
+fi
+
+exec supervisord -c "$supervisor_conf"

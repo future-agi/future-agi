@@ -1,8 +1,9 @@
-"""Pin what the decision branch builds an evaluator from today."""
+"""Pin what the decision branch builds an evaluator from in both switch states."""
 
 from unittest.mock import Mock, patch
 
 import pytest
+from django.test import override_settings
 
 pytest.importorskip("ee.evals.llm.jev_evaluator.evaluator")
 
@@ -45,7 +46,10 @@ def outside_lookups():
         yield
 
 
-def test_today_the_decision_branch_builds_from_the_row_not_a_differing_default_version():
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_the_decision_branch_builds_from_row_when_off_and_default_version_when_on(
+    enabled,
+):
     org = Organization.objects.create(name="Decision branch today org")
     user = User.objects.create_user(
         email="decision-branch-today@example.invalid",
@@ -94,10 +98,18 @@ def test_today_the_decision_branch_builds_from_the_row_not_a_differing_default_v
         assert criteria is None
         return instance
 
-    with_version = build(jev_with_version)
-    row_only = build(jev_row_only)
+    with override_settings(EVAL_BUILD_FROM_VERSION_ENABLED=enabled):
+        with_version = build(jev_with_version)
+        row_only = build(jev_row_only)
+
     assert isinstance(with_version, JevEvaluator)
-    assert with_version.rule_prompt == "ROW instructions about {{input}}"
-    assert with_version._model == "jev-latest"
-    assert with_version._pass_threshold == 0.5
-    assert with_version._jev_config == row_only._jev_config
+    if enabled:
+        assert with_version.rule_prompt == "VERSION instructions about {{input}}"
+        assert with_version._model == "jev-1.13.0"
+        assert with_version._pass_threshold == 0.7
+        assert with_version._jev_config != row_only._jev_config
+    else:
+        assert with_version.rule_prompt == "ROW instructions about {{input}}"
+        assert with_version._model == "jev-latest"
+        assert with_version._pass_threshold == 0.5
+        assert with_version._jev_config == row_only._jev_config

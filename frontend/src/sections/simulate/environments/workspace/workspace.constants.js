@@ -131,7 +131,7 @@ export const WORKSPACE_COPY = {
   run: "Run simulation",
   // Run simulation ▾ (the design): run it here, or open Run from code.
   runHere: "Run here",
-  runHereHint: "Starts now — you watch it here, and it lands in Runs.",
+  runHereHint: "Starts now. You watch it here, and it lands in Runs.",
   runFromCode: "Run from code",
   runFromCodeHint:
     "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
@@ -233,6 +233,8 @@ export const WORKSPACE_COPY = {
     suitePrefix: "scenarios",
     // Labels the agent under test when versioning is off.
     testSubject: "Test subject",
+    noSubject: "None yet",
+    untilAgent: "Versions start once you connect an agent.",
     // The agent has no name on record; the Overview agent card says the same.
     unnamedAgent: "Agent",
     beforeVersioning: "before versioning",
@@ -442,7 +444,9 @@ export const VERSIONS_COPY = {
       tested: "being tested",
       latest: "latest",
       draft: "draft",
+      validating: "validating",
     },
+    unsaved: "unsaved changes",
   },
 };
 
@@ -789,11 +793,24 @@ export const DRAFTS_COPY = {
     "Unsaved changes aren't part of this run. Save them first to include them.",
 };
 
-// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5".
-const runsNamed = (ordinals) =>
-  ordinals.length > 1
-    ? `Runs ${ordinals.slice(0, -1).join(", ")} and ${ordinals.at(-1)}`
-    : `Run ${ordinals[0]}`;
+// "Run 2", "Runs 2 and 3", "Runs 2, 3 and 5", or named check runs.
+const runsNamed = (items) => {
+  if (items.every((one) => typeof one === "number")) {
+    return items.length > 1
+      ? `Runs ${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+      : `Run ${items[0]}`;
+  }
+  const names = items.map((one) =>
+    typeof one === "number" ? `Run ${one}` : one,
+  );
+  return names.length > 1
+    ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
+    : names[0];
+};
+const lowerFirst = (text) =>
+  text ? `${text[0].toLowerCase()}${text.slice(1)}` : "";
+const runRef = (target) =>
+  typeof target === "number" ? `Run ${target}` : target;
 
 // Comparing 2 to 8 finished runs of the same environment, picked on the Runs
 // tab, scenario by scenario. The first run picked is the baseline.
@@ -816,10 +833,13 @@ export const COMPARE_COPY = {
       .filter(Boolean)
       .join(" × ") || "before versioning",
   run: (ordinal) => `Run ${ordinal}`,
-  removeRun: (ordinal) => `Remove run ${ordinal}`,
+  checkRun: (label) => `Check run ${label}`,
+  removeRun: (name) =>
+    `Remove ${typeof name === "number" ? `run ${name}` : lowerFirst(name)}`,
   removeFromComparison: "Remove from this comparison",
   makeBaseline: "Make baseline",
-  makeRunBaseline: (ordinal) => `Make run ${ordinal} the baseline`,
+  makeRunBaseline: (name) =>
+    `Make ${typeof name === "number" ? `run ${name}` : lowerFirst(name)} the baseline`,
   addRun: "Add run",
   noMoreRuns: "No other finished runs",
   loading: "Comparing runs…",
@@ -846,15 +866,14 @@ export const COMPARE_COPY = {
   envVersion: (label) => `env ${label}`,
   scenarios: (n) => `${n} ${n === 1 ? "scenario" : "scenarios"}`,
   notInEveryRun: (n) => `${n} not in every run`,
-  changedVs: (n, ordinal) => `${n} changed vs Run ${ordinal}`,
+  changedVs: (n, target) => `${n} changed vs ${runRef(target)}`,
   numbersFor: "Numbers for",
   baselineTag: "Baseline",
   mustPassRegressed: (n) => `${n} must-pass ${n === 1 ? "test" : "tests"}`,
   // Only "not failed on the baseline" is known: it may not have run there.
   mustPassRegressedTail: (n) =>
     ` ${n === 1 ? "fails" : "fail"} now and didn't fail on the baseline`,
-  mustPassFailsIn: (ordinals) =>
-    `fails in ${ordinals.map((o) => `Run ${o}`).join(", ")}`,
+  mustPassFailsIn: (runs) => `fails in ${runs.map(runRef).join(", ")}`,
   show: "Show",
   hide: "Hide",
   comparingRuns: (n) => `Comparing ${n} runs`,
@@ -873,7 +892,7 @@ export const COMPARE_COPY = {
   exitFull: "Exit full width",
   voice: "Voice",
   chat: "Chat",
-  vsRun: (ordinal) => `vs Run ${ordinal}`,
+  vsRun: (target) => `vs ${runRef(target)}`,
   was: (label) => `was ${label}`,
   subGoals: (met, total) => `${met}/${total} sub-goals`,
   // `better` is null for a run that isn't comparable with the baseline.
@@ -932,6 +951,10 @@ export const agentDiffersTag = (agentLabel, envLabel) => {
     ? `${agent} differs from ${env}`
     : "Agent differs from its environment version";
 };
+export const agentDiffersHint = (agentLabel, envLabel) =>
+  agentLabel && envLabel
+    ? `This run used agent ${agentLabel}. Environment ${envLabel} was built from a different agent version, so compare its results with older runs carefully.`
+    : "This run used a different agent version than the one its environment version was built from, so compare its results with older runs carefully.";
 
 // The review of unsaved changes, before they become a version.
 const SAVE_KIND = {
@@ -945,8 +968,8 @@ const affectedWord = (n) => `${n} affected scenario${n === 1 ? "" : "s"}`;
 export const REVIEW_COPY = {
   title: "Review changes",
   // `named` is the version's number and name; its number alone is enough the second time.
-  subtitle: (n, rejected, piece, named, label) =>
-    `${n} unsaved edit${n === 1 ? "" : "s"}${rejected ? ` · ${rejected} rejected` : ""} since ${named ? `${SAVE_TARGET[piece]} ${named}` : "the saved version"}. Accept or reject each one, then save. Runs use ${label || "the saved version"} until they're saved.`,
+  subtitle: (n, piece, named, label) =>
+    `${n} edit${n === 1 ? "" : "s"} since ${named ? `${SAVE_TARGET[piece]} ${named}` : "the saved version"}. Untick any you don't want. Runs use ${label || "the saved version"} until you save.`,
   emptyTitle: "Nothing waiting",
   emptyBody: "Every edit is saved.",
   loadError: "Couldn't load the changes",
@@ -956,6 +979,8 @@ export const REVIEW_COPY = {
     rejected: (summary) => `Rejected: ${summary}`,
     restored: (summary) => `Restored: ${summary}`,
     undecided: (summary) => `Undecided: ${summary}`,
+    bulk: (decision, n) =>
+      `${decision === "accepted" ? "Accepted" : "Rejected"} ${n} change${n === 1 ? "" : "s"}`,
   },
   allAccepted: "Accepted all remaining changes",
   groupTitle: (label, n) => `${label} · ${n}`,
@@ -973,16 +998,28 @@ export const REVIEW_COPY = {
   accepted: "Accepted",
   rejected: "Rejected",
   change: "Reject instead",
-  validateFirst: (n) =>
-    n > 0
-      ? `Validate the ${scenarioWord(n)} affected before you save.`
-      : "Validate the accepted changes before you save.",
+  validateFirst: "Checks the changes before you save.",
   restore: "Restore",
   rejectBlocked: (title) => `"${title}" needs this. Reject that one first.`,
   restoreBlocked: (title) =>
     `This needs "${title}", which is rejected. Restore that one first.`,
   acceptAll: "Accept all",
   acceptRemaining: "Accept all remaining",
+  pending: "Pending",
+  includedLine: (included, total) => `${included} of ${total} included`,
+  // The control that shows where a change stands and opens its menu.
+  decisionLabel: (state, summary) =>
+    summary
+      ? `${state}: ${summary}. Change decision`
+      : `${state}. Change decision`,
+  includeChange: (summary) => `Include ${summary}`,
+  includeGroup: (label) => `Include all ${label}`,
+  moreActions: "More actions",
+  discardAllMenu: "Discard all changes…",
+  heldInGroup: (n, decision) =>
+    decision === "rejected"
+      ? `${n} stay${n === 1 ? "s" : ""} in: another change needs ${n === 1 ? "it" : "them"}.`
+      : `${n} stay${n === 1 ? "s" : ""} out: ${n === 1 ? "it needs" : "they need"} a change that is rejected.`,
   progress: ({ total, accepted, rejected, undecided }) =>
     [
       `${total - undecided} of ${total} decided`,
@@ -999,8 +1036,7 @@ export const REVIEW_COPY = {
   showChange: "Show the change",
   hideChange: "Hide the change",
   andMore: (n) => `and ${n} more`,
-  rechecked: (n) =>
-    `These change what's graded, so ${scenarioWord(n)} get${n === 1 ? "s" : ""} rechecked when you save`,
+  rechecked: (n) => `Re-tests ${scenarioWord(n)}.`,
   showWhich: "Show which",
   hide: "Hide",
   // A plain save names the version only if asked; a validated one needs a name.
@@ -1026,6 +1062,7 @@ export const REVIEW_COPY = {
     `${SAVE_KIND[kind]} → new version · ${scenarioWord(rechecked)} rechecked`,
   save: "Save version",
   validate: "Validate",
+  validateCount: (n) => `Validate ${n} change${n === 1 ? "" : "s"}`,
   validating: "Validating…",
   saved: "Saved as a new version.",
   notActive: (n) =>

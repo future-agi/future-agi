@@ -23,6 +23,9 @@ const (
 	// keyTypeRLTrainer is an RL trainer's key: it calls only the RL front door
 	// and never sends traces.
 	keyTypeRLTrainer = "rl_trainer"
+	// keyTypeSystem is the organization's system key: it acts for the whole
+	// organization, so its workspace is a default, not a limit.
+	keyTypeSystem = "system"
 
 	// resourceMarkKey is written on every routed resource so that downstream
 	// conversion treats the spans as simulated; its value is resourceMarkValue.
@@ -224,6 +227,9 @@ func (a *Authenticator) RouteSimulation(
 		}
 		name, projectID = project.Name, project.ID
 		resolved := map[string]string{name: projectID}
+		// Reserved names cannot be looked up by name later. Publish the type
+		// from the agent's own row before publishing its name.
+		result.SetProjectTypesInWorkspace(result.WorkspaceID, map[string]string{projectID: project.TraceType})
 		result.SetProjectsInWorkspace(result.WorkspaceID, resolved)
 		// A false answer means the cache entry expired or was replaced
 		// meanwhile; the stamp then refuses the request as retryable, and the
@@ -234,9 +240,11 @@ func (a *Authenticator) RouteSimulation(
 	// the PII settings refresh keeps reading its setting.
 	a.pii.touch(projectID, true, a.now())
 
+	projectType := result.ProjectTypeInWorkspace(result.WorkspaceID, projectID)
 	for i := 0; i < rss.Len(); i++ {
 		attrs := rss.At(i).Resource().Attributes()
 		attrs.PutStr("project_name", name)
+		attrs.PutStr(resourceProjectTypeKey, projectType)
 		if _, marked := attrs.Get(resourceMarkKey); !marked {
 			attrs.PutStr(resourceMarkKey, resourceMarkValue)
 		}

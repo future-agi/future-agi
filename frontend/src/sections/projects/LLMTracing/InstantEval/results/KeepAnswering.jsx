@@ -22,6 +22,7 @@ export default function KeepAnswering({
   unit = "traces",
   billed = false,
   disabled = false,
+  onSaved,
 }) {
   const noun = unitMeta(unit);
   const { user } = useSafeAuthContext();
@@ -41,6 +42,7 @@ export default function KeepAnswering({
       });
       if (existing) {
         setState({ step: "done", taskId: existing.id, existed: true });
+        onSaved?.(existing.id);
         return;
       }
       createAttempted = true;
@@ -55,6 +57,7 @@ export default function KeepAnswering({
         return;
       }
       setState({ step: "done", taskId });
+      onSaved?.(taskId);
     } catch (error) {
       setState({
         step: "error",
@@ -156,4 +159,6 @@ KeepAnswering.propTypes = {
   billed: PropTypes.bool,
   // A Viewer reads the run; the server refuses them a live task.
   disabled: PropTypes.bool,
+  // Told once a task is saved, or one was already: the task's id.
+  onSaved: PropTypes.func,
 };

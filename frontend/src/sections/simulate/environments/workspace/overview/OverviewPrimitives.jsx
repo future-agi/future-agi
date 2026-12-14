@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
-import { Box, Tooltip, Typography } from "@mui/material";
+import { Box, ButtonBase, Tooltip, Typography } from "@mui/material";
+import { OVERVIEW_COPY } from "./overview.constants";
 
 // A group heading: 13/500 sentence case.
 export function GroupHeading({ children }) {
@@ -61,4 +62,37 @@ Fact.propTypes = {
   color: PropTypes.string,
   tooltip: PropTypes.node,
   mono: PropTypes.bool,
+};
+
+// "+N more" that opens the rest in place, then "Show fewer" to close it again.
+export function MoreToggle({ open, count, onToggle, sx }) {
+  return (
+    <ButtonBase
+      aria-expanded={open}
+      onClick={onToggle}
+      sx={{
+        font: "inherit",
+        verticalAlign: "baseline",
+        color: "text.secondary",
+        textDecoration: "underline",
+        textDecorationStyle: "dotted",
+        borderRadius: 0.5,
+        "&:hover": { color: "text.primary" },
+        "&.Mui-focusVisible": {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+          outlineOffset: 2,
+        },
+        ...sx,
+      }}
+    >
+      {open ? OVERVIEW_COPY.showFewer : OVERVIEW_COPY.moreNames(count)}
+    </ButtonBase>
+  );
+}
+MoreToggle.propTypes = {
+  open: PropTypes.bool.isRequired,
+  count: PropTypes.number.isRequired,
+  onToggle: PropTypes.func.isRequired,
+  sx: PropTypes.object,
 };

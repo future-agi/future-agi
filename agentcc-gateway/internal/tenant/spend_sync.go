@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // httpClient is reused across calls to keep TCP connections alive.
@@ -21,6 +23,17 @@ type SpendSummary struct {
 	Period      string                     `json:"period"`
 	PeriodStart string                     `json:"period_start"`
 	Orgs        map[string]OrgSpendSummary `json:"orgs"`
+}
+
+// CurrentAt checks the actual UTC window, not just its recurrence (e.g. monthly).
+func (s *SpendSummary) CurrentAt(now time.Time) bool {
+	switch s.Period {
+	case "daily", "weekly", "monthly", "total":
+		start, err := time.Parse(time.RFC3339, s.PeriodStart)
+		return err == nil && start.Equal(budget.PeriodStart(s.Period, now.UTC()))
+	default:
+		return false
+	}
 }
 
 // OrgSpendSummary holds aggregated spend for a single org.
@@ -56,7 +69,7 @@ func SyncSpendFromControlPlane(ctx context.Context, baseURL, adminToken, period 
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, fmt.Errorf("spend sync: status %d: %s", resp.StatusCode, body)
+		return nil, fmt.Errorf("spend sync: status %d: %s", resp.StatusCode, models.RedactSecrets(string(body)))
 	}
 
 	var envelope struct {

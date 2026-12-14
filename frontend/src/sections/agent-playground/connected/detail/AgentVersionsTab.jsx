@@ -30,6 +30,7 @@ import {
   checkLabel,
   environmentsLabel,
   failureText,
+  isReadingFailure,
 } from "./versionLabels";
 
 // The row is a button too; keys pressed on an action stay with the action.
@@ -468,8 +469,16 @@ export default function AgentVersionsTab() {
                         </Button>
                       )}
                     {canEdit && canRetry(v) && (
-                      <Button {...actionProps(() => retryCheck(v))}>
-                        Retry
+                      <Button
+                        {...actionProps(() => retryCheck(v))}
+                        disabled={
+                          retry.isPending && retry.variables?.versionId === v.id
+                        }
+                      >
+                        {v.check === "failed" &&
+                        isReadingFailure(v.checkFailure)
+                          ? "Retry read"
+                          : "Retry"}
                       </Button>
                     )}
                     {canEdit && canDiscard(v) && (

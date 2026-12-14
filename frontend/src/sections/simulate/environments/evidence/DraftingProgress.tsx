@@ -1,11 +1,14 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Stack, Tooltip, Typography } from "@mui/material";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useQueryClient } from "@tanstack/react-query";
 import ContentSkeleton from "src/components/content-skeleton";
 import ErrorState from "src/components/error-state";
 import StatusBadge from "src/components/status-badge";
-import { useDraftAllPending } from "src/api/simulate-environments/evidenceImports";
+import {
+  evidenceImportsKey,
+  useDraftAllPending,
+} from "src/api/simulate-environments/evidenceImports";
 import {
   draftingLeft,
   evidenceReviewKey,
@@ -57,6 +60,7 @@ function title(review: EvidenceReview, stopAsked: boolean) {
     return PROGRESS_COPY.drafting(Math.min(settled + 1, p.total), p.total);
   if (p.stopped || p.pending > 0)
     return PROGRESS_COPY.stopped(settled, p.total);
+  if (p.drafted === 0 && p.blocked > 0) return PROGRESS_COPY.blocked(p.blocked);
   return PROGRESS_COPY.ready(p.drafted);
 }
 
@@ -106,6 +110,19 @@ export default function DraftingProgress({
   const retry = useDraftAllPending(env.id);
   // "Retry the N left" shows the cost again before it starts.
   const [confirmRetry, setConfirmRetry] = useState(false);
+  const running = draftingLeft(review.data) > 0;
+  const runningImportRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (running) {
+      runningImportRef.current = importId;
+      return;
+    }
+    if (runningImportRef.current === importId) {
+      runningImportRef.current = null;
+      queryClient.invalidateQueries({ queryKey: evidenceImportsKey(env.id) });
+    }
+  }, [running, importId, queryClient, env.id]);
 
   if (review.isLoading)
     return (
@@ -125,7 +142,6 @@ export default function DraftingProgress({
 
   const data = review.data;
   const p = data.progress;
-  const running = draftingLeft(data) > 0;
   const stopAsked = stop.isSuccess || stop.isPending;
   const left = p.pending;
   const batches = Math.ceil(left / p.batch_size);

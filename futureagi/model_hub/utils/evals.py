@@ -2990,8 +2990,15 @@ USE_CASE_MAPPING = {
 }
 
 
-def prepare_user_eval_config(validated_data, bypass=False):
-    """Function to prepare evaluation configuration."""
+def prepare_user_eval_config(
+    validated_data, bypass=False, *, organization=None, workspace=None
+):
+    """Function to prepare evaluation configuration.
+
+    A FUNCTION ``template_id`` resolves only among the system templates and
+    the templates of ``organization`` visible from ``workspace``; any other
+    id raises ``EvalTemplate.DoesNotExist``.
+    """
 
     processed_data = validated_data.copy()
 
@@ -3031,10 +3038,26 @@ def prepare_user_eval_config(validated_data, bypass=False):
     if template_type == EvalTemplateType.FUTUREAGI.value:
         config["eval_type_id"] = "DeterministicEvaluator"
         if bypass:
+            futureagi_model = processed_data.get("model")
+            # Test evaluation only: a FutureAGI eval runs on a Turing model
+            # (turing_large_xl included) or a decision model. Stored templates
+            # keep the runner's turing_large fallback in evaluations/engine.
+            if isinstance(futureagi_model, str) and futureagi_model.strip():
+                from evaluations.decision_models import is_decision_model
+                from tfc.ee_gates import is_turing_model
+
+                if not is_turing_model(futureagi_model) and not is_decision_model(
+                    futureagi_model
+                ):
+                    from agentic_eval.core_evals.run_prompt.litellm_models import (
+                        UnavailableModelError,
+                    )
+
+                    raise UnavailableModelError(futureagi_model)
             config["choices"] = processed_data["choices"]
             config["rule_prompt"] = processed_data["criteria"]
             config["multi_choice"] = processed_data.get("multi_choice")
-            config["model_type"] = processed_data.get("model")
+            config["model_type"] = futureagi_model
 
     elif template_type == EvalTemplateType.LLM.value:
         config["eval_type_id"] = "CustomPromptEvaluator"
@@ -3050,13 +3073,25 @@ def prepare_user_eval_config(validated_data, bypass=False):
                 "A judge model is required for LLM evaluations. Select a model."
             )
         config["model"] = model
-        model_manager = LiteLLMModelManager(model, exclude_providers="custom")
-        config["provider"] = model_manager.get_provider(model)
+        org_id = organization.id if organization is not None else None
+        ws_id = workspace.id if workspace is not None else None
+        model_manager = LiteLLMModelManager(
+            model, organization_id=org_id, exclude_providers="custom"
+        )
+        config["provider"] = model_manager.get_provider(
+            model, organization_id=org_id, workspace_id=ws_id
+        )
 
     elif template_type == EvalTemplateType.FUNCTION.value:
-        template = EvalTemplate.no_workspace_objects.filter(
-            id=validated_data.get("template_id"), deleted=False
-        ).first()
+        template = None
+        if validated_data.get("template_id") is not None:
+            from simulate.services.eval_config_edit import visible_eval_template_query
+
+            template = EvalTemplate.no_workspace_objects.get(
+                visible_eval_template_query(organization, workspace),
+                id=validated_data.get("template_id"),
+                deleted=False,
+            )
         if template:
             configuration = template.config.copy()
             configuration["function_eval"] = True
