@@ -2167,6 +2167,8 @@ def count_tiktoken_tokens(input_string, input_image_urls=None):
 def create_usage_entries():
     from tfc.middleware.workspace_context import restored_workspace_context
 
+    # Global usage seed rows (organization=None) must never inherit an ambient
+    # request or test organization/workspace via pre_save/post_save signals.
     with restored_workspace_context(
         workspace=None, organization=None, user=None, no_workspace_access=False
     ):
