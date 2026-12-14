@@ -36149,7 +36149,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentStringResultResponse"
+                            "$ref": "#/definitions/ExperimentRunStartResponse"
                         }
                     },
                     "400": {
@@ -36400,7 +36400,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentStringResultResponse"
+                            "$ref": "#/definitions/ExperimentRerunStartResponse"
                         }
                     },
                     "400": {
@@ -36655,7 +36655,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ExperimentStringResultResponse"
+                            "$ref": "#/definitions/ExperimentRerunStartResponse"
                         }
                     },
                     "400": {
