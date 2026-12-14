@@ -96,7 +96,7 @@ const APIKeyReadOnlyView = ({
           <Typography
             typography="s2"
             fontWeight="fontWeightMedium"
-            sx={{ color: "text.disabled" }}
+            sx={{ color: "text.tertiary" }}
           >
             {label}
           </Typography>

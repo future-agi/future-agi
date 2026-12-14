@@ -222,9 +222,6 @@ const GuardrailCheckDialog = ({
       confidence_threshold: form.confidence_threshold,
     };
 
-    // No top-level `provider`: the gateway contract refuses it, and the
-    // server sets config.provider from the check name.
-
     if (editPolicyKeyword) {
       let config = keywordConfig;
       if (keywordJson !== null) {

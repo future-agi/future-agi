@@ -151,7 +151,7 @@ _RULE_PROVIDER_DEFAULTS = {
     "lasso-guard": "lasso",
     "crowdstrike-aidr": "crowdstrike",
     "zscaler-guard": "zscaler",
-    "tool-permissions": "tool_permissions",
+    "tool-permissions": "tool_permission",
     "mcp-security": "mcp_security",
 }
 
@@ -532,25 +532,26 @@ def _transform_guardrails(
         for name, cfg in raw_checks.items():
             registry_name = _registry_name(name)
             mapped_spellings.setdefault(registry_name, []).append(name)
-            # Strip internal metadata keys before forwarding to gateway. The
-            # dashboard used to write a top-level "provider" too; the gateway
-            # contract has no such field (it would refuse the whole config),
-            # and the provider the gateway reads is config.provider, set below.
+            # Strip internal metadata keys before forwarding to gateway
             clean_cfg = (
-                {
-                    k: v
-                    for k, v in cfg.items()
-                    if not k.startswith("_") and k != "provider"
-                }
+                {k: v for k, v in cfg.items() if not k.startswith("_")}
                 if isinstance(cfg, dict)
                 else cfg
             )
+            top_provider = (
+                clean_cfg.pop("provider", None) if isinstance(clean_cfg, dict) else None
+            )
             inner = clean_cfg.get("config") if isinstance(clean_cfg, dict) else None
-            if isinstance(clean_cfg, dict) and name in _RULE_PROVIDER_DEFAULTS:
-                if not isinstance(inner, dict):
-                    inner = {}
+            if isinstance(clean_cfg, dict):
+                if isinstance(top_provider, str) and top_provider.strip():
+                    inner = dict(inner) if isinstance(inner, dict) else {}
                     clean_cfg["config"] = inner
-                inner.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
+                    inner.setdefault("provider", top_provider.strip())
+                if name in _RULE_PROVIDER_DEFAULTS:
+                    if not isinstance(inner, dict):
+                        inner = {}
+                        clean_cfg["config"] = inner
+                    inner.setdefault("provider", _RULE_PROVIDER_DEFAULTS[name])
             _normalize_eval_ids(inner)
             mapped_groups.setdefault(registry_name, []).append(clean_cfg)
         # A map entry saved with no action runs as log on the gateway. A missing

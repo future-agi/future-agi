@@ -227,16 +227,23 @@ class TestTemporalActivityIntegration:
     @patch("accounts.utils._run_post_registration")
     def test_activity_calls_implementation(self, mock_impl):
         """Test that the activity calls the implementation function."""
+        from django.db import connection
+
         from tfc.temporal.background_tasks.activities import (
             run_post_registration_activity,
         )
 
+        connection.ensure_connection()
         mock_impl.return_value = {"status": "success"}
 
-        result = run_post_registration_activity("user-123", "password")
+        result = run_post_registration_activity._original_func("user-123", "password")
 
         mock_impl.assert_called_once_with("user-123", "password")
         assert result == {"status": "success"}
+        assert not connection.closed_in_transaction
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            assert cursor.fetchone() == (1,)
 
 
 class TestSendHubspotNotification:

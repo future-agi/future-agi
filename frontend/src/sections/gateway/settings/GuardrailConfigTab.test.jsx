@@ -308,6 +308,88 @@ describe("GuardrailConfigTab timeout", () => {
   });
 });
 
+describe("GuardrailConfigTab contract-clean check payloads", () => {
+  it("omits top-level provider when toggling or configuring model/partner/tool checks", async () => {
+    const onChange = vi.fn();
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          checks: {
+            "lakera-guard": {
+              enabled: false,
+              action: "block",
+              confidence_threshold: 0.8,
+              provider: "lakera",
+              config: { api_key: "existing-key" },
+            },
+          },
+        }}
+        onChange={onChange}
+      />,
+    );
+
+    // Toggle Tool Permissions on -> no top-level provider field
+    fireEvent.click(within(cardFor("Tool Permissions")).getByRole("checkbox"));
+    const afterToggle = onChange.mock.calls.at(-1)[0];
+    expect(afterToggle.checks["tool-permissions"]).toEqual({
+      action: "block",
+      confidence_threshold: 0.8,
+      enabled: true,
+    });
+    expect(afterToggle.checks["tool-permissions"]).not.toHaveProperty("provider");
+
+    // Toggle legacy Lakera check -> strips legacy top-level provider
+    fireEvent.click(within(cardFor("Lakera Guard")).getByRole("checkbox"));
+    const afterLakeraToggle = onChange.mock.calls.at(-1)[0];
+    expect(afterLakeraToggle.checks["lakera-guard"]).not.toHaveProperty(
+      "provider",
+    );
+    expect(afterLakeraToggle.checks["lakera-guard"].enabled).toBe(true);
+
+    // Configure Tool Permissions via modal -> no top-level provider field
+    editCard("Tool Permissions");
+    const dialog = await screen.findByRole("dialog");
+    const toolsInput = within(dialog).getByLabelText(/Tool Patterns/i);
+    fireEvent.change(toolsInput, { target: { value: "file_*, db_write" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    const afterModalSave = onChange.mock.calls.at(-1)[0];
+    expect(afterModalSave.checks["tool-permissions"]).toEqual({
+      enabled: true,
+      action: "block",
+      confidence_threshold: 0.8,
+      config: {
+        mode: "denylist",
+        tools: "file_*, db_write",
+        apply_to: "both",
+      },
+    });
+    expect(afterModalSave.checks["tool-permissions"]).not.toHaveProperty(
+      "provider",
+    );
+  });
+
+  it("shows provider summary for saved config.provider without top-level provider", () => {
+    render(
+      <GuardrailConfigTab
+        guardrails={{
+          checks: {
+            "tool-permissions": {
+              enabled: true,
+              action: "block",
+              confidence_threshold: 0.8,
+              config: { mode: "denylist", tools: "file_*" },
+            },
+          },
+        }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(within(cardFor("Tool Permissions").parentElement).getByText("tool_permission")).toBeInTheDocument();
+  });
+});
+
 // OME-2646: the gateway contract refuses a top-level `provider` on a check
 // ("Extra inputs are not permitted"), so nothing the tab builds may carry one.
 describe("GuardrailConfigTab checks carry no top-level provider", () => {

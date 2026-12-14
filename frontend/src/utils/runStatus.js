@@ -94,6 +94,7 @@ export const RUN_STATUS = {
   backfilling: { role: "info", label: "Backfilling" },
   timeout: { role: "danger", label: "Timed out" },
   partial: { role: "warning", label: "Partial" },
+  partialcompleted: { role: "warning", label: "Partially completed" },
   supported: { role: "success", label: "Supported" },
   blocked: { role: "danger", label: "Blocked" },
   stale: { role: "warning", label: "Stale" },
