@@ -218,7 +218,6 @@ from simulate.services.run_reliability_v3 import (
     default_baselines,
     run_verdict_summaries,
 )
-from simulate.services.run_results_v3_page import graded_passes
 from simulate.services.scoring_status import (
     summary_job_alive,
     summary_status_as_read,
@@ -3688,9 +3687,10 @@ class PerformanceSummaryView(APIView):
 
             # Passed over scored calls, as the run page and v3 analytics read it;
             # 0 when no call was scored (the metrics serializer takes no null).
-            graded_pass_rate: float | None = graded_passes([test_execution])[
-                test_execution.id
-            ]["graded_pass_rate"]
+            graded = run_verdict_summaries([test_execution])[2]
+            graded_pass_rate: float | None = graded[test_execution.id][
+                "graded_pass_rate"
+            ]
             pass_rate = graded_pass_rate if graded_pass_rate is not None else 0
 
             # Calculate latest fail rate (failed calls / total calls)
