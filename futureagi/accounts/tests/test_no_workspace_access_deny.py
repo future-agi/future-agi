@@ -934,11 +934,15 @@ def test_a_marked_caller_accepts_their_own_invite_and_is_seated(
     # Made after sign-in, which itself accepts a pending invite.
     invite = _pending_invite(organization, user, workspace, seatless.email)
     url = _accept_url(seatless, _invite_token(User.objects.get(pk=seatless.pk)))
+    password = User.objects.get(pk=seatless.pk).password
 
     response = _call(client, "post", url, ACCEPT_BODY)
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["access"]
+    # The account was already active: the link accepts the invite and leaves
+    # its password as it was.
+    assert User.objects.get(pk=seatless.pk).password == password
     invite.refresh_from_db()
     assert invite.status == InviteStatus.ACCEPTED
     assert invite.accepted_by_id == seatless.id

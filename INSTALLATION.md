@@ -101,7 +101,7 @@ Useful flags:
 | `--new-instance`       | Next to an existing install, start an isolated copy (`futureagi-2`, ...) instead.                                                                                                                                                                                                                  |
 | `-y`                   | Non-interactive. Reads `FAGI_ADMIN_EMAIL`, `FAGI_ADMIN_NAME` and `FAGI_ADMIN_PASSWORD` for the first account.                                                                                                                                                                                      |
 | `--auto-update MODE`   | After the stack is ready, opt in once to automatic updates: `apply`, `download` or `notify` (Standalone with published images only; refused with `--no-up`, `--from-source` and `--distributed`). Runs `./bin/update setup --mode MODE --yes`. See [Automatic updates](#automatic-updates-opt-in). |
-| `--no-telemetry`       | Turn deployment telemetry off: writes `FUTURE_AGI_TELEMETRY_DISABLED=true` to `.env` before anything starts. See [Telemetry](#telemetry-and-outbound-connections).                                                                                                                                 |
+| `--no-telemetry`       | Writes the opt-out, `FUTURE_AGI_TELEMETRY_DISABLED=true`, to `.env` before anything starts. Containers that read it send nothing; running containers keep their settings until they are recreated. The installer warns when the configuration Docker Compose will use does not turn telemetry off. See [Telemetry](#telemetry-and-outbound-connections). |
 
 On Windows, `.\bin\install.ps1` takes the same options as `-Distributed`,
 `-FromSource`, `-Force`, `-SkipUserCreation`, `-NoUp`, `-WipeVolumes`,
@@ -941,17 +941,19 @@ administrator accounts, and then sends usage counts on a schedule. It never
 sends traces, prompts, completions, datasets or any other content. To opt
 out, install with `./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or
 set `FUTURE_AGI_TELEMETRY_DISABLED=true` in `.env` and run
-`docker compose up -d` (Helm: `config.telemetry=false`). Opting out still
-sends one registration, without email addresses; block `api.futureagi.com` to
-send nothing. The installer shows what telemetry sends before it asks for the
-first account's email.
+`docker compose up -d` (Helm: `config.telemetry=false`). Containers that read
+the setting send nothing, no registration included; running containers keep
+their settings until they are recreated with the same files and environment,
+and a value set in your shell or a compose override can still turn it back on,
+which the installer reports. The installer shows what telemetry sends before
+it asks for the first account's email.
 
 Every other outside service (HubSpot, Slack, Mixpanel, PostHog, reCAPTCHA,
 Sentry, Mailgun) stays off until you give it a key. Users' browsers load the
 UI's fonts, icons and a few other assets from public hosts.
 
 [Telemetry and outbound connections](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry) is the reference: the exact payloads
-and schedule, what the opt-out still sends, how to see what your install
+and schedule, how the opt-out works, how to see what your install
 sent, and every other outbound connection, with what an install that allows
 no outbound traffic must also set.
 
@@ -1152,6 +1154,22 @@ checked-out `docker-compose.yml`, so it gets the new release this way (a
 Distributed one with empty keys follows `:latest`); one whose version keys are
 set, by you or by `./bin/update`, keeps running those versions until you change
 the keys (or use `./bin/update`, below).
+
+When you upgrade from an earlier release, note these changes:
+
+- An install with telemetry turned off sends nothing, no registration
+  included. Earlier releases still sent one registration, without email
+  addresses.
+- Every installer run makes `.env` private: it is rewritten owner-only
+  (`0600`), and a `.env` that is a symlink is replaced by a private file
+  holding the same values.
+- The installer stops when `.env` has a quoted value that is never closed, or
+  text after a closing quote that is not another assignment (Docker Compose
+  cannot read such a file either). The message names the line number, never a
+  value; fix that line by hand and run the installer again.
+- `--from-source` writes `FUTURE_AGI_VERSION=local` (and, for Distributed, the
+  other image tags) to `.env` only after the images are built, so a failed or
+  interrupted build keeps the tags `.env` had.
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);

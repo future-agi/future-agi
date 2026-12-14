@@ -1015,6 +1015,7 @@ def _public_metadata(value):
                 "build_source_selection",
                 "build_source_pin",
                 "source_review_documents",
+                "verify_held_back",
             }
             and not key.endswith("_object_key")
         }
