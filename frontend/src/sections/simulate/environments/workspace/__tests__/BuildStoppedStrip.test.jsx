@@ -294,4 +294,33 @@ describe("BuildStoppedStrip attribution rendering", () => {
       "https://docs.futureagi.com/docs/environments/reference/supported-agents#tool-shapes",
     );
   });
+
+  it("names the Public HTTP capability field only for a Clone & rewire build with more than one service", () => {
+    const publicFailure = {
+      attribution: "user_actionable",
+      code: "entrypoint_ambiguous",
+      title: "Your repo needs a change",
+      message: "We found more than one way to start your agent: api, tools.",
+      actions: ["edit_source"],
+      fields: { options: ["api", "tools"] },
+    };
+    const strip = (providerImport) => (
+      <BuildStoppedStrip
+        envId="env-1"
+        publicFailure={publicFailure}
+        status={{ stage: "failed", public_failure: publicFailure }}
+        step={STEP}
+        providerImport={providerImport}
+      />
+    );
+    const hint = /to the one that serves your tools, then build again/;
+
+    const { rerender } = render(strip(false));
+    expect(screen.queryByText(hint)).not.toBeInTheDocument();
+
+    rerender(strip(true));
+    expect(screen.getByText(hint)).toHaveTextContent(
+      "Set Public HTTP capability to the one that serves your tools, then build again.",
+    );
+  });
 });

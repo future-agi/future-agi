@@ -1508,6 +1508,9 @@ export default function EnvironmentWorkspace() {
               : undefined
           }
           newerOffer={newerOffer}
+          providerImport={
+            backedDetail?.settings?.agent?.mode === "provider_import"
+          }
         />
       )}
       {!designBuilds && designPanel}

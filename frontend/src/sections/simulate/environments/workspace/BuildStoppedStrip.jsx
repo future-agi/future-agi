@@ -118,6 +118,7 @@ export default function BuildStoppedStrip({
   buildLog = null,
   onOpenLogs,
   newerOffer = null,
+  providerImport = false,
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -185,6 +186,9 @@ export default function BuildStoppedStrip({
     !showWhatWeSupport &&
     (publicFailure?.code === "tool_not_bound" ||
       status?.failure?.cause === "tool_not_bound");
+
+  const showCapabilityHint =
+    providerImport && publicFailure?.code === "entrypoint_ambiguous";
 
   const { label: retryLabel, tip: retryTip } = retryFrom
     ? retryCopyFor(retryFrom, readsAgent)
@@ -273,6 +277,19 @@ export default function BuildStoppedStrip({
                 }}
               >
                 {message}
+                {showCapabilityHint && (
+                  <>
+                    {" "}
+                    {C.capabilityHint.before}
+                    <Box
+                      component="span"
+                      sx={{ fontWeight: 600, color: "text.primary" }}
+                    >
+                      {C.capabilityHint.field}
+                    </Box>
+                    {C.capabilityHint.after}
+                  </>
+                )}
               </Typography>
             )}
             <Stack
@@ -607,4 +624,5 @@ BuildStoppedStrip.propTypes = {
     triggerAgentVersion: PropTypes.object,
     facts: PropTypes.object,
   }),
+  providerImport: PropTypes.bool,
 };

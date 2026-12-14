@@ -1157,6 +1157,12 @@ export const FAILURE_ATTRIBUTION_COPY = {
   whatWeSupportHref: SUPPORTED_AGENTS_DOCS_HREF,
   toolShapes: "Supported tool shapes",
   toolShapesHref: TOOL_SHAPES_DOCS_HREF,
+  // A Clone & rewire repo with more than one HTTP service; names the form field to fill.
+  capabilityHint: {
+    before: "Set ",
+    field: "Public HTTP capability",
+    after: " to the one that serves your tools, then build again.",
+  },
   answerQuestion: "Answer question",
   copyRef: "Copy reference",
   copiedRef: "Copied",
