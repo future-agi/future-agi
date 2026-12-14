@@ -203,7 +203,7 @@ describe('RuntimeTab', () => {
       hooks.runtime.mockImplementation((_skillId, options) => (options?.groupBy === 'file' ? files : versions));
     };
     const fileReads = () => hooks.runtime.mock.calls.filter(([, options]) => options?.groupBy === 'file');
-    const showViewed = (props = {}) => renderRuntime(<RuntimeTab skill={SKILL} productionVersion={3} viewingVersion={4} viewingVersionId={V4} {...props} />);
+    const showViewed = (props = {}) => renderRuntime(<TabWithData productionVersion={3} viewingVersion={4} viewingVersionId={V4} {...props} />);
     const filesSection = () => document.querySelector('[data-section="files-read"]');
 
     beforeEach(() => { hooks.runtime.mockClear(); });
