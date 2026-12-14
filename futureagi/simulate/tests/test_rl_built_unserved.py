@@ -417,7 +417,7 @@ def test_snapshot_taken_before_rl_serve_is_written_learns_it_from_the_next(lock)
     bundle row without it. The next snapshot of the same bundle must fill it in, or every
     unservable train task stays listed until a first sandbox has booted."""
     built = authored(lock, "late-rl-serve")
-    _attach_agent_runtime(built.environment, commit="late-1")
+    _attach_agent_runtime(built.environment, commit="late-1", lock=built)
     train_key = sorted(
         k
         for k, split in rl_sessions.Playable.of(built).roster.items()
@@ -634,7 +634,7 @@ def test_relock_takes_what_an_earlier_locks_sandbox_reported(lock, same_bundle):
     from django.utils import timezone
 
     built = authored(lock, f"relock-reported-{same_bundle}")
-    _attach_agent_runtime(built.environment, commit=f"rr-{same_bundle}")
+    _attach_agent_runtime(built.environment, commit=f"rr-{same_bundle}", lock=built)
     sealed = {
         path: body
         for path, body in _sealed_payload({}).items()
