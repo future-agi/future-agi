@@ -10,6 +10,7 @@ Per-tab endpoints for the Error Feed detail view.
 """
 
 import structlog
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -35,6 +36,12 @@ from tracer.serializers.feed import (
     TrendsTabApiResponseSerializer,
     TrendsTabQuerySerializer,
     TrendsTabResponseSerializer,
+)
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
+    request_organization,
+    request_recording_memo,
 )
 from tracer.utils import feed as feed_service
 from tracer.views.feed._permissions import (
@@ -178,7 +185,23 @@ class FeedSidebarView(ErrorFeedLicenseRequired, APIView):
 
         try:
             result = feed_service.get_sidebar(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=request_organization(request),
+                memo=request_recording_memo(request),
+            )
+        except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+            logger.warning(
+                "feed_sidebar_recordings_unavailable",
+                cluster_id=cluster_id,
+                trace_id=trace_id,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Sidebar is temporarily unavailable. Please retry.",
+                code="service_unavailable",
             )
         except Exception:
             logger.exception("feed_sidebar_failed", cluster_id=cluster_id)
@@ -214,7 +237,23 @@ class FeedRootCauseView(ErrorFeedLicenseRequired, APIView):
 
         try:
             result = feed_service.get_deep_analysis(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=request_organization(request),
+                memo=request_recording_memo(request),
+            )
+        except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+            logger.warning(
+                "feed_root_cause_recordings_unavailable",
+                cluster_id=cluster_id,
+                trace_id=trace_id,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Root cause analysis is temporarily unavailable. Please retry.",
+                code="service_unavailable",
             )
         except Exception:
             logger.exception(
