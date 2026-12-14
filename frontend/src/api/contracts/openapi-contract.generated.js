@@ -46959,6 +46959,26 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/simulate/api/rl-access/{environment_id}/": {
+      get: {
+        operationId: "simulate_api_rl-access_read",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/RlAccessResponse",
+          },
+          404: {
+            $ref: "#/definitions/RlAccessError",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/simulate/api/rl/v1/evaluations/": {
       post: {
         operationId: "simulate_api_rl_v1_evaluations_create",
@@ -109074,6 +109094,59 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    RlAccessError: {
+      required: ["error", "message"],
+      type: "object",
+      properties: {
+        error: {
+          title: "Error",
+          type: "string",
+          minLength: 1,
+        },
+        message: {
+          title: "Message",
+          type: "string",
+          minLength: 1,
+        },
+        retryable: {
+          title: "Retryable",
+          type: "boolean",
+        },
+      },
+    },
+    RlAccessResponse: {
+      required: ["environment_id", "locked", "lock", "sessions"],
+      type: "object",
+      properties: {
+        environment_id: {
+          title: "Environment id",
+          type: "string",
+          format: "uuid",
+        },
+        locked: {
+          title: "Locked",
+          type: "boolean",
+        },
+        lock: {
+          $ref: "#/definitions/RlAccessLock",
+        },
+        surface: {
+          title: "Surface",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          "x-nullable": true,
+        },
+        sessions: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/RlAccessSession",
+          },
+        },
+      },
+    },
     RlEvaluation: {
       required: [
         "evaluation_id",
@@ -160333,6 +160406,169 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
       default: {},
+    },
+    RlAccessLock: {
+      required: [
+        "train_tasks",
+        "test_tasks",
+        "servable_train_tasks",
+        "unserved_count",
+        "served_to_trainers",
+        "base_url",
+      ],
+      type: "object",
+      properties: {
+        label: {
+          title: "Label",
+          type: "string",
+          "x-nullable": true,
+        },
+        train_tasks: {
+          title: "Train tasks",
+          type: "integer",
+        },
+        test_tasks: {
+          title: "Test tasks",
+          type: "integer",
+        },
+        servable_train_tasks: {
+          title: "Servable train tasks",
+          type: "integer",
+        },
+        unserved_count: {
+          title: "Unserved count",
+          type: "integer",
+        },
+        served_to_trainers: {
+          title: "Served to trainers",
+          type: "boolean",
+        },
+        env_name: {
+          title: "Env name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        model_env_name: {
+          title: "Model env name",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        base_url: {
+          title: "Base url",
+          type: "string",
+          minLength: 1,
+        },
+        reward_version: {
+          title: "Reward version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
+      "x-nullable": true,
+    },
+    RlAccessSession: {
+      required: ["session_id"],
+      type: "object",
+      properties: {
+        kind: {
+          title: "Kind",
+          type: "string",
+          minLength: 1,
+        },
+        run_id: {
+          title: "Run id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        episode_id: {
+          title: "Episode id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        session_id: {
+          title: "Session id",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        task: {
+          title: "Task",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        split: {
+          title: "Split",
+          type: "string",
+          minLength: 1,
+        },
+        release: {
+          title: "Release",
+          type: "object",
+          "x-nullable": true,
+        },
+        reward_version: {
+          title: "Reward version",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        grading: {
+          title: "Grading",
+          type: "object",
+          "x-nullable": true,
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        ended: {
+          title: "Ended",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        reward: {
+          title: "Reward",
+          type: "number",
+          "x-nullable": true,
+        },
+        scored: {
+          title: "Scored",
+          type: "boolean",
+        },
+        cancel_reason: {
+          title: "Cancel reason",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        opened_at: {
+          title: "Opened at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        finished_at: {
+          title: "Finished at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        ended_at: {
+          title: "Ended at",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+      },
     },
     RlEvaluationPerTask: {
       required: ["task_id", "trials", "passed", "failed", "ungraded"],
