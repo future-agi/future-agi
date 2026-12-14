@@ -1360,7 +1360,11 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
         except HostedHarnessError as exc:
             return Response(
-                {"code": exc.code, "message": exc.message, "detail": exc.message},
+                build_error_envelope(
+                    exc.message,
+                    status_code=exc.status_code,
+                    code=exc.code,
+                ),
                 status=exc.status_code,
             )
         except AgentDefinition.DoesNotExist:
@@ -1369,14 +1373,18 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return Response(obs_refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except ObservabilityProjectError as error:
             return Response(
-                {"detail": str(error), "message": str(error)},
+                build_error_envelope(
+                    str(error), status_code=status.HTTP_400_BAD_REQUEST
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except ProductionProjectConflict as error:
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return Response(
-                {"detail": str(error), "message": str(error)},
+                build_error_envelope(
+                    str(error), status_code=status.HTTP_400_BAD_REQUEST
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

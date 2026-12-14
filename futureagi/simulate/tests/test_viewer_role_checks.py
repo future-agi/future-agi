@@ -153,6 +153,7 @@ VIEWER_REFUSALS = [
     ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
     ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
     ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
+    ("put", f"{ENVIRONMENT}observability/", "change observability"),
     ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),
     ("post", f"{ENVIRONMENT}scenario-tags/change/", "change scenario tags"),
     ("post", "/simulate/agent-definitions/create/", "create an agent"),
