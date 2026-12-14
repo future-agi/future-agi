@@ -2218,6 +2218,18 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Optional second token for inbound admin requests. Both services require a nonempty current token. The backend reads both tokens only from its process environment (`AGENTCC_ADMIN_TOKEN` and `AGENTCC_ADMIN_TOKEN_PREVIOUS`). The gateway starts with YAML `admin.token` and `admin.previous_token`: for each, an unset environment variable preserves the YAML value; an explicitly empty value clears it. See [Rotating the gateway admin token](repo:INSTALLATION.md#rotating-the-gateway-admin-token) for the Compose steps, batch ownership and per-replica retirement checks."
 
     [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_LISTEN_ADDR"]
+    default = { S = "`127.0.0.1:8081`", D = "`:8081`" }
+    setups = ["S", "D"]
+    text = "Listen address for the gateway's dedicated internal admin server (`/-/*`). When non-empty, admin endpoints are served only on this listener and are not mounted on the published gateway port (`AGENTCC_GATEWAY_PORT`). Set to empty (`AGENTCC_ADMIN_LISTEN_ADDR=`) together with `AGENTCC_ADMIN_URL` pointing at port `8080` to opt in to serving admin routes on the main gateway port."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_ADMIN_URL"]
+    default = { S = "`http://127.0.0.1:8081`", D = "`http://agentcc-gateway:8081`" }
+    setups = ["S", "D"]
+    text = "Internal base URL the backend uses for gateway admin API calls (`/-/*`). When empty, admin requests fall back to `AGENTCC_GATEWAY_INTERNAL_URL` / `AGENTCC_INTERNAL_URL`."
+
+    [[part.section.row]]
     keys = ["AGENTCC_CONFIG_PATH"]
     default = "`agentcc-gateway/config.example.yaml`"
     setups = ["S", "D"]

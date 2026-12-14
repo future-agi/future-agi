@@ -389,8 +389,15 @@ export function detectNewSurface(fileDiffs, titleType, areasWithoutFlows) {
   const entries = Object.entries(fileDiffs).filter(
     ([f]) => !NON_SURFACE_CLASSES.has(classifyPath(f).cls),
   );
-  const hasSerializer = entries.some(
-    ([f]) => /serializers?(\/|\.py$)/.test(f) && f.startsWith("futureagi/"),
+  const serializerApps = new Set(
+    entries
+      .map(
+        ([f]) =>
+          f.match(
+            /^futureagi\/(ee\/[^/]+|[^/]+)\/(?:.*\/)?serializers?(?:\/|\.py$)/,
+          )?.[1],
+      )
+      .filter(Boolean),
   );
   for (const [file, d] of entries) {
     if (
@@ -425,10 +432,13 @@ export function detectNewSurface(fileDiffs, titleType, areasWithoutFlows) {
       d.added.some((l) => /HandleFunc\(|\.Handle\(/.test(l))
     )
       signals.push(`new collector handler in ${file}`);
+    const migApp = file.match(
+      /^futureagi\/(ee\/[^/]+|[^/]+)\/migrations\/\d+_.*\.py$/,
+    )?.[1];
     if (
       d.status === "A" &&
-      /\/migrations\/\d+_.*\.py$/.test(file) &&
-      hasSerializer &&
+      migApp &&
+      serializerApps.has(migApp) &&
       d.added.some((l) => /CreateModel\(|AddField\(/.test(l))
     )
       signals.push(`schema change surfaced by a serializer: ${file}`);

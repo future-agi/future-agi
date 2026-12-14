@@ -2107,9 +2107,9 @@ def calculate_cost_with_availability(
         workspace=workspace,
         unavailable=None,
     )
-    # A finite rate can still overflow (a huge rate times many tokens): an
-    # estimate that is not a finite amount is no price.
-    if value is not None and not math.isfinite(value):
+    # A finite rate can still overflow (a huge rate times many tokens), and a
+    # negative estimate is never a valid price.
+    if value is not None and (not math.isfinite(value) or value < 0):
         value = None
     if track_cost:
         attributes["fi.cost.kind"] = "estimated" if value is not None else "unknown"
@@ -2242,7 +2242,12 @@ def calculate_cost_from_tokens(
         completion_tokens = 0
     else:
         completion_tokens = _as_number("completion_tokens", completion_tokens, int)
-    if not model or (prompt_tokens <= 0 and completion_tokens <= 0):
+    if (
+        not model
+        or prompt_tokens < 0
+        or completion_tokens < 0
+        or (prompt_tokens == 0 and completion_tokens == 0)
+    ):
         return unavailable
 
     custom_pricing = _custom_model_pricing(organization_id, workspace, model)
@@ -2251,9 +2256,10 @@ def calculate_cost_from_tokens(
         # only for names the catalogue does not price.
         catalogued = isinstance(model, str) and _catalogue_key(model) is not None
         unit = 1_000_000 if project_type == "observe" or catalogued else 1_000
-        return prompt_tokens * (custom_pricing["input_cost"] / unit) + (
+        total = prompt_tokens * (custom_pricing["input_cost"] / unit) + (
             completion_tokens * (custom_pricing["output_cost"] / unit)
         )
+        return total if math.isfinite(total) and total >= 0 else unavailable
 
     if not isinstance(model, str):
         return unavailable
@@ -2265,4 +2271,5 @@ def calculate_cost_from_tokens(
         prompt_tokens=prompt_tokens,
         completion_tokens=completion_tokens,
     )
-    return input_cost + output_cost
+    total = input_cost + output_cost
+    return total if math.isfinite(total) and total >= 0 else unavailable

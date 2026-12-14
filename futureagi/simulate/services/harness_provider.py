@@ -1015,6 +1015,7 @@ def _public_metadata(value):
                 "build_source_selection",
                 "build_source_pin",
                 "source_review_documents",
+                "verify_held_back",
             }
             and not key.endswith("_object_key")
         }
@@ -1032,6 +1033,13 @@ def _public_metadata(value):
     if isinstance(value, list):
         return [_public_metadata(item) for item in value]
     return value
+
+
+def _source_for_read(source: Any) -> Any:
+    """Return a job source payload with inline environment values omitted."""
+    if not isinstance(source, dict):
+        return source
+    return {key: value for key, value in source.items() if key != "environment_values"}
 
 
 def _metadata_for_read(job: HostedHarnessJob) -> dict[str, Any]:
@@ -1379,7 +1387,7 @@ def serialize_job(
         "job": {
             "job_id": str(job.id),
             "run_id": str(job.run_id),
-            "source": job.payload["source"],
+            "source": _source_for_read(job.payload["source"]),
             "metadata": public_metadata,
             **(
                 {"source_review": public_metadata["source_review"]}

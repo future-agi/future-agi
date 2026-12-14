@@ -21,7 +21,6 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-import jwt
 import structlog
 from django.conf import settings
 from drf_yasg import openapi
@@ -240,12 +239,13 @@ class InternalAPIView(AsyncAPIView):
         if not getattr(settings, self.legacy_secret_setting):
             raise _forbidden("Invalid token")
 
+        from tfc.utils.internal_secret import matches_internal_api_secret
+
         secret = settings.INTERNAL_API_SECRET
         if not secret:
             raise _forbidden("INTERNAL_API_SECRET not configured")
 
-        # Compare as UTF-8 bytes: compare_digest refuses non-ASCII str input.
-        if not secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8")):
+        if not matches_internal_api_secret(token):
             raise _forbidden("Invalid token")
         logger.info("livekit_api_legacy_secret_accepted", route=type(self).__name__)
 
@@ -1472,7 +1472,7 @@ class LiveKitWebhookView(AsyncAPIView):
         auth_header = request.META.get("HTTP_AUTHORIZATION", "")
         logger.info(
             "livekit_webhook_debug",
-            auth_header=auth_header[:80] if auth_header else "",
+            has_auth_header=bool(auth_header),
             body_len=len(request.body) if hasattr(request, "_request") else -1,
         )
         # LiveKit server sends Authorization: <jwt> (no "Bearer " prefix)
@@ -1512,26 +1512,14 @@ class LiveKitWebhookView(AsyncAPIView):
                 body=request.body.decode("utf-8"),
                 auth_token=token,
             )
-        except jwt.exceptions.PyJWTError as exc:
+        except Exception as exc:  # noqa: BLE001 - any failure is a 401, class logged
             logger.warning(
                 "livekit_webhook_verification_failed",
                 error_type=type(exc).__name__,
-                error_msg=str(exc),
             )
             return _gm.custom_error_response(
                 status.HTTP_401_UNAUTHORIZED,
-                f"Webhook verification failed: {type(exc).__name__}: {exc}",
-                code="not_authenticated",
-            )
-        except Exception as exc:
-            logger.exception(
-                "livekit_webhook_verification_failed",
-                error_type=type(exc).__name__,
-                error_msg=str(exc),
-            )
-            return _gm.custom_error_response(
-                status.HTTP_401_UNAUTHORIZED,
-                f"Webhook verification failed: {type(exc).__name__}: {exc}",
+                "Webhook verification failed",
                 code="not_authenticated",
             )
 

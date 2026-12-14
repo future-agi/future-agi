@@ -528,8 +528,14 @@ class EvalOrchestrator:
         ``owner`` is the lookup path to the owning dataset or project.
         """
         org_id = self._org_id
-        if org_id:
-            qs = qs.filter(**{f"{owner}__organization_id": org_id})
+        if not org_id:
+            return qs.none()
+        qs = qs.filter(
+            **{
+                f"{owner}__organization_id": org_id,
+                f"{owner}__deleted": False,
+            }
+        )
         workspace = self.eval_config.workspace
         if workspace is not None:
             from model_hub.utils.workspace_scope import workspace_filter
@@ -540,10 +546,27 @@ class EvalOrchestrator:
         return qs
 
     def _inspect_span(self, span_id: str, depth: str) -> dict:
+        from django.core.exceptions import ValidationError
+
         from tracer.models.observation_span import ObservationSpan
 
-        qs = self._scope_to_caller(ObservationSpan.objects.all(), "project")
-        span = qs.get(id=span_id)
+        from .utils import ch_fetch_span
+
+        qs = self._scope_to_caller(
+            ObservationSpan.no_workspace_objects.all(), "project"
+        )
+        try:
+            span: Any = qs.get(id=span_id)
+        except (ObservationSpan.DoesNotExist, ValidationError, ValueError):
+            span = ch_fetch_span(
+                span_id,
+                organization_id=self._org_id,
+                workspace=self.eval_config.workspace,
+            )
+            if span is None:
+                raise ObservationSpan.DoesNotExist(
+                    f"Span {span_id} not found"
+                ) from None
         if depth == "overview":
             return {
                 "span_id": str(span.id),
@@ -559,19 +582,35 @@ class EvalOrchestrator:
             return serialize_span_full(span)
 
     def _inspect_trace(self, trace_id: str, depth: str) -> dict:
-        from tracer.models.trace import Trace
-        from tracer.models.observation_span import ObservationSpan
+        from django.core.exceptions import ValidationError
 
-        qs = self._scope_to_caller(Trace.objects.all(), "project")
-        trace = qs.get(id=trace_id)
-        spans = ObservationSpan.objects.filter(trace_id=trace_id).order_by(
-            "start_time", "created_at"
-        )
+        from tracer.models.observation_span import ObservationSpan
+        from tracer.models.trace import Trace
+
+        from .utils import ch_fetch_trace_and_spans
+
+        qs = self._scope_to_caller(Trace.no_workspace_objects.all(), "project")
+        try:
+            trace: Any = qs.get(id=trace_id)
+            spans: list[Any] = list(
+                self._scope_to_caller(
+                    ObservationSpan.no_workspace_objects.filter(trace_id=trace_id),
+                    "project",
+                ).order_by("start_time", "created_at")
+            )
+        except (Trace.DoesNotExist, ValidationError, ValueError):
+            trace, spans = ch_fetch_trace_and_spans(
+                trace_id,
+                organization_id=self._org_id,
+                workspace=self.eval_config.workspace,
+            )
+            if trace is None:
+                raise Trace.DoesNotExist(f"Trace {trace_id} not found") from None
         if depth == "overview":
             return {
                 "trace_id": str(trace.id),
                 "name": trace.name,
-                "span_count": spans.count(),
+                "span_count": len(spans),
                 "outline": build_trace_outline(trace, spans),
             }
         else:  # detail
@@ -584,41 +623,67 @@ class EvalOrchestrator:
             }
 
     def _inspect_session(self, session_id: str, depth: str) -> dict:
-        from tracer.models.trace_session import TraceSession
-        from tracer.models.trace import Trace
-        from tracer.models.observation_span import ObservationSpan
+        from django.core.exceptions import ValidationError
 
-        qs = self._scope_to_caller(TraceSession.objects.all(), "project")
-        session = qs.get(id=session_id)
-        traces = Trace.objects.filter(session_id=session_id)
+        from tracer.models.observation_span import ObservationSpan
+        from tracer.models.trace import Trace
+        from tracer.models.trace_session import TraceSession
+
+        from .utils import ch_fetch_session_traces
+
+        qs = self._scope_to_caller(TraceSession.no_workspace_objects.all(), "project")
+        try:
+            session = qs.get(id=session_id)
+            traces = self._scope_to_caller(
+                Trace.no_workspace_objects.filter(session_id=session_id), "project"
+            )
+            trace_pairs = [
+                (
+                    t,
+                    list(
+                        self._scope_to_caller(
+                            ObservationSpan.no_workspace_objects.filter(trace_id=t.id),
+                            "project",
+                        ).order_by("start_time", "created_at")
+                    ),
+                )
+                for t in traces
+            ]
+            resolved_session_id = str(session.id)
+        except (TraceSession.DoesNotExist, ValidationError, ValueError):
+            trace_pairs = ch_fetch_session_traces(
+                session_id,
+                organization_id=self._org_id,
+                workspace=self.eval_config.workspace,
+            )
+            if not trace_pairs:
+                raise TraceSession.DoesNotExist(
+                    f"Session {session_id} not found"
+                ) from None
+            resolved_session_id = str(session_id)
 
         if depth == "overview":
             return {
-                "session_id": str(session.id),
+                "session_id": resolved_session_id,
                 "traces": [
                     {
                         "trace_id": str(t.id),
                         "name": t.name,
-                        "span_count": ObservationSpan.objects.filter(
-                            trace_id=t.id
-                        ).count(),
+                        "span_count": len(tspans),
                     }
-                    for t in traces
+                    for t, tspans in trace_pairs
                 ],
             }
         else:  # detail
-            result = {"session_id": str(session.id), "traces": []}
-            for t in traces:
-                spans = ObservationSpan.objects.filter(trace_id=t.id).order_by(
-                    "start_time", "created_at"
-                )
+            result = {"session_id": resolved_session_id, "traces": []}
+            for t, tspans in trace_pairs:
                 result["traces"].append(
                     {
                         "trace_id": str(t.id),
                         "name": t.name,
                         "input": t.input,
                         "output": t.output,
-                        "spans": [serialize_span_full(s) for s in spans],
+                        "spans": [serialize_span_full(s) for s in tspans],
                     }
                 )
             return result
@@ -677,17 +742,33 @@ class EvalOrchestrator:
         scope = self.eval_config.input_scope
         source_id = self.eval_config.source_id
         try:
+            from django.core.exceptions import ValidationError
+
+            from .utils import (
+                ch_fetch_session_traces,
+                ch_fetch_span,
+                ch_fetch_trace_and_spans,
+            )
+
             if scope == "cell":
                 from model_hub.models.develop_dataset import Cell
 
-                cell = Cell.objects.select_related("column").get(id=source_id)
+                cell = self._scope_to_caller(
+                    Cell.no_workspace_objects.select_related("column"),
+                    "row__dataset",
+                ).get(id=source_id)
                 self._collect_media(
                     getattr(cell.column, "data_type", "text"), cell.value
                 )
             elif scope == "dataset_row":
-                from model_hub.models.develop_dataset import Row, Cell
+                from model_hub.models.develop_dataset import Cell
 
-                cells = Cell.objects.filter(row_id=source_id).select_related("column")
+                cells = self._scope_to_caller(
+                    Cell.no_workspace_objects.filter(row_id=source_id).select_related(
+                        "column"
+                    ),
+                    "row__dataset",
+                )
                 for cell in cells:
                     self._collect_media(
                         getattr(cell.column, "data_type", "text"), cell.value
@@ -695,24 +776,70 @@ class EvalOrchestrator:
             elif scope == "span":
                 from tracer.models.observation_span import ObservationSpan
 
-                span = ObservationSpan.objects.get(id=source_id)
-                self._detect_media_in_text(span.input)
-                self._detect_media_in_text(span.output)
+                try:
+                    span: Any = self._scope_to_caller(
+                        ObservationSpan.no_workspace_objects.all(), "project"
+                    ).get(id=source_id)
+                except (ObservationSpan.DoesNotExist, ValidationError, ValueError):
+                    span = ch_fetch_span(
+                        source_id,
+                        organization_id=self._org_id,
+                        workspace=self.eval_config.workspace,
+                    )
+                if span is not None:
+                    self._detect_media_in_text(span.input)
+                    self._detect_media_in_text(span.output)
             elif scope == "trace":
                 from tracer.models.observation_span import ObservationSpan
 
-                spans = ObservationSpan.objects.filter(trace_id=source_id)
+                try:
+                    spans: list[Any] = list(
+                        self._scope_to_caller(
+                            ObservationSpan.no_workspace_objects.filter(
+                                trace_id=source_id
+                            ),
+                            "project",
+                        )
+                    )
+                except (ValidationError, ValueError):
+                    spans = []
+                if not spans:
+                    _, spans = ch_fetch_trace_and_spans(
+                        source_id,
+                        organization_id=self._org_id,
+                        workspace=self.eval_config.workspace,
+                    )
                 for span in spans:
                     self._detect_media_in_text(span.input)
                     self._detect_media_in_text(span.output)
             elif scope == "session":
-                from tracer.models.trace import Trace
                 from tracer.models.observation_span import ObservationSpan
+                from tracer.models.trace import Trace
 
-                trace_ids = Trace.objects.filter(session_id=source_id).values_list(
-                    "id", flat=True
-                )
-                spans = ObservationSpan.objects.filter(trace_id__in=trace_ids)
+                try:
+                    trace_ids = list(
+                        self._scope_to_caller(
+                            Trace.no_workspace_objects.filter(session_id=source_id),
+                            "project",
+                        ).values_list("id", flat=True)
+                    )
+                    spans = list(
+                        self._scope_to_caller(
+                            ObservationSpan.no_workspace_objects.filter(
+                                trace_id__in=trace_ids
+                            ),
+                            "project",
+                        )
+                    )
+                except (ValidationError, ValueError):
+                    spans = []
+                if not spans:
+                    ch_pairs = ch_fetch_session_traces(
+                        source_id,
+                        organization_id=self._org_id,
+                        workspace=self.eval_config.workspace,
+                    )
+                    spans = [sp for _, tspans in ch_pairs for sp in tspans]
                 for span in spans:
                     self._detect_media_in_text(span.input)
                     self._detect_media_in_text(span.output)

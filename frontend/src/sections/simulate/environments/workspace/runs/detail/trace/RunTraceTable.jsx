@@ -766,6 +766,15 @@ export default function RunTraceTable({
     [chatRun, visibleColumns],
   );
 
+  const anyGroupOpen = groupView.all || groupView.expanded.size > 0;
+  const tableColumns = useMemo(() => {
+    if (!groupBy || anyGroupOpen || !shownColumns.has("scenario"))
+      return shownColumns;
+    const next = new Set(shownColumns);
+    next.delete("scenario");
+    return next;
+  }, [groupBy, anyGroupOpen, shownColumns]);
+
   // The eval columns to render come from the data-driven column descriptors.
   const evals = useMemo(
     () =>
@@ -1148,7 +1157,7 @@ export default function RunTraceTable({
               <TraceTableSkeleton />
             ) : isLoading ? (
               <TraceRowsSkeleton
-                columns={shownColumns}
+                columns={tableColumns}
                 scored={[
                   ...(shownColumns.has("subGoalEvals")
                     ? subGoalEvals.map((e) => ({
@@ -1197,7 +1206,7 @@ export default function RunTraceTable({
             ) : (
               <TraceTable
                 key={groupBy}
-                columns={shownColumns}
+                columns={tableColumns}
                 groups={groups}
                 rows={groupBy ? null : tasks}
                 evals={shownEvals}

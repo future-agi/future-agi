@@ -84,7 +84,7 @@ ALWAYS_DISALLOWED_URLS = [
     "wss://lk.example.com:0",
     "wss://user:pass@lk.example.com",
     "wss://@lk.example.com",
-    "wss://lk.example.com\\@evil.example",
+    "wss://lk.example.com\\@other.example",
     "wss://lk.example.com\r\nX-Test: 1",
     "ws://127.0.0.1:7880",
     "http://169.254.169.254",

@@ -164,6 +164,31 @@ class _Copies:
         rows = [s for s in self._scoped(project_id) if s.trace_id in trace_ids]
         return sorted(rows, key=lambda s: (s.trace_id, s.start_time, s.id))
 
+    def root_ids_by_trace_ids(self, trace_ids, project_ids=None):
+        ids = {str(t) for t in trace_ids}
+        roots = {}
+        for span in sorted(
+            self._scoped(project_ids=project_ids),
+            key=lambda s: (s.trace_id, s.start_time, s.id),
+        ):
+            if not span.parent_span_id and span.trace_id in ids:
+                roots.setdefault(span.trace_id, (span.id, span.project_id))
+        return roots
+
+    def scope_by_ids(self, span_ids, *, project_ids=None):
+        ids = {str(s) for s in span_ids}
+        scopes = {}
+        for span in self._scoped(project_ids=project_ids):
+            if span.id in ids:
+                scopes.setdefault(
+                    span.id,
+                    SimpleNamespace(
+                        project_id=span.project_id,
+                        trace_id=span.trace_id,
+                    ),
+                )
+        return scopes
+
     def list_by_ids(self, span_ids, *, project_id=None, **_):
         rows = [s for s in self._scoped(project_id) if s.id in span_ids]
         return list(reversed(rows))  # merged into a dict, the newest write wins

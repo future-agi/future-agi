@@ -3989,6 +3989,38 @@ class TestVerifiedDerivations:
     @pytest.mark.django_db(transaction=True)
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
+        ("duration_seconds", "minutes"),
+        [
+            (1, 10 / 60),
+            (10, 10 / 60),
+            (11, 11 / 60),
+            (59, 59 / 60),
+            (60, 1.0),
+            (61, 61 / 60),
+        ],
+    )
+    async def test_deduct_bills_voice_per_second_with_10s_minimum(
+        self, call_execution: CallExecution, duration_seconds: int, minutes: float
+    ) -> None:
+        """VOICE_CALL carries fractional minutes (per second, 10 s minimum),
+        never whole minutes."""
+        from simulate.temporal.types.activities import DeductCostInput
+
+        deduct = _ee_voice_large().deduct_call_cost
+        call_execution.duration_seconds = duration_seconds
+        await call_execution.asave(update_fields=["duration_seconds"])
+        arg = DeductCostInput(call_id=str(call_execution.pk), org_id="org", cost=0)
+        with patch("ee.usage.services.emitter.emit") as emit:
+            await _result_read_env(workflow_run_id="run-1").run(deduct, arg)
+
+        (call,) = emit.call_args_list
+        event = call.args[0]
+        assert event.amount == pytest.approx(minutes, abs=1e-6)
+        assert event.properties["duration_seconds"] == duration_seconds
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
         "answer",
         [
             pytest.param(

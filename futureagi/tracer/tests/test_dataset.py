@@ -3387,8 +3387,16 @@ class TestExportChildSpansBelongToTheSourceOrganization:
         payload = _export_body(observe_project, CHILD_COLUMN, trace_ids=[bad_trace])
         response, dispatched = _dispatch_export(auth_client, payload)
         assert response.status_code == status.HTTP_200_OK, response.json()
-        with pytest.raises(ConflictingSpanOwnerError):
+        from temporalio.exceptions import ApplicationError
+
+        from tracer.services.dataset_export_scope import DENIED_ERROR_TYPE
+
+        with pytest.raises(ApplicationError) as exc_info:
             _run_dispatched(dispatched)
+        assert exc_info.value.type == DENIED_ERROR_TYPE
+        assert exc_info.value.non_retryable is True
+        assert exc_info.value.details[0]["reason"] == "conflicting_span_owner"
+        assert isinstance(exc_info.value.__cause__, ConflictingSpanOwnerError)
         assert _row_count(get_result(response)["dataset_id"]) == 0
 
 

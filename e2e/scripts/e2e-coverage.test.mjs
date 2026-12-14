@@ -541,6 +541,29 @@ test("detectNewSurface: a bug fix plus its regression test is not NEW-FLOW", () 
   assert.equal(r.classification, "UNDETERMINED");
 });
 
+test("detectNewSurface: migration in one app is not flagged by serializer in another app", () => {
+  assert.deepEqual(
+    detectNewSurface(
+      {
+        "futureagi/mcp_server/migrations/0006_mcpconnection_oauth_generation.py":
+          {
+            status: "A",
+            added: ["migrations.AddField(model_name='mcpconnection', name='oauth_generation')"],
+            removed: [],
+          },
+        "futureagi/simulate/serializers/agent_fix.py": {
+          status: "M",
+          added: ["proposer_model = serializers.CharField()"],
+          removed: [],
+        },
+      },
+      "fix",
+      [],
+    ),
+    [],
+  );
+});
+
 test("detectNewSurface: editing a paths.js value does not fire the key signal", () => {
   const edit = {
     "frontend/src/routes/paths.js": {

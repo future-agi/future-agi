@@ -2,7 +2,6 @@ import base64
 import json
 import math
 import re
-import traceback
 import uuid
 from collections import defaultdict
 from collections.abc import Sequence
@@ -1686,7 +1685,10 @@ def bulk_create_observation_span_task(
             error=str(exc),
         )
     except Exception as exc:
-        logger.exception(
-            f"Error processing spans in bulk: {exc}\n{traceback.format_exc()}"
+        logger.error(
+            "trace_ingestion_bulk_processing_failed",
+            payload_key=payload_key,
+            payload_format=payload_format,
+            **_database_error_codes(exc),
         )
         raise

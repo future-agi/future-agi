@@ -3511,6 +3511,13 @@ class GetDatasetTableView(APIView):
                 has_more = end < total_rows
                 next_page_index = current_page + 1 if has_more else None
                 next_cursor = None
+            synthetic_error = (
+                dataset_config.get("synthetic_generation_error")
+                if isinstance(dataset_config, dict)
+                else None
+            )
+            if synthetic_error and synthetic_error not in error_messages:
+                error_messages.append(synthetic_error)
             response_data = {
                 "metadata": {
                     "dataset_name": dataset.name,
@@ -3625,6 +3632,12 @@ class GetDatasetTableView(APIView):
                 if isinstance(dataset.dataset_config, dict)
                 else {}
             )
+            synthetic_error = dataset_config.get("synthetic_generation_error")
+            if synthetic_error:
+                return {
+                    "dataset_status": DatasetStatus.FAILED.value,
+                    "reason": synthetic_error,
+                }
             if dataset_config.get("dataset_source_local"):
                 if deadline is not None:
                     deadline.set_statement_timeout()
@@ -6290,6 +6303,7 @@ class UpdateCellValueView(APIView):
                     Q(column__dataset_id=dataset_pk) | Q(column__dataset__isnull=True),
                     row_id=row_id,
                     row__dataset_id=dataset_pk,
+                    row__deleted=False,
                     column_id=column_id,
                     column__deleted=False,
                 )
@@ -6635,7 +6649,9 @@ class UpdateRowView(APIView):
             if not rows:
                 return self._gm.bad_request(get_error_message("DATA_MISSING"))
 
-            dataset = get_object_or_404(Dataset, id=dataset_id)
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            if dataset is None:
+                return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
             # Get valid columns for this dataset
             columns = Column.objects.filter(dataset=dataset, deleted=False).exclude(

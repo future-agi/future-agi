@@ -600,6 +600,7 @@ export const endpoints = {
   knowledge: {
     knowledgeBase: apiPath("/model-hub/knowledge-base/"),
     list: apiPath("/model-hub/knowledge-base/get/"),
+    dropdownList: apiPath("/model-hub/knowledge-base/list/"),
     files: apiPath("/model-hub/knowledge-base/files/"),
     readiness: apiPath("/model-hub/knowledge-base/readiness/"),
     retryFiles: apiPath("/model-hub/knowledge-base/files/retry/"),

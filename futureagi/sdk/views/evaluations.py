@@ -14,7 +14,9 @@ from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models import User, Workspace
+from accounts.services.scope_selection import explicit_scope_id
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -323,6 +325,15 @@ class StandaloneEvalView(APIView):
         except EvaluationDenied as denial:
             logger.warning("sdk_evaluation_denied", code=denial.code)
             return denial.response(self._gm)
+        except UpstreamUnavailableError:
+            # The model gateway could not be reached (connection, timeout or
+            # 5xx after retries): retryable, not a server bug.
+            logger.warning("sdk_protect_upstream_unavailable", eval_id=eval_id)
+            return self._gm.custom_error_response(
+                503,
+                get_error_message("PROTECT_UPSTREAM_UNAVAILABLE"),
+                code="service_unavailable",
+            )
         except Exception as e:  # noqa: BLE001 - request boundary; fixed 500, class only
             # The judge's text can quote a provider's reply: log the class only.
             logger.error(
@@ -405,6 +416,19 @@ def _failure_code(metadata):
         return metadata["error_code"]
     denial = metadata.get("denial")
     return denial.get("code") if isinstance(denial, dict) else None
+
+
+def _is_unpinned_api_key_workspace(request) -> bool:
+    """Whether ``request`` authenticated with a workspace-less API key and no
+    explicit workspace selector, so ``request.workspace`` came from the user's
+    mutable workspace preference."""
+    key = getattr(request, "org_api_key", None)
+    if key is None or getattr(key, "workspace_id", None) is not None:
+        return False
+    selected = explicit_scope_id(
+        request, "workspace", bound_id=None, bound_route_only=True
+    )
+    return selected is None
 
 
 class StandaloneEvalView_v2(APIView):
@@ -649,6 +673,9 @@ class StandaloneEvalView_v2(APIView):
             error_localizer_enabled = request.validated_data.get(
                 "error_localizer", False
             )
+            if trace_eval and _is_unpinned_api_key_workspace(request):
+                async_hook["workspace_unpinned"] = True
+                sync_hook["workspace_unpinned"] = True
 
             eval_config = {
                 "eval_templates": eval_name,

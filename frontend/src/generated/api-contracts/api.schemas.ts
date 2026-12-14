@@ -28620,6 +28620,7 @@ export interface AgentFixIssueRunApi {
    */
   cost_margin_pct?: number;
   cost_limit_usd?: number | null;
+  proposer_model?: string | null;
   notify_me?: boolean;
   /**
    * The import's cases to keep: drafted ones, and repeats of scenarios the suite already holds.
@@ -28749,6 +28750,7 @@ export interface AgentFixRequestApi {
   variations_pending?: boolean;
   variation_parents?: AgentFixRequestApiVariationParents;
   allowed_models?: string[];
+  proposer_model?: string | null;
   reply_latency_margin_pct?: number;
   cost_margin_pct?: number;
   cost_limit_usd?: number | null;
@@ -29002,6 +29004,11 @@ export interface AgentFixLaunchApi {
    */
   cost_margin_pct?: number;
   cost_limit_usd?: number;
+  /**
+   * @minLength 1
+   * @maxLength 200
+   */
+  proposer_model?: string;
   notify_me?: boolean;
 }
 
@@ -29205,6 +29212,7 @@ export interface AgentFixLaunchOptionsApi {
   surfaces: AgentFixLaunchSurfaceApi[];
   defaults: AgentFixLaunchDefaultsApi;
   limits: AgentFixLaunchLimitsApi;
+  readonly engine_models?: readonly string[];
   blocked: AgentFixLaunchBlockedApi | null;
   variations_blocked: AgentFixFailureApi | null;
   held_back_scenario_keys: string[] | null;
@@ -38252,6 +38260,7 @@ export interface EvidenceImportRunEpochApi {
    */
   cost_margin_pct?: number;
   cost_limit_usd?: number | null;
+  proposer_model?: string | null;
   notify_me?: boolean;
   /**
    * The import's drafted cases to keep; every other case of the import is discarded.
@@ -63654,6 +63663,18 @@ export interface ActivationRequestApi {
   deployment_type?: string;
   /**
    * @minLength 1
+   * @maxLength 8192
+   */
+  license_key?: string;
+  /** @minimum 0 */
+  activation_timestamp?: number;
+  /**
+   * @minLength 1
+   * @pattern ^[0-9a-f]{64}$
+   */
+  activation_proof?: string;
+  /**
+   * @minLength 1
    * @pattern ^[0-9a-f]{64}$
    */
   license_key_hash?: string;
@@ -63677,6 +63698,8 @@ export interface ActivationResponseApi {
   allowed_services: string[];
   allowed_models: string[];
   scope: ActivationResponseApiScope;
+  /** @minLength 1 */
+  heartbeat_secret?: string;
 }
 
 export interface WorkspaceRefApi {

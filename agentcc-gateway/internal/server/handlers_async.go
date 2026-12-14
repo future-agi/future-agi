@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,16 +58,17 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 
 	now := time.Now()
 	job := &async.Job{
-		ID:           async.GenerateJobID(),
-		Status:       async.StatusQueued,
-		OrgID:        orgID,
-		Principal:    caller.principal,
-		EndpointType: rc.EndpointType,
-		Request:      rc.Request,
-		Metadata:     copyMetadata(rc.Metadata),
-		CreatedAt:    now,
-		TTL:          ttl,
-		ExpiresAt:    now.Add(ttl + 24*time.Hour), // extra buffer before GC
+		ID:                 async.GenerateJobID(),
+		Status:             async.StatusQueued,
+		OrgID:              orgID,
+		Principal:          caller.principal,
+		EndpointType:       rc.EndpointType,
+		Request:            rc.Request,
+		Metadata:           copyMetadata(rc.Metadata),
+		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
+		CreatedAt:          now,
+		TTL:                ttl,
+		ExpiresAt:          now.Add(ttl + 24*time.Hour), // extra buffer before GC
 	}
 
 	// Capture the admission response before a worker can mutate the live job.

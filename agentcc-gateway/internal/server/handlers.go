@@ -2813,6 +2813,12 @@ func isBlockedMetadataKey(key string) bool {
 	case "provider_locked", "provider_lock_target":
 		// Lock results belong to the server; provider_lock remains a caller request.
 		return true
+	case "gateway_log_storage_mode", "gateway_logs_storage_mode", "gateway_log_storage_enabled":
+		// Owned by the organization retention/ZDR policy (OME-1480). Callers
+		// must never inject log-storage control flags through x-agentcc-metadata
+		// or request body metadata to bypass request logging, alerts, webhooks,
+		// or storage metering.
+		return true
 	case "model_alias":
 		// The access-group alias a request named. The server writes it after
 		// the caller's metadata is merged, and only when an alias resolves; the
