@@ -284,6 +284,17 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 # --------------------------------------------------------------------------
 
 
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _ascii_lower(value: str) -> str:
+    """Fold ASCII letters A-Z to lowercase without folding non-ASCII letters."""
+    return value.translate(_ASCII_LOWER_TABLE)
+
+
 def _check_shared_link_access(request, token):
     """Load a share token's link and apply its access rules.
 
@@ -318,9 +329,13 @@ def _check_shared_link_access(request, token):
                 "Authentication required to access this link",
                 code="not_authenticated",
             )
-        has_access = link.access_list.filter(
-            email__iexact=request.user.email, deleted=False
-        ).exists()
+        user_email = _ascii_lower(request.user.email or "")
+        has_access = bool(user_email) and any(
+            _ascii_lower(addr) == user_email
+            for addr in link.access_list.filter(deleted=False).values_list(
+                "email", flat=True
+            )
+        )
         # Also allow the creator
         if not has_access and request.user != link.created_by:
             return None, _gm.forbidden_response(
@@ -789,9 +804,15 @@ def _grant_access(link, email, granted_by):
     still counts it, so re-inviting restores that row instead of inserting.
     """
     user = User.objects.filter(email=email).first()
-    entry = SharedLinkAccess.all_objects.filter(
-        shared_link=link, email__iexact=email
-    ).first()
+    folded_email = _ascii_lower(email)
+    entry = next(
+        (
+            candidate
+            for candidate in SharedLinkAccess.all_objects.filter(shared_link=link)
+            if _ascii_lower(candidate.email) == folded_email
+        ),
+        None,
+    )
     if entry is None:
         entry = SharedLinkAccess.objects.create(
             shared_link=link, email=email, user=user, granted_by=granted_by
