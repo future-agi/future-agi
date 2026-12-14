@@ -116,6 +116,8 @@ func (h *Handlers) CreateSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	// An Enforce redact/mask rewrites the input forwarded below.
+	rc.GuardrailNativeRewriter = speechRewriter{req: &req}
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
 	var audioData []byte
@@ -620,6 +622,8 @@ func (h *Handlers) StreamSpeech(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rc.SelectedGuardrailRequest = speechGuardrailRequest(&req)
+	// An Enforce redact/mask rewrites the input forwarded below.
+	rc.GuardrailNativeRewriter = speechRewriter{req: &req}
 	rc.GuardrailOutputUnsupported = "HTTP speech output is binary audio, not inspectable text"
 
 	// Post-plugins run once the stream has ended, when the audio size is known.

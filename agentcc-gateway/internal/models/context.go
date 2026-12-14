@@ -102,6 +102,11 @@ type RequestContext struct {
 	// Only selected checks use this marker; legacy checks retain their mutable
 	// working projection and remediation order.
 	GuardrailInspectionOnly bool
+	// GuardrailNativeRewriter is set by a handler that forwards its own typed
+	// request (native completions, embeddings, speech) when that request's
+	// text can be rewritten. An Enforce remediation the forwarded body would
+	// otherwise not carry is applied through it; without one it refuses.
+	GuardrailNativeRewriter NativeInputRewriter
 	// Unsupported reasons describe route capabilities, never client content.
 	// Selected-key checks must not treat token IDs or binary output as empty text.
 	GuardrailInputUnsupported  string
@@ -324,6 +329,7 @@ func (rc *RequestContext) Release() {
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
 	rc.GuardrailInspectionOnly = false
+	rc.GuardrailNativeRewriter = nil
 	rc.GuardrailInputUnsupported = ""
 	rc.GuardrailOutputUnsupported = ""
 	rc.IsStream = false
@@ -522,4 +528,14 @@ func GetRequestContext(ctx context.Context) *RequestContext {
 		return rc
 	}
 	return nil
+}
+
+// NativeInputRewriter lets guardrail remediation rewrite a natively forwarded
+// request. RewriteView returns a fresh copy of the request's text, one user
+// message per forwarded text field in order, or nil when it is not plain text.
+// ApplyRewrite writes a remediated copy back and reports false, changing
+// nothing, when the copy no longer has that shape.
+type NativeInputRewriter interface {
+	RewriteView() *ChatCompletionRequest
+	ApplyRewrite(*ChatCompletionRequest) bool
 }

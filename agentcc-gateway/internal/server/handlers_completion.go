@@ -189,6 +189,8 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 				selected.Messages = append(selected.Messages, textMessage("user", req.Suffix))
 			}
 			rc.SelectedGuardrailRequest = &selected
+			// An Enforce redact/mask rewrites the prompt and suffix forwarded below.
+			rc.GuardrailNativeRewriter = completionRewriter{req: &req, chat: rc.Request}
 		} else {
 			rc.GuardrailInputUnsupported = "native completion prompt is not text; token IDs and unsupported input forms cannot be inspected"
 		}

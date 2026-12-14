@@ -202,9 +202,10 @@ func routeR2AssertOutcome(t *testing.T, audit *runtimePolicyAudit, name, mode, o
 	return models.GuardrailResult{}
 }
 
-// Native projections are inspection-only; translated completion remediation is
-// wire-backed. In particular an earlier remediator must not conceal an email
-// from a later Block while forwarding the unchanged native CompletionRequest.
+// Native projections are inspection-only, so an Enforce remediation is applied
+// by rewriting the native CompletionRequest; translated completion remediation
+// is wire-backed. An earlier remediator must not conceal an email from a later
+// Block.
 func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 	for _, source := range []string{"static", "org", "key"} {
 		for _, path := range []string{"native", "translated", "translated-stream"} {
@@ -228,10 +229,16 @@ func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 								t.Fatal(err)
 							}
 							blocked := path == "native" && key == "a" && mode == "enforce" && action == "block"
-							status, expectedPath, expectedBody := 200, "/v1/completions", routeR2JSON(t, &req)
+							remediated := source != "key" || (key == "a" && mode == "enforce")
+							native := req
+							if remediated {
+								// The native request is rewritten, never forwarded raw.
+								native.Prompt = json.RawMessage(`"contact [REDACTED:email]"`)
+							}
+							status, expectedPath, expectedBody := 200, "/v1/completions", routeR2JSON(t, &native)
 							if path != "native" {
 								chat := req.ToChatRequest()
-								if source != "key" || (key == "a" && mode == "enforce") {
+								if remediated {
 									chat.Messages[0].Content = json.RawMessage(`"contact [REDACTED:email]"`)
 								}
 								if req.Stream {
