@@ -148,11 +148,18 @@ spec:
             {{- $containerSecurity | nindent 12 }}
           volumeMounts:
             {{- include "futureagi.python.volumeMounts" . | trim | nindent 12 }}
+            {{- /* The session exchange's signing key and the revocation channel (omega/_omega.tpl). */}}
+            {{- with include "futureagi.omega.backend.volumeMounts" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with $b.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
       volumes:
         {{- include "futureagi.python.volumes" . | trim | nindent 8 }}
+        {{- with include "futureagi.omega.backend.volumes" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- with $b.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

@@ -284,3 +284,59 @@ test("429 response names rateClass, limit, and plan, and refused API-key calls s
   );
   assert.equal(gateway.calls.upstream.length, 2);
 });
+
+test("concurrent first calls on one cold API key pay one key exchange and are then limited before theirs", async (t) => {
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    handler: {
+      exchange: async () => {
+        // A slow exchange, so every call arrives while the first one is still in flight.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+    },
+  });
+  const responses = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      fetch(`${gateway.base}${EXEC_PATH}`, {
+        method: "POST",
+        headers: {
+          "x-api-key": "test-api-key-cold",
+          "x-secret-key": "test-secret-key-cold",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo ok" }),
+      }),
+    ),
+  );
+  const statuses = responses.map((response) => response.status).sort();
+  assert.deepEqual(statuses, [200, 200, 429, 429, 429, 429]);
+  assert.equal(gateway.calls.upstream.length, 2);
+  // Without the shared cold exchange every one of the 6 calls paid one. Here only the first
+  // call and the calls the limiter admitted do (the first call itself may be the one refused).
+  assert.ok(
+    gateway.calls.exchange.length <= 3,
+    `refused calls paid key exchanges: ${gateway.calls.exchange.length}`,
+  );
+});

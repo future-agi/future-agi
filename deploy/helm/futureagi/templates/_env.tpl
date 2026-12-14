@@ -42,8 +42,10 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "PROPERTY_CATALOG_CONSUMER_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
-{{- if and (include "futureagi.omega.enabled" $root) (dig "omega" "internalToken" "existingSecret" "" $v) -}}
-{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" (dig "omega" "internalToken" "existingSecret" "" $v) "key" (dig "omega" "internalToken" "secretKey" "token" $v)) -}}
+{{- /* dig needs a plain map: .Values itself is chartutil.Values, so start from .Values.omega. */ -}}
+{{- $omegaValues := $v.omega | default dict -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "internalToken" "existingSecret" "" $omegaValues) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" (dig "internalToken" "existingSecret" "" $omegaValues) "key" (dig "internalToken" "secretKey" "token" $omegaValues)) -}}
 {{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
