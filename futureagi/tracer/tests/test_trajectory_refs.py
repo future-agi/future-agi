@@ -383,7 +383,11 @@ def _session_builder():
         (TrajectoryReadState.KILLED, True, False),
     ],
 )
-def test_current_facts_skip_a_compacted_scope(state, compacted, expected):
+def test_current_facts_skip_a_compacted_scope(monkeypatch, state, compacted, expected):
+    from tracer.services.clickhouse.v2.query_builders import session_list
+
+    # The scope decision as it will run once current facts can serve a page.
+    monkeypatch.setattr(session_list, "CURRENT_FACTS_RESOURCE_MARK_SOURCE", True)
     builder = _session_builder()
     with (
         pinned_read_state(state),
@@ -399,6 +403,16 @@ def test_current_facts_skip_a_compacted_scope(state, compacted, expected):
         trajectory_sql.pinned_compacted_scope(not compacted),
     ):
         assert builder._current_facts_available() is expected
+
+
+@pytest.mark.parametrize("state", list(TrajectoryReadState))
+def test_current_facts_stay_off_without_a_resource_mark_source(state):
+    """Current facts hold no resource marks: no read state or scope lets
+    them serve a page while CURRENT_FACTS_RESOURCE_MARK_SOURCE is False."""
+    builder = _session_builder()
+    with pinned_read_state(state), trajectory_sql.pinned_compacted_scope(False):
+        assert builder._current_facts_available() is False
+        assert builder._page_message_refs() is state.projects_pointers
 
 
 def _session_page_sql(state):
@@ -710,7 +724,10 @@ def test_rca_search_keeps_the_dev_sql_outside_a_compacted_scope(monkeypatch):
         assert len(seen) == 2
         for sql in seen:
             assert ("rca_traces" in sql) is logical
-            assert ("toString(trace_id) IN %(tids)s" in sql) is (not logical)
+            # The dev SQL compares the trace key bare: toString() would
+            # defeat the primary-key and bloom-index pruning.
+            assert ("trace_id IN %(tids)s" in sql) is (not logical)
+            assert "toString(trace_id) IN %(tids)s" not in sql
 
 
 def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):

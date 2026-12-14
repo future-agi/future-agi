@@ -835,6 +835,16 @@ def test_trace_to_graph_view_answers_503_for_a_preview(
 # --------------------------------------------------------------------------- #
 # Falcon tools: read_trace_span and the trace explorer's _fetch_full_span
 # --------------------------------------------------------------------------- #
+def _organization_without_calls(monkeypatch):
+    """The tools serve span content through the recording gate; an
+    organization with no simulation call needs no evidence read, so these
+    tests reach the trajectory checks with the gate still in the path."""
+    monkeypatch.setattr(
+        "simulate.utils.recording_visibility.organization_has_calls",
+        lambda *_a, **_kw: False,
+    )
+
+
 def test_read_trace_span_full_content_or_tool_error(monkeypatch, full, missing):
     from ai_tools.base import ToolContext
     from ai_tools.tools.tracing.read_trace_span import (
@@ -843,6 +853,7 @@ def test_read_trace_span_full_content_or_tool_error(monkeypatch, full, missing):
     )
     from tracer.models.trace import Trace
 
+    _organization_without_calls(monkeypatch)
     # The tool scopes the lookup with a positional Q (project_scope_q).
     monkeypatch.setattr(
         Trace.objects,
@@ -891,6 +902,7 @@ def test_explore_trace_legacy_summarizes_full_content_or_refuses(
             return SimpleNamespace(id=TRACE_ID, project_id=PROJECT_ID)
 
     monkeypatch.setattr(Trace, "objects", _Traces())
+    _organization_without_calls(monkeypatch)
     reply = SimpleNamespace(
         message=SimpleNamespace(content='{"sub_flows": [], "trace_overview": ""}')
     )

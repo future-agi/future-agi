@@ -22,6 +22,10 @@ from tracer.services.clickhouse import (
     span_attribute_lookups,
 )
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 
 class _CapturingSpanReaderClient:
@@ -120,10 +124,7 @@ def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
     tids = ["trace-1", "trace-2"]
     with (
         patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration.is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
+        pinned_read_state(TrajectoryReadState.NOT_READY),
     ):
         cluster_rca_spans.list_spans_in_traces(pid, tids)
         cluster_rca_spans.search_spans_in_traces(pid, tids, "timeout")
@@ -137,10 +138,7 @@ def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
 
     with (
         patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration.is_trajectory_store_read_enabled",
-            return_value=True,
-        ),
+        pinned_read_state(TrajectoryReadState.READY),
     ):
         cluster_rca_spans.trace_roots(pid, tids)
 
