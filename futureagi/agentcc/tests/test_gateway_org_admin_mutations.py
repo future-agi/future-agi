@@ -605,3 +605,133 @@ class TestGatewayOrgAdminMutations:
         env.org_provider.refresh_from_db()
         assert env.org_provider.deleted is False
         gateway_mocks.assert_not_called()
+
+
+ORG_CONFIGS = "/agentcc/org-configs/"
+PROVIDER_CREDENTIALS = "/agentcc/provider-credentials/"
+ROUTING_POLICIES = "/agentcc/routing-policies/"
+
+
+def _viewset_write_requests(env):
+    """Every write route of the org-config, provider-credential and
+    routing-policy viewsets, keyed to existing rows where one exists."""
+    config_id = env.initial_config.id
+    provider_id = env.org_provider.id
+    policy_id = uuid.uuid4()
+    return [
+        ("post", ORG_CONFIGS, {"cache": {"enabled": True}}),
+        ("put", f"{ORG_CONFIGS}{config_id}/", {"cache": {"enabled": True}}),
+        ("patch", f"{ORG_CONFIGS}{config_id}/", {"cache": {"enabled": True}}),
+        ("delete", f"{ORG_CONFIGS}{config_id}/", None),
+        ("post", f"{ORG_CONFIGS}{config_id}/activate/", {}),
+        (
+            "post",
+            PROVIDER_CREDENTIALS,
+            {
+                "provider_name": "member-created-provider",
+                "credentials": {"api_key": "sk-member-blocked"},
+            },
+        ),
+        ("put", f"{PROVIDER_CREDENTIALS}{provider_id}/", {"display_name": "Member"}),
+        ("patch", f"{PROVIDER_CREDENTIALS}{provider_id}/", {"display_name": "Member"}),
+        ("delete", f"{PROVIDER_CREDENTIALS}{provider_id}/", None),
+        (
+            "post",
+            f"{PROVIDER_CREDENTIALS}{provider_id}/rotate/",
+            {"credentials": {"api_key": "sk-member-rotated"}},
+        ),
+        ("post", f"{PROVIDER_CREDENTIALS}fetch_models/", {"provider_name": "openai"}),
+        ("post", ROUTING_POLICIES, {"name": "member-policy", "config": {}}),
+        ("put", f"{ROUTING_POLICIES}{policy_id}/", {"name": "member-policy"}),
+        ("patch", f"{ROUTING_POLICIES}{policy_id}/", {"name": "member-policy"}),
+        ("delete", f"{ROUTING_POLICIES}{policy_id}/", None),
+        ("post", f"{ROUTING_POLICIES}{policy_id}/activate/", {}),
+        ("post", f"{ROUTING_POLICIES}sync/", {}),
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+class TestGatewayResourceViewSetsRequireOrgAdmin:
+    """The org-config, provider-credential and routing-policy viewsets change
+    the same organization-wide gateway config, so their writes need the same
+    organization Admin or Owner role as the gateway actions."""
+
+    @pytest.mark.parametrize(
+        "actor_attr",
+        ["member_a_writer", "member_a_ws_admin", "legacy_ws_admin_a", "viewer_a"],
+    )
+    def test_non_admin_writes_are_refused_and_change_nothing(
+        self, two_workspace_gateway, gateway_mocks, actor_attr
+    ):
+        env = two_workspace_gateway
+        client_a = password_sign_in(getattr(env, actor_attr), env.workspace_a)
+
+        for method, path, payload in _viewset_write_requests(env):
+            send = getattr(client_a, method)
+            response = (
+                send(path) if payload is None else send(path, payload, format="json")
+            )
+            assert response.status_code == status.HTTP_403_FORBIDDEN, (
+                method,
+                path,
+                response.content,
+            )
+
+        configs = AgentccOrgConfig.no_workspace_objects.filter(
+            organization=env.organization, deleted=False
+        )
+        assert configs.count() == 1
+        assert configs.get().is_active is True
+        env.org_provider.refresh_from_db()
+        assert env.org_provider.deleted is False
+        assert env.org_provider.display_name == "Org OpenAI"
+        assert not AgentccProviderCredential.no_workspace_objects.filter(
+            organization=env.organization,
+            provider_name="member-created-provider",
+        ).exists()
+        gateway_mocks.assert_not_called()
+
+    def test_non_admin_can_still_read(self, two_workspace_gateway):
+        env = two_workspace_gateway
+        client_a = password_sign_in(env.member_a_writer, env.workspace_a)
+
+        for path in (ORG_CONFIGS, PROVIDER_CREDENTIALS, ROUTING_POLICIES):
+            response = client_a.get(path)
+            assert response.status_code == status.HTTP_200_OK, (path, response.content)
+
+    @pytest.mark.parametrize("actor_attr", ["org_admin", "org_owner"])
+    def test_org_admin_and_owner_pass_the_role_check(
+        self, two_workspace_gateway, gateway_mocks, actor_attr
+    ):
+        env = two_workspace_gateway
+        client_a = password_sign_in(getattr(env, actor_attr), env.workspace_a)
+
+        response = client_a.post(
+            f"{ORG_CONFIGS}{env.initial_config.id}/activate/", {}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+
+    def test_non_admin_cannot_probe_provider_names(
+        self, two_workspace_gateway, gateway_mocks
+    ):
+        env = two_workspace_gateway
+        client_a = password_sign_in(env.member_a_writer, env.workspace_a)
+
+        for path, payload in (
+            (REMOVE_PROVIDER, {"name": "no-such-provider"}),
+            (REMOVE_PROVIDER, {"name": "org-openai"}),
+            (
+                UPDATE_PROVIDER,
+                {"name": "no-such-provider", "config": {"display_name": "x"}},
+            ),
+        ):
+            response = client_a.post(path, payload, format="json")
+            # The role is checked first, so a missing provider and an existing
+            # one answer the same.
+            assert response.status_code == status.HTTP_403_FORBIDDEN, (
+                path,
+                payload,
+                response.content,
+            )
