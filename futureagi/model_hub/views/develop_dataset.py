@@ -3518,7 +3518,7 @@ class GetDatasetTableView(APIView):
             )
             if synthetic_error and synthetic_error not in error_messages:
                 error_messages.append(synthetic_error)
-            response_data = {
+            response_data: dict[str, Any] = {
                 "metadata": {
                     "dataset_name": dataset.name,
                     "total_rows": total_rows,

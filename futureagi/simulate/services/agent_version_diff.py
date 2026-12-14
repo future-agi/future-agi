@@ -245,7 +245,10 @@ def _get_version_eval_summary(version: AgentVersion) -> list[dict[str, Any]]:
             return []
         call_executions = _get_completed_call_executions_for_agent_version(version)
         template_stats = _build_template_statistics(eval_configs, call_executions)
-        return _calculate_final_template_summaries(template_stats)
+        summaries: list[dict[str, Any]] = _calculate_final_template_summaries(
+            template_stats
+        )
+        return summaries
     except Exception:
         # The diff still renders without per-template scores.
         logger.exception(

@@ -42,7 +42,7 @@ _BROWSER_UA = (
 _REJECTED_CONTENT_TYPES = frozenset({"image/svg+xml"})
 
 _DEFAULT_FID_BATCH_SIZE = 32
-_FID_METRICS = {}
+_FID_METRICS: dict[object, object] = {}
 _FID_INFERENCE_LOCK = threading.Lock()
 
 
