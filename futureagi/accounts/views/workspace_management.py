@@ -1721,10 +1721,24 @@ class ResendInviteAPIView(APIView):
                 )
                 return self._sent_response(target_user_id, current_workspace)
 
-            # Rotate the password; the new one is mailed in the resend email
-            new_password = generate_password()
-            target_user.set_password(new_password)
-            target_user.save()
+            # Rotate the password under a row lock and update only the password
+            # column so whole-row saves never overwrite concurrent User.config writes.
+            with transaction.atomic():
+                locked_user = (
+                    User.objects.select_for_update(of=("self",))
+                    .filter(pk=target_user.pk, organization=organization)
+                    .first()
+                )
+                if (
+                    locked_user is None
+                    or locked_user.is_deactivated
+                    or locked_user.is_active
+                ):
+                    return self._sent_response(target_user_id, current_workspace)
+                new_password = generate_password()
+                locked_user.set_password(new_password)
+                locked_user.save(update_fields=["password"])
+                target_user = locked_user
 
             # Send invitation email with workspace context
             try:
@@ -2400,44 +2414,6 @@ class ManageTeamView(APIView):
             created_members = []
             errors = []
 
-            org_user_ids = OrganizationMembership.no_workspace_objects.filter(
-                organization=organization, is_active=True
-            ).values_list("user_id", flat=True)
-            user_count = User.objects.filter(id__in=org_user_ids).count()
-            logger.info(f"member_count: {len(members_data)} user_count: {user_count}")
-            # Resource limit / billing requires ee — skip the deduction and
-            # treat as always-allowed when absent.
-            if log_and_deduct_cost_for_resource_request is not None:
-                call_log_row = log_and_deduct_cost_for_resource_request(
-                    organization,
-                    APICallTypeChoices.USER_ADD.value,
-                    config={"user_count": user_count, "extra_users": len(members_data)},
-                    workspace=workspace,
-                )
-            else:
-                call_log_row = None
-            if log_and_deduct_cost_for_resource_request is not None and (
-                call_log_row is None
-                or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-            ):
-                config = json.loads(call_log_row.config)
-                return self._gm.too_many_requests(
-                    {
-                        "errors": [
-                            {
-                                "error": get_error_message(
-                                    "MEMBER_LIMIT_REACHED"
-                                ).format(
-                                    SubscriptionTierChoices(
-                                        config.get("subscription_name")
-                                    ),
-                                    config.get("limit"),
-                                )
-                            }
-                        ]
-                    }
-                )
-
             # Define organization-level and workspace-level roles
             organization_level_roles = [
                 OrganizationRoles.OWNER,
@@ -2451,225 +2427,216 @@ class ManageTeamView(APIView):
                 OrganizationRoles.WORKSPACE_VIEWER,
             ]
 
-            for index, member_data in enumerate(members_data):
-                member_data = dict(member_data)
+            eligible_members = []
+            seen_emails = set()
+
+            for index, raw_member_data in enumerate(members_data):
+                member_data = dict(raw_member_data)
                 serializer = CreateMemberSerializer(data=member_data)
 
-                if serializer.is_valid():
-                    try:
-                        member_data["email"] = member_data["email"].lower()
-
-                        # Get role from member_data - can be organization_role or a generic role field
-                        # Support both old format (organization_role) and new format (role)
-                        role = member_data.get("role") or member_data.get(
-                            "organization_role"
-                        )
-
-                        if not role:
-                            errors.append(
-                                {
-                                    "index": index,
-                                    "email": member_data.get("email"),
-                                    "error": "Role is required. Must be either an organization-level role or workspace-level role",
-                                }
-                            )
-                            continue
-
-                        # Validate that the role is either organization-level or workspace-level
-                        if (
-                            role not in organization_level_roles
-                            and role not in workspace_level_roles
-                        ):
-                            errors.append(
-                                {
-                                    "index": index,
-                                    "email": member_data.get("email"),
-                                    "error": f"Invalid role. Must be either an organization-level role ({', '.join([r.value for r in organization_level_roles])}) or a workspace-level role ({', '.join([r.value for r in workspace_level_roles])})",
-                                }
-                            )
-                            continue
-
-                        # Determine organization role and workspace role
-                        if role in organization_level_roles:
-                            # Organization-level role: set org role and map to workspace role
-                            org_role = role
-                            workspace_role = RoleMapping.get_workspace_role(role)
-                        else:
-                            # Workspace-level role: don't set org role, use role as workspace role
-                            org_role = None
-                            workspace_role = role
-
-                        # Check if user already exists in this organization
-                        existing_user = User.objects.filter(
-                            email=member_data["email"], organization=organization
-                        ).first()
-
-                        if existing_user:
-                            errors.append(
-                                {
-                                    "index": index,
-                                    "email": member_data["email"],
-                                    "error": "User is already a member of this organization",
-                                }
-                            )
-                            continue
-
-                        # Check if user exists in other organizations
-                        user_in_other_org = (
-                            User.objects.filter(email=member_data["email"])
-                            .exclude(organization=organization)
-                            .first()
-                        )
-
-                        if user_in_other_org:
-                            errors.append(
-                                {
-                                    "index": index,
-                                    "email": member_data["email"],
-                                    "error": get_error_message("USER_ALREADY_EXISTS"),
-                                }
-                            )
-                            continue
-                            # User exists in another organization - invite them to this organization
-                            # try:
-                            #     from accounts.models.organization_membership import OrganizationMembership
-
-                            #     # Check if already invited
-                            #     existing_invite = OrganizationMembership.objects.filter(
-                            #         user=user_in_other_org,
-                            #         organization=organization,
-                            #         is_active=True
-                            #     ).first()
-
-                            #     if existing_invite:
-                            #         errors.append(
-                            #             {
-                            #                 "email": member_data["email"],
-                            #                 "error": "User is already invited to this organization",
-                            #             }
-                            #         )
-                            #         continue
-
-                            #     # Create invitation
-                            #     OrganizationMembership.objects.create(
-                            #         user=user_in_other_org,
-                            #         organization=organization,
-                            #         role=member_data["organization_role"],
-                            #         invited_by=request.user,
-                            #         is_active=True
-                            #     )
-
-                            #     # Add user to workspace
-                            #     self._add_user_to_workspace(
-                            #         user_in_other_org,
-                            #         workspace,
-                            #         member_data.get("workspace_role", OrganizationRoles.WORKSPACE_MEMBER),
-                            #         request.user
-                            #     )
-
-                            #     # Send invitation email to existing user
-                            #     email_helper(
-                            #         f"You are invited to join {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                            #         "existing_user_invite.html",
-                            #         {
-                            #             "org_name": organization.display_name or organization.name,
-                            #             "workspace_name": workspace.name,
-                            #             "invited_by": request.user.name,
-                            #             "app_url": settings.APP_URL,
-                            #             "ssl": ssl,
-                            #         },
-                            #         [member_data["email"]],
-                            #     )
-
-                            #     created_members.append(UserSerializer(user_in_other_org).data)
-                            #     continue
-
-                            # except Exception as e:
-                            #     errors.append(
-                            #         {
-                            #             "email": member_data["email"],
-                            #             "error": f"Failed to invite existing user: {str(e)}",
-                            #         }
-                            #     )
-                            #     continue
-
-                        # Keep the member, membership and accept-invite record
-                        # together. Email failure must not roll back these records.
-                        with transaction.atomic():
-                            new_member = User.objects.create(
-                                email=member_data["email"],
-                                name=member_data["name"],
-                                organization=organization,
-                                organization_role=org_role,  # None for workspace-level roles
-                                is_active=False,
-                                invited_by=request.user,
-                            )
-                            password = generate_password()
-                            new_member.set_password(password)
-                            new_member.save()
-
-                            # Add user to workspace with determined workspace role
-                            self._add_user_to_workspace(
-                                new_member,
-                                workspace,
-                                workspace_role,
-                                request.user,
-                            )
-
-                            persist_pending_org_invite(
-                                organization=organization,
-                                target_email=member_data["email"],
-                                org_role=org_role,
-                                workspace_role=workspace_role,
-                                workspaces=[workspace],
-                                invited_by=request.user,
-                            )
-
-                        member_response = UserSerializer(new_member).data
-                        try:
-                            token = invite_token_generator.make_token(new_member)
-                            uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
-                            email_helper(
-                                f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
-                                "member_invite.html",
-                                {
-                                    "password": password,
-                                    "email": member_data["email"],
-                                    "uid": str(uidb64),
-                                    "token": token,
-                                    "workspace_name": workspace.name,
-                                    "app_url": settings.APP_URL,
-                                    "ssl": ssl,
-                                },
-                                [member_data["email"]],
-                            )
-                        except Exception:
-                            # Mail exceptions can contain credentials or invite links.
-                            logger.warning(
-                                "invite_email_failed",
-                                user_id=str(new_member.id),
-                            )
-                            member_response["invite_email_warning"] = (
-                                "Member added, but the invitation email could not be sent. "
-                                "Open Members to resend the invite or copy an invite link "
-                                "if available."
-                            )
-                        created_members.append(member_response)
-
-                    except IntegrityError:
-                        errors.append(
-                            {
-                                "index": index,
-                                "email": member_data.get("email"),
-                                "error": get_error_message("EMAIL_ALREADY_EXIST"),
-                            }
-                        )
-                else:
+                if not serializer.is_valid():
                     errors.append(
                         {
                             "index": index,
                             "email": member_data.get("email"),
                             "error": parse_serialized_errors(serializer),
+                        }
+                    )
+                    continue
+
+                member_data["email"] = member_data["email"].lower()
+
+                role = member_data.get("role") or member_data.get("organization_role")
+                if not role:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data.get("email"),
+                            "error": "Role is required. Must be either an organization-level role or workspace-level role",
+                        }
+                    )
+                    continue
+
+                if (
+                    role not in organization_level_roles
+                    and role not in workspace_level_roles
+                ):
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data.get("email"),
+                            "error": f"Invalid role. Must be either an organization-level role ({', '.join([r.value for r in organization_level_roles])}) or a workspace-level role ({', '.join([r.value for r in workspace_level_roles])})",
+                        }
+                    )
+                    continue
+
+                if role in organization_level_roles:
+                    org_role = role
+                    workspace_role = RoleMapping.get_workspace_role(role)
+                else:
+                    org_role = None
+                    workspace_role = role
+
+                if member_data["email"] in seen_emails:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data["email"],
+                            "error": get_error_message("EMAIL_ALREADY_EXIST"),
+                        }
+                    )
+                    continue
+
+                existing_user = User.objects.filter(
+                    email=member_data["email"], organization=organization
+                ).first()
+                if existing_user:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data["email"],
+                            "error": "User is already a member of this organization",
+                        }
+                    )
+                    continue
+
+                user_in_other_org = (
+                    User.objects.filter(email=member_data["email"])
+                    .exclude(organization=organization)
+                    .first()
+                )
+                if user_in_other_org:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data["email"],
+                            "error": get_error_message("USER_ALREADY_EXISTS"),
+                        }
+                    )
+                    continue
+
+                seen_emails.add(member_data["email"])
+                eligible_members.append((index, member_data, org_role, workspace_role))
+
+            if eligible_members:
+                org_user_ids = OrganizationMembership.no_workspace_objects.filter(
+                    organization=organization, is_active=True
+                ).values_list("user_id", flat=True)
+                user_count = User.objects.filter(id__in=org_user_ids).count()
+                logger.info(
+                    f"member_count: {len(eligible_members)} user_count: {user_count}"
+                )
+                # Resource limit / billing requires ee — skip the deduction and
+                # treat as always-allowed when absent.
+                if log_and_deduct_cost_for_resource_request is not None:
+                    call_log_row = log_and_deduct_cost_for_resource_request(
+                        organization,
+                        APICallTypeChoices.USER_ADD.value,
+                        config={
+                            "user_count": user_count,
+                            "extra_users": len(eligible_members),
+                        },
+                        workspace=workspace,
+                    )
+                else:
+                    call_log_row = None
+                if log_and_deduct_cost_for_resource_request is not None and (
+                    call_log_row is None
+                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
+                ):
+                    config = (
+                        json.loads(call_log_row.config)
+                        if call_log_row is not None and call_log_row.config
+                        else {}
+                    )
+                    sub_name = config.get("subscription_name")
+                    tier = SubscriptionTierChoices(sub_name) if sub_name else sub_name
+                    return self._gm.too_many_requests(
+                        {
+                            "errors": [
+                                {
+                                    "error": get_error_message(
+                                        "MEMBER_LIMIT_REACHED"
+                                    ).format(
+                                        tier,
+                                        config.get("limit"),
+                                    )
+                                }
+                            ]
+                        }
+                    )
+
+            for index, member_data, org_role, workspace_role in eligible_members:
+                try:
+                    # Keep the member, membership and accept-invite record
+                    # together. Email failure must not roll back these records.
+                    with transaction.atomic():
+                        new_member = User.objects.create(
+                            email=member_data["email"],
+                            name=member_data["name"],
+                            organization=organization,
+                            organization_role=org_role,  # None for workspace-level roles
+                            is_active=False,
+                            invited_by=request.user,
+                        )
+                        password = generate_password()
+                        new_member.set_password(password)
+                        new_member.save()
+
+                        # Add user to workspace with determined workspace role
+                        self._add_user_to_workspace(
+                            new_member,
+                            workspace,
+                            workspace_role,
+                            request.user,
+                        )
+
+                        persist_pending_org_invite(
+                            organization=organization,
+                            target_email=member_data["email"],
+                            org_role=org_role,
+                            workspace_role=workspace_role,
+                            workspaces=[workspace],
+                            invited_by=request.user,
+                        )
+
+                    member_response = UserSerializer(new_member).data
+                    try:
+                        token = invite_token_generator.make_token(new_member)
+                        uidb64 = urlsafe_base64_encode(force_bytes(new_member.pk))
+                        email_helper(
+                            f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
+                            "member_invite.html",
+                            {
+                                "password": password,
+                                "email": member_data["email"],
+                                "uid": str(uidb64),
+                                "token": token,
+                                "workspace_name": workspace.name,
+                                "app_url": settings.APP_URL,
+                                "ssl": ssl,
+                            },
+                            [member_data["email"]],
+                        )
+                    except Exception:
+                        # Mail exceptions can contain credentials or invite links.
+                        logger.warning(
+                            "invite_email_failed",
+                            user_id=str(new_member.id),
+                        )
+                        member_response["invite_email_warning"] = (
+                            "Member added, but the invitation email could not be sent. "
+                            "Open Members to resend the invite or copy an invite link "
+                            "if available."
+                        )
+                    created_members.append(member_response)
+
+                except IntegrityError:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data.get("email"),
+                            "error": get_error_message("EMAIL_ALREADY_EXIST"),
                         }
                     )
 
