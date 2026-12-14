@@ -86,9 +86,10 @@ def _run_two_turn_loop(
 def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
     marker = "SENSITIVE_MCP_BACKEND_MARKER_8d4f"
     orch = _make_orchestrator(
+        user=SimpleNamespace(pk="user-1"),
         available_resources={
             "mcp_tools": [{"name": "lookup_policy", "description": "Lookup"}]
-        }
+        },
     )
     fake_connector = SimpleNamespace(
         id="conn-1",
@@ -107,6 +108,10 @@ def test_mcp_tool_exception_sends_fixed_message_to_model_and_logs_detail():
         patch(
             "ee.falcon_ai.models.MCPConnector.objects.filter",
             return_value=connector_qs,
+        ),
+        patch(
+            "ee.falcon_ai.mcp_tools._caller_has_connector_access",
+            return_value=True,
         ),
         patch(
             "ee.falcon_ai.mcp_proxy.MCPConnectorProxy.execute_tool_sync",
