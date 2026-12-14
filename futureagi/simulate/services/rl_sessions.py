@@ -1048,7 +1048,10 @@ def open_session_for(
     A blind test evaluation opens its trials' sessions with the key that started it, so the
     sweep's key and unlock checks stop them as they stop a trainer's."""
     from simulate.models import RlTrainingRun
-    from simulate.services.rl_training_runs import join_or_create_training_run
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        resolve_key_workspace,
+    )
 
     require_admissions_open()
     require_chat_environment(playable.lock)
@@ -1060,7 +1063,7 @@ def open_session_for(
         workspace = playable.lock.environment.workspace
     else:
         # A ready environment belongs to no organization: the session is the caller's.
-        workspace = getattr(key, "workspace", None)
+        workspace = resolve_key_workspace(key, organization=organization)
     training_run = None
     if training_run_name is not None:
         training_run = join_or_create_training_run(
@@ -1991,9 +1994,9 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
         return True
     if (
         fetch_log
-        and not session.log_key
-        and session.sandbox_session_id
-        and session.test_evaluation_id is None
+        and not getattr(session, "log_key", None)
+        and getattr(session, "sandbox_session_id", None)
+        and getattr(session, "test_evaluation_id", None) is None
     ):
         try:
             fetch_episode_log(session_id)
